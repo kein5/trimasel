@@ -1,6 +1,6 @@
 # TRIMASEL Design Specification
 
-Status: Initial design (2026-11-28). Design only; no implementation code exists yet.
+Status: Initial design with decisions D1–D9 recorded (2026-11-28). Design only; no implementation code exists yet.
 Authoritative language: English. The Japanese edition follows in the same file ([日本語版](#日本語版)).
 
 ## 1. Purpose, target users, and problem statement
@@ -43,7 +43,7 @@ TRIMASEL lives in its own public repository ([kein5/trimasel](https://github.com
 - **Not part of ASTAROT**: TRIMASEL does not depend on ASTAROT's source code, build system, or runtime. Patterns proven in ASTAROT's VR work (OpenVR overlays, laser input, grip grabbing) are re-implemented cleanly inside TRIMASEL.
 - **No cloud conversion or telemetry**: no external API calls for conversion, crash reports containing user text, or usage analytics.
 - **No code or proof-of-concept in this document**: verification work in Section 7 runs before application implementation starts.
-- **Non-Windows platforms in v1**: Windows + SteamVR is the initial target. Process and engine boundaries avoid unnecessary Windows lock-in, but Linux and standalone headset builds are out of scope for v1.
+- **Non-Windows platforms in v1**: Windows + SteamVR is the initial implementation target. However, every OS-specific layer is kept behind an explicit platform boundary so Linux support can be added later without redesigning the core ([Section 4.7](#47-platform-boundaries-and-linux-portability)). Standalone headset builds are out of scope for v1.
 
 ## 3. UX design
 
@@ -55,7 +55,7 @@ TRIMASEL lives in its own public repository ([kein5/trimasel](https://github.com
   - Explicit close button (`×` / `Close`) on the keyboard frame.
   - ASTAROT mode `close_keyboard` request when the consumer closes its text field.
   - Optional controller dismiss action (for example clicking outside the overlay only if enabled, disabled by default to prevent accidental closure during rapid aiming).
-- **Uncommitted text on dismiss**: handled according to [D6 in Section 10](#10-decisions-needed) (designed so either preserving drafts or explicit confirmation/discard works without changing the protocol).
+- **Uncommitted text on dismiss**: TRIMASEL preserves uncommitted drafts locally when closed and clears them only on commit or an explicit `Clear / Cancel` action ([D6](#d6-uncommitted-draft-behavior-on-dismiss), decided 2026-11-28).
 
 ### 3.2 Placement and attachment
 
@@ -90,7 +90,7 @@ The primary typing surface is an on-screen QWERTY layout designed for romaji inp
 - **Candidate strip**: sits directly between the preview bar and the key grid to minimize eye travel. Displays horizontal conversion candidates as laser-sized buttons, with previous/next page arrows, thumbstick scrolling, and an expand toggle (`▾`) for a multi-row candidate grid when browsing deeper candidates.
 - **Main key grid**:
   - Standard QWERTY rows (`Q`–`P`, `A`–`L`, `Z`–`M`) plus essential Japanese punctuation (`,`, `.`, `ー`, `?`, `!`).
-  - Optional permanent top number row (`1`–`0`) versus a dedicated `123` layer is left open for maintainer selection ([D5](#10-decisions-needed)); the layout engine supports configurable rows.
+  - Permanent top number row (`1`–`0`) above the alpha rows ([D5](#d5-qwerty-top-number-row-vs-123-layer), decided 2026-11-28); the layout engine remains row-configurable.
   - **Action keys**:
     - `Shift`: one-shot uppercase / symbol shift (double-press for caps lock; holding is avoided as a requirement because holding with a laser pointer is awkward).
     - `123 / 記号`: switches to numbers and symbols layer (including full-width and half-width punctuation, brackets `「」`, `（）`, and common emoticons/symbols).
@@ -201,8 +201,9 @@ TRIMASEL reuses the OpenVR patterns proven in ASTAROT's VR work (dynamic loading
   - ASTAROT's VR settings panel captures an off-screen WebView2 window, which is suited to complex settings forms but introduces capture latency, higher memory overhead, and OS window-focus risks.
   - A VR keyboard requires low key-to-photon latency (<16 ms target), crisp real-time kanji candidate updates, and zero OS windows that could steal foreground focus in Generic mode.
 - **Planned rendering pipeline**:
-  - TRIMASEL renders the keyboard, preview bar, candidate strip, and hover reticles onto an in-memory 2D surface (updated on state/hover change, not wasting GPU cycles when idle) and uploads frames to SteamVR via `IVROverlay::SetOverlayTexture` (D3D11 texture) or `IVROverlay::SetOverlayRaw`.
-  - Text shaping and Japanese glyph rasterization must support full JIS/Unicode Japanese kanji, kana, punctuation, and Latin glyphs cleanly. The exact 2D rendering stack (CPU rasterizer vs Direct2D/DirectWrite) and font source (Windows system fonts vs bundled OFL font) are tracked in [D4](#10-decisions-needed) and [D8](#10-decisions-needed).
+  - TRIMASEL renders the keyboard, preview bar, candidate strip, and hover reticles on a Rust CPU 2D canvas ([D4](#d4-overlay-2d-rendering-stack), decided 2026-11-28), redrawing only on state or hover change and uploading frames to SteamVR through a platform overlay adapter (`IVROverlay::SetOverlayTexture` or `IVROverlay::SetOverlayRaw`).
+  - Text shaping and Japanese glyph rasterization support full JIS/Unicode Japanese kanji, kana, punctuation, and Latin glyphs. On Windows v1, TRIMASEL loads Windows system fonts at runtime behind an abstract font-loader interface so Linux font discovery can be plugged in later ([D8](#d8-japanese-font-sourcing-for-the-overlay), decided 2026-11-28; [Section 4.7](#47-platform-boundaries-and-linux-portability)).
+  - Because SteamVR and OpenVR run on Linux as well as Windows, the overlay layout, raycast interaction, and 2D rendering core do not depend on Windows-only graphics or windowing APIs.
   - Laser beams are drawn either as lightweight OpenVR overlays or simple ray geometry coupled to controller poses, while the active hover cursor renders directly on the keyboard texture for crisp pixel alignment.
 
 ### 4.3 Mozc protocol client boundary
@@ -249,8 +250,8 @@ ASTAROT mode defines a small, versioned, local-only protocol so ASTAROT (and any
 
 #### Transport and framing
 
-- **Recommended transport**: Windows Named Pipe scoped to the current user (`\\.\pipe\trimasel-ipc-v1-<user-sid>`) with a DACL restricting access to the current Windows user only. (Localhost WebSocket with token is documented as an alternative in [D3](#10-decisions-needed).)
-- **Framing**: UTF-8 JSON messages, length-prefixed (4-byte little-endian unsigned length header) or newline-delimited JSON (NDJSON). All fields are explicitly versioned (`"v": 1`).
+- **Windows transport (decided 2026-11-28, [D3](#d3-transport-for-the-astarot-local-protocol))**: Windows Named Pipe scoped to the current user (`\\.\pipe\trimasel-ipc-v1-<user-sid>`) with a DACL restricting access to the current Windows user only. This choice applies to the Windows transport layer; the protocol itself is not Windows-specific.
+- **Framing (transport-independent)**: UTF-8 JSON messages, length-prefixed (4-byte little-endian unsigned length header) or newline-delimited JSON (NDJSON). All fields are explicitly versioned (`"v": 1`). Keeping framing independent of the transport allows Linux implementations to substitute a Unix domain socket without changing message schemas or session behavior ([Section 4.7](#47-platform-boundaries-and-linux-portability)).
 
 #### Message catalogue
 
@@ -293,6 +294,26 @@ When no ASTAROT-protocol session is active (or when the user summons TRIMASEL st
   4. **Per-app input quirks**: applications that read keyboards via DirectInput or Raw Input instead of `TranslateMessage`/`WM_CHAR` ignore `KEYEVENTF_UNICODE`. Some game engines (including specific Unity or Chromium text widgets) may drop rapid bursts if events are not paced slightly, mishandle surrogate pairs, or interfere if the user's Windows OS IME is left active on that window.
   5. **No surrounding field context**: TRIMASEL cannot read text already present in the target field, so Zenz context correction only sees text committed during the current TRIMASEL session.
 
+### 4.7 Platform boundaries and Linux portability
+
+Windows + SteamVR is the v1 implementation target, under an explicit design condition recorded on 2026-11-28: **leave room for a future Linux implementation**. All OS-dependent mechanisms must live behind platform boundaries so that the conversion controller, no-mode-switch UX logic, ASTAROT protocol logic, and 2D keyboard layout/rendering core remain OS-independent.
+
+| Concern | OS-independent core | Windows v1 adapter | Future Linux adapter |
+|---|---|---|---|
+| **Process supervision** | Child lifecycle state machine (`start`, `stop`, restart backoff, orphan prevention) | Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) | `PR_SET_PDEATHSIG` / process group or PID-fd supervision |
+| **ASTAROT local protocol** | Versioned UTF-8 JSON framing and session state machine | Windows Named Pipe (`\\.\pipe\trimasel-ipc-v1-<user-sid>`) with current-user DACL ([D3](#d3-transport-for-the-astarot-local-protocol)) | Unix domain socket (for example under `$XDG_RUNTIME_DIR/trimasel/`) |
+| **Mozc session IPC** | Protobuf `commands.proto` client and `ConversionEngine` mapping | Windows Named Pipe transport | Unix domain socket transport (matching Mozc's native Linux IPC) |
+| **Generic text injection** | `TextEmitter` boundary receiving committed UTF-8 strings and control keys | Win32 `SendInput` (`KEYEVENTF_UNICODE` + surrogate pairs) ([D7](#d7-generic-mode-clipboard-paste-fallback)) | OS-appropriate Linux input backend (for example X11/Wayland/uinput) |
+| **Font loading** | `FontProvider` abstraction supplying font bytes/faces to the 2D text layout layer | Runtime Windows system font loader (Yu Gothic UI, Meiryo, Segoe UI) ([D8](#d8-japanese-font-sourcing-for-the-overlay)) | Linux system font discovery (for example Fontconfig) |
+| **Overlay & OpenVR host** | Overlay state, key geometry, laser raycast math, and Rust CPU 2D canvas ([D4](#d4-overlay-2d-rendering-stack)) | Runtime `openvr_api.dll` loader and Windows texture/raw submission | Runtime `libopenvr_api.so` loader and Linux SteamVR texture/raw submission |
+| **Storage paths** | Logical roots (`profile`, `models`, `config`) | `%LOCALAPPDATA%\trimasel\` | XDG base directories (`$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`) |
+
+Key constraints enforced by this boundary:
+
+1. **Protocol independence**: D3 selects Windows Named Pipes for Windows only. Message schemas, UTF-8 JSON framing, and session semantics carry zero Windows-specific assumptions so Linux can swap in a Unix domain socket directly.
+2. **Font abstraction**: D8 loads Windows system fonts behind a `FontProvider` boundary rather than calling Win32/DirectWrite font APIs from UI or layout code, keeping the door open for Linux font configuration.
+3. **OpenVR without Windows-only core coupling**: because SteamVR and OpenVR run on Linux as well, the overlay interaction loop and CPU 2D canvas do not bind to Windows-only graphics or windowing APIs.
+
 ## 5. Conversion design
 
 ### 5.1 Mozkey bundling shape
@@ -302,7 +323,7 @@ Based on [koyasi777/mozkey](https://github.com/koyasi777/mozkey) documentation, 
 - `mozc_server.exe`: Mozkey-built conversion server containing the session layer (`src/session/zenz_*`), romaji composer, converter, and OSS system dictionary (embedded or side-by-side `.data`, confirmed in V2).
 - `mozc_zenz_scorer.exe`: local helper binary bridging `mozc_server.exe` to the Zenz inference backend.
 - `llama-server.exe` (and required runtime DLLs, if dynamically linked): local `llama.cpp` inference server managed by the scorer on `127.0.0.1`.
-- Zenz GGUF model file (for example `zenz-v3.2-small-Q5_K_M.gguf` or verified target version): stored either in the bundle or in TRIMASEL's user model directory after explicit download consent ([D2](#10-decisions-needed)).
+- Zenz GGUF model file (for example `zenz-v3.2-small-Q5_K_M.gguf` or verified target version): stored in TRIMASEL's user model directory after explicit on-demand download consent ([D2](#d2-zenz-model-distribution-strategy), decided 2026-11-28).
 
 **Compute placement**: SteamVR and VR games rely heavily on GPU frame timing. TRIMASEL targets **CPU-only inference** for the small GPT-2-class Zenz model by default so neural rescoring does not compete with VR compositor VRAM or cause frame drops. Actual CPU latency and memory footprint are measured in Verification Item V3.
 
@@ -315,7 +336,7 @@ Based on [koyasi777/mozkey](https://github.com/koyasi777/mozkey) documentation, 
 ### 5.3 Zenz model handling
 
 - Every Zenz model version supported by TRIMASEL is pinned by exact upstream repository, commit/revision, filename, byte size, and SHA-256 checksum.
-- If models are downloaded on demand ([D2](#10-decisions-needed)), TRIMASEL displays the model name, download size, and license and requires explicit user consent before starting any network request.
+- Models are downloaded on demand ([D2](#d2-zenz-model-distribution-strategy), decided 2026-11-28): TRIMASEL displays the model name, download size, and license and requires explicit user consent before starting any network request.
 - Model files are verified against their pinned SHA-256 checksum before loading into `llama-server.exe`.
 - If no model is present (first launch before consent, offline install without model, or user opt-out), TRIMASEL runs `mozc_server.exe` with Zenz correction disabled rather than blocking Japanese input.
 
@@ -345,7 +366,7 @@ Every third-party component named in this design is recorded below. No component
 | **llama.cpp** (`ggml-org/llama.cpp`) | Inference backend (`llama-server.exe`) invoked by Zenz scorer | MIT | [github.com/ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | Verify exact commit/release bundled by Mozkey and check licenses of any optional runtime/BLAS/GPU libraries linked into `llama-server.exe`. |
 | **OpenVR SDK / API** (`ValveSoftware/openvr`) | SteamVR overlay and controller pose/intersection API | BSD-3-Clause | [github.com/ValveSoftware/openvr](https://github.com/ValveSoftware/openvr) | Decide whether `openvr_api.dll` is loaded dynamically from SteamVR at runtime (no redistribution) or bundled (requires BSD-3-Clause notice in `NOTICE.md`). |
 | **Meltype** (`yksr-melt/Meltype`) | UX inspiration only (no-mode-switch romaji idea) | GPL-3.0 | [github.com/yksr-melt/Meltype](https://github.com/yksr-melt/Meltype) | **Not adopted.** Ensure zero code, models, or dictionaries are copied (clean-room implementation only). |
-| **Overlay Japanese fonts (TBD)** | Rendering Japanese kanji/kana glyphs on the overlay | Windows system fonts (runtime, no bundling) OR OFL-1.1 bundled font | Pending [D8](#10-decisions-needed) | If a font is bundled, record exact font name, version, and OFL-1.1 text in `NOTICE.md`. |
+| **Overlay Japanese fonts** | Rendering Japanese kanji/kana glyphs on the overlay | Windows system fonts loaded at runtime (no bundling in v1) | [D8](#d8-japanese-font-sourcing-for-the-overlay) (decided 2026-11-28) | No font is bundled in v1; loaded behind an abstract `FontProvider` for Linux portability. If an OFL-1.1 font is bundled later, record its name, version, and license text in `NOTICE.md`. |
 | **English lexicon (TBD)** | Assisting no-mode-switch English/Japanese ranking | TBD (must be permissive, e.g., MIT/BSD/CC0/Public Domain) | Pending M3 | Select and verify license of word-frequency list before adding to the repo. |
 
 ## 7. Verification plan (Phase 0 work package)
@@ -412,11 +433,11 @@ Before writing any TRIMASEL application code, execute these four verification it
 | Risk / Open Question | Impact | Mitigation / Next step |
 |---|---|---|
 | **IPC & profile collision with installed IME** | Bundled `mozc_server.exe` could connect to or corrupt the user's desktop Mozc/Mozkey/Google Japanese Input. | Verify isolated profile path and distinct pipe namespace in V2/V3; never share `%LOCALAPPDATA%\Mozc` or default pipe names. |
-| **Zenz model license ambiguity (`CC-BY-SA-4.0` vs `Apache-2.0`)** | Bundling a ShareAlike model could impose licensing obligations or require separate download delivery. | Resolve directly from Hugging Face primary files in V1 before choosing [D2](#10-decisions-needed). |
+| **Zenz model license ambiguity (`CC-BY-SA-4.0` vs `Apache-2.0`)** | ShareAlike obligations could restrict redistribution even for separate downloads if terms are misunderstood. | [D2](#d2-zenz-model-distribution-strategy) selects on-demand download with consent; resolve exact terms from Hugging Face primary files in V1 before shipping any download entry. |
 | **VR frame-time impact during Zenz inference** | GPU contention or CPU spikes during rescoring could cause reprojection or stutter in SteamVR. | Run Zenz CPU-only with capped thread count; measure CPU/RAM/latency in V3 and validate alongside a running VR scene in M2. |
 | **No-mode-switch false positives on short words** | Ambiguous words (`in`, `no`, `to`, `me`, `go`, `ai`) may flip unexpectedly between Japanese and English. | Non-destructive candidate promotion (keep both options one press away), one-press `英/あ` override with local memory, and empirical tuning using V3 test traces. |
 | **Mozkey fork churn or abandonment** | Fast-moving fork may break standalone builds or stop updating `llama.cpp` / upstream Mozc. | Keep engine strictly behind `ConversionEngine`; pin known-good tags; verify upstream `google/mozc` fallback path. |
-| **Generic mode incompatibilities** | DirectInput games, elevated apps (UIPI), or apps that throttle `KEYEVENTF_UNICODE` may drop characters. | Document Generic mode limits transparently; build a per-app test matrix in M4; keep clipboard-paste fallback ([D7](#10-decisions-needed)) as a contingency. |
+| **Generic mode incompatibilities** | DirectInput games, elevated apps (UIPI), or apps that throttle `KEYEVENTF_UNICODE` may drop characters. | Document Generic mode limits transparently; build a per-app test matrix in M4; [D7](#d7-generic-mode-clipboard-paste-fallback) fixes `SendInput` only for v1, revisiting clipboard fallback only if major targets fail in M4. |
 | **SteamVR dashboard / standby / OpenVR ecosystem** | Dashboard suppresses buttons; headset standby breaks `ComputeOverlayIntersection`; OpenVR is legacy relative to OpenXR (though SteamVR overlays still rely on OpenVR). | Handle dashboard and standby states gracefully; isolate OpenVR calls behind an internal overlay/input adapter so an OpenXR overlay extension can be evaluated if it matures. |
 | **Japanese glyph clarity in VR** | Small or thin kanji strokes shimmer on VR displays, especially on lower-PPD headsets. | Use bold-leaning high-contrast sans-serif fonts, generous candidate cell sizing, and real-headset readability checks in M2. |
 
@@ -424,84 +445,95 @@ Before writing any TRIMASEL application code, execute these four verification it
 
 | Milestone | Goal | Key deliverables & verification |
 |---|---|---|
-| **M0: Phase 0 Verification** | De-risk legal, build, protocol, and maintenance unknowns before writing app code. | Completed V1–V4 reports, verified license entries, Go/No-Go choice on Mozkey vs upstream Mozc, maintainer answers to Section 10 decisions. |
+| **M0: Phase 0 Verification** | De-risk legal, build, protocol, and maintenance unknowns before writing app code. | Decisions D1–D9 recorded (2026-11-28); completed V1–V4 reports, verified license entries, Go/No-Go choice on Mozkey vs upstream Mozc ([D9](#d9-sequencing-of-mozkey-vs-upstream-mozc)). |
 | **M1: Headless Conversion Core** | Stand up `ConversionEngine` boundary and `MozcIpcBackend` without VR dependencies. | Isolated child-process supervision (Job Object), `commands.proto` Named Pipe client, automated conversion tests (Japanese context + fallback switch check), zero-network and zero-orphan verification. |
 | **M2: Minimal VR Keyboard Overlay** | Render the QWERTY keyboard, preview bar, and candidate strip in SteamVR with laser input. | OpenVR dynamic loader, 2D overlay renderer, dual-hand laser raycast + press-lock + haptics, placement modes + grip drag; unattended automated checks via SERGULATH virtual HMD/controllers plus real-headset readability test. |
 | **M3: No-Mode-Switch Romaji Flow** | Deliver continuous Japanese/English typing with fast manual override. | Language decision & reranking layer, `英/あ` override with local persistence, password/private mode, curated mixed-language evaluation suite. |
 | **M4: Generic Mode Delivery** | Type into arbitrary focused Windows VR/desktop applications. | `SendInput` (`KEYEVENTF_UNICODE` + surrogate pairs + control keys), non-focus-stealing verification, real-app compatibility matrix (VRChat, browser, Discord, Notepad). |
 | **M5: ASTAROT Protocol & Integration** | Connect TRIMASEL to ASTAROT's thin receiver with full field context. | Versioned local IPC server (`hello`..`commit_ack`), standalone test client, integration testing with ASTAROT's VR text fields and `preceding_text` Zenz context. |
-| **M6: Packaging & First Beta** | Prepare distributable Windows package with full license compliance. | Complete `NOTICE.md`, model consent/download flow (if selected in D2), clean install/uninstall preserving user learning data, user guide in English and Japanese. |
+| **M6: Packaging & First Beta** | Prepare distributable Windows package with full license compliance. | Complete `NOTICE.md`, model consent/download flow ([D2](#d2-zenz-model-distribution-strategy)), clean install/uninstall preserving user learning data, user guide in English and Japanese. |
 
-## 10. Decisions needed
+## 10. Design decisions (D1–D9)
 
-The design above avoids assuming answers to the points below so either choice stays viable where possible. Maintainer selection is needed before moving from M0 to M1/M2.
+All nine decisions below were resolved by the maintainer on 2026-11-28, adopting Option 1 (the recommended option) for every item.
+
+**Cross-cutting condition (2026-11-28)**: while Windows + SteamVR remains the v1 implementation target, TRIMASEL must **leave room for a future Linux implementation**. OS-specific concerns (process supervision, IPC transports, generic text injection, font loading, and overlay host glue) stay inside platform boundaries so the conversion core, protocol logic, and UI core remain OS-independent ([Section 4.7](#47-platform-boundaries-and-linux-portability)).
 
 ### D1. Implementation language for `trimasel.exe`
 
+- **Status**: **Decided (2026-11-28): Option 1 (Rust) adopted.**
 - **Options**:
-  1. **Rust**: single native binary, no runtime install, strong memory and process-supervision safety, aligns with ASTAROT's `vr-overlay`/`openvr-client` and SERGULATH's driver stack. Mozc IPC is implemented cleanly using `prost` (Protobuf) + Win32 Named Pipes (`windows` crate) with no C++ link dependency on Mozc.
+  1. **Rust (Adopted)**: single native binary, no runtime install, strong memory and process-supervision safety, aligns with ASTAROT's `vr-overlay`/`openvr-client` and SERGULATH's driver stack. Mozc IPC is implemented cleanly using `prost` (Protobuf) + Win32 Named Pipes (`windows` crate) with no C++ link dependency on Mozc.
   2. **C++**: can reuse Mozc's generated C++ protobuf headers directly, but introduces a heavier build setup and diverges from the maintainer's Rust stack in ASTAROT and SERGULATH.
   3. **C# / .NET**: rapid UI prototyping, but adds .NET runtime distribution overhead and GC pause risk in a VR overlay loop.
-- **Recommendation**: **Option 1 (Rust)**.
+- **Recommendation**: Option 1 (Rust).
 
 ### D2. Zenz model distribution strategy
 
+- **Status**: **Decided (2026-11-28): Option 1 (On-demand download with explicit consent) adopted.**
 - **Options**:
-  1. **On-demand download with explicit consent**: TRIMASEL ships with base Mozc conversion working offline immediately; Zenz model download is offered with model size, SHA-256, and license shown before download (matching ASTAROT's model-download rule). Keeps installer small and cleanly separates a potentially `CC-BY-SA-4.0` model from the MIT application package.
+  1. **On-demand download with explicit consent (Adopted)**: TRIMASEL ships with base Mozc conversion working offline immediately; Zenz model download is offered with model size, SHA-256, and license shown before download (matching ASTAROT's model-download rule). Keeps installer small and cleanly separates a potentially `CC-BY-SA-4.0` model from the MIT application package.
   2. **Bundled inside the installer**: Zenz works offline immediately on first launch, but increases installer size (roughly 50–100+ MB) and requires full bundling compliance for the model license.
   3. **Both**: slim default installer (on-demand download) plus an optional offline bundle.
-- **Recommendation**: **Option 1 (on-demand download with explicit consent)** as the default, revisiting Option 2 only if V1 confirms a permissive license (such as Apache-2.0) and acceptable package size.
+- **Recommendation**: Option 1 (on-demand download with explicit consent) as the default, revisiting Option 2 only if V1 confirms a permissive license (such as Apache-2.0) and acceptable package size.
 
 ### D3. Transport for the ASTAROT local protocol
 
+- **Status**: **Decided (2026-11-28): Option 1 (Windows Named Pipe for Windows) adopted, with transport-independent UTF-8 JSON framing so Linux can substitute Unix domain sockets ([Section 4.7](#47-platform-boundaries-and-linux-portability)).**
 - **Options**:
-  1. **Windows Named Pipe (`\\.\pipe\trimasel-ipc-v1-<user-sid>`)** with current-user DACL: zero port conflicts, OS-enforced same-user isolation, no Windows Firewall prompts, native fit on Windows.
+  1. **Windows Named Pipe (`\\.\pipe\trimasel-ipc-v1-<user-sid>`) (Adopted for Windows)** with current-user DACL: zero port conflicts, OS-enforced same-user isolation, no Windows Firewall prompts, native fit on Windows. The protocol itself is not Windows-specific.
   2. **Localhost WebSocket (`ws://127.0.0.1:<ephemeral-port>`)** with discovery file and per-session bearer token: familiar to web/Node clients, but requires port discovery and token file handling.
-- **Recommendation**: **Option 1 (Windows Named Pipe)** with transport-agnostic UTF-8 JSON framing so a Unix domain socket or WebSocket transport can be added later without changing message schemas.
+- **Recommendation**: Option 1 (Windows Named Pipe) with transport-agnostic UTF-8 JSON framing so a Unix domain socket or WebSocket transport can be added later without changing message schemas.
 
 ### D4. Overlay 2D rendering stack
 
+- **Status**: **Decided (2026-11-28): Option 1 (CPU 2D canvas in Rust) adopted, keeping the overlay core free of Windows-only API coupling ([Section 4.7](#47-platform-boundaries-and-linux-portability)).**
 - **Options**:
-  1. **CPU 2D canvas in Rust** (for example `tiny-skia` + `cosmic-text`/`ab_glyph`) uploaded via `SetOverlayRaw` or a D3D11 texture: deterministic, simple, easy to snapshot-test headlessly in CI, proven pattern in ASTAROT's subtitle overlay.
+  1. **CPU 2D canvas in Rust (Adopted)** (for example `tiny-skia` + `cosmic-text`/`ab_glyph`) uploaded via `SetOverlayRaw` or a platform texture adapter: deterministic, simple, easy to snapshot-test headlessly in CI, proven pattern in ASTAROT's subtitle overlay, and directly reusable on Linux SteamVR.
   2. **Windows Direct2D + DirectWrite** into a D3D11 texture (`SetOverlayTexture`): native Windows Japanese font shaping, ClearType/grayscale AA, and system font fallback with zero extra shaping dependencies, but tightly Windows-only and harder to test headlessly.
   3. **Cross-platform GPU UI stack (`wgpu`)**: high flexibility, but heavier dependency footprint and GPU-driver edge cases inside SteamVR.
-- **Recommendation**: **Option 1 (CPU 2D canvas into D3D11 texture / `SetOverlayRaw`)** for deterministic rendering, zero GPU contention with SteamVR, and straightforward automated visual testing.
+- **Recommendation**: Option 1 (CPU 2D canvas into platform texture / `SetOverlayRaw`) for deterministic rendering, zero GPU contention with SteamVR, and straightforward automated visual testing.
 
 ### D5. QWERTY top number row vs `123` layer
 
+- **Status**: **Decided (2026-11-28): Option 1 (Permanent top number row) adopted.**
 - **Options**:
-  1. **Permanent top number row (`1`–`0`)**: faster input for room codes, numbers, and mixed passwords without layer switching, at the cost of ~15% taller overlay height.
+  1. **Permanent top number row (`1`–`0`) (Adopted)**: faster input for room codes, numbers, and mixed passwords without layer switching, at the cost of ~15% taller overlay height.
   2. **Three alpha rows + `123` layer**: larger alpha keys and slightly less vertical reach, at the cost of extra presses whenever typing digits.
-- **Recommendation**: **Option 1 (permanent top number row)** because numbers appear frequently in VR chat, room codes, and search queries.
+- **Recommendation**: Option 1 (permanent top number row) because numbers appear frequently in VR chat, room codes, and search queries.
 
 ### D6. Uncommitted draft behavior on dismiss
 
+- **Status**: **Decided (2026-11-28): Option 1 (Preserve draft locally) adopted.**
 - **Options**:
-  1. **Preserve draft locally**: closing the keyboard hides the overlay and keeps uncommitted text in memory (for the same field/generic session) until committed or explicitly cleared.
+  1. **Preserve draft locally (Adopted)**: closing the keyboard hides the overlay and keeps uncommitted text in memory (for the same field/generic session) until committed or explicitly cleared.
   2. **Auto-commit on dismiss**: hides the overlay and sends any pending composition as committed text.
   3. **Discard on dismiss**: clears pending composition (optionally asking for confirmation if non-empty).
-- **Recommendation**: **Option 1 (preserve draft locally)** with an explicit `Clear / Cancel` button so accidental dismiss never loses or prematurely sends text.
+- **Recommendation**: Option 1 (preserve draft locally) with an explicit `Clear / Cancel` button so accidental dismiss never loses or prematurely sends text.
 
 ### D7. Generic mode clipboard-paste fallback
 
+- **Status**: **Decided (2026-11-28): Option 1 (`SendInput` only in v1) adopted.**
 - **Options**:
-  1. **`SendInput` (`KEYEVENTF_UNICODE`) only in v1**: clean, zero clipboard side effects, documenting incompatible apps honestly.
+  1. **`SendInput` (`KEYEVENTF_UNICODE`) only in v1 (Adopted)**: clean, zero clipboard side effects, documenting incompatible apps honestly, isolated behind a platform `TextEmitter` boundary.
   2. **Opt-in clipboard-paste fallback (`Ctrl+V`)**: helps apps that drop `KEYEVENTF_UNICODE`, but risks clobbering clipboard history or leaking typed text into clipboard managers.
-- **Recommendation**: **Option 1 (`SendInput` only in M4)**; consider Option 2 only if M4 real-app testing reveals that a major target (such as VRChat) rejects `KEYEVENTF_UNICODE`.
+- **Recommendation**: Option 1 (`SendInput` only in M4); consider Option 2 only if M4 real-app testing reveals that a major target (such as VRChat) rejects `KEYEVENTF_UNICODE`.
 
 ### D8. Japanese font sourcing for the overlay
 
+- **Status**: **Decided (2026-11-28): Option 1 (Windows system fonts at runtime) adopted, behind an abstract `FontProvider` layer so Linux font configuration can be plugged in later ([Section 4.7](#47-platform-boundaries-and-linux-portability)).**
 - **Options**:
-  1. **Load Windows system fonts at runtime** (ordered fallback such as Yu Gothic UI, Meiryo, Segoe UI): zero bundle size increase and zero font license obligations.
+  1. **Load Windows system fonts at runtime (Adopted for Windows)** (ordered fallback such as Yu Gothic UI, Meiryo, Segoe UI): zero bundle size increase and zero font license obligations; abstracted behind `FontProvider` so Linux can supply system fonts via Fontconfig.
   2. **Bundle an OFL-1.1 Japanese font** (such as BIZ UDPGothic or Noto Sans JP): identical glyph metrics across machines and CI visual tests, adding ~5–15 MB to the bundle.
-- **Recommendation**: **Option 1 (Windows system fonts at runtime)** for v1, switching to Option 2 only if cross-machine visual snapshot tests require bundled metrics.
+- **Recommendation**: Option 1 (Windows system fonts at runtime) for v1, switching to Option 2 only if cross-machine visual snapshot tests require bundled metrics.
 
 ### D9. Sequencing of Mozkey vs upstream Mozc
 
+- **Status**: **Decided (2026-11-28): Option 1 (Run V1–V4 on Mozkey first, then decide with measured evidence) adopted.**
 - **Options**:
-  1. **Run V1–V4 on Mozkey first, then decide with measured evidence**: if V1–V4 pass, start M1 on Mozkey; if any gate fails, start M1 on upstream `google/mozc`.
+  1. **Run V1–V4 on Mozkey first, then decide with measured evidence (Adopted)**: if V1–V4 pass, start M1 on Mozkey; if any gate fails, start M1 on upstream `google/mozc`.
   2. **Start M1 on upstream `google/mozc` unconditionally**, deferring Mozkey/Zenz integration to a later milestone.
-- **Recommendation**: **Option 1 (run V1–V4 first and decide with evidence)**, while preserving the `ConversionEngine` boundary so switching remains low-cost in either direction.
+- **Recommendation**: Option 1 (run V1–V4 first and decide with evidence), while preserving the `ConversionEngine` boundary so switching remains low-cost in either direction.
 
 ## References
 
@@ -518,7 +550,7 @@ The design above avoids assuming answers to the points below so either choice st
 
 # 日本語版
 
-状態: 初期設計（2026-11-28時点）。設計文書のみであり、実装コードはまだ存在しません。
+状態: 初期設計・判断項目D1〜D9決定済み（2026-11-28時点）。設計文書のみであり、実装コードはまだ存在しません。
 正本: 上記の英語版です。本節は英語版と同じ構成・内容の日本語版です。
 
 ## 1. 目的、対象利用者、解決する課題
@@ -561,7 +593,7 @@ TRIMASELは独立した公開リポジトリ（[kein5/trimasel](https://github.c
 - **ASTAROTの一部にはしない**: ASTAROTのソースコード、ビルドシステム、ランタイムに依存しません。ASTAROTのVR実装で実証済みの手法（OpenVRオーバーレイ、レーザー入力、グリップ把持）はTRIMASEL内で独立して実装します。
 - **クラウド変換やテレメトリは入れない**: 外部変換API、入力内容を含むクラッシュレポート、利用統計の送信は行いません。
 - **この文書では実装や試作を行わない**: アプリ実装の前に、第7章の検証作業を先に実施します。
-- **v1ではWindows以外を対象外とする**: 初期対象はWindowsとSteamVRです。プロセス境界とエンジン境界で不要なOS依存は避けますが、Linux版やスタンドアロンヘッドセット単体版はv1の範囲外とします。
+- **v1ではWindows以外を対象外とする**: 初期の実装対象はWindowsとSteamVRです。ただし将来のLinux実装の余地を残すため、OS依存の仕組みはすべてプラットフォーム境界の内側へ閉じ込め、中核をOS非依存に保ちます（[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。スタンドアロンヘッドセット単体版はv1の範囲外とします。
 
 ## 3. UX設計
 
@@ -573,7 +605,7 @@ TRIMASELは独立した公開リポジトリ（[kein5/trimasel](https://github.c
   - キーボード枠の閉じるボタン（`×`／`閉じる`）。
   - 利用先アプリが入力欄を閉じたときのASTAROTモード`close_keyboard`要求。
   - オーバーレイ外を押して閉じる操作は誤操作を防ぐため既定では無効とし、設定で有効化できる形にします。
-- **未確定文字が残っているときの終了動作**: [第10章 D6](#d6-閉じる操作時の未確定下書きの扱い)で決定します。下書き保持と破棄／確認のどちらを選んでもプロトコルを変更せずに成立する構造にします。
+- **未確定文字が残っているときの終了動作**: キーボードを閉じても未確定文字をローカルに下書きとして保持し、確定または明示的な`クリア／キャンセル`操作で消去します（[D6](#d6-閉じる操作時の未確定下書きの扱い)、2026-11-28決定済み）。
 
 ### 3.2 配置と追従方式
 
@@ -608,7 +640,7 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
 - **候補バー**: 視線移動を最小化するため、プレビューバーとキー配列の間に水平配置します。レーザーで押しやすい大きさの候補ボタン、ページ送り矢印、スティックによるスクロール、さらに多くの候補を一覧できる展開ボタン（`▾`）を備えます。
 - **メインキー領域**:
   - 標準QWERTYの3段（`Q`〜`P`、`A`〜`L`、`Z`〜`M`）に加え、日本語入力で頻出する記号（`、`、`。`、`ー`、`?`、`!`）を配置します。
-  - 最上段に常設の数字列（`1`〜`0`）を置くか、`123`レイヤーへまとめるかは[D5](#d5-qwerty最上段の数字列常設か123レイヤーか)で決定します。レイアウトエンジン自体は可変段数に対応させます。
+  - 最上段に常設の数字列（`1`〜`0`）を配置します（[D5](#d5-qwerty最上段の数字列常設か123レイヤーか)、2026-11-28決定済み）。レイアウトエンジン自体は可変段数に対応させます。
   - **機能キー**:
     - `Shift`: 1文字限りの大文字／記号シフト（2回押しで固定。レーザー操作で押しっぱなしを要求しない設計にします）。
     - `123 / 記号`: 数字・全角／半角記号・括弧（`「」`、`（）`）・よく使う記号レイヤーへ切り替えます。
@@ -719,8 +751,9 @@ ASTAROTのVR実装で実証済みのパターン（`openvr_api.dll`の動的読�
   - ASTAROTのVR設定画面はオフスクリーンのWebView2を撮影する方式ですが、キーボード用途ではキャプチャ遅延、メモリ消費、OSウィンドウのフォーカス奪取リスクが問題になります。
   - VRキーボードでは低い入力遅延（目標16 ms未満）、高精細な漢字候補描画、そして汎用モードで送信先アプリのフォーカスを絶対に奪わない構造が必要です。
 - **描画パイプラインの方針**:
-  - キーボード、プレビューバー、候補バー、照準カーソルをメモリ上の2Dサーフェスへ描画し（状態やホバーが変わったときのみ再描画）、D3D11テクスチャ（`IVROverlay::SetOverlayTexture`）または`IVROverlay::SetOverlayRaw`でSteamVRへ転送します。
-  - 日本語の漢字・かな・記号・英字を鮮明に描画できるテキストシェーピングとグリフ描画を使用します。具体的な2D描画バックエンドとフォント供給方式は[D4](#d4-オーバーレイの2d描画方式)と[D8](#d8-オーバーレイ用日本語フォントの供給方式)で決定します。
+  - キーボード、プレビューバー、候補バー、照準カーソルをRustのCPU 2Dキャンバスへ描画し（状態やホバーが変わったときのみ再描画。[D4](#d4-オーバーレイの2d描画方式)、2026-11-28決定済み）、プラットフォーム側のオーバーレイアダプター経由でSteamVRへ転送します（`IVROverlay::SetOverlayTexture`または`IVROverlay::SetOverlayRaw`）。
+  - 日本語の漢字・かな・記号・英字を鮮明に描画できるテキストシェーピングとグリフ描画を使用します。Windows v1ではWindowsシステムフォントを実行時に読み込みますが、将来のLinuxフォント構成へ差し替えられるようフォント読み込み層を抽象化します（[D8](#d8-オーバーレイ用日本語フォントの供給方式)、2026-11-28決定済み。[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。
+  - SteamVRとOpenVRはLinuxにも存在するため、オーバーレイのレイアウト、レーザー交点制御、2D描画の中核はWindows専用の描画・ウィンドウAPIへ結び付けません。
   - レーザー光線は軽量なOpenVRオーバーレイまたはコントローラー姿勢に基づく線分として描画し、照準カーソルはキーボード面テクスチャ上へ直接描いてピクセル精度のズレを防ぎます。
 
 ### 4.3 Mozcプロトコルクライアント境界
@@ -767,8 +800,8 @@ ASTAROT（および将来対応する他VRアプリ）が薄い受信側だけ�
 
 #### 通信路とフレーミング
 
-- **推奨通信路**: 現在のWindowsユーザーのみにアクセス権を制限したDACL付きWindows名前付きパイプ（`\\.\pipe\trimasel-ipc-v1-<user-sid>`）。ポート競合やファイアウォール警告が発生しません（代替案のlocalhost WebSocketは[D3](#d3-astarotローカルプロトコルの通信路)に記載）。
-- **フレーミング**: UTF-8のJSONメッセージ（4バイト長ヘッダー付き、または改行区切りJSON）。全メッセージにプロトコル版（`"v": 1`）を含めます。
+- **Windowsでの通信路（2026-11-28決定済み、[D3](#d3-astarotローカルプロトコルの通信路)）**: 現在のWindowsユーザーのみにアクセス権を制限したDACL付きWindows名前付きパイプ（`\\.\pipe\trimasel-ipc-v1-<user-sid>`）。ポート競合やファイアウォール警告が発生しません。この決定はWindowsでの通信路に限られ、プロトコル自体はWindows専用にしません。
+- **フレーミング（通信路から独立）**: UTF-8のJSONメッセージ（4バイト長ヘッダー付き、または改行区切りJSON）。全メッセージにプロトコル版（`"v": 1`）を含めます。通信路から独立させておくことで、Linux実装ではメッセージ仕様やセッション動作を変えずにUnixドメインソケットへ差し替えられます（[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。
 
 #### メッセージ一覧
 
@@ -811,6 +844,26 @@ ASTAROTプロトコルのセッションが存在しないときは、Win32の`S
   4. **アプリごとの入力実装の癖**: `TranslateMessage`／`WM_CHAR`を通さずDirectInputやRaw Inputで直接キーボードを読むゲームでは`KEYEVENTF_UNICODE`が無視されます。一部のUnity・Unreal・Chromium系入力欄では、高速な連続送出の取りこぼし、サロゲートペア非対応、送信先ウィンドウ側でOS IMEがオンのままだと誤動作する問題が起こり得ます。
   5. **入力欄の既存文脈が読めない**: 送信先アプリに既に入っている文字列を取得できないため、Zenz文脈補正が参照できるのは現在のTRIMASELセッション内で入力した範囲に限られます。
 
+### 4.7 プラットフォーム境界とLinux実装の余地
+
+v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設計条件として**将来のLinux実装の余地を残す**ことを定めます。OSに依存する仕組みはすべてプラットフォーム境界の内側へ閉じ込め、変換制御、モード切替なしUX、ASTAROTプロトコル、2Dキーボード描画・レイアウトの中核はOS非依存に保ちます。
+
+| 対象領域 | OS非依存の中核 | Windows v1のアダプター | 将来のLinuxアダプター |
+|---|---|---|---|
+| **プロセス管理** | 子プロセスの寿命管理状態機械（起動、停止、再起動バックオフ、孤立防止） | Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`） | `PR_SET_PDEATHSIG`／プロセスグループまたはPID-fd監視 |
+| **ASTAROTローカルプロトコル** | 版管理されたUTF-8 JSONフレーミングとセッション状態機械 | 現在ユーザー限定DACL付きWindows名前付きパイプ（`\\.\pipe\trimasel-ipc-v1-<user-sid>`）（[D3](#d3-astarotローカルプロトコルの通信路)） | Unixドメインソケット（例: `$XDG_RUNTIME_DIR/trimasel/`配下） |
+| **MozcセッションIPC** | Protobuf `commands.proto`クライアントと`ConversionEngine`変換層 | Windows名前付きパイプ通信路 | Unixドメインソケット通信路（Linux版Mozcの標準IPCと整合） |
+| **汎用モードの文字注入** | 確定UTF-8文字列と制御キーを受け取る`TextEmitter`境界 | Win32 `SendInput`（`KEYEVENTF_UNICODE`＋サロゲートペア）（[D7](#d7-汎用モードでのクリップボード貼り付け代替)） | Linux向けのOS入力バックエンド（例: X11／Wayland／uinput） |
+| **フォント読み込み** | 2Dテキストレイアウト層へフォントデータを提供する`FontProvider`抽象層 | Windowsシステムフォントの実行時ローダー（游ゴシックUI、メイリオ、Segoe UI）（[D8](#d8-オーバーレイ用日本語フォントの供給方式)） | Linuxのシステムフォント探索（例: Fontconfig） |
+| **オーバーレイとOpenVRホスト** | オーバーレイ状態、キー配置、レーザー交点計算、RustのCPU 2Dキャンバス（[D4](#d4-オーバーレイの2d描画方式)） | `openvr_api.dll`動的ローダーおよびWindows向けテクスチャ／Raw転送 | `libopenvr_api.so`動的ローダーおよびLinux SteamVR向けテクスチャ／Raw転送 |
+| **保存パス** | 論理ルート（`profile`、`models`、`config`） | `%LOCALAPPDATA%\trimasel\` | XDGベースディレクトリ（`$XDG_CONFIG_HOME`、`$XDG_DATA_HOME`） |
+
+この境界で守る主な制約は次のとおりです。
+
+1. **プロトコルの通信路独立**: D3の決定はWindowsでの通信路に限ります。メッセージ仕様、UTF-8 JSONフレーミング、セッションの意味論にWindows固有の前提を持ち込まず、LinuxではUnixドメインソケットへそのまま差し替えられるようにします。
+2. **フォント読み込みの抽象化**: D8のフォント読み込みはUIやレイアウトからWin32／DirectWriteを直接呼ばず、`FontProvider`境界越しに行い、Linuxのフォント構成へ差し替えられる余地を残します。
+3. **OpenVR中核のWindows非依存**: SteamVRとOpenVRはLinuxにも存在するため、オーバーレイの操作ループとCPU 2Dキャンバス描画の中核はWindows専用APIに結び付けません。
+
 ## 5. 変換の設計
 
 ### 5.1 Mozkeyの同梱構成
@@ -820,7 +873,7 @@ ASTAROTプロトコルのセッションが存在しないときは、Win32の`S
 - `mozc_server.exe`: Mozkeyビルドの変換サーバー。セッション層（`src/session/zenz_*`）、ローマ字コンポーザー、変換エンジン、OSSシステム辞書（実行ファイル内蔵または外部`.data`、V2で確認）を含みます。
 - `mozc_zenz_scorer.exe`: `mozc_server.exe`とZenz推論バックエンドを仲介するローカル補助バイナリ。
 - `llama-server.exe`（および動的リンク時の必要ランタイムDLL）: スコアラーが`127.0.0.1`で管理するローカル`llama.cpp`推論サーバー。
-- ZenzのGGUFモデルファイル（例: `zenz-v3.2-small-Q5_K_M.gguf`などの検証済み版）: 同梱または明示同意後の取得（[D2](#d2-zenzモデルの配布方式)で決定）。
+- ZenzのGGUFモデルファイル（例: `zenz-v3.2-small-Q5_K_M.gguf`などの検証済み版）: 明示同意後のオンデマンドダウンロードによりTRIMASELのユーザーモデルディレクトリへ保存（[D2](#d2-zenzモデルの配布方式)、2026-11-28決定済み）。
 
 **演算デバイスの選定**: SteamVRとVRゲームはGPUのフレームタイミングに敏感なため、小型GPT-2相当のZenzモデルは既定で**CPU推論のみ**とし、VRコンポジターのVRAMやGPU負荷と競合させません。CPU推論の遅延とメモリ消費は検証項目V3で実測します。
 
@@ -833,7 +886,7 @@ ASTAROTプロトコルのセッションが存在しないときは、Win32の`S
 ### 5.3 Zenzモデルの扱い
 
 - 対応するZenzモデルは、上流リポジトリ、コミット／リビジョン、ファイル名、サイズ、SHA-256チェックサムで厳密に固定します。
-- オンデマンドダウンロードを採る場合（[D2](#d2-zenzモデルの配布方式)）、モデル名、ファイルサイズ、ライセンスを表示して明示的な同意を得るまで通信を行いません。
+- モデルはオンデマンドダウンロードで取得します（[D2](#d2-zenzモデルの配布方式)、2026-11-28決定済み）。モデル名、ファイルサイズ、ライセンスを表示して明示的な同意を得るまで通信を行いません。
 - 取得したモデルファイルは、読み込み前に固定のSHA-256と照合します。
 - モデルが未配置の場合（同意前、オフライン利用、利用者が無効化した場合）でも日本語入力を止めず、Zenz補正オフの`mozc_server.exe`で動作させます。
 
@@ -863,7 +916,7 @@ ASTAROTプロトコルのセッションが存在しないときは、Win32の`S
 | **llama.cpp**（`ggml-org/llama.cpp`） | Zenzスコアラーが呼び出す推論バックエンド（`llama-server.exe`） | MIT | [github.com/ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | Mozkeyが使う正確な版と、`llama-server.exe`がリンクする任意ライブラリ（CPU BLAS等）のライセンスを確認。 |
 | **OpenVR SDK / API**（`ValveSoftware/openvr`） | SteamVRオーバーレイおよびコントローラー姿勢・交点API | BSD-3-Clause | [github.com/ValveSoftware/openvr](https://github.com/ValveSoftware/openvr) | `openvr_api.dll`を実行時にSteamVR側から動的読み込み（非同梱）とするか、同梱（`NOTICE.md`へのBSD-3-Clause記載が必要）とするかを確定。 |
 | **Meltype**（`yksr-melt/Meltype`） | UX着想元のみ（モード切替なしローマ字入力のアイデア） | GPL-3.0 | [github.com/yksr-melt/Meltype](https://github.com/yksr-melt/Meltype) | **不採用**。コード・モデル・辞書を一切流用しないクリーンルーム設計を徹底。 |
-| **オーバーレイ用日本語フォント（未定）** | オーバーレイ上の漢字・かな描画 | Windowsシステムフォント（実行時利用・非同梱）またはOFL-1.1同梱フォント | [D8](#d8-オーバーレイ用日本語フォントの供給方式)待ち | 同梱を選ぶ場合、フォント名・版・OFL-1.1全文を`NOTICE.md`へ記録。 |
+| **オーバーレイ用日本語フォント** | オーバーレイ上の漢字・かな描画 | Windowsシステムフォントを実行時に利用（v1は非同梱） | [D8](#d8-オーバーレイ用日本語フォントの供給方式)（2026-11-28決定済み） | v1では同梱せず、Linux移植性のため抽象化した`FontProvider`越しに読み込む。将来OFL-1.1フォントを同梱する場合は名称・版・全文を`NOTICE.md`へ記録。 |
 | **英語語彙リスト（未定）** | モード切替なしの日英判定補助 | 未定（MIT／BSD／CC0／パブリックドメインなど許容型限定） | M3で選定 | 追加前に出典とライセンスを確認して記録。 |
 
 ## 7. 検証計画（フェーズ0作業パッケージ）
@@ -930,11 +983,11 @@ TRIMASELのアプリ実装に着手する前に、次の4項目を順番に検�
 | リスク・論点 | 影響 | 対策・次の手 |
 |---|---|---|
 | **既存IMEとのIPC・プロファイル衝突** | 同梱`mozc_server.exe`が利用者のデスクトップ版Mozc／Mozkey／Google日本語入力と接続・競合するおそれがあります。 | V2・V3でプロファイルと名前付きパイプの完全分離を検証し、`%LOCALAPPDATA%\Mozc`や既定パイプ名を共有しません。 |
-| **Zenzモデルのライセンス不確定性（`CC-BY-SA-4.0`対`Apache-2.0`）** | ShareAlike条項の有無によって同梱可否や配布方式が変わります。 | [D2](#d2-zenzモデルの配布方式)の選択前に、V1でHugging Faceの一次ファイルから確定させます。 |
+| **Zenzモデルのライセンス不確定性（`CC-BY-SA-4.0`対`Apache-2.0`）** | オンデマンド取得であっても条項の誤認は再配布・案内義務の違反につながります。 | [D2](#d2-zenzモデルの配布方式)で同意付きオンデマンド取得を採用済み。配布カタログへ載せる前にV1でHugging Faceの一次ファイルから条件を確定させます。 |
 | **Zenz推論によるVRフレーム時間への影響** | GPU競合やCPUスパイクでSteamVRの描画がカクつくおそれがあります。 | ZenzはCPU推論かつスレッド数制限で動かし、V3で負荷を計測したうえM2でVRシーン同時実行を検証します。 |
 | **短い多義語での日英自動判定の誤り** | `in`、`no`、`to`、`me`、`go`、`ai`などが意図と逆の言語へ倒れることがあります。 | 非破壊な候補昇格（両候補を1操作で選べる配置）、ローカル学習付きの`英/あ`キー、V3実測結果に基づく調整で対処します。 |
 | **Mozkeyフォークの仕様変更や停滞** | 単体ビルドの破損や、`llama.cpp`・上流Mozc追従の停止リスクがあります。 | `ConversionEngine`境界で分離し、安定タグ固定と上流`google/mozc`代替経路を維持します。 |
-| **汎用モードのアプリ非互換** | DirectInputゲーム、管理者権限アプリ（UIPI）、連続入力を落とす入力欄で文字が入りません。 | 限界を文書で明示し、M4で主要VRアプリの動作確認表を作成します。必要に応じて[D7](#d7-汎用モードでのクリップボード貼り付け代替)を再検討します。 |
+| **汎用モードのアプリ非互換** | DirectInputゲーム、管理者権限アプリ（UIPI）、連続入力を落とす入力欄で文字が入りません。 | 限界を文書で明示し、M4で主要VRアプリの動作確認表を作成します。[D7](#d7-汎用モードでのクリップボード貼り付け代替)でv1は`SendInput`のみと決定済みであり、主要対象が通らない場合のみ代替を再検討します。 |
 | **SteamVRダッシュボード・スタンバイ・OpenVRの位置づけ** | ダッシュボード中はボタン無効、スタンバイ中はレーザー交点なし。またOpenVRはOpenXRに対する従来APIです（SteamVRオーバーレイは現行OpenVR依存）。 | ダッシュボード・スタンバイ状態を安全に処理します。OpenVR呼び出しを内部アダプターへ隔離し、将来のOpenXRオーバーレイ拡張も評価できる形にします。 |
 | **VRでの日本語グリフ視認性** | 細い漢字や低解像度キャンバスではレンズ越しに文字が潰れたりちらついたりします。 | 高コントラスト配色、太めのゴシック体、十分な候補セルサイズを採り、M2で実機ヘッドセットの可読性を確認します。 |
 
@@ -942,84 +995,95 @@ TRIMASELのアプリ実装に着手する前に、次の4項目を順番に検�
 
 | マイルストーン | 目標 | 主な成果物と確認内容 |
 |---|---|---|
-| **M0: フェーズ0検証** | アプリ実装前に法務・ビルド・プロトコル・保守コストの不確実性を解消する。 | V1〜V4検証記録、確定したライセンス台帳、Mozkey対上流Mozcの採否判断、第10章の未決事項への回答。 |
+| **M0: フェーズ0検証** | アプリ実装前に法務・ビルド・プロトコル・保守コストの不確実性を解消する。 | 設計判断D1〜D9決定済み（2026-11-28）。V1〜V4検証記録、確定したライセンス台帳、Mozkey対上流Mozcの採否判断（[D9](#d9-mozkeyと上流mozcの着手順序)）。 |
 | **M1: ヘッドレス変換コア** | VR依存なしで`ConversionEngine`境界と`MozcIpcBackend`を動かす。 | Job Objectによる子プロセス監視、`commands.proto`名前付きパイプクライアント、文脈変換と代替切替の自動テスト、外部通信ゼロ・残留プロセスゼロ確認。 |
 | **M2: 最小VRキーボードオーバーレイ** | SteamVR上にQWERTY・プレビュー・候補バーを描画しレーザー入力を通す。 | OpenVR動的ローダー、2Dオーバーレイ描画、両手レーザー交点・押下ロック・触覚振動、配置モードとグリップ移動。SERGULATH仮想HMD／コントローラーでの無人試験と実機視認性確認。 |
 | **M3: モード切替なしローマ字入力** | 連続した日英混在入力と1操作での切替学習を実装する。 | 日英判定・再順位付け層、`英/あ`切替とローカル保存、パスワード／プライベートモード、日英混在評価セットでの検証。 |
 | **M4: 汎用モード出力** | 任意のフォーカス中Windows／VRアプリへ文字を送れるようにする。 | `SendInput`（`KEYEVENTF_UNICODE`、サロゲートペア、制御キー）、フォーカス非奪取確認、実アプリ互換表（VRChat、ブラウザー、Discord、メモ帳など）。 |
 | **M5: ASTAROTプロトコル連携** | 入力欄文脈付きでASTAROTの薄い受信側と連携する。 | 版管理ローカルIPCサーバー（`hello`〜`commit_ack`）、独立テストクライアント、ASTAROTのVR入力欄および`preceding_text`によるZenz文脈補正の結合確認。 |
-| **M6: パッケージングと初回ベータ** | ライセンス遵守を満たしたWindows配布物を用意する。 | 完成版`NOTICE.md`、モデル同意・取得フロー（D2で選択時）、学習データを保持する更新・アンインストール確認、日英の利用者ガイド。 |
+| **M6: パッケージングと初回ベータ** | ライセンス遵守を満たしたWindows配布物を用意する。 | 完成版`NOTICE.md`、モデル同意・取得フロー（[D2](#d2-zenzモデルの配布方式)）、学習データを保持する更新・アンインストール確認、日英の利用者ガイド。 |
 
-## 10. 未決事項（Decisions needed）
+## 10. 設計判断の記録（D1〜D9）
 
-本文の設計は、以下の各項目でどちらの選択肢を採っても極力破綻しないように構成しています。M0からM1／M2へ進む前に、保守担当者の選択が必要です。
+以下の9項目はすべて、2026-11-28に保守担当者の判断により選択肢1（推奨案）を採用することで決定しました。
+
+**横断条件（2026-11-28）**: 実装はWindowsとSteamVRを前提に進めますが、**将来のLinux実装の余地を残す**ことを条件とします。プロセス管理、IPC通信路、汎用モードの文字注入、フォント読み込み、オーバーレイホストなどのOS依存部分はプラットフォーム境界の内側へ閉じ込め、変換制御・プロトコル・UIの中核はOS非依存に保ちます（[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。
 
 ### D1. `trimasel.exe`の実装言語
 
+- **状態**: **決定済み（2026-11-28）: 選択肢1（Rust）を採用。**
 - **選択肢**:
-  1. **Rust**: 単一ネイティブバイナリでランタイム導入が不要。メモリ安全性とプロセス管理に優れ、ASTAROTの`vr-overlay`／`openvr-client`やSERGULATHのドライバーと技術基盤が揃います。Mozc IPCは`prost`（Protobuf）＋`windows`クレートの名前付きパイプで完結し、MozcへのC++リンク依存を持ちません。
+  1. **Rust（採用）**: 単一ネイティブバイナリでランタイム導入が不要。メモリ安全性とプロセス管理に優れ、ASTAROTの`vr-overlay`／`openvr-client`やSERGULATHのドライバーと技術基盤が揃います。Mozc IPCは`prost`（Protobuf）＋`windows`クレートの名前付きパイプで完結し、MozcへのC++リンク依存を持ちません。
   2. **C++**: Mozcが生成するC++用Protobufヘッダーをそのまま使えますが、ビルド構成が重くなり、ASTAROT／SERGULATHのRust基盤と分かれます。
   3. **C# / .NET**: UI試作は速い反面、.NETランタイムの配布負担とVR描画ループ内でのGC停止リスクが増えます。
-- **推奨案**: **選択肢1（Rust）**。
+- **推奨案**: 選択肢1（Rust）。
 
 ### D2. Zenzモデルの配布方式
 
+- **状態**: **決定済み（2026-11-28）: 選択肢1（初回に同意を取ってオンデマンドダウンロード）を採用。**
 - **選択肢**:
-  1. **明示的な同意を伴うオンデマンドダウンロード**: 初回起動直後からMozc基本変換はオフラインで動作し、Zenzモデルはサイズ・SHA-256・ライセンスを表示して同意を得た後に取得します（ASTAROTのモデル取得規約と一致）。インストーラーを小さく保ち、`CC-BY-SA-4.0`になり得るモデルファイルをMITアプリ配布物から明確に分離できます。
+  1. **明示的な同意を伴うオンデマンドダウンロード（採用）**: 初回起動直後からMozc基本変換はオフラインで動作し、Zenzモデルはサイズ・SHA-256・ライセンスを表示して同意を得た後に取得します（ASTAROTのモデル取得規約と一致）。インストーラーを小さく保ち、`CC-BY-SA-4.0`になり得るモデルファイルをMITアプリ配布物から明確に分離できます。
   2. **インストーラーへの同梱**: 初回からオフラインでZenz補正が効きますが、インストーラー容量が約50〜100 MB以上増え、モデルライセンスの同梱義務をすべて満たす必要があります。
   3. **両対応**: 既定は軽量なオンデマンド版とし、別途オフライン同梱版も用意します。
-- **推奨案**: **選択肢1（同意付きオンデマンドダウンロード）**を既定とします。V1で許容型ライセンス（Apache-2.0等）と許容できる容量が確認できた場合のみ選択肢2を再評価します。
+- **推奨案**: 選択肢1（同意付きオンデマンドダウンロード）を既定とします。V1で許容型ライセンス（Apache-2.0等）と許容できる容量が確認できた場合のみ選択肢2を再評価します。
 
 ### D3. ASTAROTローカルプロトコルの通信路
 
+- **状態**: **決定済み（2026-11-28）: 選択肢1（WindowsではWindows名前付きパイプ）を採用。UTF-8 JSONフレーミングを通信路から独立させ、LinuxではUnixドメインソケットへ差し替えられる構造を保ちます（[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。**
 - **選択肢**:
-  1. **Windows名前付きパイプ（`\\.\pipe\trimasel-ipc-v1-<user-sid>`）**（現在ユーザー限定DACL付き）: ポート競合がなく、OSレベルで同一ユーザー隔離でき、Windowsファイアウォール警告も出ません。
+  1. **Windows名前付きパイプ（`\\.\pipe\trimasel-ipc-v1-<user-sid>`）（Windows向けとして採用）**（現在ユーザー限定DACL付き）: ポート競合がなく、OSレベルで同一ユーザー隔離でき、Windowsファイアウォール警告も出ません。プロトコル自体はWindows専用にしません。
   2. **localhost WebSocket（`ws://127.0.0.1:<空きポート>`）**（ポート検出ファイル＋セッション認証トークン付き）: Web／Node系クライアントから扱いやすい一方、ポート検出とトークンファイル管理が増えます。
-- **推奨案**: **選択肢1（Windows名前付きパイプ）**。UTF-8 JSONフレーミングを通信路から独立させ、将来UnixドメインソケットやWebSocketを追加してもメッセージ仕様を変えずに済むようにします。
+- **推奨案**: 選択肢1（Windows名前付きパイプ）。UTF-8 JSONフレーミングを通信路から独立させ、将来UnixドメインソケットやWebSocketを追加してもメッセージ仕様を変えずに済むようにします。
 
 ### D4. オーバーレイの2D描画方式
 
+- **状態**: **決定済み（2026-11-28）: 選択肢1（RustのCPU 2Dキャンバス）を採用。オーバーレイ層の中核はWindows専用APIに結び付けません（[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。**
 - **選択肢**:
-  1. **RustのCPU 2Dキャンバス描画**（例: `tiny-skia`＋`cosmic-text`または`ab_glyph`）を`SetOverlayRaw`またはD3D11テクスチャへ転送: 決定的で簡潔、CIでのヘッドレス画像比較テストが容易、ASTAROTの字幕オーバーレイで実績のある方式です。
+  1. **RustのCPU 2Dキャンバス描画（採用）**（例: `tiny-skia`＋`cosmic-text`または`ab_glyph`）を`SetOverlayRaw`またはプラットフォーム側テクスチャアダプター経由で転送: 決定的で簡潔、CIでのヘッドレス画像比較テストが容易、ASTAROTの字幕オーバーレイで実績があり、LinuxのSteamVRでも中核をそのまま流用できます。
   2. **Windows Direct2D＋DirectWrite**でD3D11テクスチャ（`SetOverlayTexture`）へ直接描画: Windows標準の日本語シェーピングとフォントフォールバックを使えて追加依存が少ない一方、Windows専有が強まりヘッドレス試験が難しくなります。
   3. **クロスプラットフォームGPU UI（`wgpu`）**: 柔軟性は高いものの依存が重く、SteamVR上のGPUドライバー相性リスクが増えます。
-- **推奨案**: **選択肢1（CPU 2Dキャンバス描画＋D3D11テクスチャ／`SetOverlayRaw`）**。SteamVRとのGPU競合を避けつつ自動ビジュアル試験を安定させられます。
+- **推奨案**: 選択肢1（CPU 2Dキャンバス描画＋プラットフォーム側テクスチャ／`SetOverlayRaw`）。SteamVRとのGPU競合を避けつつ自動ビジュアル試験を安定させられます。
 
 ### D5. QWERTY最上段の数字列常設か`123`レイヤーか
 
+- **状態**: **決定済み（2026-11-28）: 選択肢1（最上段に数字列を常設）を採用。**
 - **選択肢**:
-  1. **最上段に数字列（`1`〜`0`）を常設**: ルームコード、数字、パスワード入力時にレイヤー切替が不要になる一方、オーバーレイの高さが約15%増えます。
+  1. **最上段に数字列（`1`〜`0`）を常設（採用）**: ルームコード、数字、パスワード入力時にレイヤー切替が不要になる一方、オーバーレイの高さが約15%増えます。
   2. **英字3段＋`123`レイヤー**: 英字キーを大きく保ち縦方向の移動量を減らせますが、数字のたびにレイヤー切替が必要です。
-- **推奨案**: **選択肢1（最上段に数字列を常設）**。VRチャットやインスタンスコード入力で数字の出現頻度が高いためです。
+- **推奨案**: 選択肢1（最上段に数字列を常設）。VRチャットやインスタンスコード入力で数字の出現頻度が高いためです。
 
 ### D6. 閉じる操作時の未確定下書きの扱い
 
+- **状態**: **決定済み（2026-11-28）: 選択肢1（閉じても下書きとしてローカル保持）を採用。**
 - **選択肢**:
-  1. **ローカルに下書きを保持**: キーボードを閉じても未確定文字をメモリ上に保ち、同じ入力欄や汎用セッションで開き直したときに続きから入力できます（明示的な`クリア／キャンセル`で破棄）。
+  1. **ローカルに下書きを保持（採用）**: キーボードを閉じても未確定文字をメモリ上に保ち、同じ入力欄や汎用セッションで開き直したときに続きから入力できます（明示的な`クリア／キャンセル`で破棄）。
   2. **閉じるときに自動確定**: 閉じる操作と同時に未確定文字を確定・送信します。
   3. **閉じるときに破棄**: 未確定文字を消去します（空でない場合は確認を表示）。
-- **推奨案**: **選択肢1（ローカルに下書き保持）**。誤って閉じた際の入力消失や意図しない送信を防ぎます。
+- **推奨案**: 選択肢1（ローカルに下書き保持）。誤って閉じた際の入力消失や意図しない送信を防ぎます。
 
 ### D7. 汎用モードでのクリップボード貼り付け代替
 
+- **状態**: **決定済み（2026-11-28）: 選択肢1（v1では`SendInput`のみ）を採用。**
 - **選択肢**:
-  1. **v1では`SendInput`（`KEYEVENTF_UNICODE`）のみ**: クリップボードを汚さず、非対応アプリは仕様として明記します。
+  1. **v1では`SendInput`（`KEYEVENTF_UNICODE`）のみ（採用）**: クリップボードを汚さず、非対応アプリは仕様として明記します。文字注入はプラットフォーム側の`TextEmitter`境界へ閉じ込めます。
   2. **任意設定でクリップボード貼り付け代替（`Ctrl+V`）を用意**: `KEYEVENTF_UNICODE`を受け付けないアプリを救える反面、クリップボード履歴の汚染やパスワード管理ツールとの干渉リスクがあります。
-- **推奨案**: **選択肢1（M4は`SendInput`のみ）**。M4の実アプリ検証で主要対象（VRChatなど）が`KEYEVENTF_UNICODE`を拒否する場合に限り選択肢2を検討します。
+- **推奨案**: 選択肢1（M4は`SendInput`のみ）。M4の実アプリ検証で主要対象（VRChatなど）が`KEYEVENTF_UNICODE`を拒否する場合に限り選択肢2を検討します。
 
 ### D8. オーバーレイ用日本語フォントの供給方式
 
+- **状態**: **決定済み（2026-11-28）: 選択肢1（Windowsシステムフォントを実行時に利用）を採用。フォント読み込み層を`FontProvider`として抽象化し、Linuxのフォント構成へ差し替えられる余地を残します（[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。**
 - **選択肢**:
-  1. **Windowsシステムフォントを実行時に読み込み**（游ゴシックUI、メイリオ、Segoe UIなどのフォールバック順）: 同梱サイズ増加ゼロ、フォントライセンス管理不要。
+  1. **Windowsシステムフォントを実行時に読み込み（Windows向けとして採用）**（游ゴシックUI、メイリオ、Segoe UIなどのフォールバック順）: 同梱サイズ増加ゼロ、フォントライセンス管理不要。`FontProvider`抽象層越しに読み込むことで、LinuxではFontconfig等へ差し替えられます。
   2. **OFL-1.1の日本語フォントを同梱**（BIZ UDPゴシック、Noto Sans JPなど）: 環境差のない同一グリフ配置とCI画像比較の安定性を得られる一方、配布サイズが約5〜15 MB増えます。
-- **推奨案**: **選択肢1（Windowsシステムフォントの実行時利用）**をv1の既定とし、マシン間でのピクセル一致試験が必要になった段階で選択肢2を検討します。
+- **推奨案**: 選択肢1（Windowsシステムフォントの実行時利用）をv1の既定とし、マシン間でのピクセル一致試験が必要になった段階で選択肢2を検討します。
 
 ### D9. Mozkeyと上流Mozcの着手順序
 
+- **状態**: **決定済み（2026-11-28）: 選択肢1（先にMozkeyで検証V1〜V4を実施し、実測で判断）を採用。**
 - **選択肢**:
-  1. **先にMozkeyでV1〜V4を実施し、実測結果で決める**: V1〜V4をすべて通過すればMozkeyでM1へ進み、いずれかで不合格となれば上流`google/mozc`へ切り替えます。
+  1. **先にMozkeyでV1〜V4を実施し、実測結果で決める（採用）**: V1〜V4をすべて通過すればMozkeyでM1へ進み、いずれかで不合格となれば上流`google/mozc`へ切り替えます。
   2. **無条件で上流`google/mozc`からM1を開始し**、Mozkey／Zenz対応は後続マイルストーンへ回します。
-- **推奨案**: **選択肢1（V1〜V4を先行し根拠に基づき判断）**。`ConversionEngine`境界により、どちらへ倒れても実装のやり直しを最小限に抑えられます。
+- **推奨案**: 選択肢1（V1〜V4を先行し根拠に基づき判断）。`ConversionEngine`境界により、どちらへ倒れても実装のやり直しを最小限に抑えられます。
 
 ## 参考文献・出典
 

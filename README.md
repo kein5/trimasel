@@ -27,7 +27,7 @@ TRIMASEL is an independent project in [kein5/trimasel](https://github.com/kein5/
 
 ## Documents
 
-- [docs/design.md](docs/design.md): architecture, UX design, conversion strategy, license ledger, Phase 0 verification plan, milestones, and open decisions.
+- [docs/design.md](docs/design.md): architecture, UX design, conversion strategy, license ledger, Phase 0 verification plan, milestones, and recorded design decisions.
 - [AGENTS.md](AGENTS.md): working rules for contributors and AI agents on this repository.
 
 ## Naming
@@ -69,7 +69,7 @@ TRIMASELは[kein5/trimasel](https://github.com/kein5/trimasel)で管理する独
 
 ## 文書
 
-- [docs/design.md](docs/design.md): アーキテクチャ、UX設計、変換の設計、ライセンス台帳、フェーズ0検証計画、マイルストーン、未決事項。
+- [docs/design.md](docs/design.md): アーキテクチャ、UX設計、変換の設計、ライセンス台帳、フェーズ0検証計画、マイルストーン、設計判断の記録。
 - [AGENTS.md](AGENTS.md): このリポジトリにおける開発者とAIエージェントの作業規約。
 
 ## 名称について
