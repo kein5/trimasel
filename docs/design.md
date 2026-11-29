@@ -1,6 +1,6 @@
 # TRIMASEL Design Specification
 
-Status: Initial design with decisions D1–D11 recorded (updated 2026-11-29). Design only; no implementation code exists yet.
+Status: Initial design with decisions D1–D16 recorded (updated 2026-11-29). Design only; no implementation code exists yet.
 Authoritative language: English. The Japanese edition follows in the same file ([日本語版](#日本語版)).
 
 ## 1. Purpose, target users, and problem statement
@@ -305,7 +305,7 @@ Windows + SteamVR is the v1 implementation target, under an explicit design cond
 | **Mozc session IPC** | Protobuf `commands.proto` client and `ConversionEngine` mapping | Windows Named Pipe transport | Unix domain socket transport (matching Mozc's native Linux IPC) |
 | **Generic text injection** | `TextEmitter` boundary receiving committed UTF-8 strings and control keys | Win32 `SendInput` (`KEYEVENTF_UNICODE` + surrogate pairs) ([D7](#d7-generic-mode-clipboard-paste-fallback)) | OS-appropriate Linux input backend (for example X11/Wayland/uinput) |
 | **Font loading** | `FontProvider` abstraction supplying font bytes/faces to the 2D text layout layer | Runtime Windows system font loader (Yu Gothic UI, Meiryo, Segoe UI) ([D8](#d8-japanese-font-sourcing-for-the-overlay)) | Linux system font discovery (for example Fontconfig) |
-| **Overlay & OpenVR host** | Overlay state, key geometry, laser raycast math, and Rust CPU 2D canvas ([D4](#d4-overlay-2d-rendering-stack)) | Runtime `openvr_api.dll` loader and Windows texture/raw submission | Runtime `libopenvr_api.so` loader and Linux SteamVR texture/raw submission |
+| **Overlay & VR runtime host (`VrBackend`)** | Overlay state, key geometry, laser raycast math, and thin Rust CPU 2D canvas over `tiny-skia` + `cosmic-text` ([D4](#d4-overlay-2d-rendering-stack), [D15](#d15-cpu-2d-canvas-implementation-stack)); `VrBackend` abstraction designed from M2 for both OpenVR and OpenXR ([D16](#d16-openvr-and-openxr-boundary-vrbackend)) | Runtime `openvr_api.dll` loader and Windows texture/raw submission (OpenVR v1) | Runtime `libopenvr_api.so` loader (OpenVR) or OpenXR overlay extension (`XR_EXTX_overlay` / Monado / WiVRn) |
 | **Storage paths** | Logical roots (`profile`, `models`, `config`) | `%LOCALAPPDATA%\trimasel\` | XDG base directories (`$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`) |
 
 Key constraints enforced by this boundary:
@@ -453,9 +453,9 @@ Before writing any TRIMASEL application code, execute these four verification it
 | **M5: ASTAROT Protocol & Integration** | Connect TRIMASEL to ASTAROT's thin receiver with full field context. | Versioned local IPC server (`hello`..`commit_ack`), standalone test client, integration testing with ASTAROT's VR text fields and `preceding_text` Zenz context. |
 | **M6: Packaging & First Beta** | Prepare distributable Windows package with full license compliance. | Complete `NOTICE.md`, model consent/download flow ([D2](#d2-zenz-model-distribution-strategy)), clean install/uninstall preserving user learning data, user guide in English and Japanese. |
 
-## 10. Design decisions (D1–D11)
+## 10. Design decisions (D1–D16)
 
-Decisions D1–D9 were resolved by the maintainer on 2026-11-28, adopting Option 1 (the recommended option) for every item. Decisions D10–D11 were resolved on 2026-11-29 following a comparative source review of [Harukoto-Project/vime](https://github.com/Harukoto-Project/vime).
+Decisions D1–D9 were resolved by the maintainer on 2026-11-28, adopting Option 1 (the recommended option) for every item. Decisions D10–D11 were resolved on 2026-11-29 following a comparative source review of [Harukoto-Project/vime](https://github.com/Harukoto-Project/vime). Decisions D12–D16 were resolved on 2026-11-29 to close the five open items from the similar-OSS comparison.
 
 **Cross-cutting condition (2026-11-28)**: while Windows + SteamVR remains the v1 implementation target, TRIMASEL must **leave room for a future Linux implementation**. OS-specific concerns (process supervision, IPC transports, generic text injection, font loading, and overlay host glue) stay inside platform boundaries so the conversion core, protocol logic, and UI core remain OS-independent ([Section 4.7](#47-platform-boundaries-and-linux-portability)).
 
@@ -549,6 +549,41 @@ Decisions D1–D9 were resolved by the maintainer on 2026-11-28, adopting Option
   1. **Import no ViME code; adopt selected design patterns clean-room only (Adopted)**: zero source code from ViME is copied into TRIMASEL, preserving TRIMASEL's single MIT license without mixed Apache-2.0 obligations. Selected design patterns identified during evaluation (such as two-tier SteamVR action sets leaving movement joysticks unbound, separate pointer overlays with One Euro Filter, `BELOW_NORMAL_PRIORITY_CLASS` and `LLAMA_*` environment sanitization for child inference processes, atomic settings writes, and per-user Windows font directory discovery) may be implemented clean-room where appropriate.
   2. **Partially import standalone ViME modules (such as `src/steamvr/`) under Apache-2.0**: reduces initial OpenVR setup code, but introduces mixed MIT + Apache-2.0 licensing, mandatory per-file modification notices (Apache-2.0 Section 4(b)), Apache-2.0 text bundling, and ongoing `NOTICE.md` tracking.
 
+### D12. Zenz model license discrepancy (`Apache-2.0` vs `CC-BY-SA-4.0`)
+
+- **Status**: **Decided (2026-11-29): Option (a) adopted — Zenz stays a candidate on the basis that V1 confirms a lawful handling form (consent-based download plus attribution).**
+- **Options**:
+  - **(a) Keep Zenz as a candidate contingent on V1 confirming a lawful handling form (Adopted)**: retain Zenz (such as `Miwa-Keita/zenz-v3.2-small-gguf`) as a candidate under consent-based on-demand download ([D2](#d2-zenz-model-distribution-strategy)) plus clear attribution and license display, provided Verification Item V1 confirms from primary upstream files that this handling satisfies all obligations without affecting TRIMASEL's MIT distribution.
+  - **(b) Exclude non-permissive models from the default catalog unconditionally**: drop any model lacking a primary-verified permissive license (MIT/Apache-2.0) from TRIMASEL's download catalog and rely solely on upstream `google/mozc` or manual user-supplied model files.
+
+### D13. Generic mode foreground-app guard and VRChat OSC scope
+
+- **Status**: **Decided (2026-11-29): Option (a) adopted — Keep the current Generic mode design; VRChat OSC stays ASTAROT's job.**
+- **Options**:
+  - **(a) Keep the current design; OSC stays ASTAROT's job (Adopted)**: Generic mode sends `SendInput` (`KEYEVENTF_UNICODE`) to the currently focused Windows foreground window without adding a mandatory SteamVR scene-PID gate or direct VRChat OSC output inside TRIMASEL. VRChat Chatbox OSC delivery remains ASTAROT's responsibility.
+  - **(b) Default to a SteamVR scene-PID foreground guard and evaluate direct VRChat OSC**: restrict `SendInput` to the active SteamVR scene application PID by default (opt-out) and consider adding direct VRChat OSC transmission for standalone users.
+
+### D14. Fallback conversion architecture when Mozkey is unavailable
+
+- **Status**: **Decided (2026-11-29): Option (a) adopted — Upstream `mozc_server.exe` runs as a separate process on the same Named Pipe IPC boundary.**
+- **Options**:
+  - **(a) Separate `mozc_server.exe` process on the same `commands.proto` pipe boundary (Adopted)**: if V1–V4 conclude that Mozkey cannot be used, upstream `google/mozc` runs as an isolated child `mozc_server.exe` process speaking the exact same `commands.proto` Named Pipe protocol behind `ConversionEngine`, keeping future switching between Mozkey and upstream Mozc low-cost.
+  - **(b) In-process C FFI wrapper over upstream Mozc**: embed upstream Mozc and its OSS dictionary in-process via C FFI (eliminating child supervision and pipe collisions at the cost of a custom C++ FFI build and in-process crash coupling).
+
+### D15. CPU 2D canvas implementation stack
+
+- **Status**: **Decided (2026-11-29): Option (a) adopted — Hand-rolled thin layer over `tiny-skia` plus `cosmic-text`.**
+- **Options**:
+  - **(a) Hand-rolled thin layer over `tiny-skia` + `cosmic-text` (Adopted)**: implement TRIMASEL's keyboard layout, hit-testing, hover-lock, and RGBA rendering as a thin custom Rust layer on top of `tiny-skia` and `cosmic-text` under [D4](#d4-overlay-2d-rendering-stack), keeping dependencies small, rendering deterministic, and VR interaction fully controlled.
+  - **(b) Lightweight CPU software-rendered UI toolkit (such as Slint)**: delegate widget layout and painting to a software-rendered Rust UI framework, adding framework coupling and license/shaping verification overhead.
+
+### D16. OpenVR and OpenXR boundary (`VrBackend`)
+
+- **Status**: **Decided (2026-11-29): Option (b) adopted — Design the `VrBackend` boundary for both OpenVR and OpenXR from M2.**
+- **Options**:
+  - **(a) OpenVR-only loader in v1, deferring OpenXR boundary design**: isolate a minimal `libloading` OpenVR C ABI loader in v1 and postpone OpenXR abstraction design until Linux work starts.
+  - **(b) Design `VrBackend` for both OpenVR and OpenXR from M2 (Adopted)**: define the internal `VrBackend` trait boundary in M2 so both OpenVR overlays (Windows v1 via dynamic `openvr_api.dll`) and OpenXR overlay runtimes (such as `XR_EXTX_overlay` / Monado / WiVRn for future Linux support under [Section 4.7](#47-platform-boundaries-and-linux-portability)) fit cleanly behind the same overlay, pose, laser-intersection, input, and haptics contract.
+
 ## References
 
 - [kein5/astarot#689](https://github.com/kein5/astarot/issues/689): demon-naming table for ASTAROT companion projects.
@@ -565,7 +600,7 @@ Decisions D1–D9 were resolved by the maintainer on 2026-11-28, adopting Option
 
 # 日本語版
 
-状態: 初期設計・判断項目D1〜D11決定済み（2026-11-29更新）。設計文書のみであり、実装コードはまだ存在しません。
+状態: 初期設計・判断項目D1〜D16決定済み（2026-11-29更新）。設計文書のみであり、実装コードはまだ存在しません。
 正本: 上記の英語版です。本節は英語版と同じ構成・内容の日本語版です。
 
 ## 1. 目的、対象利用者、解決する課題
@@ -870,7 +905,7 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
 | **MozcセッションIPC** | Protobuf `commands.proto`クライアントと`ConversionEngine`変換層 | Windows名前付きパイプ通信路 | Unixドメインソケット通信路（Linux版Mozcの標準IPCと整合） |
 | **汎用モードの文字注入** | 確定UTF-8文字列と制御キーを受け取る`TextEmitter`境界 | Win32 `SendInput`（`KEYEVENTF_UNICODE`＋サロゲートペア）（[D7](#d7-汎用モードでのクリップボード貼り付け代替)） | Linux向けのOS入力バックエンド（例: X11／Wayland／uinput） |
 | **フォント読み込み** | 2Dテキストレイアウト層へフォントデータを提供する`FontProvider`抽象層 | Windowsシステムフォントの実行時ローダー（游ゴシックUI、メイリオ、Segoe UI）（[D8](#d8-オーバーレイ用日本語フォントの供給方式)） | Linuxのシステムフォント探索（例: Fontconfig） |
-| **オーバーレイとOpenVRホスト** | オーバーレイ状態、キー配置、レーザー交点計算、RustのCPU 2Dキャンバス（[D4](#d4-オーバーレイの2d描画方式)） | `openvr_api.dll`動的ローダーおよびWindows向けテクスチャ／Raw転送 | `libopenvr_api.so`動的ローダーおよびLinux SteamVR向けテクスチャ／Raw転送 |
+| **オーバーレイとVRランタイムホスト（`VrBackend`）** | オーバーレイ状態、キー配置、レーザー交点計算、`tiny-skia`＋`cosmic-text`上の薄いRust CPU 2Dキャンバス（[D4](#d4-オーバーレイの2d描画方式)、[D15](#d15-cpu-2dキャンバスの実装構成)）。M2からOpenVR・OpenXR双方を見据えた`VrBackend`境界を設計（[D16](#d16-openvrとopenxrの境界vrbackend)） | `openvr_api.dll`動的ローダーおよびWindows向けテクスチャ／Raw転送（v1 OpenVR） | `libopenvr_api.so`動的ローダー（OpenVR）またはOpenXRオーバーレイ拡張（`XR_EXTX_overlay`／Monado／WiVRn） |
 | **保存パス** | 論理ルート（`profile`、`models`、`config`） | `%LOCALAPPDATA%\trimasel\` | XDGベースディレクトリ（`$XDG_CONFIG_HOME`、`$XDG_DATA_HOME`） |
 
 この境界で守る主な制約は次のとおりです。
@@ -1018,9 +1053,9 @@ TRIMASELのアプリ実装に着手する前に、次の4項目を順番に検�
 | **M5: ASTAROTプロトコル連携** | 入力欄文脈付きでASTAROTの薄い受信側と連携する。 | 版管理ローカルIPCサーバー（`hello`〜`commit_ack`）、独立テストクライアント、ASTAROTのVR入力欄および`preceding_text`によるZenz文脈補正の結合確認。 |
 | **M6: パッケージングと初回ベータ** | ライセンス遵守を満たしたWindows配布物を用意する。 | 完成版`NOTICE.md`、モデル同意・取得フロー（[D2](#d2-zenzモデルの配布方式)）、学習データを保持する更新・アンインストール確認、日英の利用者ガイド。 |
 
-## 10. 設計判断の記録（D1〜D11）
+## 10. 設計判断の記録（D1〜D16）
 
-D1〜D9は2026-11-28に保守担当者の判断により選択肢1（推奨案）を採用して決定しました。D10〜D11は[Harukoto-Project/vime](https://github.com/Harukoto-Project/vime)の一次ソース比較評価を受けて、2026-11-29に決定しました。
+D1〜D9は2026-11-28に保守担当者の判断により選択肢1（推奨案）を採用して決定しました。D10〜D11は[Harukoto-Project/vime](https://github.com/Harukoto-Project/vime)の一次ソース比較評価を受けて2026-11-29に決定しました。D12〜D16は類似OSS調査で抽出した5つの未決論点について、2026-11-29に決定しました。
 
 **横断条件（2026-11-28）**: 実装はWindowsとSteamVRを前提に進めますが、**将来のLinux実装の余地を残す**ことを条件とします。プロセス管理、IPC通信路、汎用モードの文字注入、フォント読み込み、オーバーレイホストなどのOS依存部分はプラットフォーム境界の内側へ閉じ込め、変換制御・プロトコル・UIの中核はOS非依存に保ちます（[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。
 
@@ -1113,6 +1148,41 @@ D1〜D9は2026-11-28に保守担当者の判断により選択肢1（推奨案�
 - **選択肢**:
   1. **ViMEのコードは一切取り込まず、設計パターンのみをクリーンルーム採用する（採用）**: Apache-2.0由来のコードを一切持ち込まず、TRIMASELを純粋なMIT単独ライセンスに保ちます。比較評価で確認した有用な設計パターン（移動スティックを未バインドに残す2段SteamVRアクションセット、One Euro Filterとポインター専用オーバーレイ分離、子推論プロセスへの`BELOW_NORMAL_PRIORITY_CLASS`付与および`LLAMA_*`環境変数除去、原子的設定保存、Windowsユーザーフォントフォルダー探索など）のみを、必要に応じてクリーンルームで実装します。
   2. **独立性の高いViMEの一部モジュール（`src/steamvr/`等）のみApache-2.0帰属付きで部分流用する**: OpenVR立ち上げコードを短縮できますが、MIT＋Apache-2.0の混在ライセンス管理、改変全ファイルへの変更注記（Apache-2.0第4条(b)）、Apache-2.0全文同梱、`NOTICE.md`の継続管理が必要になります。
+
+### D12. Zenzモデルのライセンス表記不一致（`Apache-2.0`対`CC-BY-SA-4.0`）
+
+- **状態**: **決定済み（2026-11-29）: 選択肢(a)を採用 — V1で適法な扱い方（同意付きダウンロード＋帰属表示）を確認することを前提に、Zenzを候補として維持する。**
+- **選択肢**:
+  - **(a) V1で適法な扱い方を確認することを前提にZenzを候補として維持する（採用）**: 検証項目V1で上流の一次ファイルからすべての義務を満たせること（TRIMASELのMIT配布に影響しないこと）を確認したうえで、同意付きオンデマンドダウンロード（[D2](#d2-zenzモデルの配布方式)）と明確な帰属・ライセンス表示によりZenz（`Miwa-Keita/zenz-v3.2-small-gguf`等）を候補として残します。
+  - **(b) 非許容型ライセンスのモデルを無条件で既定カタログから外す**: 一次ソースでMIT／Apache-2.0等の許容型ライセンスが確認できないモデルは配布カタログに載せず、上流`google/mozc`のみ（または利用者自身によるモデル配置のみ）とします。
+
+### D13. 汎用モードの前面アプリガードとVRChat OSCの範囲
+
+- **状態**: **決定済み（2026-11-29）: 選択肢(a)を採用 — 現行の汎用モード設計を維持し、VRChat OSCは引き続きASTAROT側の担当とする。**
+- **選択肢**:
+  - **(a) 現行設計を維持し、OSCはASTAROT側の担当とする（採用）**: 汎用モードは現在フォーカス中のWindows前面ウィンドウへ`SendInput`（`KEYEVENTF_UNICODE`）を送る設計を維持し、SteamVRシーンアプリのPID限定ガードやTRIMASEL側からの直接VRChat OSC送信は入れません。VRChat ChatboxへのOSC送信は引き続きASTAROTの責務とします。
+  - **(b) SteamVRシーンアプリのPID前面ガードを既定有効とし、直接VRChat OSC送信も検討する**: 誤送信防止のためSteamVRシーンアプリPIDへ既定制限（オプトアウト可）をかけ、単独利用者向けにTRIMASELからの直接OSC送信を追加検討します。
+
+### D14. Mozkeyが利用できない場合の代替変換構成
+
+- **状態**: **決定済み（2026-11-29）: 選択肢(a)を採用 — 上流`mozc_server.exe`を同じ名前付きパイプ境界の別プロセスとして動作させる。**
+- **選択肢**:
+  - **(a) 同じ`commands.proto`名前付きパイプ境界で別プロセス`mozc_server.exe`を動かす（採用）**: V1〜V4の結果としてMozkeyを採用できない場合でも、上流`google/mozc`の`mozc_server.exe`を隔離子プロセスとして起動し、`ConversionEngine`配下の同一`commands.proto`名前付きパイプ境界で接続します。将来Mozkeyと上流Mozcを切り替えやすい構成を保ちます。
+  - **(b) 上流MozcをインプロセスC FFIで組み込む**: 上流MozcとOSS辞書をC FFIで同一プロセスへ組み込み、子プロセス監視と名前付きパイプ衝突を解消する一方、独自のC++ FFIビルドと同一プロセス内クラッシュ結合のコストを負います。
+
+### D15. CPU 2Dキャンバスの実装構成
+
+- **状態**: **決定済み（2026-11-29）: 選択肢(a)を採用 — `tiny-skia`と`cosmic-text`の上に薄い独自層を実装する。**
+- **選択肢**:
+  - **(a) `tiny-skia`＋`cosmic-text`の上に薄い独自層を実装する（採用）**: [D4](#d4-オーバーレイの2d描画方式)のCPU 2Dキャンバスについて、キーボード配置・当たり判定・ホバーロック・RGBA描画を`tiny-skia`と`cosmic-text`上の薄い独自Rust層として実装し、依存の小ささ・決定的な描画・VR操作の完全制御を維持します。
+  - **(b) 軽量なCPUソフトウェア描画対応UIツールキット（Slint等）を採用する**: ウィジェット配置と描画をUIフレームワークへ委譲する一方、フレームワーク結合やライセンス・日本語シェーピング確認の負担が増えます。
+
+### D16. OpenVRとOpenXRの境界（`VrBackend`）
+
+- **状態**: **決定済み（2026-11-29）: 選択肢(b)を採用 — M2の段階からOpenVRとOpenXRの双方を見据えた`VrBackend`境界を設計する。**
+- **選択肢**:
+  - **(a) v1はOpenVR専用ローダーにとどめ、OpenXR境界の設計を後送りする**: v1では最小の`libloading` OpenVR C ABIローダーのみを隔離し、OpenXR向け抽象設計はLinux実装開始時まで先送りします。
+  - **(b) M2からOpenVRとOpenXRの双方を見据えた`VrBackend`境界を設計する（採用）**: M2の段階で内部の`VrBackend`トレイト境界を定義し、Windows v1のOpenVR（`openvr_api.dll`動的読み込み）と、将来Linux向けなどのOpenXRオーバーレイランタイム（`XR_EXTX_overlay`／Monado／WiVRn。[4.7節](#47-プラットフォーム境界とlinux実装の余地)）の双方が同じオーバーレイ・姿勢・レーザー交点・入力・触覚の契約へ収まる構造にします。
 
 ## 参考文献・出典
 
