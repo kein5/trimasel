@@ -1,6 +1,6 @@
 # TRIMASEL Design Specification
 
-Status: Initial design with decisions D1–D9 recorded (2026-11-28). Design only; no implementation code exists yet.
+Status: Initial design with decisions D1–D11 recorded (updated 2026-11-29). Design only; no implementation code exists yet.
 Authoritative language: English. The Japanese edition follows in the same file ([日本語版](#日本語版)).
 
 ## 1. Purpose, target users, and problem statement
@@ -453,9 +453,9 @@ Before writing any TRIMASEL application code, execute these four verification it
 | **M5: ASTAROT Protocol & Integration** | Connect TRIMASEL to ASTAROT's thin receiver with full field context. | Versioned local IPC server (`hello`..`commit_ack`), standalone test client, integration testing with ASTAROT's VR text fields and `preceding_text` Zenz context. |
 | **M6: Packaging & First Beta** | Prepare distributable Windows package with full license compliance. | Complete `NOTICE.md`, model consent/download flow ([D2](#d2-zenz-model-distribution-strategy)), clean install/uninstall preserving user learning data, user guide in English and Japanese. |
 
-## 10. Design decisions (D1–D9)
+## 10. Design decisions (D1–D11)
 
-All nine decisions below were resolved by the maintainer on 2026-11-28, adopting Option 1 (the recommended option) for every item.
+Decisions D1–D9 were resolved by the maintainer on 2026-11-28, adopting Option 1 (the recommended option) for every item. Decisions D10–D11 were resolved on 2026-11-29 following a comparative source review of [Harukoto-Project/vime](https://github.com/Harukoto-Project/vime).
 
 **Cross-cutting condition (2026-11-28)**: while Windows + SteamVR remains the v1 implementation target, TRIMASEL must **leave room for a future Linux implementation**. OS-specific concerns (process supervision, IPC transports, generic text injection, font loading, and overlay host glue) stay inside platform boundaries so the conversion core, protocol logic, and UI core remain OS-independent ([Section 4.7](#47-platform-boundaries-and-linux-portability)).
 
@@ -535,6 +535,20 @@ All nine decisions below were resolved by the maintainer on 2026-11-28, adopting
   2. **Start M1 on upstream `google/mozc` unconditionally**, deferring Mozkey/Zenz integration to a later milestone.
 - **Recommendation**: Option 1 (run V1–V4 first and decide with evidence), while preserving the `ConversionEngine` boundary so switching remains low-cost in either direction.
 
+### D10. Implementation baseline: clean-room TRIMASEL vs adopting or forking ViME
+
+- **Status**: **Decided (2026-11-29): Option 1 (Build TRIMASEL clean-room from scratch per this specification) adopted.**
+- **Options**:
+  1. **Build TRIMASEL clean-room from scratch per this specification (Adopted)**: do not use [Harukoto-Project/vime](https://github.com/Harukoto-Project/vime) as-is and do not fork it as a base. Preserves D1–D9, the Rust CPU 2D canvas ([D4](#d4-overlay-2d-rendering-stack)), Linux portability boundaries ([Section 4.7](#47-platform-boundaries-and-linux-portability)), Mozc/Zenz conversion without OS IME dependency, no-mode-switch UX, zero telemetry, and a pure MIT license.
+  2. **Use ViME as-is or fork it as TRIMASEL's base**: provides an existing Rust SteamVR overlay (`eframe`/`egui_glow`), action bindings, and JIS keyboard UI, but conflicts with D4 (OpenGL FBO coupled to a desktop window), Section 4.7 (direct Win32 dependencies across 20 of 47 source files), OS-IME independence (`IFELanguage` COM), and zero-telemetry rules, while still requiring replacement of the conversion layer and Apache-2.0 license compliance.
+
+### D11. Code reuse vs clean-room pattern adoption from ViME
+
+- **Status**: **Decided (2026-11-29): Option 1 (Import no ViME code; adopt selected design patterns clean-room only) adopted.**
+- **Options**:
+  1. **Import no ViME code; adopt selected design patterns clean-room only (Adopted)**: zero source code from ViME is copied into TRIMASEL, preserving TRIMASEL's single MIT license without mixed Apache-2.0 obligations. Selected design patterns identified during evaluation (such as two-tier SteamVR action sets leaving movement joysticks unbound, separate pointer overlays with One Euro Filter, `BELOW_NORMAL_PRIORITY_CLASS` and `LLAMA_*` environment sanitization for child inference processes, atomic settings writes, and per-user Windows font directory discovery) may be implemented clean-room where appropriate.
+  2. **Partially import standalone ViME modules (such as `src/steamvr/`) under Apache-2.0**: reduces initial OpenVR setup code, but introduces mixed MIT + Apache-2.0 licensing, mandatory per-file modification notices (Apache-2.0 Section 4(b)), Apache-2.0 text bundling, and ongoing `NOTICE.md` tracking.
+
 ## References
 
 - [kein5/astarot#689](https://github.com/kein5/astarot/issues/689): demon-naming table for ASTAROT companion projects.
@@ -544,13 +558,14 @@ All nine decisions below were resolved by the maintainer on 2026-11-28, adopting
 - [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp): local LLM inference backend (MIT License).
 - [ValveSoftware/openvr](https://github.com/ValveSoftware/openvr): OpenVR SDK (BSD-3-Clause License).
 - [yksr-melt/Meltype](https://github.com/yksr-melt/Meltype): GPL-3.0 IME referenced strictly for the no-mode-switch UX concept.
+- [Harukoto-Project/vime](https://github.com/Harukoto-Project/vime): Apache-2.0 SteamVR keyboard evaluated on 2026-11-29 ([D10](#d10-implementation-baseline-clean-room-trimasel-vs-adopting-or-forking-vime), [D11](#d11-code-reuse-vs-clean-room-pattern-adoption-from-vime)); no code adopted, clean-room design-pattern reference only.
 - Microsoft Learn: [`SendInput` function](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) and [`KEYBDINPUT` structure](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-keybdinput).
 
 ---
 
 # 日本語版
 
-状態: 初期設計・判断項目D1〜D9決定済み（2026-11-28時点）。設計文書のみであり、実装コードはまだ存在しません。
+状態: 初期設計・判断項目D1〜D11決定済み（2026-11-29更新）。設計文書のみであり、実装コードはまだ存在しません。
 正本: 上記の英語版です。本節は英語版と同じ構成・内容の日本語版です。
 
 ## 1. 目的、対象利用者、解決する課題
@@ -1003,9 +1018,9 @@ TRIMASELのアプリ実装に着手する前に、次の4項目を順番に検�
 | **M5: ASTAROTプロトコル連携** | 入力欄文脈付きでASTAROTの薄い受信側と連携する。 | 版管理ローカルIPCサーバー（`hello`〜`commit_ack`）、独立テストクライアント、ASTAROTのVR入力欄および`preceding_text`によるZenz文脈補正の結合確認。 |
 | **M6: パッケージングと初回ベータ** | ライセンス遵守を満たしたWindows配布物を用意する。 | 完成版`NOTICE.md`、モデル同意・取得フロー（[D2](#d2-zenzモデルの配布方式)）、学習データを保持する更新・アンインストール確認、日英の利用者ガイド。 |
 
-## 10. 設計判断の記録（D1〜D9）
+## 10. 設計判断の記録（D1〜D11）
 
-以下の9項目はすべて、2026-11-28に保守担当者の判断により選択肢1（推奨案）を採用することで決定しました。
+D1〜D9は2026-11-28に保守担当者の判断により選択肢1（推奨案）を採用して決定しました。D10〜D11は[Harukoto-Project/vime](https://github.com/Harukoto-Project/vime)の一次ソース比較評価を受けて、2026-11-29に決定しました。
 
 **横断条件（2026-11-28）**: 実装はWindowsとSteamVRを前提に進めますが、**将来のLinux実装の余地を残す**ことを条件とします。プロセス管理、IPC通信路、汎用モードの文字注入、フォント読み込み、オーバーレイホストなどのOS依存部分はプラットフォーム境界の内側へ閉じ込め、変換制御・プロトコル・UIの中核はOS非依存に保ちます（[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。
 
@@ -1085,6 +1100,20 @@ TRIMASELのアプリ実装に着手する前に、次の4項目を順番に検�
   2. **無条件で上流`google/mozc`からM1を開始し**、Mozkey／Zenz対応は後続マイルストーンへ回します。
 - **推奨案**: 選択肢1（V1〜V4を先行し根拠に基づき判断）。`ConversionEngine`境界により、どちらへ倒れても実装のやり直しを最小限に抑えられます。
 
+### D10. 実装の土台方針（ゼロからのクリーンルーム実装かViMEの利用・フォークか）
+
+- **状態**: **決定済み（2026-11-29）: 選択肢1（本設計書どおりゼロからクリーンルーム実装する）を採用。**
+- **選択肢**:
+  1. **本設計書どおりゼロからクリーンルーム実装する（採用）**: [Harukoto-Project/vime](https://github.com/Harukoto-Project/vime)はそのまま使わず、フォークして土台にもしません。D1〜D9、RustのCPU 2Dキャンバス（[D4](#d4-オーバーレイの2d描画方式)）、Linux実装の余地（[4.7節](#47-プラットフォーム境界とlinux実装の余地)）、OS IME非依存のMozc＋Zenz変換、モード切替なしUX、テレメトリ皆無、MIT単独ライセンスを一貫して維持します。
+  2. **ViMEをそのまま使う、またはフォークして土台にする**: 既存のRust製SteamVRオーバーレイ（`eframe`／`egui_glow`）、アクションバインド、JISキーボードUIを得られますが、D4（デスクトップ窓と結合したOpenGL FBO）、4.7節（47ファイル中20ファイルでのWin32直接依存）、OS IME非依存前提（`IFELanguage` COM）、テレメトリ禁止と衝突し、変換層の置換とApache-2.0ライセンス実務が発生します。
+
+### D11. ViMEからのコード流用か設計パターンのクリーンルーム採用か
+
+- **状態**: **決定済み（2026-11-29）: 選択肢1（ViMEのコードは一切取り込まず、設計パターンのみをクリーンルーム採用する）を採用。**
+- **選択肢**:
+  1. **ViMEのコードは一切取り込まず、設計パターンのみをクリーンルーム採用する（採用）**: Apache-2.0由来のコードを一切持ち込まず、TRIMASELを純粋なMIT単独ライセンスに保ちます。比較評価で確認した有用な設計パターン（移動スティックを未バインドに残す2段SteamVRアクションセット、One Euro Filterとポインター専用オーバーレイ分離、子推論プロセスへの`BELOW_NORMAL_PRIORITY_CLASS`付与および`LLAMA_*`環境変数除去、原子的設定保存、Windowsユーザーフォントフォルダー探索など）のみを、必要に応じてクリーンルームで実装します。
+  2. **独立性の高いViMEの一部モジュール（`src/steamvr/`等）のみApache-2.0帰属付きで部分流用する**: OpenVR立ち上げコードを短縮できますが、MIT＋Apache-2.0の混在ライセンス管理、改変全ファイルへの変更注記（Apache-2.0第4条(b)）、Apache-2.0全文同梱、`NOTICE.md`の継続管理が必要になります。
+
 ## 参考文献・出典
 
 - [kein5/astarot#689](https://github.com/kein5/astarot/issues/689): ASTAROT関連プロジェクトの悪魔名一覧。
@@ -1094,4 +1123,5 @@ TRIMASELのアプリ実装に着手する前に、次の4項目を順番に検�
 - [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp): ローカルLLM推論バックエンド（MITライセンス）。
 - [ValveSoftware/openvr](https://github.com/ValveSoftware/openvr): OpenVR SDK（BSD-3-Clauseライセンス）。
 - [yksr-melt/Meltype](https://github.com/yksr-melt/Meltype): モード切替なしUXの着想元として参照（GPL-3.0。コード・形式は不採用）。
+- [Harukoto-Project/vime](https://github.com/Harukoto-Project/vime): 2026-11-29に比較評価したApache-2.0のSteamVRキーボード（[D10](#d10-実装の土台方針ゼロからのクリーンルーム実装かvimeの利用フォークか)、[D11](#d11-vimeからのコード流用か設計パターンのクリーンルーム採用か)）。コードは一切不採用とし、設計パターンのみクリーンルーム参照。
 - Microsoft Learn: [`SendInput` 関数](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) および [`KEYBDINPUT` 構造体](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-keybdinput)。
