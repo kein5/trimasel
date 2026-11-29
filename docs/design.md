@@ -355,19 +355,78 @@ Based on [koyasi777/mozkey](https://github.com/koyasi777/mozkey) documentation, 
 
 ## 6. Licence ledger
 
-Every third-party component named in this design is recorded below. No component is adopted or bundled until its "Still needs checking" items are resolved and written into `NOTICE.md`.
+Every third-party component named in this design is recorded below. No component is adopted or bundled until its "Still needs checking" items are resolved and written into `NOTICE.md`. Entries marked "(V1 verified 2026-11-29)" reflect primary-source findings from [Issue #2](https://github.com/kein5/trimasel/issues/2) (a reading of license texts and primary sources, not legal advice).
 
 | Component | Role in TRIMASEL | Known license | Source | Still needs checking |
 |---|---|---|---|---|
 | **TRIMASEL** | Standalone VR keyboard application | MIT (`Copyright (c) 2026 Keisuke Namba`) | [LICENSE](../LICENSE) | Confirm compatibility of all bundled components with MIT distribution. |
-| **koyasi777/mozkey** | First-candidate conversion server (`mozc_server.exe`, `src/session/zenz_*`, `mozc_zenz_scorer.exe`) | Inherits BSD-3-Clause from Mozc; third-party notices for bundled additions | [github.com/koyasi777/mozkey](https://github.com/koyasi777/mozkey) | Inspect exact `LICENSE` and third-party notice files at the pinned commit/tag; verify license of all fork-added files in `src/session/zenz_*` and `src/zenz_scorer`. |
-| **google/mozc** (and `dictionary_oss`) | Upstream base of Mozkey and fallback conversion engine | BSD-3-Clause for Google's code; **mixed licenses** for `src/data/dictionary_oss/` (includes IPAdic / ICOT-derived notices) and `src/third_party/` | [github.com/google/mozc](https://github.com/google/mozc) | Audit exact copyright and attribution text required for compiled `dictionary_oss` data and `src/third_party/` components included in `mozc_server.exe`. |
-| **Zenz model** (`Miwa-Keita/zenz-*`) | Local GPT-2-class neural model for kana-kanji context correction | **Needs direct verification**: `zenz-v2.5-small` and `zenz-v3.1-small` list `CC-BY-SA-4.0`; secondary references for `zenz-v3.2-small-gguf` conflict between `CC-BY-SA-4.0` and `Apache-2.0` | [huggingface.co/Miwa-Keita](https://huggingface.co/Miwa-Keita) | **Critical (Verification V1)**: inspect the official Hugging Face model card, `LICENSE` file, and base model / training-data terms for the exact target model version; confirm redistribution, attribution, and ShareAlike obligations for bundling vs on-demand download alongside an MIT app. |
-| **llama.cpp** (`ggml-org/llama.cpp`) | Inference backend (`llama-server.exe`) invoked by Zenz scorer | MIT | [github.com/ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | Verify exact commit/release bundled by Mozkey and check licenses of any optional runtime/BLAS/GPU libraries linked into `llama-server.exe`. |
+| **koyasi777/mozkey** | First-candidate conversion server (`mozc_server.exe`, `src/session/zenz_*`, `mozc_zenz_scorer.exe`) | **BSD-3-Clause** (V1 verified 2026-11-29: repository `LICENSE` matches `google/mozc`). Fork-added files carry no separate copyright/license headers and are read as BSD-3-Clause under the repository `LICENSE` per [Section 6.3](#63-maintainer-decisions-on-v1-findings-2026-11-29). | [github.com/koyasi777/mozkey](https://github.com/koyasi777/mozkey) (`v1.1.0` `7f8af6b`, released 2026-11-11; passes 14-day rule) | Exclude the `daily` dictionary profile and Qt GUI tools (LGPL-3.0); do not reuse Mozkey's Zenz notice files; remove committed GGUF / prebuilt `llama-server.exe` in TRIMASEL's fork; confirm linked third-party set in V2; decide before M6 whether to ask the Mozkey maintainer for explicit headers. |
+| **google/mozc** (and `dictionary_oss`) | Upstream base of Mozkey and fallback conversion engine | BSD-3-Clause (`Copyright 2010-2018, Google Inc.`); `src/data/dictionary_oss/` requires **IPAdic (NAIST)** and **ICOT ("NO WARRANTY")** notices; Okinawa dictionary is public domain (V1 verified 2026-11-29). | [github.com/google/mozc](https://github.com/google/mozc) (`src/data/dictionary_oss/README.txt`) | Ship NAIST and ICOT notices with binaries (compiled dictionary data inside `mozc_server.exe` counts); confirm the actually linked third-party set from `credits_en.html` (Abseil Apache-2.0, Protobuf BSD-3-Clause, etc.) in V2; if fallback is used, pin a commit >=14 days old. |
+| **Zenz model** (`Miwa-Keita/zenz-v3.2-small-gguf`) | Optional local GPT-2-class neural model for kana-kanji context correction (downloaded by the user on demand, not bundled) | **`CC-BY-SA-4.0`** (V1 verified 2026-11-29 at revision `ef3e66e`; base model `ku-nlp/gpt2-small-japanese-char`, `CC-BY-SA-4.0`). Mozkey's `Apache-2.0` entry is outdated. | [huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf) (pinned revision `ef3e66e3665fe6a19598e6578e9b88a994b647fd`, 2026-11-07; passes 14-day rule) | Implement [D2](#d2-zenz-model-distribution-strategy) consent-based download from Hugging Face revision `ef3e66e` with the attribution text and four placement sites in [Section 6.2](#62-zenz-attribution-text-and-placement); never fetch from Mozkey's repository or MSI; re-verify on every model update. |
+| **llama.cpp** (`ggml-org/llama.cpp`) | Inference backend (`llama-server.exe`) invoked by Zenz scorer | **MIT** (`Copyright (c) 2023-2026 The ggml authors`); links vendored code including `cpp-httplib` (MIT), `nlohmann/json` (MIT), and build-dependent `stb_image` / `miniaudio` / `subprocess.h` / `xxHash` (V1 verified 2026-11-29). | [github.com/ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) (`v0.7.0` `620d222`, released 2026-10-15; passes 14-day rule) | Confirm the exact linked vendor set and any runtime/BLAS DLLs when building `llama-server.exe` from source in V2; do not rely on Mozkey's incomplete notice list. |
 | **OpenVR SDK / API** (`ValveSoftware/openvr`) | SteamVR overlay and controller pose/intersection API | BSD-3-Clause | [github.com/ValveSoftware/openvr](https://github.com/ValveSoftware/openvr) | Decide whether `openvr_api.dll` is loaded dynamically from SteamVR at runtime (no redistribution) or bundled (requires BSD-3-Clause notice in `NOTICE.md`). |
 | **Meltype** (`yksr-melt/Meltype`) | UX inspiration only (no-mode-switch romaji idea) | GPL-3.0 | [github.com/yksr-melt/Meltype](https://github.com/yksr-melt/Meltype) | **Not adopted.** Ensure zero code, models, or dictionaries are copied (clean-room implementation only). |
 | **Overlay Japanese fonts** | Rendering Japanese kanji/kana glyphs on the overlay | Windows system fonts loaded at runtime (no bundling in v1) | [D8](#d8-japanese-font-sourcing-for-the-overlay) (decided 2026-11-28) | No font is bundled in v1; loaded behind an abstract `FontProvider` for Linux portability. If an OFL-1.1 font is bundled later, record its name, version, and license text in `NOTICE.md`. |
 | **English lexicon (TBD)** | Assisting no-mode-switch English/Japanese ranking | TBD (must be permissive, e.g., MIT/BSD/CC0/Public Domain) | Pending M3 | Select and verify license of word-frequency list before adding to the repo. |
+
+### 6.1 V1 license audit findings and handling rules (2026-11-29)
+
+Verification Item V1 ([Issue #2](https://github.com/kein5/trimasel/issues/2)) completed on 2026-11-29 and established the following verified facts and operational rules:
+
+1. **Zenz license is `CC-BY-SA-4.0`**:
+   - On 2026-11-07 (commit `ef3e66e`), the author (`Miwa-Keita`) updated `Miwa-Keita/zenz-v3.2-small-gguf`'s `README.md` metadata from `apache-2.0` to `cc-by-sa-4.0`. Mozkey's `Apache-2.0` notice copied the earlier `c67e03e` card value from 2026-05-06.
+   - GGUF metadata inside `ggml-model-Q5_K_M.gguf` identifies the base model as `ku-nlp/gpt2-small-japanese-char` (`CC-BY-SA-4.0`), matching `zenz-v3.1-small` and Mozkey's tokenizer patch. Under CC BY-SA 4.0 Section 3(b)(1), `Apache-2.0` is not a BY-SA Compatible License, so a fine-tuned model derived from a CC BY-SA 4.0 base model cannot be offered under `Apache-2.0`.
+   - *Not verified*: the v3.x training dataset is unpublished; the v3.2 base model is inferred from GGUF metadata; and whether model weights are copyrightable is legally unsettled (this design assumes the license applies).
+2. **D2 is lawful; D12 premise holds; D9/D14 fallback is not triggered**:
+   - Under [D2](#d2-zenz-model-distribution-strategy), the user downloads the unmodified model directly from the author's Hugging Face repository after explicit consent and attribution. This satisfies CC BY-SA 4.0 without affecting TRIMASEL's MIT license.
+   - Although CC BY-SA 4.0 also permits redistributing unmodified copies in a collection, TRIMASEL keeps D2 (no bundling) to avoid ~74 MB installer growth and keep MIT and BY-SA assets cleanly separated; D2's condition for revisiting bundling (a permissive license such as `Apache-2.0`) is not met.
+3. **Pinned download source**:
+   - Pin the download URL to Hugging Face revision `ef3e66e3665fe6a19598e6578e9b88a994b647fd`:
+     `https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf`
+   - File identity: `ggml-model-Q5_K_M.gguf`, `73,871,936` bytes, SHA-256 `29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673`.
+   - Never download the model from Mozkey's repository or MSI (which ship an outdated `Apache-2.0` notice), and never commit the model file to TRIMASEL's repository. Repeat the license check whenever the pinned model or revision changes.
+4. **ShareAlike boundary**:
+   - CC BY-SA 4.0 ShareAlike (Section 3(b)) applies only to the model file and adaptations of it (for example distributing re-quantized, converted, fine-tuned, or merged weights, distributing trained adapters/LoRA, or embedding weights in a binary).
+   - It does **not** reach TRIMASEL's MIT application code, which loads the unmodified model file through `llama-server.exe` over loopback HTTP. Add no extra legal restrictions, encryption, or locks to the model file (SHA-256 verification is not an Effective Technological Measure), and do not imply endorsement by the model author.
+5. **Mozkey fork and bundling conditions**:
+   - **BSD-3-Clause**: keep `LICENSE` in the fork source; reproduce the Google copyright notice, conditions, and disclaimer in `NOTICE.md` and the license screen; do not use Google's name for endorsement; include attribution for Mozkey additions (for example `Includes code from Mozkey (https://github.com/koyasi777/mozkey), distributed under the same BSD-3-Clause terms as Mozc.`).
+   - **Dictionary notices**: include the IPAdic (NAIST) copyright notice/terms and ICOT "NO WARRANTY" text with every binary carrying compiled `dictionary_oss` data; Okinawa dictionary is public domain (notice recommended).
+   - **Exclusions**: do **not** build or use the `daily` dictionary profile (uncleared third-party rights in Mozkey's `DICTIONARY_NOTICES.md`) and do **not** ship Qt GUI tools (LGPL-3.0). Build from source with the OSS dictionary only, and verify in V2 that `mozc_server.exe` and `mozc_zenz_scorer.exe` link no Qt libraries.
+   - **Notice hygiene**: do **not** reuse Mozkey's `src/win32/installer/zenz_runtime/licenses/` files (outdated Zenz notice and incomplete `llama.cpp` vendor list). Remove the committed GGUF model and prebuilt `llama-server.exe` in TRIMASEL's fork and build `llama-server.exe` from source in V2.
+   - **14-day rule candidates confirmed in V1 (as of 2026-11-29)**: Mozkey `v1.1.0` (`7f8af6b`, 2026-11-11, 18 days — pass; do not pin `main`), Zenz `ef3e66e` (2026-11-07, 22 days — pass), `llama.cpp` `v0.7.0` (`620d222`, 2026-10-15, 45 days — pass), Bazel `9.0.2` (2026-04-09, 234 days — pass). Visual Studio / MSVC, Windows SDK, Python, and WiX versions are checked in V2.
+
+### 6.2 Zenz attribution text and placement
+
+Display the required attribution in all **four** locations:
+
+1. **Download consent dialog**, together with byte size and SHA-256 ([D2](#d2-zenz-model-distribution-strategy), [Section 5.3](#53-zenz-model-handling)).
+2. **About / License screen** inside TRIMASEL while the model is installed.
+3. **Companion text file next to the model** (for example `models/zenz-v3.2-small-gguf.ATTRIBUTION.txt`), so attribution stays with the file if copied.
+4. **`NOTICE.md`** (M6), under a heading for optional downloadable components not bundled in the package.
+
+Attribution text (English — `NOTICE.md` and English UI):
+
+```text
+Zenz v3.2 small (GGUF, Q5_K_M) - optional download, not included in TRIMASEL
+Author: Miwa-Keita (Hugging Face)
+Source: https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf
+        revision ef3e66e3665fe6a19598e6578e9b88a994b647fd, file ggml-model-Q5_K_M.gguf
+        73,871,936 bytes, SHA-256 29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673
+License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+         https://creativecommons.org/licenses/by-sa/4.0/legalcode
+Based on: ku-nlp/gpt2-small-japanese-char (CC BY-SA 4.0)
+          https://huggingface.co/ku-nlp/gpt2-small-japanese-char
+Modifications: none. TRIMASEL downloads the file as published and only checks its SHA-256.
+The model is provided "as is", without warranties (see Section 5 of the license).
+TRIMASEL's MIT License does not apply to this model.
+```
+
+### 6.3 Maintainer decisions on V1 findings (2026-11-29)
+
+Recorded in [Issue #2](https://github.com/kein5/trimasel/issues/2) on 2026-11-29:
+
+1. **Mozkey fork additions without license headers**: read as **BSD-3-Clause** under the repository's `LICENSE` for now and record that reading in this ledger. Whether to ask the Mozkey maintainer for explicit headers will be decided before M6 packaging; no upstream contact is made now.
+2. **Mozkey's outdated Zenz license notice (`Apache-2.0`)**: do **not** report upstream. TRIMASEL maintains its own verified notices and downloads the model directly from Hugging Face revision `ef3e66e`.
 
 ## 7. Verification plan (Phase 0 work package)
 
@@ -433,7 +492,7 @@ Before writing any TRIMASEL application code, execute these four verification it
 | Risk / Open Question | Impact | Mitigation / Next step |
 |---|---|---|
 | **IPC & profile collision with installed IME** | Bundled `mozc_server.exe` could connect to or corrupt the user's desktop Mozc/Mozkey/Google Japanese Input. | Verify isolated profile path and distinct pipe namespace in V2/V3; never share `%LOCALAPPDATA%\Mozc` or default pipe names. |
-| **Zenz model license ambiguity (`CC-BY-SA-4.0` vs `Apache-2.0`)** | ShareAlike obligations could restrict redistribution even for separate downloads if terms are misunderstood. | [D2](#d2-zenz-model-distribution-strategy) selects on-demand download with consent; resolve exact terms from Hugging Face primary files in V1 before shipping any download entry. |
+| **Zenz model license (`CC-BY-SA-4.0`) and label drift** | ShareAlike obligations or upstream license-label changes could create compliance errors if unpinned or sourced from outdated third-party copies. | **V1 completed (2026-11-29)**: confirmed `CC-BY-SA-4.0` at Hugging Face revision `ef3e66e`, verified [D2](#d2-zenz-model-distribution-strategy) consent-based download is lawful and does not reach TRIMASEL's MIT code ([Section 6.1–6.3](#61-v1-license-audit-findings-and-handling-rules-2026-11-29)). Pin revision + SHA-256 and re-verify on every model update. |
 | **VR frame-time impact during Zenz inference** | GPU contention or CPU spikes during rescoring could cause reprojection or stutter in SteamVR. | Run Zenz CPU-only with capped thread count; measure CPU/RAM/latency in V3 and validate alongside a running VR scene in M2. |
 | **No-mode-switch false positives on short words** | Ambiguous words (`in`, `no`, `to`, `me`, `go`, `ai`) may flip unexpectedly between Japanese and English. | Non-destructive candidate promotion (keep both options one press away), one-press `英/あ` override with local memory, and empirical tuning using V3 test traces. |
 | **Mozkey fork churn or abandonment** | Fast-moving fork may break standalone builds or stop updating `llama.cpp` / upstream Mozc. | Keep engine strictly behind `ConversionEngine`; pin known-good tags; verify upstream `google/mozc` fallback path. |
@@ -551,7 +610,7 @@ Decisions D1–D9 were resolved by the maintainer on 2026-11-28, adopting Option
 
 ### D12. Zenz model license discrepancy (`Apache-2.0` vs `CC-BY-SA-4.0`)
 
-- **Status**: **Decided (2026-11-29): Option (a) adopted — Zenz stays a candidate on the basis that V1 confirms a lawful handling form (consent-based download plus attribution).**
+- **Status**: **Decided (2026-11-29): Option (a) adopted — Zenz stays a candidate on the basis that V1 confirms a lawful handling form (consent-based download plus attribution). V1 completed on 2026-11-29: `CC-BY-SA-4.0` confirmed at revision `ef3e66e`, D2 lawful handling confirmed, D12 premise holds, and D9/D14 fallback was not triggered ([Section 6.1–6.3](#61-v1-license-audit-findings-and-handling-rules-2026-11-29)).**
 - **Options**:
   - **(a) Keep Zenz as a candidate contingent on V1 confirming a lawful handling form (Adopted)**: retain Zenz (such as `Miwa-Keita/zenz-v3.2-small-gguf`) as a candidate under consent-based on-demand download ([D2](#d2-zenz-model-distribution-strategy)) plus clear attribution and license display, provided Verification Item V1 confirms from primary upstream files that this handling satisfies all obligations without affecting TRIMASEL's MIT distribution.
   - **(b) Exclude non-permissive models from the default catalog unconditionally**: drop any model lacking a primary-verified permissive license (MIT/Apache-2.0) from TRIMASEL's download catalog and rely solely on upstream `google/mozc` or manual user-supplied model files.
@@ -955,19 +1014,78 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
 
 ## 6. ライセンス台帳
 
-この設計で挙げたすべてのサードパーティ製コンポーネントを以下に整理します。「要確認事項」が解消し`NOTICE.md`へ記録するまでは採用・同梱しません。
+この設計で挙げたすべてのサードパーティ製コンポーネントを以下に整理します。「要確認事項」が解消し`NOTICE.md`へ記録するまでは採用・同梱しません。「V1確認済み（2026-11-29）」と記した項目は[Issue #2](https://github.com/kein5/trimasel/issues/2)の一次情報監査に基づく記録です（ライセンス原文と一次情報の読み取りであり、法的助言ではありません）。
 
 | コンポーネント | TRIMASELでの役割 | 既知のライセンス | 出典 | 要確認事項 |
 |---|---|---|---|---|
 | **TRIMASEL** | VRキーボード本体 | MIT（`Copyright (c) 2026 Keisuke Namba`） | [LICENSE](../LICENSE) | 同梱する全コンポーネントとMIT配布の両立性を確認。 |
-| **koyasi777/mozkey** | 第1候補の変換サーバー（`mozc_server.exe`、`src/session/zenz_*`、`mozc_zenz_scorer.exe`） | Mozc由来のBSD-3-Clauseを継承、追加同梱物ごとに個別表記あり | [github.com/koyasi777/mozkey](https://github.com/koyasi777/mozkey) | 固定対象コミット／タグの`LICENSE`とサードパーティ表記を直接確認。フォーク追加部（`src/session/zenz_*`、`src/zenz_scorer`）のライセンス確認。 |
-| **google/mozc**（および`dictionary_oss`） | Mozkeyの上流基盤および代替変換エンジン | Googleコード部はBSD-3-Clause。`src/data/dictionary_oss/`（IPAdic／ICOT由来条項を含む）および`src/third_party/`は**複数ライセンス混在** | [github.com/google/mozc](https://github.com/google/mozc) | `mozc_server.exe`に組み込まれる`dictionary_oss`と`src/third_party/`の正確な著作権・帰属表示文面を精査。 |
-| **Zenzモデル**（`Miwa-Keita/zenz-*`） | かな漢字文脈補正用のローカルGPT-2相当ニューラルモデル | **直接確認が必要**: `zenz-v2.5-small`および`zenz-v3.1-small`は`CC-BY-SA-4.0`。`zenz-v3.2-small-gguf`は二次情報間で`CC-BY-SA-4.0`と`Apache-2.0`の食い違いあり | [huggingface.co/Miwa-Keita](https://huggingface.co/Miwa-Keita) | **最重要（検証V1）**: 採用候補版の公式Hugging Faceモデルカード、`LICENSE`ファイル、ベースモデル／学習データの条件を直接確認し、MITアプリとの同梱可否、オンデマンド取得、帰属表示・継承（ShareAlike）義務を確定。 |
-| **llama.cpp**（`ggml-org/llama.cpp`） | Zenzスコアラーが呼び出す推論バックエンド（`llama-server.exe`） | MIT | [github.com/ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | Mozkeyが使う正確な版と、`llama-server.exe`がリンクする任意ライブラリ（CPU BLAS等）のライセンスを確認。 |
+| **koyasi777/mozkey** | 第1候補の変換サーバー（`mozc_server.exe`、`src/session/zenz_*`、`mozc_zenz_scorer.exe`） | **BSD-3-Clause**（V1確認済み 2026-11-29: リポジトリの`LICENSE`は`google/mozc`と同一）。フォーク追加分には独自のライセンス／著作権ヘッダーがないため、[6.3節](#63-v1監査結果に対する保守担当者の判断2026-11-29)の判断により当面リポジトリの`LICENSE`に従いBSD-3-Clauseと読む。 | [github.com/koyasi777/mozkey](https://github.com/koyasi777/mozkey)（`v1.1.0` `7f8af6b`、2026-11-11公開。14日ルール適合） | `daily`辞書プロファイルとQtのGUIツール（LGPL-3.0）を除外する。MozkeyのZenz表記ファイルを流用しない。TRIMASELのフォークではコミット済みのGGUFとビルド済み`llama-server.exe`を除外する。リンクされるサードパーティ部品をV2で確定する。保守担当者へ明示ヘッダーを依頼するかはM6配布前に判断する。 |
+| **google/mozc**（および`dictionary_oss`） | Mozkeyの上流基盤および代替変換エンジン | BSD-3-Clause（`Copyright 2010-2018, Google Inc.`）。`src/data/dictionary_oss/`は**IPAdic（NAIST）**と**ICOT（「NO WARRANTY」）**の表記が必要、沖縄辞書はパブリックドメイン（V1確認済み 2026-11-29）。 | [github.com/google/mozc](https://github.com/google/mozc)（`src/data/dictionary_oss/README.txt`） | バイナリへNAIST・ICOT表記を添える（`mozc_server.exe`に組み込まれた辞書データも対象）。`credits_en.html`記載のサードパーティ部品（Abseil Apache-2.0、Protobuf BSD-3-Clause等）のうち実際にリンクされる範囲をV2で確定する。代替構成を使う場合は14日以上前のコミットに固定する。 |
+| **Zenzモデル**（`Miwa-Keita/zenz-v3.2-small-gguf`） | かな漢字文脈補正用のローカルGPT-2相当ニューラルモデル（利用者が任意でダウンロード、非同梱） | **`CC-BY-SA-4.0`**（V1確認済み 2026-11-29、リビジョン`ef3e66e`。基盤モデル`ku-nlp/gpt2-small-japanese-char`も`CC-BY-SA-4.0`）。Mozkeyの`Apache-2.0`表記は古い。 | [huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（固定リビジョン`ef3e66e3665fe6a19598e6578e9b88a994b647fd`、2026-11-07。14日ルール適合） | Hugging Faceのリビジョン`ef3e66e`から[6.2節](#62-zenzモデルの帰属表示文面と表示場所)の帰属表示と4か所の表示場所を満たして[D2](#d2-zenzモデルの配布方式)を実装する。MozkeyのリポジトリやMSIからは取得しない。モデルを更新するたびに再確認する。 |
+| **llama.cpp**（`ggml-org/llama.cpp`） | Zenzスコアラーが呼び出す推論バックエンド（`llama-server.exe`） | **MIT**（`Copyright (c) 2023-2026 The ggml authors`）。同梱の`cpp-httplib`（MIT）、`nlohmann/json`（MIT）およびビルド構成に応じた`stb_image`／`miniaudio`／`subprocess.h`／`xxHash`をリンク（V1確認済み 2026-11-29）。 | [github.com/ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp)（`v0.7.0` `620d222`、2026-10-15公開。14日ルール適合） | V2で`llama-server.exe`をソースからビルドする際、リンクされる同梱部品とランタイム／BLAS DLLの正確な一覧を確定する。Mozkeyの不完全な表記一覧は流用しない。 |
 | **OpenVR SDK / API**（`ValveSoftware/openvr`） | SteamVRオーバーレイおよびコントローラー姿勢・交点API | BSD-3-Clause | [github.com/ValveSoftware/openvr](https://github.com/ValveSoftware/openvr) | `openvr_api.dll`を実行時にSteamVR側から動的読み込み（非同梱）とするか、同梱（`NOTICE.md`へのBSD-3-Clause記載が必要）とするかを確定。 |
 | **Meltype**（`yksr-melt/Meltype`） | UX着想元のみ（モード切替なしローマ字入力のアイデア） | GPL-3.0 | [github.com/yksr-melt/Meltype](https://github.com/yksr-melt/Meltype) | **不採用**。コード・モデル・辞書を一切流用しないクリーンルーム設計を徹底。 |
 | **オーバーレイ用日本語フォント** | オーバーレイ上の漢字・かな描画 | Windowsシステムフォントを実行時に利用（v1は非同梱） | [D8](#d8-オーバーレイ用日本語フォントの供給方式)（2026-11-28決定済み） | v1では同梱せず、Linux移植性のため抽象化した`FontProvider`越しに読み込む。将来OFL-1.1フォントを同梱する場合は名称・版・全文を`NOTICE.md`へ記録。 |
 | **英語語彙リスト（未定）** | モード切替なしの日英判定補助 | 未定（MIT／BSD／CC0／パブリックドメインなど許容型限定） | M3で選定 | 追加前に出典とライセンスを確認して記録。 |
+
+### 6.1 V1ライセンス監査の結論と運用条件（2026-11-29）
+
+検証項目V1（[Issue #2](https://github.com/kein5/trimasel/issues/2)）は2026-11-29に完了し、次の事実と運用条件を確定しました。
+
+1. **Zenzのライセンスは`CC-BY-SA-4.0`で確定**:
+   - モデル作者（`Miwa-Keita`）は2026-11-07のコミット`ef3e66e`で、`Miwa-Keita/zenz-v3.2-small-gguf`の`README.md`を`apache-2.0`から`cc-by-sa-4.0`へ更新しました。Mozkeyの`Apache-2.0`表記は2026-05-06時点の古いモデルカード（`c67e03e`）の値を写したものです。
+   - `ggml-model-Q5_K_M.gguf`内部のGGUFメタデータは基盤モデルが`ku-nlp/gpt2-small-japanese-char`（`CC-BY-SA-4.0`）であることを示しており、`zenz-v3.1-small`やMozkeyのトークナイザーパッチとも一致します。CC BY-SA 4.0第3条(b)(1)により`Apache-2.0`はBY-SA互換ライセンスに含まれないため、CC BY-SA 4.0の土台モデルを追加学習したモデルを`Apache-2.0`では提供できません。
+   - *未検証事項*: v3.xの学習データは非公開、v3.2の基盤モデルはGGUFメタデータからの推定、モデルの重みに著作権が及ぶかは法的に未確定（本設計ではライセンスが適用されるものとして扱います）。
+2. **D2は適法でありD12の前提が成立、D9・D14の代替移行条件には非該当**:
+   - [D2](#d2-zenzモデルの配布方式)の「明示同意と帰属表示を伴う利用者自身によるダウンロード」はCC BY-SA 4.0のもとで適法であり、TRIMASEL本体のMITライセンスへ影響しません。
+   - 改変していないモデルを編集物として同梱すること自体もCC BY-SA 4.0上は可能ですが、約74 MBのインストーラー増大を避けMIT配布物とBY-SA素材を明確に分離するため、D2（非同梱）を維持します（D2で定めた同梱再検討条件である許容型ライセンス確認には該当しませんでした）。
+3. **ダウンロード元の固定**:
+   - ダウンロードURLはHugging Faceのリビジョン`ef3e66e3665fe6a19598e6578e9b88a994b647fd`に固定します:
+     `https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf`
+   - ファイル同一性: `ggml-model-Q5_K_M.gguf`、`73,871,936`バイト、SHA-256 `29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673`。
+   - MozkeyのリポジトリやMSI（古い`Apache-2.0`表記を同梱）からは一切取得せず、TRIMASELのリポジトリにもモデルファイルをコミットしません。固定するモデルやリビジョンを変えるたびにライセンス確認をやり直します。
+4. **継承（ShareAlike）の範囲**:
+   - CC BY-SA 4.0の継承条件（第3条(b)）がかかるのはモデルファイルとその改変物（再量子化・変換・追加学習・マージした重みの配布、学習済みLoRA等のアダプター配布、バイナリへの重み埋め込み等）だけです。
+   - 改変していないモデルファイルを`llama-server.exe`へ読み込ませループバックHTTPで通信するだけのTRIMASEL本体（MITコード）には及びません。モデルファイルへ追加の利用制限・暗号化・ロックをかけず（SHA-256照合は技術的保護手段に当たりません）、モデル作者による推奨を示唆しません。
+5. **Mozkeyをフォークして同梱するときの条件**:
+   - **BSD-3-Clause**: フォークのソースに`LICENSE`を残し、バイナリ付属文書（`NOTICE.md`とライセンス画面）にGoogleの著作権表示・3条件・免責文を記載し、Google名を推奨に使わないこと。フォーク追加分にはMozkey由来の帰属文（例: `Includes code from Mozkey (https://github.com/koyasi777/mozkey), distributed under the same BSD-3-Clause terms as Mozc.`）を添えます。
+   - **辞書表記**: `dictionary_oss`の組み込みデータを含むすべてのバイナリに、IPAdic（NAIST）の著作権表示・条項とICOTの「NO WARRANTY」文面を添付します。沖縄辞書はパブリックドメイン（表記推奨）。
+   - **除外対象**: `daily`辞書プロファイル（Mozkeyの`DICTIONARY_NOTICES.md`上、第三者権利が未確定）とQtのGUIツール（LGPL-3.0）は使用・同梱しません。OSS辞書のみでソースからビルドし、`mozc_server.exe`と`mozc_zenz_scorer.exe`がQtをリンクしていないことをV2で確認します。
+   - **表記の流用禁止**: Mozkeyの`src/win32/installer/zenz_runtime/licenses/`は古いZenz表記と不完全な`llama.cpp`同梱物一覧を含むため流用しません。TRIMASELのフォークではコミット済みのGGUFファイルとビルド済み`llama-server.exe`を外し、V2でソースからビルドします。
+   - **14日ルール確認済み候補（2026-11-29時点）**: Mozkey `v1.1.0`（`7f8af6b`、2026-11-11、18日 — 適合。`main`は固定しない）、Zenz `ef3e66e`（2026-11-07、22日 — 適合）、`llama.cpp` `v0.7.0`（`620d222`、2026-10-15、45日 — 適合）、Bazel `9.0.2`（2026-04-09、234日 — 適合）。Visual Studio / MSVC、Windows SDK、Python、WiX等の版はV2で確認します。
+
+### 6.2 Zenzモデルの帰属表示文面と表示場所
+
+必要な帰属表示は次の**4か所**すべてに表示します。
+
+1. **ダウンロード同意画面**: サイズとSHA-256とあわせて表示します（[D2](#d2-zenzモデルの配布方式)、[5.3節](#53-zenzモデルの扱い)）。
+2. **ライセンス画面**: モデル導入中、TRIMASEL内の「このアプリについて」またはライセンス画面に表示します。
+3. **モデルの隣の表記ファイル**: ダウンロードしたモデルの隣にテキストファイル（例: `models/zenz-v3.2-small-gguf.ATTRIBUTION.txt`）を配置し、フォルダーごと複製されても表記が残るようにします。
+4. **`NOTICE.md`（M6）**: 配布物に含まれない任意ダウンロード部品の見出しの下に記載します。
+
+日本語UI向けの帰属表示文面（英語文面は英語版の[Section 6.2](#62-zenz-attribution-text-and-placement)を参照）:
+
+```text
+Zenz v3.2 small（GGUF、Q5_K_M）— 任意でダウンロードするモデル（TRIMASELには含まれません）
+作者: Miwa-Keita（Hugging Face）
+入手元: https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf
+        リビジョン ef3e66e3665fe6a19598e6578e9b88a994b647fd、ファイル ggml-model-Q5_K_M.gguf
+        73,871,936バイト、SHA-256 29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673
+ライセンス: クリエイティブ・コモンズ 表示-継承 4.0 国際（CC BY-SA 4.0）
+            https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja
+基盤モデル: ku-nlp/gpt2-small-japanese-char（CC BY-SA 4.0）
+            https://huggingface.co/ku-nlp/gpt2-small-japanese-char
+改変: なし。公開されているファイルをそのままダウンロードし、SHA-256を照合するだけです。
+このモデルは無保証で提供されます（ライセンス第5条）。
+このモデルにはTRIMASELのMITライセンスは適用されません。
+```
+
+### 6.3 V1監査結果に対する保守担当者の判断（2026-11-29）
+
+2026-11-29に[Issue #2](https://github.com/kein5/trimasel/issues/2)へ記録した判断は次の2点です。
+
+1. **ライセンス表示のないMozkeyの追加コード**: 当面はリポジトリの`LICENSE`に従い**BSD-3-Clause**と読み、その読みを本台帳に記録します。Mozkeyの保守担当者へ明示の表記を依頼するかどうかはM6の配布前に判断し、現時点では連絡しません。
+2. **Mozkey側の古いZenz表記（`Apache-2.0`）**: 上流へは報告しません。TRIMASEL自身で確認済みの表記を用意し、モデルはHugging Faceのリビジョン`ef3e66e`から直接取得します。
 
 ## 7. 検証計画（フェーズ0作業パッケージ）
 
@@ -1033,7 +1151,7 @@ TRIMASELのアプリ実装に着手する前に、次の4項目を順番に検�
 | リスク・論点 | 影響 | 対策・次の手 |
 |---|---|---|
 | **既存IMEとのIPC・プロファイル衝突** | 同梱`mozc_server.exe`が利用者のデスクトップ版Mozc／Mozkey／Google日本語入力と接続・競合するおそれがあります。 | V2・V3でプロファイルと名前付きパイプの完全分離を検証し、`%LOCALAPPDATA%\Mozc`や既定パイプ名を共有しません。 |
-| **Zenzモデルのライセンス不確定性（`CC-BY-SA-4.0`対`Apache-2.0`）** | オンデマンド取得であっても条項の誤認は再配布・案内義務の違反につながります。 | [D2](#d2-zenzモデルの配布方式)で同意付きオンデマンド取得を採用済み。配布カタログへ載せる前にV1でHugging Faceの一次ファイルから条件を確定させます。 |
+| **Zenzモデルのライセンス（`CC-BY-SA-4.0`）と表記変更** | 未固定の取得元や古い第三者表記を使うと帰属・ライセンス表示の違反につながります。 | **V1完了（2026-11-29）**: Hugging Faceリビジョン`ef3e66e`で`CC-BY-SA-4.0`と確定し、[D2](#d2-zenzモデルの配布方式)の同意付きダウンロードが適法かつMIT本体へ及ばないことを確認済み（[6.1〜6.3節](#61-v1ライセンス監査の結論と運用条件2026-11-29)）。リビジョンとSHA-256を固定し、モデル更新ごとに再確認します。 |
 | **Zenz推論によるVRフレーム時間への影響** | GPU競合やCPUスパイクでSteamVRの描画がカクつくおそれがあります。 | ZenzはCPU推論かつスレッド数制限で動かし、V3で負荷を計測したうえM2でVRシーン同時実行を検証します。 |
 | **短い多義語での日英自動判定の誤り** | `in`、`no`、`to`、`me`、`go`、`ai`などが意図と逆の言語へ倒れることがあります。 | 非破壊な候補昇格（両候補を1操作で選べる配置）、ローカル学習付きの`英/あ`キー、V3実測結果に基づく調整で対処します。 |
 | **Mozkeyフォークの仕様変更や停滞** | 単体ビルドの破損や、`llama.cpp`・上流Mozc追従の停止リスクがあります。 | `ConversionEngine`境界で分離し、安定タグ固定と上流`google/mozc`代替経路を維持します。 |
@@ -1151,7 +1269,7 @@ D1〜D9は2026-11-28に保守担当者の判断により選択肢1（推奨案�
 
 ### D12. Zenzモデルのライセンス表記不一致（`Apache-2.0`対`CC-BY-SA-4.0`）
 
-- **状態**: **決定済み（2026-11-29）: 選択肢(a)を採用 — V1で適法な扱い方（同意付きダウンロード＋帰属表示）を確認することを前提に、Zenzを候補として維持する。**
+- **状態**: **決定済み（2026-11-29）: 選択肢(a)を採用 — V1で適法な扱い方（同意付きダウンロード＋帰属表示）を確認することを前提に、Zenzを候補として維持する。2026-11-29のV1完了により、リビジョン`ef3e66e`で`CC-BY-SA-4.0`と確定し、D2の適法性とD12の前提成立を確認（D9・D14への代替移行条件には非該当、[6.1〜6.3節](#61-v1ライセンス監査の結論と運用条件2026-11-29)）。**
 - **選択肢**:
   - **(a) V1で適法な扱い方を確認することを前提にZenzを候補として維持する（採用）**: 検証項目V1で上流の一次ファイルからすべての義務を満たせること（TRIMASELのMIT配布に影響しないこと）を確認したうえで、同意付きオンデマンドダウンロード（[D2](#d2-zenzモデルの配布方式)）と明確な帰属・ライセンス表示によりZenz（`Miwa-Keita/zenz-v3.2-small-gguf`等）を候補として残します。
   - **(b) 非許容型ライセンスのモデルを無条件で既定カタログから外す**: 一次ソースでMIT／Apache-2.0等の許容型ライセンスが確認できないモデルは配布カタログに載せず、上流`google/mozc`のみ（または利用者自身によるモデル配置のみ）とします。
