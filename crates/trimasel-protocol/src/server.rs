@@ -16,7 +16,8 @@
 //! - Field context: the text before the cursor (and after it) goes to
 //!   [`ConversionEngine::set_context`]. A `password` field gets no conversion
 //!   session at all: its text never reaches the engine, nothing is learned,
-//!   and keys are committed as raw ASCII.
+//!   and keys are committed as raw ASCII. `ascii_only` and `url` fields are
+//!   typed directly in the same way (Issue #8), but are not secret.
 //! - Drafts (D6): when a session ends, a non-empty composition and commits
 //!   the client refused or did not acknowledge stay in memory for the same
 //!   client and `field_id`, and come back when that field opens again.
@@ -212,6 +213,11 @@ struct Active {
 
 impl Active {
     fn is_password(&self) -> bool {
+        self.info.field_hint == FieldHint::Password
+    }
+
+    /// Keys are typed as they are and nothing reaches the engine.
+    fn is_direct(&self) -> bool {
         self.engine.is_none()
     }
 
@@ -600,6 +606,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         self.end_session(CloseReason::Superseded, true, out);
 
         let password = open.field_hint == FieldHint::Password;
+        let direct = is_direct(open.field_hint);
         let key = (client_name.clone(), open.field_id.clone());
         let draft = if password {
             // A password field never keeps a draft; drop one left from
@@ -608,6 +615,14 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 self.discard_engine_session(d.engine);
             }
             None
+        } else if direct {
+            // A direct field has no composition; keep only the
+            // undelivered texts of an older draft.
+            self.drafts.remove(&key).map(|mut d| {
+                self.discard_engine_session(d.engine.take());
+                d.state = ConversionState::default();
+                d
+            })
         } else {
             self.drafts.remove(&key)
         };
@@ -615,7 +630,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             Some(d) => (d.engine, d.state, d.undelivered),
             None => (None, ConversionState::default(), Vec::new()),
         };
-        let engine = if password {
+        let engine = if direct {
             None
         } else if let Some(h) = draft_engine {
             Some(h)
@@ -648,7 +663,8 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         };
         let n = self.config.context_chars;
         if let Some(h) = engine {
-            // Only non-password fields reach this point.
+            // Only fields with conversion (never password, ascii_only, or
+            // url) reach this point.
             let _ = self
                 .engine
                 .set_context(h, &field.preceding(n), &field.following(n));
@@ -819,7 +835,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             return out;
         };
         let Some(h) = a.engine else {
-            self.password_key(key, &mut out);
+            self.direct_key(key, &mut out);
             return out;
         };
         match self.engine.send_key(h, key) {
@@ -911,13 +927,20 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         out
     }
 
-    fn password_key(&mut self, key: KeyStroke, out: &mut Output) {
+    /// A key in a direct field (`password`, `ascii_only`, `url`): typed as
+    /// it is, without the conversion engine. Password and `ascii_only`
+    /// fields take printable ASCII only.
+    fn direct_key(&mut self, key: KeyStroke, out: &mut Output) {
         if key.modifiers.ctrl || key.modifiers.alt {
             out.events.push(HostEvent::KeyUnhandled(key));
             return;
         }
+        let any_char = self
+            .active
+            .as_ref()
+            .is_some_and(|a| a.info.field_hint == FieldHint::Url);
         match key.key {
-            Key::Char(c) if c.is_ascii_graphic() || c == ' ' => {
+            Key::Char(c) if c.is_ascii_graphic() || c == ' ' || (any_char && !c.is_control()) => {
                 self.commit_text(c.encode_utf8(&mut [0u8; 4]), out);
             }
             Key::Space => self.commit_text(" ", out),
@@ -1052,7 +1075,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         let Some(a) = self.active.as_mut() else {
             return;
         };
-        if a.is_password() {
+        if a.is_direct() {
             return;
         }
         let update = composition(&a.info.session_id, &a.state);
@@ -1154,6 +1177,15 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             let _ = self.engine.delete_session(h);
         }
     }
+}
+
+/// Fields whose keys are typed as they are, without conversion (Issue #8,
+/// the same set as `trimasel-modeless`'s direct and private fields).
+fn is_direct(hint: FieldHint) -> bool {
+    matches!(
+        hint,
+        FieldHint::Password | FieldHint::AsciiOnly | FieldHint::Url
+    )
 }
 
 fn empty_composition(session_id: &str) -> CompositionUpdate {

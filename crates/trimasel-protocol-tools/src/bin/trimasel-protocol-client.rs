@@ -33,7 +33,8 @@ Options:
   --field <id>        field_id (default: demo-field)
   --text <text>       initial_text of the field
   --cursor <n>        cursor_pos in initial_text (default: end)
-  --hint <hint>       chat, search, multiline, ascii_preferred, or password
+  --hint <hint>       chat, search, multiline, ascii_preferred, ascii_only,
+                      url, or password
   --close-after <n>   Send close_keyboard after n commits with text
   --refuse            Refuse every commit (accepted: false)
   --timeout <s>       Give up after s seconds without a message (default 120)
@@ -148,6 +149,8 @@ fn parse_hint(hint: &str) -> Result<FieldHint, String> {
         "search" => FieldHint::Search,
         "multiline" => FieldHint::Multiline,
         "ascii_preferred" => FieldHint::AsciiPreferred,
+        "ascii_only" => FieldHint::AsciiOnly,
+        "url" => FieldHint::Url,
         "password" => FieldHint::Password,
         other => return Err(format!("unknown hint {other}")),
     })

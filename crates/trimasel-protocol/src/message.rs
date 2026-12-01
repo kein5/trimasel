@@ -100,6 +100,11 @@ pub enum FieldHint {
     Multiline,
     /// Signal for the no-mode-switch layer to prefer English (M3).
     AsciiPreferred,
+    /// Only ASCII is accepted; keys are typed directly without conversion
+    /// (Issue #8).
+    AsciiOnly,
+    /// A URL field; keys are typed directly without conversion (Issue #8).
+    Url,
     /// The field text never reaches the conversion engine; keys are
     /// committed as raw ASCII and nothing is learned (design Section 5.4).
     Password,
@@ -533,6 +538,22 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn field_hints_from_issue_8_are_accepted() {
+        for (wire, hint) in [
+            ("ascii_only", FieldHint::AsciiOnly),
+            ("url", FieldHint::Url),
+        ] {
+            let frame = format!(
+                r#"{{"v":1,"type":"open_keyboard","session_id":"s","field_id":"f","field_hint":"{wire}"}}"#
+            );
+            let ClientMessage::OpenKeyboard(o) = ClientMessage::decode(&frame).unwrap() else {
+                panic!()
+            };
+            assert_eq!(o.field_hint, hint);
+        }
     }
 
     #[test]

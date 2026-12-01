@@ -903,3 +903,42 @@ fn password_fields_never_reach_the_engine() {
 
     assert!(h.calls().is_empty(), "{:?}", h.calls());
 }
+
+#[test]
+fn ascii_only_and_url_fields_are_typed_directly_but_keep_drafts() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    for (hint, wide_ok) in [(FieldHint::AsciiOnly, false), (FieldHint::Url, true)] {
+        h.clear_log();
+        let mut open = open_msg("s1", "address");
+        open.initial_text = "https://".into();
+        open.field_hint = hint;
+        let out = h.open_with(1, open);
+        let HostEvent::Opened(info) = &out.events[0] else {
+            panic!()
+        };
+        // Not secret: the preview shows the text before the cursor.
+        assert_eq!(info.preceding_text, "https://");
+        let out = h.key('a');
+        assert!(compositions(&out).is_empty());
+        assert_eq!(commits(&out)[0].text, "a");
+        let out = h.key('ä');
+        assert_eq!(!commits(&out).is_empty(), wide_ok, "{hint:?}");
+        // A refused commit is kept for this field.
+        h.ack(1, "s1", 1, false);
+        let out = h.close(1, "s1");
+        assert!(closed(&out, 1).has_draft);
+        assert!(h.calls().is_empty(), "{hint:?}: {:?}", h.calls());
+        // Reopening shows the kept text; then clear it.
+        let mut open = open_msg("s2", "address");
+        open.field_hint = hint;
+        let out = h.open_with(1, open);
+        let HostEvent::Opened(info) = &out.events[0] else {
+            panic!()
+        };
+        // The refused "a", and in a url field also the unacknowledged "ä".
+        let expected: &[&str] = if wide_ok { &["a", "ä"] } else { &["a"] };
+        assert_eq!(info.undelivered, expected);
+        h.server.cancel();
+    }
+}

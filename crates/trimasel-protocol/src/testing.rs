@@ -212,6 +212,11 @@ impl ConversionEngine for EchoEngine {
         })
     }
 
+    fn clear_user_history(&mut self) -> EngineResult<()> {
+        // The test engine keeps no learning data.
+        Ok(())
+    }
+
     fn next_async_delay(&self, _: SessionHandle) -> Option<AsyncDelay> {
         None
     }
