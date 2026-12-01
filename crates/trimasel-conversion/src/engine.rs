@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use crate::types::{
-    AsyncDelay, CandidateId, ConversionState, EngineAction, EngineCapabilities, EngineFlavor,
-    EngineHealth, EngineResult, KeyStroke, SessionHandle,
+    AsyncDelay, CandidateId, ConversionState, EngineAction, EngineCapabilities, EngineError,
+    EngineFlavor, EngineHealth, EngineResult, KeyStroke, SessionHandle,
 };
 
 /// TRIMASEL's internal conversion boundary (design Section 4.4).
@@ -68,6 +68,15 @@ pub trait ConversionEngine: Send {
     /// Optional Zenz capability. `None` for backends without Zenz.
     fn zenz(&mut self) -> Option<&mut dyn ZenzExtension> {
         None
+    }
+
+    /// Deletes the learning data the backend keeps on your PC (for Mozc:
+    /// user history and user prediction in the isolated profile). Used by
+    /// "Clear learning history" (design Section 5.4). Backends that keep no
+    /// learning data return `Ok`; the default reports `Unsupported` so a
+    /// caller never assumes data was cleared when it was not.
+    fn clear_user_history(&mut self) -> EngineResult<()> {
+        Err(EngineError::Unsupported("clear_user_history"))
     }
 
     /// Selects `candidate` for the focused segment and commits the whole
