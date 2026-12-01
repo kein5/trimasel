@@ -1,0 +1,103 @@
+//! Child-process supervision boundary.
+
+use std::ffi::OsString;
+use std::fmt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// How the main process is started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchMode {
+    /// `program` is the long-running main process.
+    Direct,
+    /// `program` is a short-lived launcher that starts the main process,
+    /// prints one line `server_pid=<pid>` on stdout, and exits with code 0.
+    /// The Windows Mozc launcher works this way because `mozc_server.exe`
+    /// must be started through Mozc's `WinSandbox`.
+    Launcher,
+}
+
+/// What to start.
+#[derive(Clone, Debug)]
+pub struct LaunchSpec {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub mode: LaunchMode,
+    /// Environment variables to set for the child (after removals).
+    pub env_set: Vec<(OsString, OsString)>,
+    /// Environment variables whose names start with one of these prefixes
+    /// are removed (case-insensitively on Windows), for example `LLAMA_`.
+    pub env_remove_prefixes: Vec<String>,
+    /// Start `program` itself below normal priority.
+    pub below_normal_priority: bool,
+    /// Time limit for a launcher to report the main PID.
+    pub launch_timeout: Duration,
+}
+
+impl LaunchSpec {
+    pub fn new(program: impl Into<PathBuf>, mode: LaunchMode) -> Self {
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            mode,
+            env_set: Vec::new(),
+            env_remove_prefixes: Vec::new(),
+            below_normal_priority: false,
+            launch_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
+/// Result of a successful launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Launched {
+    /// PID of the main (long-running) process.
+    pub main_pid: u32,
+}
+
+/// Errors from the supervisor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SupervisorError {
+    /// The OS refused an operation (OS error code and context).
+    Os { code: i32, context: &'static str },
+    /// The launcher failed or printed something unexpected.
+    Launcher(String),
+    /// The launcher did not report in time.
+    Timeout,
+}
+
+impl fmt::Display for SupervisorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Os { code, context } => write!(f, "OS error {code} in {context}"),
+            Self::Launcher(m) => write!(f, "launcher failed: {m}"),
+            Self::Timeout => f.write_str("launcher did not report in time"),
+        }
+    }
+}
+
+impl std::error::Error for SupervisorError {}
+
+/// Owns a group of child processes that never outlive TRIMASEL.
+///
+/// Contract: every process started through [`ProcessSupervisor::launch`],
+/// and every process those processes start, belongs to one group. Ending the
+/// group (by [`ProcessSupervisor::shutdown`], by dropping the supervisor, or
+/// by TRIMASEL exiting or crashing) ends every process in it. On Windows the
+/// group is a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
+pub trait ProcessSupervisor: Send {
+    /// Ends any previous group, creates a fresh one, and starts `spec` in it.
+    fn launch(&mut self, spec: &LaunchSpec) -> Result<Launched, SupervisorError>;
+
+    /// PID of the main process of the current group.
+    fn main_pid(&self) -> Option<u32>;
+
+    /// `true` while the main process is running.
+    fn is_main_alive(&self) -> bool;
+
+    /// PIDs of all processes currently in the group.
+    fn member_pids(&self) -> Vec<u32>;
+
+    /// Ends every process in the group and releases it. Idempotent.
+    fn shutdown(&mut self);
+}

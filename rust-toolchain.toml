@@ -1,0 +1,6 @@
+[toolchain]
+# Rust 1.100.0 was released on 2026-11-12 (14-day rule in AGENTS.md).
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+profile = "minimal"

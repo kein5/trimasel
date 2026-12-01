@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/trimasel-conversion",
+    "crates/trimasel-platform",
+    "crates/trimasel-mozc",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/kein5/trimasel"
+publish = false
+
+[workspace.dependencies]
+trimasel-conversion = { path = "crates/trimasel-conversion" }
+trimasel-platform = { path = "crates/trimasel-platform" }
+# Versions are pinned exactly; see docs/m1-conversion-core.md for release dates
+# and licenses (14-day rule in AGENTS.md).
+prost = { version = "=0.14.6", default-features = false, features = ["std", "derive"] }
+windows-sys = { version = "=0.61.2" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"

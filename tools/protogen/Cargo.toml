@@ -1,0 +1,16 @@
+# Generates crates/trimasel-mozc/src/proto/*.rs from the vendored .proto files.
+# Separate workspace so the build-time generator never enters the app's
+# dependency graph. Run from the repository root:
+#   PROTOC=<path to protoc 34.1> cargo run --manifest-path tools/protogen/Cargo.toml
+[package]
+name = "trimasel-protogen"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[dependencies]
+prost-build = "=0.14.6"
