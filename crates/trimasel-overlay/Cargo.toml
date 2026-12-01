@@ -1,0 +1,19 @@
+[package]
+name = "trimasel-overlay"
+description = "OS-independent keyboard overlay core: laser input, placement, settings, and the ConversionEngine bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+trimasel-conversion.workspace = true
+trimasel-ui.workspace = true
+trimasel-vr.workspace = true
+
+[lints]
+workspace = true

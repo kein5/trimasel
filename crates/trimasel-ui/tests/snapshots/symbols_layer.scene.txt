@@ -1,0 +1,120 @@
+scene 1600x800 bg #0e1014
+fill 16.0,20.0 112.0x40.0 r20 #1f2a3a
+text 16.0,20.0 112.0x40.0 s22 w600 #f4f6fa Center fit "汎用"
+circle 150.0,40.0 r9.0 fill #4cd17a
+text 168.0,12.0 268.0x56.0 s22 w600 #f4f6fa Left fit "日本語変換オン"
+fill 453.0,17.0 550.0x46.0 r24 #171a21
+text 453.0,17.0 550.0x46.0 s22 w600 #8a93a3 Center fit "≡  グリップでつかんで移動  ≡"
+fill 1025.0,17.0 190.0x46.0 r12 #1f2a3a
+text 1025.0,17.0 190.0x46.0 s22 w600 #f4f6fa Center fit "配置: 視線"
+fill 1237.0,17.0 190.0x46.0 r12 #1f2a3a
+text 1237.0,17.0 190.0x46.0 s22 w600 #f4f6fa Center fit "正面に戻す"
+fill 1449.0,17.0 130.0x46.0 r12 #1f2a3a
+text 1449.0,17.0 130.0x46.0 s22 w600 #f4f6fa Center fit "閉じる ×"
+fill 16.0,76.0 1568.0x112.0 r14 #171a21
+text 40.0,76.0 1520.0x112.0 s32 w600 #8a93a3 Left fit "ローマ字で入力（日本語も英語もそのまま）"
+fill 16.0,196.0 1568.0x96.0 r14 #171a21
+fill 21.0,305.0 110.6x88.0 r12 #272c36
+text 21.0,305.0 110.6x88.0 s42 w600 #f4f6fa Center fit "1"
+fill 141.6,305.0 110.6x88.0 r12 #272c36
+text 141.6,305.0 110.6x88.0 s42 w600 #f4f6fa Center fit "2"
+fill 262.2,305.0 110.6x88.0 r12 #272c36
+text 262.2,305.0 110.6x88.0 s42 w600 #f4f6fa Center fit "3"
+fill 382.8,305.0 110.6x88.0 r12 #272c36
+text 382.8,305.0 110.6x88.0 s42 w600 #f4f6fa Center fit "4"
+fill 503.5,305.0 110.6x88.0 r12 #272c36
+text 503.5,305.0 110.6x88.0 s42 w600 #f4f6fa Center fit "5"
+fill 624.1,305.0 110.6x88.0 r12 #272c36
+text 624.1,305.0 110.6x88.0 s42 w600 #f4f6fa Center fit "6"
+fill 744.7,305.0 110.6x88.0 r12 #272c36
+text 744.7,305.0 110.6x88.0 s42 w600 #f4f6fa Center fit "7"
+fill 865.3,305.0 110.6x88.0 r12 #272c36
+text 865.3,305.0 110.6x88.0 s42 w600 #f4f6fa Center fit "8"
+fill 985.9,305.0 110.6x88.0 r12 #272c36
+text 985.9,305.0 110.6x88.0 s42 w600 #f4f6fa Center fit "9"
+fill 1106.5,305.0 110.6x88.0 r12 #272c36
+text 1106.5,305.0 110.6x88.0 s42 w600 #f4f6fa Center fit "0"
+fill 1227.2,305.0 110.6x88.0 r12 #272c36
+text 1227.2,305.0 110.6x88.0 s42 w600 #f4f6fa Center fit "-"
+fill 1347.8,305.0 231.2x88.0 r12 #1f2a3a
+text 1347.8,305.0 231.2x88.0 s28 w600 #f4f6fa Center fit "BackSpace"
+fill 81.3,403.0 110.6x88.0 r12 #272c36
+text 81.3,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit "!"
+fill 201.9,403.0 110.6x88.0 r12 #272c36
+text 201.9,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit "?"
+fill 322.5,403.0 110.6x88.0 r12 #272c36
+text 322.5,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit "\""
+fill 443.2,403.0 110.6x88.0 r12 #272c36
+text 443.2,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit "#"
+fill 563.8,403.0 110.6x88.0 r12 #272c36
+text 563.8,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit "$"
+fill 684.4,403.0 110.6x88.0 r12 #272c36
+text 684.4,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit "%"
+fill 805.0,403.0 110.6x88.0 r12 #272c36
+text 805.0,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit "&"
+fill 925.6,403.0 110.6x88.0 r12 #272c36
+text 925.6,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit "'"
+fill 1046.2,403.0 110.6x88.0 r12 #272c36
+text 1046.2,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit "("
+fill 1166.8,403.0 110.6x88.0 r12 #272c36
+text 1166.8,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit ")"
+fill 1287.5,403.0 110.6x88.0 r12 #272c36
+text 1287.5,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit "["
+fill 1408.1,403.0 110.6x88.0 r12 #272c36
+text 1408.1,403.0 110.6x88.0 s42 w600 #f4f6fa Center fit "]"
+fill 141.6,501.0 110.6x88.0 r12 #272c36
+text 141.6,501.0 110.6x88.0 s42 w600 #f4f6fa Center fit "*"
+fill 262.2,501.0 110.6x88.0 r12 #272c36
+text 262.2,501.0 110.6x88.0 s42 w600 #f4f6fa Center fit "+"
+fill 382.8,501.0 110.6x88.0 r12 #272c36
+text 382.8,501.0 110.6x88.0 s42 w600 #f4f6fa Center fit "="
+fill 503.5,501.0 110.6x88.0 r12 #272c36
+text 503.5,501.0 110.6x88.0 s42 w600 #f4f6fa Center fit "^"
+fill 624.1,501.0 110.6x88.0 r12 #272c36
+text 624.1,501.0 110.6x88.0 s42 w600 #f4f6fa Center fit ":"
+fill 744.7,501.0 110.6x88.0 r12 #272c36
+text 744.7,501.0 110.6x88.0 s42 w600 #f4f6fa Center fit ";"
+fill 865.3,501.0 110.6x88.0 r12 #272c36
+text 865.3,501.0 110.6x88.0 s42 w600 #f4f6fa Center fit "_"
+fill 985.9,501.0 110.6x88.0 r12 #272c36
+text 985.9,501.0 110.6x88.0 s42 w600 #f4f6fa Center fit "|"
+fill 1106.5,501.0 110.6x88.0 r12 #272c36
+text 1106.5,501.0 110.6x88.0 s42 w600 #f4f6fa Center fit "-"
+fill 1227.2,501.0 351.8x88.0 r12 #1d4d3a
+text 1227.2,501.0 351.8x88.0 s28 w600 #f4f6fa Center fit "確定 / Enter"
+fill 21.0,599.0 231.2x88.0 r12 #1f2a3a
+text 21.0,599.0 231.2x88.0 s28 w600 #f4f6fa Center fit "Shift"
+fill 262.2,599.0 110.6x88.0 r12 #272c36
+text 262.2,599.0 110.6x88.0 s42 w600 #f4f6fa Center fit "@"
+fill 382.8,599.0 110.6x88.0 r12 #272c36
+text 382.8,599.0 110.6x88.0 s42 w600 #f4f6fa Center fit "/"
+fill 503.5,599.0 110.6x88.0 r12 #272c36
+text 503.5,599.0 110.6x88.0 s42 w600 #f4f6fa Center fit "\\"
+fill 624.1,599.0 110.6x88.0 r12 #272c36
+text 624.1,599.0 110.6x88.0 s42 w600 #f4f6fa Center fit "{"
+fill 744.7,599.0 110.6x88.0 r12 #272c36
+text 744.7,599.0 110.6x88.0 s42 w600 #f4f6fa Center fit "}"
+fill 865.3,599.0 110.6x88.0 r12 #272c36
+text 865.3,599.0 110.6x88.0 s42 w600 #f4f6fa Center fit "<"
+fill 985.9,599.0 110.6x88.0 r12 #272c36
+text 985.9,599.0 110.6x88.0 s42 w600 #f4f6fa Center fit ">"
+fill 1106.5,599.0 110.6x88.0 r12 #272c36
+text 1106.5,599.0 110.6x88.0 s42 w600 #f4f6fa Center fit ","
+fill 1227.2,599.0 110.6x88.0 r12 #272c36
+text 1227.2,599.0 110.6x88.0 s42 w600 #f4f6fa Center fit "."
+fill 1347.8,599.0 110.6x88.0 r12 #272c36
+text 1347.8,599.0 110.6x88.0 s42 w600 #f4f6fa Center fit "`"
+fill 1468.4,599.0 110.6x88.0 r12 #272c36
+text 1468.4,599.0 110.6x88.0 s42 w600 #f4f6fa Center fit "~"
+fill 21.0,697.0 170.9x88.0 r12 #3b4a6b
+text 21.0,697.0 170.9x88.0 s28 w600 #f4f6fa Center fit "ABC"
+fill 201.9,697.0 170.9x88.0 r12 #1f2a3a
+text 201.9,697.0 170.9x88.0 s28 w600 #f4f6fa Center fit "英 / あ"
+fill 382.8,697.0 713.7x88.0 r12 #1f2a3a
+text 382.8,697.0 713.7x88.0 s28 w600 #f4f6fa Center fit "Space / 変換"
+fill 1106.5,697.0 110.6x88.0 r12 #1f2a3a
+text 1106.5,697.0 110.6x88.0 s42 w600 #f4f6fa Center fit "←"
+fill 1227.2,697.0 110.6x88.0 r12 #1f2a3a
+text 1227.2,697.0 110.6x88.0 s42 w600 #f4f6fa Center fit "→"
+fill 1347.8,697.0 231.2x88.0 r12 #1f2a3a
+text 1347.8,697.0 231.2x88.0 s28 w600 #f4f6fa Center fit "取消"

@@ -1,0 +1,384 @@
+//! Overlay settings in `config.json` (design Section 5.4), written
+//! atomically so a crash never leaves a half-written file.
+
+use std::fmt;
+use std::io::{self, Write as _};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use trimasel_vr::Hand;
+
+/// Where the keyboard stays (design Section 3.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlacementMode {
+    /// Fixed in the play space in front of you (default).
+    #[default]
+    Playspace,
+    /// Follows your head's heading smoothly.
+    Head,
+    /// Attached above one controller.
+    Controller,
+}
+
+impl PlacementMode {
+    /// The next mode for the placement button.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Playspace => Self::Head,
+            Self::Head => Self::Controller,
+            Self::Controller => Self::Playspace,
+        }
+    }
+}
+
+/// A hand in the settings file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandSetting {
+    #[default]
+    Left,
+    Right,
+}
+
+impl From<HandSetting> for Hand {
+    fn from(h: HandSetting) -> Self {
+        match h {
+            HandSetting::Left => Hand::Left,
+            HandSetting::Right => Hand::Right,
+        }
+    }
+}
+
+/// On-screen language.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiLanguage {
+    #[default]
+    Japanese,
+    English,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlacementSettings {
+    pub mode: PlacementMode,
+    /// Distance from your eyes in meters (0.65 to 0.85 recommended).
+    pub distance_m: f32,
+    /// Angle below eye level in degrees (15 to 25 recommended).
+    pub below_eye_deg: f32,
+    /// Keyboard width in meters.
+    pub width_m: f32,
+    /// Horizontal curvature (fraction of a full cylinder, 0 is flat).
+    pub curvature: f32,
+    /// Time constant of head-follow smoothing in seconds.
+    pub follow_time_s: f32,
+    /// Controller the keyboard attaches to in controller mode, and where
+    /// the reopen button sits while the keyboard is closed.
+    pub anchor_hand: HandSetting,
+    /// Keyboard width in controller mode.
+    pub anchored_width_m: f32,
+}
+
+impl Default for PlacementSettings {
+    fn default() -> Self {
+        Self {
+            mode: PlacementMode::Playspace,
+            distance_m: 0.75,
+            below_eye_deg: 20.0,
+            width_m: 0.62,
+            curvature: 0.10,
+            follow_time_s: 0.25,
+            anchor_hand: HandSetting::Left,
+            anchored_width_m: 0.36,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LaserSettings {
+    /// Trigger pull that presses a key (0 to 1).
+    pub press_threshold: f32,
+    /// Trigger pull below which a press is released.
+    pub release_threshold: f32,
+    /// A held key is cancelled when the laser moves farther than this
+    /// fraction of the key size outside the key (design Section 3.3).
+    pub cancel_margin: f32,
+    /// Extra pixels around the hovered element before hover moves on.
+    pub hover_margin_px: f32,
+    /// One Euro Filter smoothing of the laser point.
+    pub smoothing: bool,
+    pub smoothing_min_cutoff_hz: f32,
+    pub smoothing_beta: f32,
+    /// Tilts the laser up (positive) or down relative to the controller.
+    pub ray_pitch_deg: f32,
+    /// Pulling the trigger while pointing away from the keyboard closes it.
+    /// Off by default so fast aiming never closes the keyboard by mistake.
+    pub dismiss_on_outside_click: bool,
+}
+
+impl Default for LaserSettings {
+    fn default() -> Self {
+        Self {
+            press_threshold: 0.70,
+            release_threshold: 0.40,
+            cancel_margin: 0.40,
+            hover_margin_px: 12.0,
+            smoothing: true,
+            smoothing_min_cutoff_hz: 2.0,
+            smoothing_beta: 0.01,
+            ray_pitch_deg: 0.0,
+            dismiss_on_outside_click: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RepeatSettings {
+    pub delay_ms: u32,
+    pub interval_ms: u32,
+}
+
+impl Default for RepeatSettings {
+    fn default() -> Self {
+        Self {
+            delay_ms: 400,
+            interval_ms: 70,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HapticSettings {
+    pub enabled: bool,
+    pub hover_us: u32,
+    pub hover_amplitude: f32,
+    pub press_us: u32,
+    pub press_amplitude: f32,
+}
+
+impl Default for HapticSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hover_us: 300,
+            hover_amplitude: 0.15,
+            press_us: 1500,
+            press_amplitude: 0.5,
+        }
+    }
+}
+
+/// Everything stored in `config.json`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// File format version.
+    pub version: u32,
+    pub placement: PlacementSettings,
+    pub laser: LaserSettings,
+    pub key_repeat: RepeatSettings,
+    pub haptics: HapticSettings,
+    pub language: UiLanguage,
+    /// Font family to prefer over the defaults (for example a font you
+    /// installed for your user only).
+    pub font_family: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: Self::VERSION,
+            placement: PlacementSettings::default(),
+            laser: LaserSettings::default(),
+            key_repeat: RepeatSettings::default(),
+            haptics: HapticSettings::default(),
+            language: UiLanguage::default(),
+            font_family: None,
+        }
+    }
+}
+
+/// Errors while reading the settings file.
+#[derive(Debug)]
+pub enum SettingsError {
+    Io(io::Error),
+    /// The file is not valid settings JSON; defaults are used instead.
+    Parse(serde_json::Error),
+}
+
+impl fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "cannot read settings: {e}"),
+            Self::Parse(e) => write!(f, "settings file is not valid: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for SettingsError {}
+
+fn finite_or(v: f32, default: f32) -> f32 {
+    if v.is_finite() { v } else { default }
+}
+
+impl Settings {
+    pub const VERSION: u32 = 1;
+
+    /// Clamps every value into a range that keeps the keyboard usable, so
+    /// a hand-edited file cannot place it out of reach.
+    pub fn sanitized(mut self) -> Self {
+        let d = Self::default();
+        let p = &mut self.placement;
+        p.distance_m = finite_or(p.distance_m, d.placement.distance_m).clamp(0.3, 2.0);
+        p.below_eye_deg = finite_or(p.below_eye_deg, d.placement.below_eye_deg).clamp(-10.0, 60.0);
+        p.width_m = finite_or(p.width_m, d.placement.width_m).clamp(0.3, 1.5);
+        p.curvature = finite_or(p.curvature, d.placement.curvature).clamp(0.0, 0.5);
+        p.follow_time_s = finite_or(p.follow_time_s, d.placement.follow_time_s).clamp(0.0, 3.0);
+        p.anchored_width_m =
+            finite_or(p.anchored_width_m, d.placement.anchored_width_m).clamp(0.2, 0.8);
+        let l = &mut self.laser;
+        l.press_threshold = finite_or(l.press_threshold, d.laser.press_threshold).clamp(0.2, 1.0);
+        l.release_threshold = finite_or(l.release_threshold, d.laser.release_threshold)
+            .clamp(0.05, l.press_threshold - 0.05);
+        l.cancel_margin = finite_or(l.cancel_margin, d.laser.cancel_margin).clamp(0.0, 2.0);
+        l.hover_margin_px = finite_or(l.hover_margin_px, d.laser.hover_margin_px).clamp(0.0, 60.0);
+        l.smoothing_min_cutoff_hz =
+            finite_or(l.smoothing_min_cutoff_hz, d.laser.smoothing_min_cutoff_hz).clamp(0.05, 30.0);
+        l.smoothing_beta = finite_or(l.smoothing_beta, d.laser.smoothing_beta).clamp(0.0, 1.0);
+        l.ray_pitch_deg = finite_or(l.ray_pitch_deg, 0.0).clamp(-90.0, 90.0);
+        let r = &mut self.key_repeat;
+        r.delay_ms = r.delay_ms.clamp(100, 2000);
+        r.interval_ms = r.interval_ms.clamp(20, 1000);
+        let h = &mut self.haptics;
+        h.hover_us = h.hover_us.min(3999);
+        h.press_us = h.press_us.min(3999);
+        h.hover_amplitude = finite_or(h.hover_amplitude, 0.0).clamp(0.0, 1.0);
+        h.press_amplitude = finite_or(h.press_amplitude, 0.0).clamp(0.0, 1.0);
+        self.version = Self::VERSION;
+        self
+    }
+
+    /// Parses settings JSON. Unknown fields are ignored and missing fields
+    /// take their defaults, so older and newer files both load.
+    pub fn from_json(text: &str) -> Result<Self, SettingsError> {
+        serde_json::from_str::<Self>(text)
+            .map(Self::sanitized)
+            .map_err(SettingsError::Parse)
+    }
+
+    /// Reads the settings file; a missing file gives the defaults.
+    pub fn load(path: &Path) -> Result<Self, SettingsError> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Self::from_json(&text),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(SettingsError::Io(e)),
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("settings serialize to JSON")
+    }
+
+    /// Writes the file atomically: a temporary file in the same folder is
+    /// written and flushed to disk, then renamed over `config.json`. Readers
+    /// see either the old or the new file, never a partial one.
+    pub fn save_atomic(&self, path: &Path) -> io::Result<()> {
+        let dir = path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config.json");
+        let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+        let result = (|| {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(self.to_json().as_bytes())?;
+            f.write_all(b"\n")?;
+            f.sync_all()?;
+            drop(f);
+            std::fs::rename(&tmp, path)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("trimasel-settings-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn missing_file_gives_defaults() {
+        let d = temp_dir("missing");
+        assert_eq!(
+            Settings::load(&d.join("config.json")).unwrap(),
+            Settings::default()
+        );
+    }
+
+    #[test]
+    fn save_then_load_round_trips_and_leaves_no_temp_file() {
+        let d = temp_dir("roundtrip");
+        let path = d.join("config.json");
+        let mut s = Settings::default();
+        s.placement.mode = PlacementMode::Head;
+        s.laser.dismiss_on_outside_click = true;
+        s.font_family = Some("BIZ UDPGothic".into());
+        s.save_atomic(&path).unwrap();
+        s.placement.mode = PlacementMode::Controller;
+        s.save_atomic(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), s);
+        let names: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, vec!["config.json".to_owned()]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn partial_and_unknown_fields_load() {
+        let s =
+            Settings::from_json(r#"{ "placement": { "mode": "controller" }, "future_field": 1 }"#)
+                .unwrap();
+        assert_eq!(s.placement.mode, PlacementMode::Controller);
+        assert_eq!(s.placement.distance_m, 0.75);
+        assert!(!s.laser.dismiss_on_outside_click, "off by default");
+    }
+
+    #[test]
+    fn out_of_range_values_are_clamped() {
+        let s = Settings::from_json(
+            r#"{ "placement": { "distance_m": 50, "curvature": -1 },
+                 "laser": { "press_threshold": 0.3, "release_threshold": 0.9 } }"#,
+        )
+        .unwrap();
+        assert_eq!(s.placement.distance_m, 2.0);
+        assert_eq!(s.placement.curvature, 0.0);
+        assert!(s.laser.release_threshold < s.laser.press_threshold);
+    }
+
+    #[test]
+    fn invalid_json_is_an_error() {
+        assert!(matches!(
+            Settings::from_json("{ not json"),
+            Err(SettingsError::Parse(_))
+        ));
+    }
+}
