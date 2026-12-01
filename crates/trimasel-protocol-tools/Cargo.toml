@@ -1,0 +1,20 @@
+[package]
+name = "trimasel-protocol-tools"
+description = "Headless host and test client for TRIMASEL's local protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+trimasel-conversion.workspace = true
+trimasel-platform.workspace = true
+trimasel-protocol.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+trimasel-mozc.workspace = true
+
+[lints]
+workspace = true

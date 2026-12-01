@@ -1,0 +1,18 @@
+[package]
+name = "trimasel-protocol"
+description = "TRIMASEL's local protocol (ASTAROT mode): v1 messages, framing, session server, and client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+trimasel-conversion.workspace = true
+trimasel-platform.workspace = true
+
+[lints]
+workspace = true

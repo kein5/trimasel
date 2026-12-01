@@ -1,15 +1,20 @@
 //! Unix adapters available for a future Linux build (design Section 4.7).
 //!
 //! Mozc on Linux serves its session IPC on an abstract Unix domain socket.
-//! This transport is compiled on Unix targets but has not been tested
-//! against a Linux Mozc server yet. A Linux `ProcessSupervisor`
+//! [`UnixSocketTransport`] is compiled on Unix targets but has not been
+//! tested against a Linux Mozc server yet. TRIMASEL's local protocol uses
+//! [`UnixSocketListener`] and [`UnixSocketStream`] on a socket file in a
+//! folder only the current user can open. A Linux `ProcessSupervisor`
 //! (`PR_SET_PDEATHSIG`, process groups, or pidfd) is not implemented yet.
 
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::ipc::{IpcTransport, TransportError};
+use crate::ipc::{IpcListener, IpcStream, IpcTransport, TransportError};
 
 /// One connection per round trip over a Unix domain socket path.
 #[derive(Clone, Copy, Debug, Default)]
@@ -52,5 +57,239 @@ impl IpcTransport for UnixSocketTransport {
             .read_to_end(&mut response)
             .map_err(|e| io_err(e, "read"))?;
         Ok(response)
+    }
+}
+
+/// Default local-protocol socket for the current user:
+/// `$XDG_RUNTIME_DIR/trimasel/ipc-v1.sock`.
+///
+/// `$XDG_RUNTIME_DIR` is private to the user, and the `trimasel` folder is
+/// created with mode `0700`.
+pub fn local_protocol_endpoint() -> io::Result<String> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "XDG_RUNTIME_DIR is not set"))?;
+    let path = runtime.join("trimasel").join("ipc-v1.sock");
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "socket path is not UTF-8"))
+}
+
+/// One connected local-protocol stream over a Unix domain socket.
+#[derive(Debug)]
+pub struct UnixSocketStream(UnixStream);
+
+impl UnixSocketStream {
+    /// Connects to a listening [`UnixSocketListener`].
+    pub fn connect(endpoint: &str) -> Result<Self, TransportError> {
+        UnixStream::connect(endpoint)
+            .map(Self)
+            .map_err(|e| io_err(e, "connect"))
+    }
+}
+
+impl Read for UnixSocketStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Write for UnixSocketStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl IpcStream for UnixSocketStream {
+    fn try_clone(&self) -> io::Result<Self> {
+        self.0.try_clone().map(Self)
+    }
+
+    fn shutdown(&self) {
+        // Shutting down the socket (not just this descriptor) wakes a read
+        // blocked on any clone.
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// Local-protocol listener on a Unix domain socket file.
+///
+/// The parent folder is created with mode `0700` and the socket file gets
+/// mode `0600`, so only the current user can connect. The socket file is
+/// removed when the listener is dropped.
+#[derive(Debug)]
+pub struct UnixSocketListener {
+    listener: UnixListener,
+    path: PathBuf,
+    endpoint: String,
+    closed: AtomicBool,
+}
+
+impl UnixSocketListener {
+    /// Binds `endpoint`. Fails with [`TransportError::AddressInUse`] when
+    /// another listener answers on it; a stale socket file left by a crashed
+    /// process is replaced.
+    pub fn bind(endpoint: &str) -> Result<Self, TransportError> {
+        let path = PathBuf::from(endpoint);
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            create_private_dir(parent).map_err(|e| io_err(e, "create socket folder"))?;
+        }
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_socket() => {
+                if UnixStream::connect(&path).is_ok() {
+                    return Err(TransportError::AddressInUse);
+                }
+                std::fs::remove_file(&path).map_err(|e| io_err(e, "remove stale socket"))?;
+            }
+            Ok(_) => return Err(TransportError::AddressInUse),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_err(e, "stat socket")),
+        }
+        let listener = UnixListener::bind(&path).map_err(|e| match e.kind() {
+            io::ErrorKind::AddrInUse => TransportError::AddressInUse,
+            _ => io_err(e, "bind"),
+        })?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| io_err(e, "chmod socket"))?;
+        Ok(Self {
+            listener,
+            path,
+            endpoint: endpoint.to_owned(),
+            closed: AtomicBool::new(false),
+        })
+    }
+}
+
+/// Creates `dir` with mode `0700` when it does not exist yet. An existing
+/// folder keeps its mode (for example a shared test folder).
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
+impl IpcListener for UnixSocketListener {
+    type Stream = UnixSocketStream;
+
+    fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    fn accept(&self) -> Result<UnixSocketStream, TransportError> {
+        loop {
+            if self.closed.load(Ordering::SeqCst) {
+                return Err(TransportError::Closed);
+            }
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    if self.closed.load(Ordering::SeqCst) {
+                        return Err(TransportError::Closed);
+                    }
+                    return Ok(UnixSocketStream(stream));
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(io_err(e, "accept")),
+            }
+        }
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        // Wake a blocked accept with a throwaway connection.
+        let _ = UnixStream::connect(&self.path);
+    }
+}
+
+impl Drop for UnixSocketListener {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn temp_endpoint(name: &str) -> (PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("trimasel-ut-{}-{name}", std::process::id()));
+        let sock = dir.join("ipc.sock");
+        (dir, sock.to_str().unwrap().to_owned())
+    }
+
+    #[test]
+    fn stream_round_trip_and_private_modes() {
+        let (dir, endpoint) = temp_endpoint("rt");
+        let listener = UnixSocketListener::bind(&endpoint).unwrap();
+        let mode = std::fs::metadata(&endpoint).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let dir_mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+        assert_eq!(dir_mode & 0o777, 0o700);
+
+        let mut client = UnixSocketStream::connect(&endpoint).unwrap();
+        let mut server = listener.accept().unwrap();
+        client.write_all(b"ping\n").unwrap();
+        let mut buf = [0u8; 5];
+        server.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"ping\n");
+        drop(listener);
+        assert!(!Path::new(&endpoint).exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn second_listener_is_refused_and_stale_socket_is_replaced() {
+        let (dir, endpoint) = temp_endpoint("dup");
+        let first = UnixSocketListener::bind(&endpoint).unwrap();
+        assert_eq!(
+            UnixSocketListener::bind(&endpoint).unwrap_err(),
+            TransportError::AddressInUse
+        );
+        drop(first);
+        // A crashed server leaves its socket file behind with nobody
+        // listening (std's listener does not remove the file on drop).
+        drop(UnixListener::bind(&endpoint).unwrap());
+        assert!(Path::new(&endpoint).exists());
+        let _ = UnixSocketListener::bind(&endpoint).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn close_wakes_accept_and_shutdown_wakes_read() {
+        let (dir, endpoint) = temp_endpoint("close");
+        let listener = Arc::new(UnixSocketListener::bind(&endpoint).unwrap());
+        let l2 = Arc::clone(&listener);
+        let acceptor = std::thread::spawn(move || l2.accept());
+        std::thread::sleep(Duration::from_millis(50));
+        listener.close();
+        assert_eq!(
+            acceptor.join().unwrap().unwrap_err(),
+            TransportError::Closed
+        );
+
+        let listener = UnixSocketListener::bind(&format!("{endpoint}2")).unwrap();
+        let _client = UnixSocketStream::connect(listener.endpoint()).unwrap();
+        let server = listener.accept().unwrap();
+        let mut reader = server.try_clone().unwrap();
+        let blocked = std::thread::spawn(move || reader.read(&mut [0u8; 8]).unwrap());
+        std::thread::sleep(Duration::from_millis(50));
+        server.shutdown();
+        assert_eq!(blocked.join().unwrap(), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn missing_socket_is_not_found() {
+        assert_eq!(
+            UnixSocketStream::connect("/nonexistent/trimasel/ipc.sock").unwrap_err(),
+            TransportError::NotFound
+        );
     }
 }

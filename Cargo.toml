@@ -4,6 +4,8 @@ members = [
     "crates/trimasel-conversion",
     "crates/trimasel-platform",
     "crates/trimasel-mozc",
+    "crates/trimasel-protocol",
+    "crates/trimasel-protocol-tools",
 ]
 
 [workspace.package]
@@ -17,10 +19,15 @@ publish = false
 [workspace.dependencies]
 trimasel-conversion = { path = "crates/trimasel-conversion" }
 trimasel-platform = { path = "crates/trimasel-platform" }
+trimasel-mozc = { path = "crates/trimasel-mozc" }
+trimasel-protocol = { path = "crates/trimasel-protocol" }
 # Versions are pinned exactly; see docs/m1-conversion-core.md for release dates
 # and licenses (14-day rule in AGENTS.md).
 prost = { version = "=0.14.6", default-features = false, features = ["std", "derive"] }
 windows-sys = { version = "=0.61.2" }
+# Local protocol JSON (M5); release dates and licenses in docs/m5-local-protocol.md.
+serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

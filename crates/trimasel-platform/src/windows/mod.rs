@@ -1,12 +1,19 @@
-//! Windows v1 adapters: Named Pipe transport, Job Object supervision,
-//! Low-integrity profile folder, and a per-user single-instance lock.
+//! Windows v1 adapters: Named Pipe transport for the Mozc session IPC, the
+//! current-user Named Pipe endpoint of TRIMASEL's local protocol, Job Object
+//! supervision, Low-integrity profile folder, and a per-user single-instance
+//! lock.
 
 mod handle;
 mod job;
+mod local_pipe;
 mod pipe;
 mod security;
 
 pub use job::JobObjectSupervisor;
+pub use local_pipe::{
+    LOCAL_PIPE_PREFIX, NamedPipeListener, NamedPipeStream, current_user_sid,
+    local_protocol_endpoint,
+};
 pub use pipe::NamedPipeTransport;
 pub use security::{SingleInstanceLock, ensure_low_integrity_dir};
 

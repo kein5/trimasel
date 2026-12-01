@@ -1,0 +1,321 @@
+# M5 local protocol: ASTAROT mode IPC (`v1`)
+
+Status: first M5 work package (Issue #10), 2026-12-01. Authoritative language: English; the Japanese edition follows ([日本語](#日本語)).
+
+This document is the wire reference for TRIMASEL's local protocol (design Section 4.5, D3). A thin receiver in ASTAROT, or in any other app, implements the client side against it.
+
+## 1. What this package contains
+
+| Path | Role |
+|---|---|
+| `crates/trimasel-platform` (`ipc.rs`) | New connection-oriented boundary next to M1's `IpcTransport`: `IpcListener` (server endpoint) and `IpcStream` (one connected byte stream that can be cloned and shut down from any thread). New `TransportError` variants: `AddressInUse`, `UntrustedServer`, `Closed`. |
+| `crates/trimasel-platform` (`windows/local_pipe.rs`) | Windows adapter: `NamedPipeListener`, `NamedPipeStream`, `local_protocol_endpoint()`, `current_user_sid()`. |
+| `crates/trimasel-platform` (`unix.rs`) | Unix adapter: `UnixSocketListener`, `UnixSocketStream`, `local_protocol_endpoint()`. |
+| `crates/trimasel-protocol` | OS-independent protocol: `message` (`v1` messages and JSON encoding), `frame` (NDJSON framing), `field` (model of the client's field), `server` (`ProtocolServer`, the session state machine with no I/O), `runtime` (`ServerRuntime`, threads over an `IpcListener`), `client` (`ProtocolClient`), `local` (picks the platform endpoint), `testing` (`EchoEngine`, a composing test engine that records every call). |
+| `crates/trimasel-protocol-tools` | `trimasel-protocol-host` (headless host that serves the protocol and takes keys from its console or a script, standing in for the M2 overlay) and `trimasel-protocol-client` (standalone test client). |
+
+`message`, `frame`, `field`, `server`, and `runtime` contain no OS-specific code. Only `local` chooses between the Windows and Unix adapters.
+
+## 2. Transport and framing
+
+**Windows (D3).** The endpoint is the Named Pipe `\\.\pipe\trimasel-ipc-v1-<user-sid>`, where `<user-sid>` is the string SID of the user running TRIMASEL (for example `S-1-5-21-…-1001`).
+
+- Every pipe instance has the security descriptor `O:<user-sid>D:P(A;;GA;;;<user-sid>)`: the current user owns it, and the protected DACL grants access to that user only. Remote clients are rejected (`PIPE_REJECT_REMOTE_CLIENTS`).
+- TRIMASEL creates the first instance with `FILE_FLAG_FIRST_PIPE_INSTANCE`. If another process already created a pipe with that name, TRIMASEL refuses to start serving instead of sharing the name. One unconnected instance always waits, so the name stays reserved between clients.
+- The pipe is in byte mode. Clients should open it with `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` and check that the pipe owner is their own user SID before sending text. `trimasel-protocol-client` does both.
+
+**Linux and other Unix systems.** The endpoint is the socket file `$XDG_RUNTIME_DIR/trimasel/ipc-v1.sock`. The `trimasel` folder is created with mode `0700` and the socket with mode `0600`. A stale socket file left by a crashed process is replaced; a socket that still answers makes the second server fail with `AddressInUse`.
+
+**Framing.** Each frame is one UTF-8 JSON object followed by `\n` (newline-delimited JSON). JSON escapes newlines inside strings, so a frame never contains a raw newline. A trailing `\r` is accepted and empty lines are skipped. A frame may hold at most 1 MiB (1,048,576 bytes, without the newline). A malformed frame affects only itself: TRIMASEL answers with `error` and continues reading at the next newline.
+
+## 3. Messages (`v1`)
+
+Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ignored, so a later revision can add optional fields without breaking `v1` peers. A frame with another `v` gets `error` (`unsupported_version`, `recoverable: false`), and TRIMASEL then closes the connection.
+
+**Text positions** (`cursor_pos`, `selection_end`, `updated_cursor_pos`, `cursor`) count Unicode scalar values (code points), not UTF-16 code units or bytes. A JavaScript client counts with `[...text].length`, not `text.length`.
+
+### Client → TRIMASEL
+
+| Type | Fields (`?` = optional) | Meaning |
+|---|---|---|
+| `hello` | `client_name` (1–128 chars), `client_version?`, `capabilities?` (string array; `v1` defines none) | First message on a connection. Only `hello`, `ping`, `pong`, and `error` are accepted before it. |
+| `open_keyboard` | `session_id` (1–128 chars, chosen by the client), `request_id?`, `field_id` (1–256 chars), `initial_text?` (default `""`), `cursor_pos?` (default: end of text), `selection_end?`, `field_hint?` (`chat` default, `search`, `multiline`, `ascii_preferred`, `password`), `purpose?` (label, ≤ 256 chars), `max_length?`, `anchor_pose?` | Show the keyboard for one field. `selection_end` marks a selection between it and `cursor_pos`; the first commit replaces it. `anchor_pose` is `{"position":[x,y,z],"orientation":[x,y,z,w]}` in SteamVR's standing tracking space (meters, unit quaternion). An unknown `field_hint` is rejected. |
+| `commit_ack` | `session_id`, `commit_id`, `accepted`, `updated_text?`, `updated_cursor_pos?` | Result of applying a `commit`. Send `updated_text` and `updated_cursor_pos` every time; TRIMASEL uses them as the new conversion context and as its model of the field. |
+| `close_keyboard` | `session_id`, `reason` (`field_closed`, `app_hidden`, `user_action`; unknown values still close) | The field closed. |
+| `ping` / `pong` | `ts_ms` | `pong` echoes the `ts_ms` of the `ping`. Clients must answer TRIMASEL's `ping`. |
+| `error` | `code`, `message`, `session_id?`, `request_id?`, `recoverable` | Client-side problem report. TRIMASEL never answers an `error` with an `error`. |
+
+### TRIMASEL → client
+
+| Type | Fields | Meaning |
+|---|---|---|
+| `welcome` | `protocol_version` (1), `server_version`, `engine_status` (`ready`, `starting`, `degraded`), `capabilities` | Reply to `hello`. `capabilities` lists `composition_update`, `edit_mode`, `submit_field`, and, while Japanese conversion runs, `kana_kanji` and `zenz_rescoring`. `degraded` means typing works as direct ASCII input. |
+| `keyboard_opened` | `session_id`, `request_id?` | The keyboard is bound to the field. |
+| `composition_update` | `session_id`, `preedit`, `segments` (`[{"text", "style": "plain"\|"underline"\|"highlight"}]`), `active_segment` (index or `null`), `cursor` | Live preview of the uncommitted composition. Sent only when it changes; an empty `preedit` clears it. Clients that only apply commits may ignore it. Never sent for password fields. |
+| `commit` | `session_id`, `commit_id` (1, 2, … per session), `text`, `edit_mode` (`insert_at_cursor`, `replace_selection`, `replace_all`), `submit_field`, `cursor_pos?` | Apply `text` to the field, then send `commit_ack`. `replace_all` replaces the whole field and moves the cursor to `cursor_pos`. `submit_field: true` (with empty `text`) means the user pressed the final send key. |
+| `keyboard_closed` | `session_id`, `reason` (`submitted`, `user_dismissed`, `cancelled`, `client_closed`, `superseded`), `has_draft` | The session ended. `has_draft` is `true` when TRIMASEL keeps uncommitted text for this field. |
+| `ping` / `pong` | `ts_ms` | TRIMASEL pings a client that has been silent for 10 s. |
+| `error` | `code`, `message`, `session_id?`, `request_id?`, `recoverable` | See the codes below. |
+
+### Error codes
+
+| Code | When | Connection |
+|---|---|---|
+| `unsupported_version` | `v` is not 1 | closed |
+| `busy` | 8 connections are already open | closed |
+| `invalid_field` | `open_keyboard` has an empty or too long id, a cursor or selection beyond the text, or an invalid `anchor_pose` | kept |
+| `engine_unavailable` | No conversion session could be created | kept |
+| `invalid_message` | Not JSON, not an object, missing `v` or `type`, unknown `type`, missing or mistyped field, invalid UTF-8, second `hello` | kept |
+| `handshake_required` | Another message came before `hello` | kept |
+| `unknown_session` | `close_keyboard` or `commit_ack` names no session of this connection | kept |
+| `unknown_commit` | `commit_ack` names no commit waiting for acknowledgement | kept |
+| `frame_too_large` | A frame exceeds 1 MiB | kept |
+
+`error` echoes `session_id` and `request_id` whenever they can be read from the rejected frame.
+
+### Example
+
+```text
+-> {"v":1,"type":"hello","client_name":"astarot","client_version":"1.4.0"}
+<- {"v":1,"type":"welcome","protocol_version":1,"server_version":"0.1.0","engine_status":"ready","capabilities":["composition_update","edit_mode","submit_field","kana_kanji"]}
+-> {"v":1,"type":"open_keyboard","session_id":"s1","field_id":"chatbox","initial_text":"今日は","field_hint":"chat"}
+<- {"v":1,"type":"keyboard_opened","session_id":"s1"}
+<- {"v":1,"type":"composition_update","session_id":"s1","preedit":"はれ","segments":[{"text":"はれ","style":"underline"}],"active_segment":null,"cursor":2}
+<- {"v":1,"type":"commit","session_id":"s1","commit_id":1,"text":"晴れ","edit_mode":"insert_at_cursor","submit_field":false}
+-> {"v":1,"type":"commit_ack","session_id":"s1","commit_id":1,"accepted":true,"updated_text":"今日は晴れ","updated_cursor_pos":5}
+-> {"v":1,"type":"close_keyboard","session_id":"s1","reason":"field_closed"}
+<- {"v":1,"type":"keyboard_closed","session_id":"s1","reason":"client_closed","has_draft":false}
+```
+
+## 4. Session rules
+
+1. **One session at a time.** A new `open_keyboard` from any connection ends the current session: its client gets `keyboard_closed` (`superseded`) before the new client gets `keyboard_opened`.
+2. **Disconnects.** When a client disconnects or stays silent for 30 s (no frame, including no `pong` to TRIMASEL's `ping`), TRIMASEL ends its session (`client_closed`) and keeps serving everyone else. Nothing is sent to the gone client.
+3. **Field context.** For every field except `password`, the text before the cursor (or selection) goes to `ConversionEngine::set_context` as `preceding_text`, and the text after it as `following_text`, each trimmed to 256 characters next to the cursor. TRIMASEL refreshes the context after each commit and from every `commit_ack` that carries `updated_text`.
+4. **Password fields.** TRIMASEL creates no conversion session for a `password` field. `initial_text` and the typed keys never reach the conversion engine, nothing is learned, and no `composition_update` is sent. Printable ASCII keys are committed one by one; other characters are not committed. A password field never keeps a draft, and opening a field as `password` discards any draft it had before.
+5. **Keys outside a composition.** `Enter` submits (`commit` with `submit_field: true`), or inserts `\n` in a `multiline` field. `Backspace` and `Delete` edit TRIMASEL's model of the field and send a `replace_all` commit with the new text and `cursor_pos`. When a commit was refused without `updated_text`, the model may be wrong, so these keys are not sent until a later `commit_ack` brings `updated_text`. Arrow keys, `Home`, `End`, and `Tab` are not sent to the client in `v1`.
+6. **Submit.** After `submit_field: true`, TRIMASEL ends the session with `keyboard_closed` (`submitted`). `ServerConfig::close_on_submit` turns this off.
+7. **Drafts (D6).** When a session ends by anything other than `cancelled`, TRIMASEL keeps, in memory and per client name and `field_id`, a non-empty composition (with its conversion session) and the texts of commits that the client refused or had not acknowledged. Opening the same field again restores the composition, and the overlay can send the kept texts again. A late `commit_ack` (`accepted: true`) for a session that already ended removes its text from the draft. At most 16 fields keep a draft; the least recently used is dropped. Drafts never leave memory.
+8. **Late messages.** `close_keyboard` and `commit_ack` for one of the last 16 sessions a connection had are accepted silently, so a client and TRIMASEL closing at the same moment cause no error.
+
+## 5. Differences from design Section 4.5
+
+Issue #10 (2026-11-29) is newer than Section 4.5 (last changed 2026-11-28) and lists different fields for some messages. Where they conflict, this package follows Issue #10. Where the issue adds nothing, it keeps the Section 4.5 field.
+
+| Item | Design Section 4.5 | Implemented `v1` | Source of the choice |
+|---|---|---|---|
+| Session id | TRIMASEL assigns `session_id` in `keyboard_opened`; client sends `request_id` | Client chooses `session_id` in `open_keyboard`; `request_id` stays optional and is echoed | Issue #10 |
+| Placement | `placement_hint` | `anchor_pose` (optional pose) | Issue #10 |
+| `open_keyboard` label | none | `purpose` (optional label) | Issue #10 |
+| `welcome` | `v`, `server_version`, `engine_status`, `capabilities` | adds `protocol_version` | Issue #10, plus Section 4.5 |
+| `composition_update` | `preedit_text`, `highlighted_range` | `preedit`, `segments`, `active_segment`, plus `cursor` | Issue #10 (`cursor` added) |
+| `commit` | no cursor field | optional `cursor_pos` for `replace_all` | added so deletions keep the cursor |
+| Error codes | `unsupported_version`, `busy`, `invalid_field`, `engine_unavailable` | adds `invalid_message`, `handshake_required`, `unknown_session`, `unknown_commit`, `frame_too_large` | added for malformed-frame handling |
+| Supersede | "from the same client" | from any client | Issue #10 |
+| Framing | length prefix or NDJSON | NDJSON | choice within Section 4.5 (scripts can use it, a bad frame does not break the stream) |
+| Text positions | not specified | Unicode scalar values | matches `Preedit::cursor` in the conversion boundary |
+
+## 6. Tools and tests
+
+Run the headless host and the test client in two consoles (default endpoint for your user):
+
+```text
+cargo run -p trimasel-protocol-tools --bin trimasel-protocol-host
+cargo run -p trimasel-protocol-tools --bin trimasel-protocol-client -- demo --text "今日は" --close-after 1
+```
+
+Type in the host console: characters are typed one by one, `{space}` converts, `{enter}` commits, and `{enter}` again submits. `--type "<keys>"` types a script each time a keyboard opens. The default `echo` engine does no kana-kanji conversion (it upper-cases on `{space}`). On Windows, `--engine mozkey --bundle <folder>` (or `upstream`) uses the M1 conversion bundle, and `--zenz` turns on Zenz. `trimasel-protocol-client ping` checks the connection, and `repl` sends JSON lines typed by hand. Both tools print `--help`.
+
+```text
+cargo test --workspace
+```
+
+| Acceptance item (Issue #10) | Test |
+|---|---|
+| All `v1` messages, malformed frames, `superseded`, abrupt disconnect | `crates/trimasel-protocol/tests/protocol.rs` (server, no I/O), `crates/trimasel-protocol/tests/transport.rs` (threads and a real endpoint) |
+| Context flows to the engine; password blocks it | `text_before_the_cursor_reaches_the_engine`, `long_context_is_trimmed_to_the_configured_length`, `password_fields_never_reach_the_engine` in `protocol.rs` |
+| Test client runs a full session | `crates/trimasel-protocol-tools/tests/demo.rs` (two processes: hello → open_keyboard → composition_update → commit/commit_ack → close_keyboard → keyboard_closed) |
+| Named Pipe and DACL | `crates/trimasel-platform/src/windows/local_pipe.rs` tests (Windows only) |
+
+## 7. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
+
+Release dates come from crates.io; licenses come from the `license` field and the license files in each published package.
+
+| Component | Version | Released | License | Use |
+|---|---|---|---|---|
+| `serde`, `serde_core`, `serde_derive` | 1.0.229 | 2026-07-18 | MIT OR Apache-2.0 | runtime / derive |
+| `serde_json` | 1.0.154 | 2026-10-11 | MIT OR Apache-2.0 | runtime |
+| `itoa` | 1.0.19 | 2026-11-09 | MIT OR Apache-2.0 | runtime (via `serde_json`) |
+| `memchr` | 2.8.3 | 2026-07-08 | Unlicense OR MIT | runtime (via `serde_json`) |
+| `zmij` | 1.0.23 | 2026-07-13 | MIT | runtime (via `serde_json`) |
+| `syn` | 3.0.10 | 2026-11-09 | MIT OR Apache-2.0 | build (via `serde_derive`) |
+
+`proc-macro2`, `quote`, and `unicode-ident` are shared with M1 at the versions recorded in [m1-conversion-core.md](m1-conversion-core.md). Every license above permits redistribution with TRIMASEL's MIT application; their texts go into `NOTICE.md` before binaries are distributed (M6).
+
+## 8. Not verified yet
+
+- **Windows run.** These changes were built and tested on Linux (Unix domain socket). The Windows adapter passed `cargo clippy --target x86_64-pc-windows-msvc` but has not run: the Named Pipe tests, the DACL check, and the transport tests over the pipe still need `cargo test --workspace` on Windows.
+- **ASTAROT thin receiver.** No end-to-end check with ASTAROT's receiver has been run, and no versions can be recorded yet. It needs ASTAROT's receiver built against Section 3 of this document, and the M2 overlay for real VR text entry; until then the headless host stands in for the overlay.
+- **Mozkey through the host.** `--engine mozkey` has not been run; the M1 bundle tests cover the context path into Mozc (`set_context`).
+
+---
+
+# 日本語
+
+状態: M5（Issue #10）の最初の作業単位、2026-12-01。英語版を正本とします。
+
+この文書は TRIMASEL のローカルプロトコル（設計書 4.5節、D3）の通信仕様です。ASTAROT などのアプリの薄い受信側は、この仕様に沿ってクライアント側を実装します。
+
+## 1. この作業単位に含まれるもの
+
+| パス | 役割 |
+|---|---|
+| `crates/trimasel-platform`（`ipc.rs`） | M1 の `IpcTransport` の隣に、接続型の境界を追加: `IpcListener`（サーバーの待ち受け口）と `IpcStream`（接続済みのバイト列。複製でき、どのスレッドからでも終了できる）。`TransportError` に `AddressInUse`、`UntrustedServer`、`Closed` を追加。 |
+| `crates/trimasel-platform`（`windows/local_pipe.rs`） | Windows 実装: `NamedPipeListener`、`NamedPipeStream`、`local_protocol_endpoint()`、`current_user_sid()`。 |
+| `crates/trimasel-platform`（`unix.rs`） | Unix 実装: `UnixSocketListener`、`UnixSocketStream`、`local_protocol_endpoint()`。 |
+| `crates/trimasel-protocol` | OS に依存しないプロトコル本体: `message`（`v1` のメッセージと JSON 符号化）、`frame`（NDJSON のフレーミング）、`field`（クライアントの入力欄のモデル）、`server`（入出力を持たないセッション状態機械 `ProtocolServer`）、`runtime`（`IpcListener` の上でスレッドを動かす `ServerRuntime`）、`client`（`ProtocolClient`）、`local`（プラットフォームの待ち受け口を選ぶ）、`testing`（呼び出しをすべて記録する、組み立て中の文字列を持つ試験用エンジン `EchoEngine`）。 |
+| `crates/trimasel-protocol-tools` | `trimasel-protocol-host`（M2 のオーバーレイの代わりに、コンソールかスクリプトからキーを受けてプロトコルを提供する画面なしのホスト）と `trimasel-protocol-client`（単体のテストクライアント）。 |
+
+`message`、`frame`、`field`、`server`、`runtime` には OS 固有のコードがありません。Windows と Unix の実装を選ぶのは `local` だけです。
+
+## 2. 通信路とフレーミング
+
+**Windows（D3）。** 待ち受け口は名前付きパイプ `\\.\pipe\trimasel-ipc-v1-<user-sid>` です。`<user-sid>` は TRIMASEL を動かしている利用者の SID の文字列（例: `S-1-5-21-…-1001`）です。
+
+- パイプの各インスタンスはセキュリティ記述子 `O:<user-sid>D:P(A;;GA;;;<user-sid>)` を持ちます。所有者は現在の利用者で、継承を受けない DACL はその利用者だけに接続を許します。リモートからの接続は拒否します（`PIPE_REJECT_REMOTE_CLIENTS`）。
+- TRIMASEL は最初のインスタンスを `FILE_FLAG_FIRST_PIPE_INSTANCE` 付きで作ります。同じ名前のパイプを別のプロセスが先に作っていた場合、名前を共有せずに待ち受けを中止します。未接続のインスタンスを常に1つ用意しておくため、クライアントの切り替わりの間も名前は確保されたままです。
+- パイプはバイトモードです。クライアントは `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` で開き、文字を送る前にパイプの所有者が自分の SID であることを確かめてください。`trimasel-protocol-client` は両方を行います。
+
+**Linux などの Unix。** 待ち受け口はソケットファイル `$XDG_RUNTIME_DIR/trimasel/ipc-v1.sock` です。`trimasel` フォルダーはモード `0700`、ソケットはモード `0600` で作ります。異常終了したプロセスが残した古いソケットファイルは置き換えます。応答するソケットがすでにある場合、2つ目のサーバーは `AddressInUse` で失敗します。
+
+**フレーミング。** 1フレームは UTF-8 の JSON オブジェクト1つと、その後ろの `\n` です（改行区切り JSON）。JSON は文字列内の改行をエスケープするため、フレームに生の改行は入りません。末尾の `\r` は受け付け、空行は読み飛ばします。1フレームの上限は 1 MiB（改行を除いて 1,048,576 バイト）です。不正なフレームはそのフレームだけに影響します。TRIMASEL は `error` を返し、次の改行から読み直します。
+
+## 3. メッセージ（`v1`）
+
+どのフレームも `"v": 1` と `"type"` を持ちます。受け手が知らない項目は無視するため、後の改訂で任意の項目を足しても `v1` の相手は動き続けます。`v` が 1 以外のフレームには `error`（`unsupported_version`、`recoverable: false`）を返し、TRIMASEL は接続を閉じます。
+
+**文字位置**（`cursor_pos`、`selection_end`、`updated_cursor_pos`、`cursor`）は Unicode のスカラー値（コードポイント）で数えます。UTF-16 のコード単位やバイト数ではありません。JavaScript のクライアントは `text.length` ではなく `[...text].length` で数えます。
+
+### クライアント → TRIMASEL
+
+| 種別 | 項目（`?` は任意） | 意味 |
+|---|---|---|
+| `hello` | `client_name`（1〜128文字）、`client_version?`、`capabilities?`（文字列の配列。`v1` では定義なし） | 接続の最初のメッセージ。これより前に受け付けるのは `hello`、`ping`、`pong`、`error` だけ。 |
+| `open_keyboard` | `session_id`（1〜128文字、クライアントが決める）、`request_id?`、`field_id`（1〜256文字）、`initial_text?`（既定は `""`）、`cursor_pos?`（既定は文末）、`selection_end?`、`field_hint?`（既定の `chat`、`search`、`multiline`、`ascii_preferred`、`password`）、`purpose?`（表示用の名前、256文字以内）、`max_length?`、`anchor_pose?` | 1つの入力欄に対してキーボードを表示する。`selection_end` は `cursor_pos` との間の選択範囲を表し、最初の確定で置き換わる。`anchor_pose` は SteamVR の立位トラッキング空間での姿勢 `{"position":[x,y,z],"orientation":[x,y,z,w]}`（メートル、単位四元数）。知らない `field_hint` は拒否する。 |
+| `commit_ack` | `session_id`、`commit_id`、`accepted`、`updated_text?`、`updated_cursor_pos?` | `commit` を反映した結果。`updated_text` と `updated_cursor_pos` は毎回送ること。TRIMASEL はこれを新しい変換文脈と入力欄のモデルに使う。 |
+| `close_keyboard` | `session_id`、`reason`（`field_closed`、`app_hidden`、`user_action`。知らない値でも閉じる） | 入力欄が閉じた。 |
+| `ping` / `pong` | `ts_ms` | `pong` は `ping` の `ts_ms` をそのまま返す。クライアントは TRIMASEL の `ping` に必ず応答する。 |
+| `error` | `code`、`message`、`session_id?`、`request_id?`、`recoverable` | クライアント側の問題の報告。TRIMASEL は `error` に `error` で応答しない。 |
+
+### TRIMASEL → クライアント
+
+| 種別 | 項目 | 意味 |
+|---|---|---|
+| `welcome` | `protocol_version`（1）、`server_version`、`engine_status`（`ready`、`starting`、`degraded`）、`capabilities` | `hello` への応答。`capabilities` には `composition_update`、`edit_mode`、`submit_field` と、日本語変換が動いている間は `kana_kanji` と `zenz_rescoring` が入る。`degraded` は ASCII の直接入力で打てる状態を表す。 |
+| `keyboard_opened` | `session_id`、`request_id?` | キーボードが入力欄に結び付いた。 |
+| `composition_update` | `session_id`、`preedit`、`segments`（`[{"text", "style": "plain"\|"underline"\|"highlight"}]`）、`active_segment`（番号か `null`）、`cursor` | 未確定の文字列の表示用の情報。変化したときだけ送り、`preedit` が空なら表示を消す。確定だけを扱うクライアントは無視してよい。パスワード欄では送らない。 |
+| `commit` | `session_id`、`commit_id`（セッションごとに 1, 2, …）、`text`、`edit_mode`（`insert_at_cursor`、`replace_selection`、`replace_all`）、`submit_field`、`cursor_pos?` | `text` を入力欄に反映し、`commit_ack` を返す。`replace_all` は入力欄全体を置き換えてカーソルを `cursor_pos` に移す。`submit_field: true`（`text` は空）は利用者が最後の送信キーを押したことを表す。 |
+| `keyboard_closed` | `session_id`、`reason`（`submitted`、`user_dismissed`、`cancelled`、`client_closed`、`superseded`）、`has_draft` | セッションが終わった。`has_draft` が `true` のとき、TRIMASEL はこの入力欄の未確定の文字を保持している。 |
+| `ping` / `pong` | `ts_ms` | TRIMASEL は10秒間何も送ってこないクライアントに `ping` を送る。 |
+| `error` | `code`、`message`、`session_id?`、`request_id?`、`recoverable` | 下の表を参照。 |
+
+### エラーコード
+
+| コード | 条件 | 接続 |
+|---|---|---|
+| `unsupported_version` | `v` が 1 でない | 閉じる |
+| `busy` | すでに8本の接続がある | 閉じる |
+| `invalid_field` | `open_keyboard` の id が空か長すぎる、カーソルや選択範囲が文字列の外、`anchor_pose` が不正 | 保つ |
+| `engine_unavailable` | 変換セッションを作れなかった | 保つ |
+| `invalid_message` | JSON でない、オブジェクトでない、`v` か `type` がない、知らない `type`、項目の欠落や型の誤り、UTF-8 として不正、2回目の `hello` | 保つ |
+| `handshake_required` | `hello` より前に他のメッセージが来た | 保つ |
+| `unknown_session` | `close_keyboard` や `commit_ack` がこの接続のセッションを指していない | 保つ |
+| `unknown_commit` | `commit_ack` が確認待ちの確定を指していない | 保つ |
+| `frame_too_large` | フレームが 1 MiB を超えた | 保つ |
+
+`error` は、拒否したフレームから読み取れた `session_id` と `request_id` を返します。
+
+### 例
+
+```text
+-> {"v":1,"type":"hello","client_name":"astarot","client_version":"1.4.0"}
+<- {"v":1,"type":"welcome","protocol_version":1,"server_version":"0.1.0","engine_status":"ready","capabilities":["composition_update","edit_mode","submit_field","kana_kanji"]}
+-> {"v":1,"type":"open_keyboard","session_id":"s1","field_id":"chatbox","initial_text":"今日は","field_hint":"chat"}
+<- {"v":1,"type":"keyboard_opened","session_id":"s1"}
+<- {"v":1,"type":"composition_update","session_id":"s1","preedit":"はれ","segments":[{"text":"はれ","style":"underline"}],"active_segment":null,"cursor":2}
+<- {"v":1,"type":"commit","session_id":"s1","commit_id":1,"text":"晴れ","edit_mode":"insert_at_cursor","submit_field":false}
+-> {"v":1,"type":"commit_ack","session_id":"s1","commit_id":1,"accepted":true,"updated_text":"今日は晴れ","updated_cursor_pos":5}
+-> {"v":1,"type":"close_keyboard","session_id":"s1","reason":"field_closed"}
+<- {"v":1,"type":"keyboard_closed","session_id":"s1","reason":"client_closed","has_draft":false}
+```
+
+## 4. セッションの規則
+
+1. **同時に1セッション。** どの接続から `open_keyboard` が来ても、今のセッションは終わります。前のクライアントに `keyboard_closed`（`superseded`）を送ってから、新しいクライアントに `keyboard_opened` を送ります。
+2. **切断。** クライアントが切断したとき、または30秒間何も送ってこないとき（TRIMASEL の `ping` への `pong` がない場合を含む）、TRIMASEL はそのセッションを終えて（`client_closed`）、ほかの接続への提供を続けます。切断したクライアントには何も送りません。
+3. **入力欄の文脈。** `password` 以外の入力欄では、カーソル（または選択範囲）より前の文字を `preceding_text`、後ろの文字を `following_text` として `ConversionEngine::set_context` に渡します。どちらもカーソルに近い側の256文字までに切り詰めます。確定のたびと、`updated_text` 付きの `commit_ack` を受けるたびに文脈を更新します。
+4. **パスワード欄。** `password` の入力欄には変換セッションを作りません。`initial_text` も打ったキーも変換エンジンには届かず、何も学習せず、`composition_update` も送りません。印字可能な ASCII のキーを1文字ずつ確定し、それ以外の文字は確定しません。パスワード欄は下書きを持たず、`password` として開いた入力欄に以前の下書きがあれば捨てます。
+5. **未確定の文字がないときのキー。** `Enter` は送信（`submit_field: true` の `commit`）になり、`multiline` の入力欄では `\n` を挿入します。`Backspace` と `Delete` は TRIMASEL の入力欄モデルを編集し、新しい文字列と `cursor_pos` を `replace_all` の確定で送ります。`updated_text` なしで確定が拒否された後はモデルがずれている可能性があるため、後の `commit_ack` で `updated_text` が届くまでこれらのキーは送りません。矢印キー、`Home`、`End`、`Tab` は `v1` ではクライアントへ送りません。
+6. **送信。** `submit_field: true` を送った後、TRIMASEL は `keyboard_closed`（`submitted`）でセッションを終えます。`ServerConfig::close_on_submit` で無効にできます。
+7. **下書き（D6）。** `cancelled` 以外の理由でセッションが終わると、TRIMASEL はクライアント名と `field_id` ごとに、空でない未確定の文字（その変換セッションごと）と、クライアントが拒否した確定や確認応答のなかった確定の文字をメモリーに保持します。同じ入力欄をもう一度開くと未確定の文字が戻り、オーバーレイは保持した文字を送り直せます。終わったセッションに対して遅れて届いた `commit_ack`（`accepted: true`）は、その文字を下書きから消します。下書きを持てる入力欄は16個までで、最も長く使われていないものから捨てます。下書きはメモリーの外に出ません。
+8. **遅れて届くメッセージ。** 接続ごとに直近16個のセッションについては、終了後に届いた `close_keyboard` と `commit_ack` を黙って受け付けます。クライアントと TRIMASEL が同時に閉じてもエラーになりません。
+
+## 5. 設計書 4.5節との違い
+
+Issue #10（2026-11-29）は 4.5節（最終変更 2026-11-28）より新しく、一部のメッセージで異なる項目を挙げています。食い違う箇所は Issue #10 に従い、Issue に記載がない箇所は 4.5節の項目を残しました。
+
+| 項目 | 設計書 4.5節 | 実装した `v1` | 根拠 |
+|---|---|---|---|
+| セッション id | TRIMASEL が `keyboard_opened` で `session_id` を割り当て、クライアントは `request_id` を送る | クライアントが `open_keyboard` で `session_id` を決める。`request_id` は任意で、そのまま返す | Issue #10 |
+| 配置 | `placement_hint` | `anchor_pose`（任意の姿勢） | Issue #10 |
+| `open_keyboard` の表示名 | なし | `purpose`（任意） | Issue #10 |
+| `welcome` | `v`、`server_version`、`engine_status`、`capabilities` | `protocol_version` を追加 | Issue #10 と 4.5節 |
+| `composition_update` | `preedit_text`、`highlighted_range` | `preedit`、`segments`、`active_segment` と `cursor` | Issue #10（`cursor` は追加） |
+| `commit` | カーソルの項目なし | `replace_all` 用に任意の `cursor_pos` | 削除後もカーソル位置を保つために追加 |
+| エラーコード | `unsupported_version`、`busy`、`invalid_field`、`engine_unavailable` | `invalid_message`、`handshake_required`、`unknown_session`、`unknown_commit`、`frame_too_large` を追加 | 不正フレームの扱いのために追加 |
+| 引き継ぎ | 「同じクライアントから」 | どのクライアントからでも | Issue #10 |
+| フレーミング | 長さ接頭辞か NDJSON | NDJSON | 4.5節の選択肢から選択（スクリプトから扱いやすく、不正なフレームで通信路が壊れない） |
+| 文字位置 | 定めなし | Unicode のスカラー値 | 変換境界の `Preedit::cursor` と同じ単位 |
+
+## 6. ツールと試験
+
+画面なしのホストとテストクライアントを2つのコンソールで動かします（待ち受け口はお使いの利用者の既定のもの）。
+
+```text
+cargo run -p trimasel-protocol-tools --bin trimasel-protocol-host
+cargo run -p trimasel-protocol-tools --bin trimasel-protocol-client -- demo --text "今日は" --close-after 1
+```
+
+ホストのコンソールに入力すると1文字ずつ打たれます。`{space}` で変換、`{enter}` で確定、もう一度 `{enter}` で送信です。`--type "<キー>"` を付けると、キーボードが開くたびにそのキー列を打ちます。既定の `echo` エンジンはかな漢字変換をしません（`{space}` で大文字にするだけです）。Windows では `--engine mozkey --bundle <フォルダー>`（または `upstream`）で M1 の変換バンドルを使い、`--zenz` で Zenz を有効にします。`trimasel-protocol-client ping` は接続を確かめ、`repl` は手で打った JSON の行を送ります。どちらのツールも `--help` で使い方を表示します。
+
+```text
+cargo test --workspace
+```
+
+| 受け入れ条件（Issue #10） | 試験 |
+|---|---|
+| `v1` の全メッセージ、不正フレーム、`superseded`、突然の切断 | `crates/trimasel-protocol/tests/protocol.rs`（入出力なしのサーバー）、`crates/trimasel-protocol/tests/transport.rs`（スレッドと実際の待ち受け口） |
+| 文脈がエンジンに届き、パスワード欄では届かない | `protocol.rs` の `text_before_the_cursor_reaches_the_engine`、`long_context_is_trimmed_to_the_configured_length`、`password_fields_never_reach_the_engine` |
+| テストクライアントで一連のセッション | `crates/trimasel-protocol-tools/tests/demo.rs`（2プロセス: hello → open_keyboard → composition_update → commit/commit_ack → close_keyboard → keyboard_closed） |
+| 名前付きパイプと DACL | `crates/trimasel-platform/src/windows/local_pipe.rs` の試験（Windows のみ） |
+
+## 7. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
+
+公開日は crates.io、ライセンスは各パッケージの `license` 項目と同梱のライセンスファイルで確認しました。
+
+| 部品 | 版 | 公開日 | ライセンス | 用途 |
+|---|---|---|---|---|
+| `serde`、`serde_core`、`serde_derive` | 1.0.229 | 2026-07-18 | MIT OR Apache-2.0 | 実行時／derive |
+| `serde_json` | 1.0.154 | 2026-10-11 | MIT OR Apache-2.0 | 実行時 |
+| `itoa` | 1.0.19 | 2026-11-09 | MIT OR Apache-2.0 | 実行時（`serde_json` 経由） |
+| `memchr` | 2.8.3 | 2026-07-08 | Unlicense OR MIT | 実行時（`serde_json` 経由） |
+| `zmij` | 1.0.23 | 2026-07-13 | MIT | 実行時（`serde_json` 経由） |
+| `syn` | 3.0.10 | 2026-11-09 | MIT OR Apache-2.0 | ビルド（`serde_derive` 経由） |
+
+`proc-macro2`、`quote`、`unicode-ident` は M1 と共通で、版は [m1-conversion-core.md](m1-conversion-core.md) に記録しています。表のライセンスはいずれも TRIMASEL の MIT のアプリとともに再配布できます。バイナリを配布する前（M6）に本文を `NOTICE.md` に載せます。
+
+## 8. 未検証の事項
+
+- **Windows での実行。** 今回の変更は Linux（Unix ドメインソケット）でビルドと試験をしました。Windows 実装は `cargo clippy --target x86_64-pc-windows-msvc` を通りましたが、まだ動かしていません。名前付きパイプの試験、DACL の確認、パイプ越しの通信試験は、Windows で `cargo test --workspace` を実行して確かめる必要があります。
+- **ASTAROT の薄い受信側。** ASTAROT の受信側との結合試験はまだ行っておらず、記録できる版もありません。この文書の3章に沿って作った ASTAROT 側の受信部と、実際の VR 入力欄での入力には M2 のオーバーレイが必要です。それまでは画面なしのホストがオーバーレイの代わりを務めます。
+- **ホスト経由の Mozkey。** `--engine mozkey` はまだ動かしていません。Mozc への文脈の受け渡し（`set_context`）は M1 のバンドル試験で確認しています。

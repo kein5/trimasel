@@ -1,0 +1,754 @@
+//! The Windows endpoint of TRIMASEL's local protocol (design Section 4.5,
+//! D3): a byte-mode Named Pipe `\\.\pipe\trimasel-ipc-v1-<user-sid>` that
+//! only the current user can open.
+//!
+//! - Every pipe instance carries the security descriptor
+//!   `O:<user-sid>D:P(A;;GA;;;<user-sid>)`: owned by the current user, with a
+//!   protected DACL that grants access to the current user only. Remote
+//!   clients are rejected (`PIPE_REJECT_REMOTE_CLIENTS`).
+//! - The first instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so
+//!   binding fails instead of joining a pipe that another process (another
+//!   copy of TRIMASEL, or a squatter) already created under the name. One
+//!   unconnected instance is always waiting while the listener lives, so the
+//!   name stays reserved between clients.
+//! - Clients open the pipe at `SECURITY_IDENTIFICATION` level, so the server
+//!   cannot act as the client, and refuse a pipe whose owner is not the
+//!   current user.
+//! - All I/O is overlapped. Every wait also watches a shutdown event, so
+//!   [`IpcStream::shutdown`] wakes a blocked read or write on any thread.
+
+use std::io;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_CONNECTED,
+    ERROR_PIPE_NOT_CONNECTED, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0,
+};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
+    SDDL_REVISION_1, SE_KERNEL_OBJECT,
+};
+use windows_sys::Win32::Security::{
+    EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile,
+    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
+};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+    PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent, WaitForMultipleObjects,
+    WaitForSingleObject,
+};
+use windows_sys::core::{BOOL, PWSTR};
+
+use super::handle::OwnedHandle;
+use super::{last_error, wide};
+use crate::ipc::{IpcListener, IpcStream, TransportError};
+
+/// Pipe name prefix; the current user's SID follows (D3).
+pub const LOCAL_PIPE_PREFIX: &str = r"\\.\pipe\trimasel-ipc-v1-";
+
+/// Pipe buffer size in each direction.
+const BUFFER: u32 = 64 * 1024;
+
+fn io_error(context: &'static str) -> impl Fn(io::Error) -> TransportError {
+    move |e| TransportError::Io {
+        code: e.raw_os_error().unwrap_or(-1),
+        context,
+    }
+}
+
+fn os(context: &'static str) -> TransportError {
+    TransportError::Io {
+        code: last_error(),
+        context,
+    }
+}
+
+/// Reads a NUL-terminated UTF-16 string.
+///
+/// # Safety
+///
+/// `p` must point to a NUL-terminated UTF-16 string.
+unsafe fn from_wide(p: *const u16) -> String {
+    let mut len = 0;
+    // SAFETY: the caller guarantees a terminating NUL.
+    while unsafe { *p.add(len) } != 0 {
+        len += 1;
+    }
+    // SAFETY: `len` code units before the NUL are readable.
+    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, len) })
+}
+
+/// The user SID of the current process token.
+struct UserSid {
+    /// A `TOKEN_USER` followed by the SID it points to (8-byte aligned).
+    buf: Vec<u64>,
+}
+
+impl UserSid {
+    fn current() -> io::Result<Self> {
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: GetCurrentProcess returns a pseudo handle that needs no
+        // closing; `token` receives a new handle owned below.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let token = OwnedHandle::new(token).ok_or_else(io::Error::last_os_error)?;
+        let mut len = 0u32;
+        // SAFETY: a size query with a null buffer; it fails with
+        // ERROR_INSUFFICIENT_BUFFER and sets `len`.
+        unsafe {
+            GetTokenInformation(token.raw(), TokenUser, std::ptr::null_mut(), 0, &mut len);
+        }
+        if len == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        // SAFETY: `buf` holds at least `len` bytes with 8-byte alignment.
+        let ok = unsafe {
+            GetTokenInformation(
+                token.raw(),
+                TokenUser,
+                buf.as_mut_ptr().cast(),
+                len,
+                &mut len,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { buf })
+    }
+
+    fn psid(&self) -> PSID {
+        // SAFETY: `buf` holds the TOKEN_USER written by GetTokenInformation;
+        // its SID pointer points into `buf`, which outlives the result.
+        unsafe { (*self.buf.as_ptr().cast::<TOKEN_USER>()).User.Sid }
+    }
+
+    fn to_sddl(&self) -> io::Result<String> {
+        let mut text: PWSTR = std::ptr::null_mut();
+        // SAFETY: `psid` is a valid SID; `text` receives a LocalAlloc'd
+        // string freed below.
+        if unsafe { ConvertSidToStringSidW(self.psid(), &mut text) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: ConvertSidToStringSidW returns a NUL-terminated string.
+        let s = unsafe { from_wide(text) };
+        // SAFETY: `text` was allocated by ConvertSidToStringSidW.
+        unsafe {
+            LocalFree(text as HLOCAL);
+        }
+        Ok(s)
+    }
+}
+
+/// The current user's SID in string form (`S-1-5-21-...`).
+pub fn current_user_sid() -> io::Result<String> {
+    UserSid::current()?.to_sddl()
+}
+
+/// The local-protocol pipe of the current user:
+/// `\\.\pipe\trimasel-ipc-v1-<user-sid>`.
+pub fn local_protocol_endpoint() -> io::Result<String> {
+    Ok(format!("{LOCAL_PIPE_PREFIX}{}", current_user_sid()?))
+}
+
+/// A security descriptor allocated by
+/// `ConvertStringSecurityDescriptorToSecurityDescriptorW`.
+struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
+
+// SAFETY: the descriptor is not modified after creation; the kernel only
+// reads it while creating pipe instances.
+unsafe impl Send for LocalSecurityDescriptor {}
+// SAFETY: as above; shared reads are safe.
+unsafe impl Sync for LocalSecurityDescriptor {}
+
+impl LocalSecurityDescriptor {
+    fn from_sddl(sddl: &str) -> io::Result<Self> {
+        let text = wide(sddl);
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: `text` is NUL-terminated; `sd` receives a LocalAlloc'd
+        // buffer freed in Drop.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(sd))
+    }
+}
+
+impl Drop for LocalSecurityDescriptor {
+    fn drop(&mut self) {
+        // SAFETY: allocated by ConvertStringSecurityDescriptor...W.
+        unsafe {
+            LocalFree(self.0 as HLOCAL);
+        }
+    }
+}
+
+/// An unnamed manual-reset event, initially not signaled.
+fn new_event() -> io::Result<OwnedHandle> {
+    // SAFETY: creating an unnamed event has no preconditions.
+    let h = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    OwnedHandle::new(h).ok_or_else(io::Error::last_os_error)
+}
+
+fn is_signaled(event: &OwnedHandle) -> bool {
+    // SAFETY: `event` is a valid event handle.
+    unsafe { WaitForSingleObject(event.raw(), 0) == WAIT_OBJECT_0 }
+}
+
+/// Cancels the pending operation on `ov` and waits until the kernel no
+/// longer uses `ov` or its buffer.
+///
+/// # Safety
+///
+/// `ov` must belong to an operation issued on `pipe`.
+unsafe fn cancel_and_drain(pipe: &OwnedHandle, ov: &OVERLAPPED) {
+    let mut n = 0u32;
+    // SAFETY: per the function contract.
+    unsafe {
+        CancelIoEx(pipe.raw(), ov);
+        GetOverlappedResult(pipe.raw(), ov, &mut n, 1);
+    }
+}
+
+/// Server side of the local-protocol pipe.
+pub struct NamedPipeListener {
+    endpoint: String,
+    name: Vec<u16>,
+    security: LocalSecurityDescriptor,
+    /// The instance waiting for the next client.
+    pending: Mutex<Option<OwnedHandle>>,
+    /// Signaled by [`IpcListener::close`].
+    stop: OwnedHandle,
+}
+
+impl std::fmt::Debug for NamedPipeListener {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NamedPipeListener")
+            .field("endpoint", &self.endpoint)
+            .finish_non_exhaustive()
+    }
+}
+
+enum Connect {
+    Connected,
+    /// The client left before the server saw it.
+    Gone,
+    Stopped,
+}
+
+impl NamedPipeListener {
+    /// Creates the first pipe instance of `endpoint`. Fails with
+    /// [`TransportError::AddressInUse`] when the pipe name already exists.
+    pub fn bind(endpoint: &str) -> Result<Self, TransportError> {
+        let sid = current_user_sid().map_err(io_error("current user SID"))?;
+        let security = LocalSecurityDescriptor::from_sddl(&format!("O:{sid}D:P(A;;GA;;;{sid})"))
+            .map_err(io_error("security descriptor"))?;
+        let stop = new_event().map_err(io_error("CreateEventW"))?;
+        let listener = Self {
+            endpoint: endpoint.to_owned(),
+            name: wide(endpoint),
+            security,
+            pending: Mutex::new(None),
+            stop,
+        };
+        let first = listener.create_instance(true)?;
+        *listener.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(first);
+        Ok(listener)
+    }
+
+    fn create_instance(&self, first: bool) -> Result<OwnedHandle, TransportError> {
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.security.0,
+            bInheritHandle: 0,
+        };
+        let mut open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+        if first {
+            open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+        }
+        // SAFETY: `name` is NUL-terminated; `sa` and the descriptor it
+        // points to outlive the call.
+        let h = unsafe {
+            CreateNamedPipeW(
+                self.name.as_ptr(),
+                open_mode,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                PIPE_UNLIMITED_INSTANCES,
+                BUFFER,
+                BUFFER,
+                0,
+                &sa,
+            )
+        };
+        OwnedHandle::new(h).ok_or_else(|| {
+            let code = last_error();
+            if first && code == ERROR_ACCESS_DENIED as i32 {
+                TransportError::AddressInUse
+            } else {
+                TransportError::Io {
+                    code,
+                    context: "CreateNamedPipeW",
+                }
+            }
+        })
+    }
+
+    fn wait_for_client(&self, pipe: &OwnedHandle) -> Result<Connect, TransportError> {
+        let event = new_event().map_err(io_error("CreateEventW"))?;
+        // SAFETY: OVERLAPPED is plain data; all-zero is its initial state.
+        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+        ov.hEvent = event.raw();
+        // SAFETY: `ov` and `event` outlive the operation: it completes, or
+        // is cancelled and drained, before this function returns.
+        if unsafe { ConnectNamedPipe(pipe.raw(), &mut ov) } != 0 {
+            return Ok(Connect::Connected);
+        }
+        let code = last_error();
+        if code == ERROR_PIPE_CONNECTED as i32 {
+            return Ok(Connect::Connected);
+        }
+        if code == ERROR_NO_DATA as i32 {
+            return Ok(Connect::Gone);
+        }
+        if code != ERROR_IO_PENDING as i32 {
+            return Err(TransportError::Io {
+                code,
+                context: "ConnectNamedPipe",
+            });
+        }
+        let handles = [event.raw(), self.stop.raw()];
+        // SAFETY: both handles are valid events.
+        let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+        if wait == WAIT_OBJECT_0 + 1 {
+            // SAFETY: `ov` belongs to the ConnectNamedPipe on `pipe`.
+            unsafe { cancel_and_drain(pipe, &ov) };
+            return Ok(Connect::Stopped);
+        }
+        if wait != WAIT_OBJECT_0 {
+            // SAFETY: as above.
+            unsafe { cancel_and_drain(pipe, &ov) };
+            return Err(os("WaitForMultipleObjects"));
+        }
+        let mut n = 0u32;
+        // SAFETY: the operation has completed.
+        if unsafe { GetOverlappedResult(pipe.raw(), &ov, &mut n, 0) } != 0 {
+            return Ok(Connect::Connected);
+        }
+        let code = last_error();
+        if code == ERROR_NO_DATA as i32 || code == ERROR_BROKEN_PIPE as i32 {
+            Ok(Connect::Gone)
+        } else {
+            Err(TransportError::Io {
+                code,
+                context: "ConnectNamedPipe",
+            })
+        }
+    }
+}
+
+impl IpcListener for NamedPipeListener {
+    type Stream = NamedPipeStream;
+
+    fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    fn accept(&self) -> Result<NamedPipeStream, TransportError> {
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if is_signaled(&self.stop) {
+                return Err(TransportError::Closed);
+            }
+            let pipe = match pending.take() {
+                Some(p) => p,
+                None => self.create_instance(false)?,
+            };
+            match self.wait_for_client(&pipe)? {
+                Connect::Connected => {
+                    // Keep the name reserved for the next client.
+                    *pending = self.create_instance(false).ok();
+                    return NamedPipeStream::from_handle(pipe).map_err(io_error("CreateEventW"));
+                }
+                Connect::Gone => {}
+                Connect::Stopped => {
+                    *pending = Some(pipe);
+                    return Err(TransportError::Closed);
+                }
+            }
+        }
+    }
+
+    fn close(&self) {
+        // SAFETY: `stop` is a valid event handle.
+        unsafe {
+            SetEvent(self.stop.raw());
+        }
+    }
+}
+
+#[derive(Debug)]
+struct StreamInner {
+    pipe: OwnedHandle,
+    /// Signaled by [`IpcStream::shutdown`].
+    shutdown: OwnedHandle,
+}
+
+impl StreamInner {
+    /// Runs one overlapped read or write issued by `start`. Returns the
+    /// bytes transferred, or `None` when the stream was shut down.
+    fn run(&self, start: impl FnOnce(*mut OVERLAPPED) -> BOOL) -> io::Result<Option<u32>> {
+        let event = new_event()?;
+        // SAFETY: OVERLAPPED is plain data; all-zero is its initial state.
+        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+        ov.hEvent = event.raw();
+        if start(&mut ov) == 0 {
+            let code = last_error();
+            if code != ERROR_IO_PENDING as i32 {
+                return Err(io::Error::from_raw_os_error(code));
+            }
+            let handles = [event.raw(), self.shutdown.raw()];
+            // SAFETY: both handles are valid events.
+            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+            if wait == WAIT_OBJECT_0 + 1 {
+                // SAFETY: `ov` belongs to the operation just issued on `pipe`.
+                unsafe { cancel_and_drain(&self.pipe, &ov) };
+                return Ok(None);
+            }
+            if wait != WAIT_OBJECT_0 {
+                let e = io::Error::last_os_error();
+                // SAFETY: as above.
+                unsafe { cancel_and_drain(&self.pipe, &ov) };
+                return Err(e);
+            }
+        }
+        let mut n = 0u32;
+        // SAFETY: the operation has completed (synchronously or signaled).
+        if unsafe { GetOverlappedResult(self.pipe.raw(), &ov, &mut n, 1) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Some(n))
+    }
+}
+
+fn is_disconnect(e: &io::Error) -> bool {
+    matches!(
+        e.raw_os_error(),
+        Some(c) if c == ERROR_BROKEN_PIPE as i32
+            || c == ERROR_PIPE_NOT_CONNECTED as i32
+            || c == ERROR_NO_DATA as i32
+    )
+}
+
+/// One connected end of the local-protocol pipe (server or client side).
+#[derive(Debug)]
+pub struct NamedPipeStream {
+    inner: Arc<StreamInner>,
+}
+
+impl NamedPipeStream {
+    fn from_handle(pipe: OwnedHandle) -> io::Result<Self> {
+        Ok(Self {
+            inner: Arc::new(StreamInner {
+                pipe,
+                shutdown: new_event()?,
+            }),
+        })
+    }
+
+    /// Connects to a listening [`NamedPipeListener`], waiting up to
+    /// `timeout` while every instance is busy. Refuses a pipe that is not
+    /// owned by the current user ([`TransportError::UntrustedServer`]).
+    pub fn connect(endpoint: &str, timeout: Duration) -> Result<Self, TransportError> {
+        let deadline = Instant::now() + timeout;
+        let name = wide(endpoint);
+        let pipe = super::pipe::open(
+            &name,
+            deadline,
+            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+        )?;
+        let user = UserSid::current().map_err(io_error("current user SID"))?;
+        if !owned_by(&pipe, &user)? {
+            return Err(TransportError::UntrustedServer);
+        }
+        Self::from_handle(pipe).map_err(io_error("CreateEventW"))
+    }
+
+    /// Security descriptor of the pipe in SDDL form (owner and DACL), for
+    /// verification.
+    pub fn security_sddl(&self) -> io::Result<String> {
+        use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
+        use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+        let info = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: `pipe` is valid; `sd` receives a LocalAlloc'd buffer freed
+        // below.
+        let status = unsafe {
+            GetSecurityInfo(
+                self.inner.pipe.raw(),
+                SE_KERNEL_OBJECT,
+                info,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut sd,
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let mut text: PWSTR = std::ptr::null_mut();
+        // SAFETY: `sd` is valid; `text` receives a LocalAlloc'd string.
+        let ok = unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                sd,
+                SDDL_REVISION_1,
+                info,
+                &mut text,
+                std::ptr::null_mut(),
+            )
+        };
+        let result = if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            // SAFETY: a NUL-terminated string from the call above.
+            let s = unsafe { from_wide(text) };
+            // SAFETY: allocated by ConvertSecurityDescriptorToString...W.
+            unsafe {
+                LocalFree(text as HLOCAL);
+            }
+            Ok(s)
+        };
+        // SAFETY: allocated by GetSecurityInfo.
+        unsafe {
+            LocalFree(sd as HLOCAL);
+        }
+        result
+    }
+}
+
+/// `true` when the owner of `pipe` is `user`.
+fn owned_by(pipe: &OwnedHandle, user: &UserSid) -> Result<bool, TransportError> {
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `pipe` is valid; `owner` points into `sd`, which is freed
+    // after the comparison.
+    let status = unsafe {
+        GetSecurityInfo(
+            pipe.raw(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if status != 0 {
+        return Err(TransportError::Io {
+            code: status as i32,
+            context: "GetSecurityInfo",
+        });
+    }
+    // SAFETY: both SIDs are valid for the duration of the call.
+    let same = !owner.is_null() && unsafe { EqualSid(owner, user.psid()) } != 0;
+    // SAFETY: allocated by GetSecurityInfo.
+    unsafe {
+        LocalFree(sd as HLOCAL);
+    }
+    Ok(same)
+}
+
+impl io::Read for NamedPipeStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let len = buf.len().min(u32::MAX as usize) as u32;
+        let ptr = buf.as_mut_ptr();
+        let pipe = self.inner.pipe.raw();
+        // SAFETY: `buf` stays borrowed until `run` returns, and `run`
+        // completes or cancels and drains the operation before returning.
+        let result = self
+            .inner
+            .run(|ov| unsafe { ReadFile(pipe, ptr, len, std::ptr::null_mut(), ov) });
+        match result {
+            Ok(Some(n)) => Ok(n as usize),
+            Ok(None) => Ok(0),
+            Err(e) if is_disconnect(&e) => Ok(0),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl io::Write for NamedPipeStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let len = buf.len().min(u32::MAX as usize) as u32;
+        let ptr = buf.as_ptr();
+        let pipe = self.inner.pipe.raw();
+        // SAFETY: as in `read`.
+        let result = self
+            .inner
+            .run(|ov| unsafe { WriteFile(pipe, ptr, len, std::ptr::null_mut(), ov) })?;
+        match result {
+            Some(n) => Ok(n as usize),
+            None => Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "local protocol stream was shut down",
+            )),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl IpcStream for NamedPipeStream {
+    fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            inner: Arc::clone(&self.inner),
+        })
+    }
+
+    fn shutdown(&self) {
+        // SAFETY: `shutdown` is a valid event handle.
+        unsafe {
+            SetEvent(self.inner.shutdown.raw());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    fn unique(name: &str) -> String {
+        format!(r"\\.\pipe\trimasel-test-{}-{name}", std::process::id())
+    }
+
+    #[test]
+    fn endpoint_names_the_current_user() {
+        let e = local_protocol_endpoint().unwrap();
+        let sid = e.strip_prefix(LOCAL_PIPE_PREFIX).unwrap();
+        assert!(sid.starts_with("S-1-5-"), "{e}");
+    }
+
+    #[test]
+    fn bytes_flow_both_ways() {
+        let listener = NamedPipeListener::bind(&unique("rt")).unwrap();
+        let mut client =
+            NamedPipeStream::connect(listener.endpoint(), Duration::from_secs(2)).unwrap();
+        let mut server = listener.accept().unwrap();
+        client.write_all(b"hello\n").unwrap();
+        let mut buf = [0u8; 6];
+        server.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"hello\n");
+        server.write_all("こんにちは\n".as_bytes()).unwrap();
+        let mut buf = vec![0u8; "こんにちは\n".len()];
+        client.read_exact(&mut buf).unwrap();
+        assert_eq!(buf, "こんにちは\n".as_bytes());
+        // A server-side close reaches the client as end of stream.
+        drop(server);
+        assert_eq!(client.read(&mut [0u8; 4]).unwrap(), 0);
+    }
+
+    #[test]
+    fn dacl_allows_only_the_current_user() {
+        let listener = NamedPipeListener::bind(&unique("dacl")).unwrap();
+        let client = NamedPipeStream::connect(listener.endpoint(), Duration::from_secs(2)).unwrap();
+        let sid = current_user_sid().unwrap();
+        let sddl = client.security_sddl().unwrap();
+        assert!(sddl.starts_with(&format!("O:{sid}D:")), "{sddl}");
+        let dacl = &sddl[sddl.find("D:").unwrap() + 2..];
+        assert!(dacl.starts_with('P'), "DACL is not protected: {sddl}");
+        let aces: Vec<&str> = dacl
+            .split('(')
+            .skip(1)
+            .map(|a| a.trim_end_matches(')'))
+            .collect();
+        assert_eq!(aces.len(), 1, "{sddl}");
+        let fields: Vec<&str> = aces[0].split(';').collect();
+        assert_eq!(fields[0], "A", "{sddl}");
+        assert!(matches!(fields[2], "FA" | "GA"), "{sddl}");
+        assert_eq!(fields[5], sid, "{sddl}");
+    }
+
+    #[test]
+    fn second_listener_on_the_same_name_is_refused() {
+        let name = unique("dup");
+        let _first = NamedPipeListener::bind(&name).unwrap();
+        assert_eq!(
+            NamedPipeListener::bind(&name).unwrap_err(),
+            TransportError::AddressInUse
+        );
+    }
+
+    #[test]
+    fn name_stays_reserved_between_clients() {
+        let listener = NamedPipeListener::bind(&unique("seq")).unwrap();
+        for _ in 0..3 {
+            let client =
+                NamedPipeStream::connect(listener.endpoint(), Duration::from_secs(2)).unwrap();
+            let server = listener.accept().unwrap();
+            drop(client);
+            drop(server);
+        }
+        assert_eq!(
+            NamedPipeListener::bind(listener.endpoint()).unwrap_err(),
+            TransportError::AddressInUse
+        );
+    }
+
+    #[test]
+    fn close_wakes_accept_and_shutdown_wakes_read() {
+        let listener = Arc::new(NamedPipeListener::bind(&unique("close")).unwrap());
+        let l2 = Arc::clone(&listener);
+        let acceptor = std::thread::spawn(move || l2.accept().map(|_| ()));
+        std::thread::sleep(Duration::from_millis(100));
+        listener.close();
+        assert_eq!(acceptor.join().unwrap(), Err(TransportError::Closed));
+
+        let listener = NamedPipeListener::bind(&unique("shut")).unwrap();
+        let _client =
+            NamedPipeStream::connect(listener.endpoint(), Duration::from_secs(2)).unwrap();
+        let server = listener.accept().unwrap();
+        let mut reader = server.try_clone().unwrap();
+        let blocked = std::thread::spawn(move || reader.read(&mut [0u8; 8]).unwrap());
+        std::thread::sleep(Duration::from_millis(100));
+        server.shutdown();
+        assert_eq!(blocked.join().unwrap(), 0);
+    }
+
+    #[test]
+    fn missing_pipe_is_not_found() {
+        assert_eq!(
+            NamedPipeStream::connect(&unique("missing"), Duration::from_millis(200)).unwrap_err(),
+            TransportError::NotFound
+        );
+    }
+}

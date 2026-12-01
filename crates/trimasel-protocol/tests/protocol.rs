@@ -1,0 +1,905 @@
+//! Protocol tests against the session server, without I/O.
+//!
+//! They cover every `v1` message, malformed frames, the single-session
+//! rule (`superseded`), abrupt disconnects, drafts (D6), and the field
+//! context rules (normal fields reach the engine; password fields never do).
+
+use std::time::{Duration, Instant};
+
+use trimasel_conversion::{Key, KeyStroke, Modifiers, SessionHandle};
+use trimasel_protocol::frame::FrameError;
+use trimasel_protocol::message::*;
+use trimasel_protocol::server::{ConnId, HostEvent, Output, ProtocolServer, ServerConfig};
+use trimasel_protocol::testing::{EchoEngine, EngineCall, EngineLog};
+
+struct Harness {
+    server: ProtocolServer<EchoEngine>,
+    log: EngineLog,
+    now: Instant,
+}
+
+impl Harness {
+    fn new() -> Self {
+        Self::with(ServerConfig::default())
+    }
+
+    fn with(config: ServerConfig) -> Self {
+        let engine = EchoEngine::new();
+        let log = engine.log();
+        let now = Instant::now();
+        Self {
+            server: ProtocolServer::new(engine, config, now),
+            log,
+            now,
+        }
+    }
+
+    fn calls(&self) -> Vec<EngineCall> {
+        self.log.lock().unwrap().clone()
+    }
+
+    fn clear_log(&self) {
+        self.log.lock().unwrap().clear();
+    }
+
+    fn connect(&mut self, conn: ConnId) -> Output {
+        self.server.connect(conn, self.now)
+    }
+
+    fn raw(&mut self, conn: ConnId, frame: &str) -> Output {
+        self.server.receive(conn, Ok(frame), self.now)
+    }
+
+    fn send(&mut self, conn: ConnId, message: ClientMessage) -> Output {
+        let frame = message.encode();
+        self.raw(conn, &frame)
+    }
+
+    /// Connects and completes the handshake.
+    fn client(&mut self, conn: ConnId, name: &str) {
+        assert!(self.connect(conn).messages.is_empty());
+        let out = self.send(
+            conn,
+            ClientMessage::Hello(Hello {
+                client_name: name.into(),
+                client_version: Some("test".into()),
+                capabilities: vec![],
+            }),
+        );
+        assert!(matches!(only(&out, conn), ServerMessage::Welcome(_)));
+    }
+
+    fn open(&mut self, conn: ConnId, session: &str, field: &str) -> Output {
+        self.open_with(conn, open_msg(session, field))
+    }
+
+    fn open_with(&mut self, conn: ConnId, open: OpenKeyboard) -> Output {
+        self.send(conn, ClientMessage::OpenKeyboard(open))
+    }
+
+    fn key(&mut self, key: impl Into<KeyStroke>) -> Output {
+        self.server.key(key.into())
+    }
+
+    fn type_text(&mut self, text: &str) -> Vec<Output> {
+        text.chars().map(|c| self.key(c)).collect()
+    }
+
+    fn ack(&mut self, conn: ConnId, session: &str, commit_id: u64, accepted: bool) -> Output {
+        self.send(
+            conn,
+            ClientMessage::CommitAck(CommitAck {
+                session_id: session.into(),
+                commit_id,
+                accepted,
+                updated_text: None,
+                updated_cursor_pos: None,
+            }),
+        )
+    }
+
+    fn close(&mut self, conn: ConnId, session: &str) -> Output {
+        self.send(
+            conn,
+            ClientMessage::CloseKeyboard(CloseKeyboard {
+                session_id: session.into(),
+                reason: CloseRequestReason::FieldClosed,
+            }),
+        )
+    }
+}
+
+fn open_msg(session: &str, field: &str) -> OpenKeyboard {
+    OpenKeyboard {
+        session_id: session.into(),
+        request_id: None,
+        field_id: field.into(),
+        initial_text: String::new(),
+        cursor_pos: None,
+        selection_end: None,
+        field_hint: FieldHint::Chat,
+        purpose: None,
+        max_length: None,
+        anchor_pose: None,
+    }
+}
+
+/// Messages sent to `conn`.
+fn to(out: &Output, conn: ConnId) -> Vec<ServerMessage> {
+    out.messages
+        .iter()
+        .filter(|(c, _)| *c == conn)
+        .map(|(_, m)| m.clone())
+        .collect()
+}
+
+/// The single message sent to `conn`.
+fn only(out: &Output, conn: ConnId) -> ServerMessage {
+    let m = to(out, conn);
+    assert_eq!(m.len(), 1, "{:?}", out.messages);
+    m.into_iter().next().unwrap()
+}
+
+fn error_of(m: &ServerMessage) -> &ErrorMessage {
+    match m {
+        ServerMessage::Error(e) => e,
+        other => panic!("expected error, got {other:?}"),
+    }
+}
+
+fn commits(out: &Output) -> Vec<Commit> {
+    out.messages
+        .iter()
+        .filter_map(|(_, m)| match m {
+            ServerMessage::Commit(c) => Some(c.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn compositions(out: &Output) -> Vec<CompositionUpdate> {
+    out.messages
+        .iter()
+        .filter_map(|(_, m)| match m {
+            ServerMessage::CompositionUpdate(c) => Some(c.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn closed(out: &Output, conn: ConnId) -> KeyboardClosed {
+    to(out, conn)
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::KeyboardClosed(k) => Some(k),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no keyboard_closed for {conn}: {:?}", out.messages))
+}
+
+// ----- handshake, liveness, and errors -----------------------------------
+
+#[test]
+fn hello_is_answered_with_welcome() {
+    let mut h = Harness::new();
+    h.connect(1);
+    let out = h.send(
+        1,
+        ClientMessage::Hello(Hello {
+            client_name: "astarot".into(),
+            client_version: None,
+            capabilities: vec!["later".into()],
+        }),
+    );
+    let ServerMessage::Welcome(w) = only(&out, 1) else {
+        panic!()
+    };
+    assert_eq!(w.protocol_version, 1);
+    assert_eq!(w.server_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(w.engine_status, EngineStatus::Ready);
+    for cap in ["composition_update", "edit_mode", "submit_field"] {
+        assert!(w.capabilities.iter().any(|c| c == cap), "{cap}");
+    }
+}
+
+#[test]
+fn second_hello_and_bad_client_name_are_rejected() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let out = h.send(
+        1,
+        ClientMessage::Hello(Hello {
+            client_name: "again".into(),
+            client_version: None,
+            capabilities: vec![],
+        }),
+    );
+    assert_eq!(error_of(&only(&out, 1)).code, ErrorCode::InvalidMessage);
+    h.connect(2);
+    let out = h.raw(2, r#"{"v":1,"type":"hello","client_name":""}"#);
+    assert_eq!(error_of(&only(&out, 2)).code, ErrorCode::InvalidMessage);
+}
+
+#[test]
+fn messages_before_hello_need_the_handshake() {
+    let mut h = Harness::new();
+    h.connect(1);
+    let out = h.open(1, "s1", "chat");
+    let e = only(&out, 1);
+    let e = error_of(&e);
+    assert_eq!(e.code, ErrorCode::HandshakeRequired);
+    assert_eq!(e.session_id.as_deref(), Some("s1"));
+    assert!(e.recoverable);
+    // ping works without a handshake.
+    let out = h.send(1, ClientMessage::Ping(Ping { ts_ms: 42 }));
+    assert_eq!(only(&out, 1), ServerMessage::Pong(Ping { ts_ms: 42 }));
+}
+
+#[test]
+fn ping_is_answered_and_pong_and_error_are_silent() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let out = h.send(1, ClientMessage::Ping(Ping { ts_ms: 7 }));
+    assert_eq!(only(&out, 1), ServerMessage::Pong(Ping { ts_ms: 7 }));
+    assert!(
+        h.send(1, ClientMessage::Pong(Ping { ts_ms: 1 }))
+            .messages
+            .is_empty()
+    );
+    let out = h.send(
+        1,
+        ClientMessage::Error(ErrorMessage {
+            code: ErrorCode::InvalidMessage,
+            message: "client-side problem".into(),
+            session_id: None,
+            request_id: None,
+            recoverable: true,
+        }),
+    );
+    assert!(out.messages.is_empty());
+    // Even a malformed `error` is never answered with an `error`.
+    assert!(
+        h.raw(1, r#"{"v":1,"type":"error","code":5}"#)
+            .messages
+            .is_empty()
+    );
+}
+
+#[test]
+fn server_pings_a_silent_client_and_drops_a_dead_one() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    let cfg = h.server.config().clone();
+    assert_eq!(h.server.next_wakeup(h.now), Some(h.now + cfg.ping_interval));
+
+    let out = h.server.poll(h.now + cfg.ping_interval);
+    assert!(matches!(only(&out, 1), ServerMessage::Ping(_)));
+    // A pong (any frame) proves the client is alive.
+    h.now += cfg.ping_interval + Duration::from_secs(1);
+    h.send(1, ClientMessage::Pong(Ping { ts_ms: 0 }));
+    assert!(h.server.poll(h.now).messages.is_empty());
+
+    // Silence past the peer timeout disconnects and frees the keyboard.
+    let out = h.server.poll(h.now + cfg.peer_timeout);
+    assert_eq!(out.disconnect, vec![1]);
+    assert!(out.events.iter().any(|e| matches!(
+        e,
+        HostEvent::Closed {
+            reason: CloseReason::ClientClosed,
+            ..
+        }
+    )));
+    assert!(h.server.active_session().is_none());
+    assert_eq!(h.server.connection_count(), 0);
+}
+
+#[test]
+fn malformed_frames_are_rejected_and_the_connection_continues() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let frames = [
+        "this is not json",
+        "[]",
+        r#"{"type":"ping","ts_ms":1}"#,
+        r#"{"v":"1","type":"ping","ts_ms":1}"#,
+        r#"{"v":1,"ts_ms":1}"#,
+        r#"{"v":1,"type":"teleport"}"#,
+        r#"{"v":1,"type":"ping"}"#,
+        r#"{"v":1,"type":"open_keyboard","session_id":"s","field_id":"f","cursor_pos":-1}"#,
+        r#"{"v":1,"type":"open_keyboard","session_id":"s","field_id":"f","field_hint":"secret"}"#,
+        r#"{"v":1,"type":"commit_ack","session_id":"s","commit_id":"1","accepted":true}"#,
+    ];
+    for frame in frames {
+        let out = h.raw(1, frame);
+        let e = only(&out, 1);
+        let e = error_of(&e);
+        assert_eq!(e.code, ErrorCode::InvalidMessage, "{frame}");
+        assert!(e.recoverable, "{frame}");
+        assert!(out.disconnect.is_empty(), "{frame}");
+    }
+    let out = h.server.receive(1, Err(&FrameError::InvalidUtf8), h.now);
+    assert_eq!(error_of(&only(&out, 1)).code, ErrorCode::InvalidMessage);
+    let out = h.server.receive(1, Err(&FrameError::TooLarge), h.now);
+    assert_eq!(error_of(&only(&out, 1)).code, ErrorCode::FrameTooLarge);
+    // The connection still works.
+    let out = h.send(1, ClientMessage::Ping(Ping { ts_ms: 3 }));
+    assert_eq!(only(&out, 1), ServerMessage::Pong(Ping { ts_ms: 3 }));
+    // The ids of a rejected frame are echoed when they can be read.
+    let out = h.raw(
+        1,
+        r#"{"v":1,"type":"open_keyboard","session_id":"s9","request_id":"r9"}"#,
+    );
+    let e = only(&out, 1);
+    let e = error_of(&e);
+    assert_eq!(e.session_id.as_deref(), Some("s9"));
+    assert_eq!(e.request_id.as_deref(), Some("r9"));
+}
+
+#[test]
+fn unsupported_version_closes_the_connection() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    let out = h.raw(1, r#"{"v":2,"type":"ping","ts_ms":1}"#);
+    let e = only(&out, 1);
+    let e = error_of(&e);
+    assert_eq!(e.code, ErrorCode::UnsupportedVersion);
+    assert!(!e.recoverable);
+    assert_eq!(out.disconnect, vec![1]);
+    assert!(h.server.active_session().is_none());
+}
+
+#[test]
+fn too_many_connections_get_busy() {
+    let mut h = Harness::with(ServerConfig {
+        max_connections: 1,
+        ..ServerConfig::default()
+    });
+    h.client(1, "astarot");
+    let out = h.connect(2);
+    let e = only(&out, 2);
+    assert_eq!(error_of(&e).code, ErrorCode::Busy);
+    assert_eq!(out.disconnect, vec![2]);
+}
+
+// ----- the full session flow --------------------------------------------
+
+#[test]
+fn full_session_hello_open_compose_commit_ack_close() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat-box");
+    open.request_id = Some("r1".into());
+    open.initial_text = "Hi ".into();
+    let out = h.open_with(1, open);
+    assert_eq!(
+        only(&out, 1),
+        ServerMessage::KeyboardOpened(KeyboardOpened {
+            session_id: "s1".into(),
+            request_id: Some("r1".into()),
+        })
+    );
+    let HostEvent::Opened(info) = &out.events[0] else {
+        panic!("{:?}", out.events)
+    };
+    assert_eq!(info.field_id, "chat-box");
+    assert_eq!(info.client_name, "astarot");
+    assert_eq!(info.preceding_text, "Hi ");
+
+    // Typing produces live composition updates.
+    let outs = h.type_text("abc");
+    let last = compositions(&outs[2]);
+    assert_eq!(
+        last,
+        vec![CompositionUpdate {
+            session_id: "s1".into(),
+            preedit: "abc".into(),
+            segments: vec![Segment {
+                text: "abc".into(),
+                style: SegmentStyle::Underline,
+            }],
+            active_segment: None,
+            cursor: 3,
+        }]
+    );
+    assert!(commits(&outs[2]).is_empty());
+
+    // "Conversion" focuses the segment.
+    let out = h.key(Key::Space);
+    let c = &compositions(&out)[0];
+    assert_eq!(c.preedit, "ABC");
+    assert_eq!(c.active_segment, Some(0));
+    assert_eq!(c.segments[0].style, SegmentStyle::Highlight);
+
+    // Enter commits; the composition is cleared.
+    let out = h.key(Key::Enter);
+    assert_eq!(
+        commits(&out),
+        vec![Commit {
+            session_id: "s1".into(),
+            commit_id: 1,
+            text: "ABC".into(),
+            edit_mode: EditMode::InsertAtCursor,
+            submit_field: false,
+            cursor_pos: None,
+        }]
+    );
+    assert_eq!(compositions(&out)[0].preedit, "");
+    // The commit is sent before the composition is cleared.
+    assert!(matches!(out.messages[0].1, ServerMessage::Commit(_)));
+
+    // The acknowledgement refreshes the conversion context.
+    h.clear_log();
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 1,
+            accepted: true,
+            updated_text: Some("Hi ABC".into()),
+            updated_cursor_pos: Some(6),
+        }),
+    );
+    assert!(out.messages.is_empty());
+    assert!(h.calls().iter().any(|c| matches!(
+        c,
+        EngineCall::SetContext { preceding, .. } if preceding == "Hi ABC"
+    )));
+
+    // The client closes the field.
+    h.clear_log();
+    let out = h.close(1, "s1");
+    assert_eq!(
+        closed(&out, 1),
+        KeyboardClosed {
+            session_id: "s1".into(),
+            reason: CloseReason::ClientClosed,
+            has_draft: false,
+        }
+    );
+    assert!(h.server.active_session().is_none());
+    assert!(
+        h.calls()
+            .iter()
+            .any(|c| matches!(c, EngineCall::DeleteSession(_)))
+    );
+    // A late close for the same session is not an error.
+    assert!(h.close(1, "s1").messages.is_empty());
+}
+
+#[test]
+fn enter_outside_a_composition_submits_or_inserts_a_newline() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    let out = h.key(Key::Enter);
+    let c = commits(&out);
+    assert_eq!(c.len(), 1);
+    assert!(c[0].submit_field);
+    assert_eq!(c[0].text, "");
+    assert_eq!(closed(&out, 1).reason, CloseReason::Submitted);
+
+    let mut open = open_msg("s2", "notes");
+    open.field_hint = FieldHint::Multiline;
+    h.open_with(1, open);
+    let out = h.key(Key::Enter);
+    assert_eq!(commits(&out)[0].text, "\n");
+    assert!(!commits(&out)[0].submit_field);
+    assert!(h.server.active_session().is_some());
+
+    // The send key commits a pending composition first.
+    h.type_text("ok");
+    let out = h.server.submit();
+    let c = commits(&out);
+    assert_eq!(
+        c.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+        ["ok", ""]
+    );
+    assert!(c[1].submit_field);
+}
+
+#[test]
+fn submit_can_keep_the_keyboard_open() {
+    let mut h = Harness::with(ServerConfig {
+        close_on_submit: false,
+        ..ServerConfig::default()
+    });
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    let out = h.key(Key::Enter);
+    assert!(commits(&out)[0].submit_field);
+    assert!(h.server.active_session().is_some());
+}
+
+#[test]
+fn selection_and_deletions_outside_a_composition() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "f");
+    open.initial_text = "hello world".into();
+    open.cursor_pos = Some(6);
+    open.selection_end = Some(11);
+    h.open_with(1, open);
+    // The selection is replaced by the first commit.
+    h.type_text("you");
+    let out = h.key(Key::Enter);
+    assert_eq!(commits(&out)[0].edit_mode, EditMode::ReplaceSelection);
+    assert_eq!(commits(&out)[0].text, "you");
+
+    // Backspace outside a composition rewrites the field.
+    let out = h.key(Key::Backspace);
+    let c = &commits(&out)[0];
+    assert_eq!(c.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(c.text, "hello yo");
+    assert_eq!(c.cursor_pos, Some(8));
+
+    // Arrows outside a composition are reported to the overlay.
+    let out = h.key(Key::Left);
+    assert!(out.messages.is_empty());
+    assert_eq!(
+        out.events,
+        vec![
+            HostEvent::State(Default::default()),
+            HostEvent::KeyUnhandled(Key::Left.into())
+        ]
+    );
+
+    // After a refusal without updated_text the model is unreliable, so a
+    // deletion is not sent.
+    h.ack(1, "s1", 1, true);
+    h.ack(1, "s1", 2, false);
+    let out = h.key(Key::Backspace);
+    assert!(commits(&out).is_empty());
+    assert!(
+        out.events
+            .contains(&HostEvent::KeyUnhandled(Key::Backspace.into()))
+    );
+}
+
+#[test]
+fn invalid_field_descriptions_are_rejected() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut cases = Vec::new();
+    let mut o = open_msg("s1", "f");
+    o.initial_text = "abc".into();
+    o.cursor_pos = Some(4);
+    cases.push(o);
+    let mut o = open_msg("s1", "f");
+    o.initial_text = "abc".into();
+    o.selection_end = Some(9);
+    cases.push(o);
+    cases.push(open_msg("s1", ""));
+    cases.push(open_msg("", "f"));
+    let mut o = open_msg("s1", "f");
+    o.anchor_pose = Some(AnchorPose {
+        position: [0.0, 1.0, 0.0],
+        orientation: [0.0; 4],
+    });
+    cases.push(o);
+    let mut o = open_msg("s1", "f");
+    o.field_id = "x".repeat(257);
+    cases.push(o);
+    for mut open in cases {
+        open.request_id = Some("req".into());
+        let out = h.open_with(1, open.clone());
+        let e = only(&out, 1);
+        let e = error_of(&e);
+        assert_eq!(e.code, ErrorCode::InvalidField, "{open:?}");
+        assert_eq!(e.request_id.as_deref(), Some("req"));
+        assert!(h.server.active_session().is_none());
+    }
+}
+
+#[test]
+fn unknown_sessions_and_commits_are_reported() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let out = h.close(1, "nope");
+    assert_eq!(error_of(&only(&out, 1)).code, ErrorCode::UnknownSession);
+    let out = h.ack(1, "nope", 1, true);
+    assert_eq!(error_of(&only(&out, 1)).code, ErrorCode::UnknownSession);
+    h.open(1, "s1", "f");
+    let out = h.ack(1, "s1", 99, true);
+    assert_eq!(error_of(&only(&out, 1)).code, ErrorCode::UnknownCommit);
+    // Another connection cannot close or acknowledge this session.
+    h.client(2, "other");
+    let out = h.close(2, "s1");
+    assert_eq!(error_of(&only(&out, 2)).code, ErrorCode::UnknownSession);
+    assert!(h.server.active_session().is_some());
+}
+
+// ----- single session, supersede, disconnect ------------------------------
+
+#[test]
+fn a_new_open_supersedes_the_active_session() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.client(2, "other-app");
+    h.open(1, "a1", "chat");
+    h.type_text("xy");
+
+    // Another client takes over.
+    let out = h.open(2, "b1", "search");
+    let k = closed(&out, 1);
+    assert_eq!(k.session_id, "a1");
+    assert_eq!(k.reason, CloseReason::Superseded);
+    assert!(k.has_draft, "the composition is kept");
+    assert!(matches!(only(&out, 2), ServerMessage::KeyboardOpened(_)));
+    // keyboard_closed goes out before keyboard_opened.
+    assert!(matches!(
+        out.messages[0].1,
+        ServerMessage::KeyboardClosed(_)
+    ));
+    assert_eq!(h.server.active_session().unwrap().session_id, "b1");
+
+    // Keys now go to the new session only.
+    let out = h.key('z');
+    assert!(to(&out, 1).is_empty());
+    assert_eq!(compositions(&out)[0].session_id, "b1");
+
+    // The same client opening another field supersedes too.
+    let out = h.open(2, "b2", "chat");
+    assert_eq!(closed(&out, 2).reason, CloseReason::Superseded);
+    // A late close of a superseded session is ignored.
+    assert!(h.close(1, "a1").messages.is_empty());
+    assert!(h.close(2, "b1").messages.is_empty());
+}
+
+#[test]
+fn abrupt_disconnect_frees_the_keyboard_and_keeps_the_draft() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("ab");
+
+    let out = h.server.disconnect(1);
+    assert!(out.messages.is_empty(), "nothing is sent to a gone client");
+    assert_eq!(
+        out.events,
+        vec![HostEvent::Closed {
+            session_id: "s1".into(),
+            reason: CloseReason::ClientClosed,
+            has_draft: true,
+        }]
+    );
+    assert!(h.server.active_session().is_none());
+    // A second disconnect event for the same connection is harmless.
+    assert!(h.server.disconnect(1).events.is_empty());
+    // Keys go nowhere now.
+    assert_eq!(h.key('q').events, vec![HostEvent::KeyUnhandled('q'.into())]);
+
+    // The client reconnects and opens the same field: the composition is
+    // restored.
+    h.client(3, "astarot");
+    let out = h.open(3, "s2", "chat");
+    assert_eq!(compositions(&out)[0].preedit, "ab");
+    let out = h.key(Key::Enter);
+    assert_eq!(commits(&out)[0].text, "ab");
+    assert_eq!(commits(&out)[0].session_id, "s2");
+}
+
+// ----- drafts (D6) and commit_ack -----------------------------------------
+
+#[test]
+fn dismiss_keeps_the_draft_and_cancel_discards_it() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("draft");
+    let out = h.server.dismiss();
+    let k = closed(&out, 1);
+    assert_eq!((k.reason, k.has_draft), (CloseReason::UserDismissed, true));
+    assert_eq!(h.server.draft_count(), 1);
+
+    // Another field has its own (empty) draft.
+    let out = h.open(1, "s2", "other-field");
+    assert!(compositions(&out).is_empty());
+    h.server.dismiss();
+
+    let out = h.open(1, "s3", "chat");
+    assert_eq!(compositions(&out)[0].preedit, "draft");
+    h.clear_log();
+    let out = h.server.cancel();
+    let k = closed(&out, 1);
+    assert_eq!((k.reason, k.has_draft), (CloseReason::Cancelled, false));
+    assert_eq!(h.server.draft_count(), 0);
+    assert!(
+        h.calls()
+            .iter()
+            .any(|c| matches!(c, EngineCall::DeleteSession(_)))
+    );
+    let out = h.open(1, "s4", "chat");
+    assert!(compositions(&out).is_empty());
+}
+
+#[test]
+fn refused_commits_are_kept_and_can_be_sent_again() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("long");
+    h.key(Key::Enter);
+    let out = h.ack(1, "s1", 1, false);
+    assert!(out.messages.is_empty());
+    assert_eq!(
+        out.events,
+        vec![HostEvent::CommitRefused {
+            text: "long".into()
+        }]
+    );
+    assert_eq!(h.server.active_session().unwrap().undelivered, vec!["long"]);
+
+    let out = h.close(1, "s1");
+    assert!(closed(&out, 1).has_draft);
+    let out = h.open(1, "s2", "chat");
+    let HostEvent::Opened(info) = &out.events[0] else {
+        panic!()
+    };
+    assert_eq!(info.undelivered, vec!["long"]);
+    let out = h.server.resend_undelivered();
+    assert_eq!(commits(&out)[0].text, "long");
+    assert!(h.server.active_session().unwrap().undelivered.is_empty());
+
+    // Clear discards undelivered texts too.
+    h.ack(1, "s2", 1, false);
+    h.server.clear();
+    assert!(h.server.active_session().unwrap().undelivered.is_empty());
+}
+
+#[test]
+fn late_acknowledgements_resolve_kept_commits() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("hi");
+    h.key(Key::Enter);
+    // The client closes the field before acknowledging the commit.
+    let out = h.close(1, "s1");
+    assert!(closed(&out, 1).has_draft);
+    assert_eq!(h.server.draft_count(), 1);
+    // The acknowledgement arrives afterwards and clears the draft.
+    let out = h.ack(1, "s1", 1, true);
+    assert!(out.messages.is_empty());
+    assert_eq!(h.server.draft_count(), 0);
+}
+
+#[test]
+fn drafts_are_limited() {
+    let mut h = Harness::with(ServerConfig {
+        max_drafts: 1,
+        ..ServerConfig::default()
+    });
+    h.client(1, "astarot");
+    h.open(1, "s1", "f1");
+    h.type_text("one");
+    h.open(1, "s2", "f2");
+    h.type_text("two");
+    h.server.dismiss();
+    assert_eq!(h.server.draft_count(), 1);
+    let out = h.open(1, "s3", "f1");
+    assert!(compositions(&out).is_empty(), "the older draft was dropped");
+}
+
+// ----- field context and password fields ----------------------------------
+
+#[test]
+fn text_before_the_cursor_reaches_the_engine() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "今日は晴れ。明日も".into();
+    open.cursor_pos = Some(6);
+    h.open_with(1, open);
+    let calls = h.calls();
+    let session = match calls.first() {
+        Some(EngineCall::CreateSession(s)) => *s,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        calls[1],
+        EngineCall::SetContext {
+            session,
+            preceding: "今日は晴れ。".into(),
+            following: "明日も".into(),
+        }
+    );
+    assert_eq!(
+        h.server.active_session().unwrap().preceding_text,
+        "今日は晴れ。"
+    );
+}
+
+#[test]
+fn long_context_is_trimmed_to_the_configured_length() {
+    let mut h = Harness::with(ServerConfig {
+        context_chars: 4,
+        ..ServerConfig::default()
+    });
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "0123456789".into();
+    open.cursor_pos = Some(5);
+    h.open_with(1, open);
+    assert!(h.calls().contains(&EngineCall::SetContext {
+        session: SessionHandle(1),
+        preceding: "1234".into(),
+        following: "5678".into(),
+    }));
+}
+
+#[test]
+fn password_fields_never_reach_the_engine() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    // A draft of the same field from before it became a password field.
+    h.open(1, "s0", "login");
+    h.type_text("old");
+    h.server.dismiss();
+    assert_eq!(h.server.draft_count(), 1);
+    h.clear_log();
+
+    let mut open = open_msg("s1", "login");
+    open.initial_text = "secret-prefix".into();
+    open.cursor_pos = Some(6);
+    open.field_hint = FieldHint::Password;
+    let out = h.open_with(1, open);
+    assert!(matches!(only(&out, 1), ServerMessage::KeyboardOpened(_)));
+    assert_eq!(h.server.draft_count(), 0, "the old draft is dropped");
+    let HostEvent::Opened(info) = &out.events[0] else {
+        panic!()
+    };
+    assert_eq!(info.preceding_text, "");
+    // Dropping the old draft deleted its conversion session; nothing else
+    // reached the engine.
+    let after_open = h.calls();
+    assert!(
+        after_open
+            .iter()
+            .all(|c| matches!(c, EngineCall::DeleteSession(_) | EngineCall::Action(..))),
+        "{after_open:?}"
+    );
+    h.clear_log();
+
+    // Keys are committed as raw ASCII, one by one.
+    let mut texts = Vec::new();
+    for c in ['p', 'A', '5', '!', ' '] {
+        let out = h.key(c);
+        assert!(compositions(&out).is_empty());
+        texts.extend(commits(&out).into_iter().map(|c| c.text));
+    }
+    assert_eq!(texts, ["p", "A", "5", "!", " "]);
+    // Non-ASCII and modified keys are not committed.
+    assert_eq!(
+        h.key('あ').events,
+        vec![HostEvent::KeyUnhandled('あ'.into())]
+    );
+    let ctrl = KeyStroke {
+        key: Key::Char('v'),
+        modifiers: Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        },
+    };
+    assert!(commits(&h.key(ctrl)).is_empty());
+    // Conversion actions do nothing.
+    assert!(
+        h.server
+            .action(trimasel_conversion::EngineAction::Convert)
+            .messages
+            .is_empty()
+    );
+    // Backspace rewrites the field model, which holds the client's text.
+    let out = h.key(Key::Backspace);
+    assert_eq!(commits(&out)[0].edit_mode, EditMode::ReplaceAll);
+
+    // A refused password commit is not kept.
+    h.ack(1, "s1", 1, false);
+    let out = h.key(Key::Enter);
+    let k = closed(&out, 1);
+    assert_eq!((k.reason, k.has_draft), (CloseReason::Submitted, false));
+    assert_eq!(h.server.draft_count(), 0);
+
+    assert!(h.calls().is_empty(), "{:?}", h.calls());
+}
