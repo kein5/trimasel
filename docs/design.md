@@ -285,7 +285,7 @@ When no ASTAROT-protocol session is active (or when the user summons TRIMASEL st
   - For each committed UTF-8 string, encode to UTF-16 code units.
   - Emit paired `INPUT_KEYBOARD` records with `wVk = 0`, `wScan = code_unit`, and `KEYEVENTF_UNICODE` (down, then down + `KEYEVENTF_KEYUP`).
   - Supplementary Unicode characters outside the Basic Multilingual Plane (emojis, rare CJK) are split into UTF-16 High/Low surrogate pairs and emitted as sequential code-unit events, as required by Win32 `SendInput` ([Microsoft Learn: `KEYBDINPUT`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-keybdinput)).
-  - Control keys pressed outside composition (`Backspace`, `Enter`, arrow keys) are sent as standard virtual-key `SendInput` events (`VK_BACK`, `VK_RETURN`, `VK_LEFT`, `VK_RIGHT`).
+  - Editing keys pressed outside composition are sent as standard virtual-key `SendInput` events (`VK_BACK`, `VK_RETURN`, `VK_TAB`, `VK_LEFT`, `VK_RIGHT`, `VK_HOME`, `VK_END`, `VK_DELETE`; Issue #9). Implementation details: [docs/m4-generic-delivery.md](m4-generic-delivery.md).
   - `trimasel.exe` owns no focusable foreground window (or marks any diagnostic window `WS_EX_NOACTIVATE`) so interacting with the VR overlay never steals Windows keyboard focus from the target app.
 - **Known limits of Generic mode (stated plainly)**:
   1. **No in-app composition display**: the target application does not see preedit text or underlines; all composition occurs on TRIMASEL's overlay until commit.
@@ -945,13 +945,13 @@ ASTAROTプロトコルのセッションが存在しないときは、Win32の`S
   - 確定したUTF-8文字列をUTF-16コード単位列へ変換します。
   - 各コード単位に対して`wVk = 0`、`wScan = コード単位`、`KEYEVENTF_UNICODE`を設定した`INPUT_KEYBOARD`（押下と離上の組）を送出します。
   - 基本多言語面（BMP）外の文字（絵文字や一部の漢字）はUTF-16の上位／下位サロゲートペアに分割し、Win32 `SendInput`の仕様に従って連続したイベントとして送ります（[Microsoft Learn: `KEYBDINPUT`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-keybdinput)）。
-  - 未変換時の制御キー（`Backspace`、`Enter`、矢印キー）は標準の仮想キー（`VK_BACK`、`VK_RETURN`、`VK_LEFT`、`VK_RIGHT`）で送出します。
+  - 未変換時の編集キーは標準の仮想キー（`VK_BACK`、`VK_RETURN`、`VK_TAB`、`VK_LEFT`、`VK_RIGHT`、`VK_HOME`、`VK_END`、`VK_DELETE`。Issue #9）で送出します。実装の詳細は[docs/m4-generic-delivery.md](m4-generic-delivery.md)にあります。
   - `trimasel.exe`はフォーカスを奪うウィンドウを持たない構成（診断ウィンドウを出す場合も`WS_EX_NOACTIVATE`）とし、VRオーバーレイ操作で送信先アプリのキーボードフォーカスを失わせません。
 - **汎用モードの既知の限界**:
   1. **送信先アプリ内での未確定表示ができない**: 送信先アプリには確定するまで文字が渡らないため、未確定文字の下線表示や候補選択はすべてTRIMASELのオーバーレイ上だけで完結します。
   2. **フォアグラウンドフォーカスへの依存**: `SendInput`はグローバルなフォーカス中ウィンドウへ送られます。別ウィンドウへフォーカスが移ったり、ゲーム内のテキスト欄がフォーカスを失ったりすると誤送信や取りこぼしが起きます（[Microsoft Learn: `SendInput`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)）。
   3. **UIPI（ユーザーインターフェイス特権の分離）の制限**: 標準ユーザー権限のプロセスから管理者権限（昇格済み）ウィンドウへの`SendInput`はWindowsによって静かに遮断されます。TRIMASELは管理者権限を要求しないため、昇格済みウィンドウへの汎用入力は非対応です。
-  4. **アプリごとの入力実装の癖**: `TranslateMessage`／`WM_CHAR`を通さずDirectInputやRaw Inputで直接キーボードを読むゲームでは`KEYEVENTF_UNICODE`が無視されます。一部のUnity・Unreal・Chromium系入力欄では、高速な連続送出の取りこぼし、サロゲートペア非対応、送信先ウィンドウ側でOS IMEがオンのままだと誤動作する問題が起こり得ます。
+  4. **アプリごとの入力実装の癖**: `TranslateMessage`／`WM_CHAR`を通さずDirectInputやRaw Inputで直接キーボードを読むゲームでは`KEYEVENTF_UNICODE`が無視されます。一部のUnity・Chromium系入力欄では、高速な連続送出の取りこぼし、サロゲートペア非対応、送信先ウィンドウ側でOS IMEがオンのままだと誤動作する問題が起こり得ます。
   5. **入力欄の既存文脈が読めない**: 送信先アプリに既に入っている文字列を取得できないため、Zenz文脈補正が参照できるのは現在のTRIMASELセッション内で入力した範囲に限られます。
 
 ### 4.7 プラットフォーム境界とLinux実装の余地
