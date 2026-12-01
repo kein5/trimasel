@@ -152,6 +152,13 @@ name = "trimasel-conversion"
 version = "0.1.0"
 
 [[package]]
+name = "trimasel-modeless"
+version = "0.1.0"
+dependencies = [
+ "trimasel-conversion",
+]
+
+[[package]]
 name = "trimasel-models"
 version = "0.1.0"
 dependencies = [

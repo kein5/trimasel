@@ -1,0 +1,786 @@
+//! Language decision for one token of raw romaji keys.
+//!
+//! A *token* is the raw key sequence typed since the last commit or word
+//! boundary (`Space`). The classifier decides whether the token is Japanese
+//! (send it through kana-kanji conversion), English (keep the keys as
+//! typed), or a mix of both (`githubno` -> `github` + `の`).
+//!
+//! Signals, strongest first:
+//!
+//! 1. Field hints (`ascii_only`, `url`, `password`).
+//! 2. The user's own earlier choice for this token (local learning).
+//! 3. Field hint `ascii_preferred`.
+//! 4. Syntax: URLs, e-mail addresses, paths, mentions, tags, identifiers,
+//!    versions, number blocks, contractions.
+//! 5. Segmentation of the letters into Japanese runs (natural romaji) and
+//!    English runs (lexicon words, learned English words, or letters that
+//!    do not read as romaji), choosing the explanation with the lowest
+//!    cost. Uppercase letters (typed with `Shift`) never belong to a
+//!    Japanese run.
+//!
+//! A token whose letters all read as natural romaji is never split; it is
+//! Japanese unless the whole token is a lexicon word that prefers English.
+
+use crate::lexicon::{LexClass, Lexicon};
+use crate::romaji::{self, Completion};
+use crate::syntax::{self, Syntax};
+
+/// Language of a run of keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Language {
+    /// Kana-kanji conversion.
+    Japanese,
+    /// The keys as typed (half-width ASCII).
+    English,
+}
+
+impl Language {
+    pub fn other(self) -> Self {
+        match self {
+            Self::Japanese => Self::English,
+            Self::English => Self::Japanese,
+        }
+    }
+}
+
+/// Language of a whole token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TokenLanguage {
+    Japanese,
+    English,
+    /// English and Japanese runs inside one token.
+    Mixed,
+}
+
+impl From<Language> for TokenLanguage {
+    fn from(l: Language) -> Self {
+        match l {
+            Language::Japanese => Self::Japanese,
+            Language::English => Self::English,
+        }
+    }
+}
+
+/// Kind of text field, as reported by ASTAROT (`field_hint`) or chosen by
+/// the user.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FieldHint {
+    #[default]
+    Chat,
+    Search,
+    Multiline,
+    /// Prefer English; Japanese stays one press away.
+    AsciiPreferred,
+    /// Only ASCII is accepted: keys are typed directly.
+    AsciiOnly,
+    /// A URL field: keys are typed directly.
+    Url,
+    /// A password field: private mode (keys are typed directly, nothing is
+    /// sent to conversion or learned).
+    Password,
+}
+
+impl FieldHint {
+    /// Reads an ASTAROT `field_hint` value. Unknown values mean `Chat`.
+    pub fn from_protocol(value: &str) -> Self {
+        match value {
+            "search" => Self::Search,
+            "multiline" => Self::Multiline,
+            "ascii_preferred" => Self::AsciiPreferred,
+            "ascii_only" => Self::AsciiOnly,
+            "url" => Self::Url,
+            "password" => Self::Password,
+            _ => Self::Chat,
+        }
+    }
+
+    /// `true` when keys bypass composition and are typed directly.
+    pub fn is_direct(self) -> bool {
+        matches!(self, Self::AsciiOnly | Self::Url | Self::Password)
+    }
+}
+
+/// Whether the token is still being typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Stage {
+    /// After each key: trailing letters may still become kana.
+    Typing,
+    /// At a decision point (`Space`, `Enter`, candidate selection).
+    Final,
+}
+
+/// Why the classifier decided as it did (strongest signal).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Reason {
+    FieldHint,
+    /// The user chose this language for this token before.
+    Learned,
+    Syntax(Syntax),
+    /// The token contains uppercase letters (typed with `Shift`).
+    Uppercase,
+    /// The letters do not read as natural romaji.
+    NotRomaji,
+    /// Lexicon word(s).
+    Lexicon,
+    /// An ambiguous word after an English word.
+    PreviousEnglish,
+    /// The letters read as natural romaji.
+    Romaji,
+    /// Punctuation only; follows the previous word.
+    Punctuation,
+    /// The user chose the language of this token with `英 / あ` or by
+    /// picking a candidate.
+    Manual,
+}
+
+/// A run of the token in one language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    /// Raw keys of the run, including attached punctuation.
+    pub text: String,
+    pub language: Language,
+}
+
+/// The classifier's answer for one token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decision {
+    pub language: TokenLanguage,
+    /// Runs in order; one run unless `language` is `Mixed`.
+    pub runs: Vec<Run>,
+    pub reason: Reason,
+}
+
+impl Decision {
+    pub(crate) fn whole(raw: &str, language: Language, reason: Reason) -> Self {
+        Self {
+            language: language.into(),
+            runs: vec![Run {
+                text: raw.to_owned(),
+                language,
+            }],
+            reason,
+        }
+    }
+}
+
+/// The user's learned choices (implemented by the override store).
+pub trait Preferences {
+    /// Language the user chose for this token before, if any.
+    fn preference(&self, token: &str) -> Option<Language>;
+    /// `true` when the user taught that `word` (lowercase letters) is
+    /// English, so segmentation may use it like a lexicon word.
+    fn is_english_word(&self, word: &str) -> bool;
+    /// `true` when `prefix` (lowercase) starts a longer learned English
+    /// word.
+    fn is_english_prefix(&self, _prefix: &str) -> bool {
+        false
+    }
+}
+
+/// No learned choices.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoPreferences;
+
+impl Preferences for NoPreferences {
+    fn preference(&self, _: &str) -> Option<Language> {
+        None
+    }
+    fn is_english_word(&self, _: &str) -> bool {
+        false
+    }
+}
+
+/// Everything around the token that the decision may use.
+#[derive(Clone, Copy)]
+pub struct Context<'a> {
+    /// Language of the word before this token, if known.
+    pub previous: Option<Language>,
+    pub hint: FieldHint,
+    pub stage: Stage,
+    pub lexicon: &'a Lexicon,
+    pub preferences: &'a dyn Preferences,
+}
+
+impl std::fmt::Debug for Context<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Context")
+            .field("previous", &self.previous)
+            .field("hint", &self.hint)
+            .field("stage", &self.stage)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Context<'static> {
+    /// Built-in lexicon, no learned choices, chat field, no previous word.
+    pub fn new(stage: Stage) -> Self {
+        Self {
+            previous: None,
+            hint: FieldHint::Chat,
+            stage,
+            lexicon: Lexicon::builtin(),
+            preferences: &NoPreferences,
+        }
+    }
+}
+
+impl<'a> Context<'a> {
+    pub fn with_previous(mut self, previous: Option<Language>) -> Self {
+        self.previous = previous;
+        self
+    }
+
+    pub fn with_hint(mut self, hint: FieldHint) -> Self {
+        self.hint = hint;
+        self
+    }
+
+    pub fn with_preferences<'b>(self, preferences: &'b dyn Preferences) -> Context<'b>
+    where
+        'a: 'b,
+    {
+        Context {
+            previous: self.previous,
+            hint: self.hint,
+            stage: self.stage,
+            lexicon: self.lexicon,
+            preferences,
+        }
+    }
+}
+
+/// Key under which a token's learned choice is stored: the token without
+/// edge punctuation, case kept.
+pub fn learning_key(raw: &str) -> &str {
+    syntax::trim_edges(raw).1
+}
+
+/// Costs of the segmentation (lower is better). Every run pays a fixed
+/// cost plus a cost per character. Unknown English letters cost more per
+/// character and per run, so a token splits only where lexicon words or
+/// natural romaji explain it better than "one unknown English word".
+/// Lexicon letters cost a little less than romaji letters so the longer
+/// English word wins a tie (`loginshite` -> `login` + `して`, not `log` +
+/// `いんして`); natural-romaji tokens are protected by the no-split rule.
+const COST_RUN: u32 = 6;
+const COST_CHAR: u32 = 2;
+const COST_LEXICON_CHAR: u32 = 1;
+const COST_UNKNOWN_RUN: u32 = 16;
+const COST_UNKNOWN_CHAR: u32 = 3;
+/// Longest word looked up in the lexicon or the learned words.
+const MAX_WORD: usize = 32;
+/// Longest piece segmented; longer pieces are judged as a whole.
+const MAX_SEGMENTED: usize = 64;
+
+/// Decides the language of `raw`.
+pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
+    if ctx.hint.is_direct() {
+        return Decision::whole(raw, Language::English, Reason::FieldHint);
+    }
+    let (lead, core, trail) = syntax::trim_edges(raw);
+    if core.is_empty() || core.chars().all(|c| c == '-' || c == 'ー') {
+        let language = ctx.previous.unwrap_or(Language::English);
+        return Decision::whole(raw, language, Reason::Punctuation);
+    }
+    if let Some(language) = ctx.preferences.preference(core) {
+        return Decision::whole(raw, language, Reason::Learned);
+    }
+    if ctx.hint == FieldHint::AsciiPreferred {
+        return Decision::whole(raw, Language::English, Reason::FieldHint);
+    }
+    if let Some(s) = syntax::detect(core) {
+        return Decision::whole(raw, Language::English, Reason::Syntax(s));
+    }
+    let has_upper = core.chars().any(|c| c.is_ascii_uppercase());
+    if core.starts_with(|c: char| c.is_ascii_digit()) {
+        // A number followed by romaji is a Japanese counter (`3ji`, `100en`).
+        let rest = core.trim_start_matches(|c: char| c.is_ascii_digit());
+        let completion = completion_for(ctx.stage);
+        return if !has_upper && romaji::read(rest, completion).is_some() {
+            Decision::whole(raw, Language::Japanese, Reason::Romaji)
+        } else {
+            Decision::whole(raw, Language::English, Reason::NotRomaji)
+        };
+    }
+
+    let chars: Vec<char> = core.chars().collect();
+    let mut spans: Vec<(usize, usize, Language)> = Vec::new();
+    let mut english_reason = None;
+    let mut previous = ctx.previous;
+    let mut start = 0;
+    while start < chars.len() {
+        let mut end = start;
+        while end < chars.len() && !syntax::is_sentence_punctuation(chars[end]) {
+            end += 1;
+        }
+        let mut sep_end = end;
+        while sep_end < chars.len() && syntax::is_sentence_punctuation(chars[sep_end]) {
+            sep_end += 1;
+        }
+        let last_piece = sep_end == chars.len();
+        let piece = Piece {
+            chars: &chars[start..end],
+            pending_allowed: ctx.stage == Stage::Typing && last_piece && end == chars.len(),
+            previous,
+        };
+        let segments = segment(&piece, ctx);
+        for seg in &segments {
+            if seg.language == Language::English {
+                english_reason = Some(weaker(english_reason, seg.reason));
+            }
+            spans.push((start + seg.start, start + seg.end, seg.language));
+        }
+        if let Some(last) = spans.last_mut() {
+            last.1 = sep_end; // punctuation joins the run before it
+        }
+        // Later pieces follow punctuation, not a word boundary.
+        previous = None;
+        start = sep_end;
+    }
+
+    let mut runs: Vec<Run> = Vec::new();
+    for (s, e, language) in spans {
+        let text: String = chars[s..e].iter().collect();
+        match runs.last_mut() {
+            Some(last) if last.language == language => last.text.push_str(&text),
+            _ => runs.push(Run { text, language }),
+        }
+    }
+    if let Some(first) = runs.first_mut() {
+        first.text.insert_str(0, lead);
+    }
+    if let Some(last) = runs.last_mut() {
+        last.text.push_str(trail);
+    }
+    let language = match (
+        runs.iter().any(|r| r.language == Language::Japanese),
+        runs.iter().any(|r| r.language == Language::English),
+    ) {
+        (true, false) => TokenLanguage::Japanese,
+        (false, true) => TokenLanguage::English,
+        _ => TokenLanguage::Mixed,
+    };
+    let reason = match language {
+        TokenLanguage::Japanese => Reason::Romaji,
+        _ if has_upper => Reason::Uppercase,
+        _ => english_reason.unwrap_or(Reason::NotRomaji),
+    };
+    Decision {
+        language,
+        runs,
+        reason,
+    }
+}
+
+fn completion_for(stage: Stage) -> Completion {
+    match stage {
+        Stage::Typing => Completion::AllowPending,
+        Stage::Final => Completion::Complete,
+    }
+}
+
+/// Keeps the weaker evidence when several English segments disagree, so a
+/// token with any unknown letters reports `NotRomaji`.
+fn weaker(a: Option<Reason>, b: Reason) -> Reason {
+    let rank = |r: Reason| match r {
+        Reason::NotRomaji => 0,
+        Reason::PreviousEnglish => 1,
+        _ => 2,
+    };
+    match a {
+        Some(a) if rank(a) <= rank(b) => a,
+        _ => b,
+    }
+}
+
+struct Piece<'c> {
+    chars: &'c [char],
+    pending_allowed: bool,
+    previous: Option<Language>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Segment {
+    start: usize,
+    end: usize,
+    language: Language,
+    reason: Reason,
+}
+
+#[derive(Clone, Copy)]
+struct Cell {
+    cost: u32,
+    segments: u32,
+    from: usize,
+    from_state: usize,
+    reason: Reason,
+}
+
+const STATE_START: usize = 0;
+const STATE_JAPANESE: usize = 1;
+const STATE_ENGLISH: usize = 2;
+
+fn better(new: (u32, u32), old: Option<&Cell>) -> bool {
+    old.is_none_or(|c| new < (c.cost, c.segments))
+}
+
+/// Lowest-cost split of one piece (no sentence punctuation inside).
+fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
+    let chars = piece.chars;
+    let n = chars.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let lower: String = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
+    let lower: Vec<char> = lower.chars().collect();
+    let upper_prefix: Vec<usize> = std::iter::once(0)
+        .chain(chars.iter().scan(0, |acc, c| {
+            *acc += usize::from(c.is_ascii_uppercase());
+            Some(*acc)
+        }))
+        .collect();
+    let has_upper = |i: usize, j: usize| upper_prefix[j] > upper_prefix[i];
+    let natural = |i: usize, j: usize| -> bool {
+        if has_upper(i, j) {
+            return false;
+        }
+        let completion = if j == n && piece.pending_allowed {
+            Completion::AllowPending
+        } else {
+            Completion::Complete
+        };
+        let s: String = lower[i..j].iter().collect();
+        romaji::read(&s, completion).is_some()
+    };
+
+    let whole = |language: Language, reason: Reason| {
+        vec![Segment {
+            start: 0,
+            end: n,
+            language,
+            reason,
+        }]
+    };
+    let lookup = |word: &str| -> Option<LexClass> {
+        ctx.lexicon.get(word).or_else(|| {
+            ctx.preferences
+                .is_english_word(word)
+                .then_some(LexClass::English)
+        })
+    };
+    if natural(0, n) {
+        // Letters that read as natural romaji are never split: Japanese,
+        // unless the whole piece is an English word.
+        let word: String = lower.iter().collect();
+        return match lookup(&word) {
+            Some(LexClass::English) => whole(Language::English, Reason::Lexicon),
+            Some(LexClass::Ambiguous) if piece.previous == Some(Language::English) => {
+                whole(Language::English, Reason::PreviousEnglish)
+            }
+            _ => whole(Language::Japanese, Reason::Romaji),
+        };
+    }
+    if n > MAX_SEGMENTED {
+        return whole(Language::English, Reason::NotRomaji);
+    }
+
+    // table[i][state]: best way to explain chars[..i] ending in `state`.
+    let mut table: Vec<[Option<Cell>; 3]> = vec![[None; 3]; n + 1];
+    table[0][STATE_START] = Some(Cell {
+        cost: 0,
+        segments: 0,
+        from: 0,
+        from_state: STATE_START,
+        reason: Reason::Romaji,
+    });
+    for i in 0..n {
+        for state in 0..3 {
+            let Some(cell) = table[i][state] else {
+                continue;
+            };
+            // "After an English word" means after a word boundary (`Space`)
+            // only: `githubno` keeps its `no` Japanese.
+            let previous_english =
+                state == STATE_START && piece.previous == Some(Language::English);
+            let mut relax = |j: usize, to: usize, add: u32, reason: Reason| {
+                let new = (cell.cost + add, cell.segments + 1);
+                if better(new, table[j][to].as_ref()) {
+                    table[j][to] = Some(Cell {
+                        cost: new.0,
+                        segments: new.1,
+                        from: i,
+                        from_state: state,
+                        reason,
+                    });
+                }
+            };
+            for j in i + 1..=n {
+                let len = u32::try_from(j - i).unwrap_or(u32::MAX);
+                if natural(i, j) {
+                    relax(
+                        j,
+                        STATE_JAPANESE,
+                        COST_RUN + COST_CHAR * len,
+                        Reason::Romaji,
+                    );
+                }
+                if j - i <= MAX_WORD && lower[i..j].iter().all(char::is_ascii_lowercase) {
+                    let word: String = lower[i..j].iter().collect();
+                    match lookup(&word) {
+                        Some(LexClass::English) => relax(
+                            j,
+                            STATE_ENGLISH,
+                            COST_RUN + COST_LEXICON_CHAR * len,
+                            Reason::Lexicon,
+                        ),
+                        // Ambiguous words (`to`, `no`, `a`) are English only
+                        // right after an English word; inside a token they
+                        // would anchor false splits (`Tokyo` -> `To` + `kyo`).
+                        Some(LexClass::Ambiguous) if previous_english => relax(
+                            j,
+                            STATE_ENGLISH,
+                            COST_RUN + COST_LEXICON_CHAR * len,
+                            Reason::PreviousEnglish,
+                        ),
+                        _ => {}
+                    }
+                }
+                relax(
+                    j,
+                    STATE_ENGLISH,
+                    COST_UNKNOWN_RUN + COST_UNKNOWN_CHAR * len,
+                    Reason::NotRomaji,
+                );
+            }
+        }
+    }
+
+    // Prefer the cheapest; on a tie, fewer segments, then Japanese.
+    let end_state = [STATE_JAPANESE, STATE_ENGLISH]
+        .into_iter()
+        .filter(|&s| table[n][s].is_some())
+        .min_by_key(|&s| {
+            let c = table[n][s].expect("filtered");
+            (c.cost, c.segments, usize::from(s != STATE_JAPANESE))
+        })
+        .expect("an unknown English run always explains the piece");
+
+    let mut segments = Vec::new();
+    let (mut j, mut state) = (n, end_state);
+    while j > 0 {
+        let cell = table[j][state].expect("back pointers are valid");
+        segments.push(Segment {
+            start: cell.from,
+            end: j,
+            language: if state == STATE_JAPANESE {
+                Language::Japanese
+            } else {
+                Language::English
+            },
+            reason: cell.reason,
+        });
+        j = cell.from;
+        state = cell.from_state;
+    }
+    segments.reverse();
+    segments
+}
+
+/// Text for showing a run while the token is mixed: Japanese runs as
+/// hiragana (sentence punctuation as Japanese punctuation), English runs as
+/// typed.
+pub fn display_text(run: &Run, stage: Stage) -> String {
+    if run.language == Language::English {
+        return run.text.clone();
+    }
+    let mut out = String::new();
+    let mut letters = String::new();
+    let flush = |letters: &mut String, out: &mut String, last: bool| {
+        if letters.is_empty() {
+            return;
+        }
+        let completion = if last {
+            completion_for(stage)
+        } else {
+            Completion::Complete
+        };
+        match romaji::read(letters, completion) {
+            Some(r) => out.push_str(&r.kana),
+            None => out.push_str(letters),
+        }
+        letters.clear();
+    };
+    for c in run.text.chars() {
+        let mapped = match c {
+            '.' => Some('。'),
+            ',' => Some('、'),
+            '!' => Some('！'),
+            '?' => Some('？'),
+            _ => None,
+        };
+        match mapped {
+            Some(p) => {
+                flush(&mut letters, &mut out, false);
+                out.push(p);
+            }
+            None => letters.push(c),
+        }
+    }
+    flush(&mut letters, &mut out, true);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn final_of(raw: &str, previous: Option<Language>) -> Decision {
+        classify(raw, &Context::new(Stage::Final).with_previous(previous))
+    }
+
+    fn summary(d: &Decision) -> String {
+        d.runs
+            .iter()
+            .map(|r| {
+                let tag = match r.language {
+                    Language::Japanese => "ja",
+                    Language::English => "en",
+                };
+                format!("{tag}:{}", r.text)
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    #[test]
+    fn natural_romaji_is_japanese_and_never_split() {
+        for raw in [
+            "kyouha", "wakatta", "gamen", "nameraka", "kanojo", "node", "site",
+        ] {
+            let d = final_of(raw, None);
+            assert_eq!(d.language, TokenLanguage::Japanese, "{raw}: {d:?}");
+            assert_eq!(d.runs.len(), 1);
+        }
+    }
+
+    #[test]
+    fn english_words_are_english() {
+        for raw in [
+            "world", "discord", "vrchat", "github", "hello", "game", "time",
+        ] {
+            assert_eq!(
+                final_of(raw, None).language,
+                TokenLanguage::English,
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_tokens_split_at_lexicon_words() {
+        let cases = [
+            (
+                "vrchatdeworldnihairu",
+                "en:vrchat|ja:de|en:world|ja:nihairu",
+            ),
+            ("githubno", "en:github|ja:no"),
+            ("okwakatta", "en:ok|ja:wakatta"),
+            ("ok,wakatta", "en:ok,|ja:wakatta"),
+            ("VRChatde", "en:VRChat|ja:de"),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn ambiguous_words_follow_the_previous_word() {
+        assert_eq!(final_of("no", None).language, TokenLanguage::Japanese);
+        assert_eq!(
+            final_of("no", Some(Language::Japanese)).language,
+            TokenLanguage::Japanese
+        );
+        let d = final_of("no", Some(Language::English));
+        assert_eq!(d.language, TokenLanguage::English);
+        assert_eq!(d.reason, Reason::PreviousEnglish);
+        // Inside a token the previous word does not count.
+        assert_eq!(
+            summary(&final_of("githubno", Some(Language::English))),
+            "en:github|ja:no"
+        );
+    }
+
+    #[test]
+    fn syntax_numbers_and_hints() {
+        let d = final_of("https://example.com", None);
+        assert_eq!(d.reason, Reason::Syntax(Syntax::Url));
+        assert_eq!(final_of("123", None).language, TokenLanguage::English);
+        assert_eq!(final_of("3ji", None).language, TokenLanguage::Japanese);
+        assert_eq!(final_of("Tokyo", None).reason, Reason::Uppercase);
+        let ctx = Context::new(Stage::Final).with_hint(FieldHint::AsciiPreferred);
+        assert_eq!(classify("kyouha", &ctx).language, TokenLanguage::English);
+        let ctx = Context::new(Stage::Final).with_hint(FieldHint::Password);
+        assert_eq!(classify("kyouha", &ctx).reason, Reason::FieldHint);
+    }
+
+    #[test]
+    fn punctuation_follows_the_previous_word() {
+        assert_eq!(
+            final_of(".", Some(Language::Japanese)).language,
+            TokenLanguage::Japanese
+        );
+        assert_eq!(
+            final_of("!", Some(Language::English)).language,
+            TokenLanguage::English
+        );
+        assert_eq!(final_of("?", None).language, TokenLanguage::English);
+        assert_eq!(final_of("wakatta.", None).language, TokenLanguage::Japanese);
+        assert_eq!(final_of("hello!", None).language, TokenLanguage::English);
+    }
+
+    #[test]
+    fn typing_stage_allows_pending_letters() {
+        let typing = Context::new(Stage::Typing);
+        assert_eq!(classify("kak", &typing).language, TokenLanguage::Japanese);
+        assert_eq!(final_of("kak", None).language, TokenLanguage::English);
+    }
+
+    #[test]
+    fn learned_choice_wins_over_segmentation() {
+        struct Learned;
+        impl Preferences for Learned {
+            fn preference(&self, token: &str) -> Option<Language> {
+                (token == "kein").then_some(Language::English)
+            }
+            fn is_english_word(&self, w: &str) -> bool {
+                w == "kein" || w == "trimasel"
+            }
+        }
+        let ctx = Context::new(Stage::Final).with_preferences(&Learned);
+        let d = classify("kein", &ctx);
+        assert_eq!(
+            (d.language, d.reason),
+            (TokenLanguage::English, Reason::Learned)
+        );
+        // Learned English words split tokens that do not read as romaji...
+        assert_eq!(summary(&classify("trimaselde", &ctx)), "en:trimasel|ja:de");
+        // ...but never tokens that do.
+        assert_eq!(classify("keinde", &ctx).language, TokenLanguage::Japanese);
+    }
+
+    #[test]
+    fn mixed_runs_display_as_kana_and_ascii() {
+        let d = final_of("githubno", None);
+        let shown: String = d
+            .runs
+            .iter()
+            .map(|r| display_text(r, Stage::Final))
+            .collect();
+        assert_eq!(shown, "githubの");
+        let run = Run {
+            text: "sou,demo".into(),
+            language: Language::Japanese,
+        };
+        assert_eq!(display_text(&run, Stage::Final), "そう、でも");
+    }
+}

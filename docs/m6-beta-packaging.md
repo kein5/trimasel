@@ -130,7 +130,7 @@ Pending markers in `NOTICE.md` (each blocks a release package):
 3. Build options of `llama-server.exe`: embedded web UI assets and a TLS library.
 4. Redistribution terms of the Visual C++ runtime files, or static linking.
 5. `openvr_api.dll`, if M2 bundles it.
-6. The English word list of M3.
+6. The English word list of M3 (resolved by M3 on 2026-12-01: the list was written for TRIMASEL under its MIT License and needs no separate notice).
 
 Decisions for the maintainer:
 
@@ -263,7 +263,7 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダ�
 3. `llama-server.exe` のビルド設定: Web UI の資産と TLS ライブラリの有無。
 4. Visual C++ ランタイムのファイルの再頒布条件、または静的リンク。
 5. M2 が同梱する場合の `openvr_api.dll`。
-6. M3 の英単語リスト。
+6. M3 の英単語リスト（2026-12-01 に M3 で解消。TRIMASEL のために作成した MIT ライセンスのリストで、個別の表記は不要）。
 
 保守担当者の判断が必要な事項:
 
