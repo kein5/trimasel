@@ -368,7 +368,7 @@ Every third-party component named in this design is recorded below. No component
 | **Meltype** (`yksr-melt/Meltype`) | UX inspiration only (no-mode-switch romaji idea) | GPL-3.0 | [github.com/yksr-melt/Meltype](https://github.com/yksr-melt/Meltype) | **Not adopted.** Ensure zero code, models, or dictionaries are copied (clean-room implementation only). |
 | **Overlay Japanese fonts** | Rendering Japanese kanji/kana glyphs on the overlay | Windows system fonts loaded at runtime (no bundling in v1) | [D8](#d8-japanese-font-sourcing-for-the-overlay) (decided 2026-11-28) | No font is bundled in v1; loaded behind an abstract `FontProvider` for Linux portability. If an OFL-1.1 font is bundled later, record its name, version, and license text in `NOTICE.md`. |
 | **Rust crates of the M1 conversion core** (`prost` 0.14.6, `windows-sys` 0.61.2, and their dependencies) | Protobuf encoding and Win32 bindings in `trimasel.exe` | Apache-2.0 (`prost`, `prost-derive`); MIT (`bytes`); MIT OR Apache-2.0 (others); `unicode-ident` adds Unicode-3.0 (checked 2026-12-01 from crates.io metadata) | Versions, release dates, and licenses: [m1-conversion-core.md](m1-conversion-core.md) Section 5 | Add the Apache-2.0 and Unicode-3.0 texts to `NOTICE.md` before binaries are distributed (M6). |
-| **English lexicon (TBD)** | Assisting no-mode-switch English/Japanese ranking | TBD (must be permissive, e.g., MIT/BSD/CC0/Public Domain) | Pending M3 | Select and verify license of word-frequency list before adding to the repo. |
+| **English lexicon** (`crates/trimasel-modeless/data/english.txt`) | Assisting no-mode-switch English/Japanese decision | **MIT** as part of TRIMASEL (M3, 2026-12-01): written for TRIMASEL by topic; not copied or derived from any third-party word list | [m3-modeless-romaji.md](m3-modeless-romaji.md) Section 8 | None for the current list (no third-party data, no `NOTICE.md` entry). Verify the upstream license, apply the 14-day rule, and record it here before adopting any third-party list. |
 
 ### 6.1 V1 license audit findings and handling rules (2026-11-29)
 
@@ -1028,7 +1028,7 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
 | **Meltype**（`yksr-melt/Meltype`） | UX着想元のみ（モード切替なしローマ字入力のアイデア） | GPL-3.0 | [github.com/yksr-melt/Meltype](https://github.com/yksr-melt/Meltype) | **不採用**。コード・モデル・辞書を一切流用しないクリーンルーム設計を徹底。 |
 | **オーバーレイ用日本語フォント** | オーバーレイ上の漢字・かな描画 | Windowsシステムフォントを実行時に利用（v1は非同梱） | [D8](#d8-オーバーレイ用日本語フォントの供給方式)（2026-11-28決定済み） | v1では同梱せず、Linux移植性のため抽象化した`FontProvider`越しに読み込む。将来OFL-1.1フォントを同梱する場合は名称・版・全文を`NOTICE.md`へ記録。 |
 | **M1 変換中核の Rust クレート**（`prost` 0.14.6、`windows-sys` 0.61.2 とその依存） | `trimasel.exe` 内の Protobuf の符号化と Win32 呼び出し | Apache-2.0（`prost`、`prost-derive`）、MIT（`bytes`）、MIT OR Apache-2.0（その他）。`unicode-ident` は Unicode-3.0 も加わる（2026-12-01 に crates.io の情報で確認） | 版、公開日、ライセンス: [m1-conversion-core.md](m1-conversion-core.md) 5節 | バイナリを配布する前（M6）に Apache-2.0 と Unicode-3.0 の本文を `NOTICE.md` に載せる。 |
-| **英語語彙リスト（未定）** | モード切替なしの日英判定補助 | 未定（MIT／BSD／CC0／パブリックドメインなど許容型限定） | M3で選定 | 追加前に出典とライセンスを確認して記録。 |
+| **英単語リスト**（`crates/trimasel-modeless/data/english.txt`） | モード切替なしの日英判定補助 | TRIMASELの一部として**MIT**（M3、2026-12-01）。TRIMASELのために話題ごとに作成し、サードパーティの単語リストを複製・改変していない | [m3-modeless-romaji.md](m3-modeless-romaji.md) 8節 | 現在のリストでは対応不要（サードパーティのデータなし、`NOTICE.md`への記載なし）。サードパーティのリストを採用する場合は、事前に上流のライセンスを確認し、14日ルールを適用し、この台帳に記録する。 |
 
 ### 6.1 V1ライセンス監査の結論と運用条件（2026-11-29）
 

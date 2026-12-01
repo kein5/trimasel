@@ -1,0 +1,15 @@
+[package]
+name = "trimasel-modeless"
+description = "No-mode-switch romaji language decision layer and local learning for TRIMASEL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+trimasel-conversion.workspace = true
+
+[lints]
+workspace = true

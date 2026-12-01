@@ -1,0 +1,263 @@
+# M3 no-mode-switch romaji layer: decisions, learning, and evaluation
+
+Status: first M3 work package (Issue #8), 2026-12-01. Authoritative language: English; the Japanese edition follows ([日本語](#日本語)).
+
+## 1. What this package contains
+
+| Path | Role |
+|---|---|
+| `crates/trimasel-modeless` | OS-independent no-mode-switch layer above `ConversionEngine` (design Section 3.6). Depends only on `trimasel-conversion`; no third-party crates. |
+| `src/classify.rs` | Language decision for one token: signals, segmentation into Japanese and English runs, field hints. |
+| `src/romaji.rs` | Clean-room reader that decides whether letters read as natural romaji. |
+| `src/lexicon.rs`, `data/english.txt` | Compact English lexicon written for TRIMASEL (727 words). |
+| `src/syntax.rs` | URL, e-mail, path, mention, tag, identifier, version, number, and contraction detection. |
+| `src/store.rs`, `src/json.rs` | Local override store (`overrides.json`) with a small JSON reader. |
+| `src/composer.rs` | `ModelessComposer`: the input controller that drives a `ConversionEngine` session. |
+| `tests/eval.rs`, `tests/data/mixed_eval.tsv` | Mixed-language evaluation suite with regression thresholds. |
+| `tests/composer.rs`, `tests/store.rs` | Scenario tests over a fake engine, and store file tests. |
+
+Nothing in this crate is copied or derived from Meltype or any other copyleft project. The romaji reader, the lexicon, and the evaluation set were written for TRIMASEL.
+
+## 2. How a token's language is decided
+
+A token is the raw key sequence typed since the last commit or `Space`. Signals are checked in this order; the first one that applies decides:
+
+1. **Field hint** `ascii_only`, `url`, or `password`: keys are typed directly (Section 5).
+2. **Your earlier choice** for this exact token (local learning, Section 4).
+3. **Field hint** `ascii_preferred`: English first; Japanese stays one press away.
+4. **Syntax**: URLs (`https://`, `www.`, `host.tld`), e-mail addresses, paths, `@mentions`, `#tags`, `snake_case`, `camelCase`, letters followed by digits (`user123`), versions (`v1.2`, `1.2.3`), number blocks (`123`, `1,000`, `10:30`, `50%`), and contractions (`let's`). A number followed by romaji (`3ji`, `100en`) is a Japanese counter.
+5. **Segmentation** of the letters into runs, choosing the cheapest explanation:
+   - Japanese run: letters that read as natural romaji (`romaji.rs`). Spellings that only reach rare or small kana (`la`, `xtu`, `kwa`, `ca`, `wi`, `va`, `thu`) do not count as natural.
+   - English run: a lexicon word, an English word you taught by learning, or letters that do not read as romaji (unknown English, more expensive).
+   - Uppercase letters (typed with `Shift`) never belong to a Japanese run.
+
+Rules that keep the decision predictable:
+
+- **A token whose letters all read as natural romaji is never split.** It is Japanese, unless the whole token is a lexicon word marked as English (`game`, `time`) or an ambiguous word right after an English word.
+- **Ambiguous words** (`no`, `to`, `me`, `go`, `ai`, `in`, `do`, ...; marked `?` in the lexicon) are English only directly after an English word (across a `Space`). At the start of a message or after Japanese they stay Japanese. Inside a token they never anchor a split, so `githubno` keeps `の` and `Tokyo` stays one word.
+- **Punctuation only** (`.`, `!`) follows the previous word's language.
+- Costs: every run costs 6 plus 2 per letter (1 per letter for lexicon words, so the longer English word wins a tie); unknown English costs 16 plus 3 per letter.
+
+Zenz is not used for the language decision. The V3 baseline (Issue #4, 2026-11-30) found that Mozc's romaji table consumes English letters before conversion and that Zenz declines most mixed input through its protection rules, so English has to be split off before conversion. Zenz still corrects the Japanese runs and sees the split-off English text as preceding context.
+
+## 3. Keys and commands in `ModelessComposer`
+
+Every key of the active token is also sent to the engine (letters in lowercase), so Mozc's Japanese reading and candidates stay intact while the token is shown as English. The engine composition is rebuilt from the raw keys (revert and type again) whenever the composer edits the token itself.
+
+| Key / command | English token | Japanese token | Mixed token |
+|---|---|---|---|
+| Letter | appended | appended; while converting, Mozc commits the conversion and a new token starts | appended; an English word typed directly before Japanese is split off once the Japanese part has two or more kana and the token can no longer become a lexicon word (`githubnowo` -> `github` + `のを`) |
+| `Space` | commits the word plus a half-width space | starts conversion, then moves to the next candidate | English runs are kept; Japanese runs before the last one are converted with the engine's first candidate; the last run converts (Japanese) or commits with a space (English) |
+| `Enter` | commits as typed | commits what the engine shows | like `Space`, but the last run is committed as shown |
+| `Backspace` | removes one character | removes one romaji unit (`sha`); while converting, returns to composition | removes one character; with nothing left, reopens the last split-off English word |
+| `英 / あ` | flips to Japanese | flips to English (while converting, returns to the typed word) | flips to "everything as typed"; pressed again, to Japanese |
+| Candidate strip | raw ASCII first, then the Japanese reading or Mozc's candidates | Mozc's candidates with the raw ASCII inserted second | the mixed reading, raw ASCII, Mozc's composition |
+| `Escape` | discards the composition | while converting, returns to composition; otherwise discards | discards |
+| Cursor keys | hand the token to the engine (no learning for that token) | same | same |
+
+With nothing composed, `Space` types a half-width space and `Enter`, `Backspace`, `Tab`, and cursor keys are left to the target field (`consumed == false`). When the conversion server is unavailable (`ResilientEngine` in fallback), the active composition is committed as typed and later keys are typed directly, so no key is lost.
+
+The composer appends committed text to the preceding context it sends to the engine (`ComposerConfig::track_context`, 200 characters), so Mozc and Zenz see what was typed earlier in the session. `set_context` replaces it with the field's real context.
+
+## 4. Local learning and "Clear learning history"
+
+- **What is stored**: the token (without edge punctuation, case kept, at most 64 characters) and the language you chose, with a count and a change order. Nothing else, and no time stamps.
+- **When it is written**: only when you commit a token whose language you chose yourself (`英 / あ`, or picking the other-language candidate). Choosing the default language again removes the entry. Typing alone never writes.
+- **Where**: `StoragePaths::overrides_file`, which is `%LOCALAPPDATA%\trimasel\profile\overrides.json` on Windows. The file is written atomically (temporary file, then rename). At most 2,000 entries are kept; the least recently changed are dropped first. A damaged file is reported (`InvalidData`) and left untouched.
+- **Effect**: a remembered token wins over every signal except the direct-input field hints. Remembered English words (letters only) also help segmentation, so after you teach `trimasel`, `trimaselde` splits as `trimasel` + `で`. A token that reads as romaji as a whole is still never split.
+- **Clear learning history** (`ModelessComposer::clear_learning_history`): deletes every entry and the file, and asks the engine to delete its own learning data (Mozc `CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION` in the isolated profile). The report says which part succeeded; while the conversion server is down, the Mozc part reports `Unavailable`.
+
+File format (version 1):
+
+```json
+{
+  "format": "trimasel-overrides",
+  "version": 1,
+  "entries": [
+    {"token": "make", "prefer": "english", "count": 1, "seq": 1}
+  ]
+}
+```
+
+## 5. Private mode and direct fields
+
+- **Private mode** (`field_hint: "password"` or `set_private(true)`): every printable key is committed as typed, `Space` types a space, and other keys go to the field. The composer creates no engine session and sends no key, action, or context to the engine, so no keystroke reaches conversion or Zenz rescoring. It shows no candidates and writes nothing to the override store. Field context set while private is not kept.
+- **`ascii_only` and `url` fields**: keys are typed directly in the same way.
+- **`ascii_preferred`**: composition stays on with English as the default for every token.
+- Entering private mode or a direct field discards any composition without committing it, so text from a previous field cannot leak into a password field.
+
+The field hints accepted are the design's `chat`, `search`, `multiline`, `ascii_preferred`, `password` (Section 4.5) and Issue #8's `ascii_only` and `url` (`FieldHint::from_protocol`).
+
+## 6. Changes outside the new crate
+
+- `ConversionEngine::clear_user_history()` (new trait method with a default that returns `Unsupported`): implemented by `MozcIpcBackend` (sends `CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION`), `ResilientEngine` (forwards to the primary engine; `Unavailable` while it is down), and `AsciiFallbackEngine` (`Ok`, nothing stored). Existing implementations compile unchanged because the method has a default. It is a trait method rather than an `EngineAction` because Mozc handles these commands outside any session.
+- `StoragePaths::overrides_file` (new field): `<root>/profile/overrides.json`.
+
+## 7. Evaluation suite
+
+```sh
+cargo test -p trimasel-modeless --test eval -- --nocapture
+```
+
+The suite has 366 cases in nine categories: Japanese chat words and phrases, Japanese words that look like English (`same`, `make`, `node`, `site`), English words, social VR and technology terms, ambiguous short words with and without a preceding English word, syntax (URLs, paths, identifiers), uppercase words, numbers, and mixed tokens such as `vrchatdeworldnihairu`, `githubnoprwomiru`, and `okwakatta` from the V3 baseline. Known hard cases are kept with the answer a user wants, so they count as errors.
+
+Results on 2026-12-01 (Linux x86_64, Rust 1.100.0; the classifier is deterministic, so the figures do not depend on the PC):
+
+| Figure | Result | Regression threshold |
+|---|---|---|
+| Overall accuracy | 98.9% (362/366) | at least 93% |
+| Japanese tokens judged non-Japanese (false positives) | 0.0% (0/181) | at most 2% |
+| English recall | 98.8% (159/161) | at least 95% |
+| Ambiguous short words | 94.7% (36/38) | at least 90% |
+| Mixed tokens split exactly | 91.7% (22/24) | at least 85% |
+
+Remaining errors: `hi` at the start of a message (read as `ひ`), `sushi` after an English word (read as `すし`), `youtubedemiru` (reads as natural romaji, so it is not split), and `fortnitede` (`fortnite` is not in the lexicon, so the token stays English).
+
+Limits of these figures: the cases were written for this package by the same work that tuned the classifier, so they show regressions, not general accuracy. The raw V3 traces mentioned in Issue #8 were not available in this work; only the mixed-input examples recorded in Issue #4 and the design's V3 step 4 were used.
+
+## 8. English lexicon: provenance and license
+
+`data/english.txt` was written for TRIMASEL by topic (function words, chat, everyday words, social VR, games, technology, services) and is distributed under TRIMASEL's MIT License. It is not copied or derived from any third-party word list, so it adds no `NOTICE.md` obligation and no dependency subject to the 14-day rule. A test (`builtin_lexicon_is_consistent`) checks that every word is lowercase ASCII, appears once, and carries a `+` (English in practice) or `?` (ambiguous) marker exactly when its letters read as natural romaji.
+
+If a larger third-party word list is adopted later, verify its license from the upstream text, apply the 14-day rule, and record it in the license ledger (design Section 6) before adding it.
+
+## 9. Known limits
+
+- A token that reads entirely as natural romaji is never split, so an English word typed directly before Japanese without a space stays Japanese when the whole reads as romaji (`youtubedemiru`, `gamede`). Press `Space` after the English word, or `英 / あ`.
+- An English word that is not in the lexicon, typed directly before Japanese, is not split unless the Japanese part is long (`fortnitede` stays English).
+- Ambiguous words at the start of a message are read as Japanese (`hi`, `no`); one press of `英 / あ` fixes the token and is remembered.
+- Japanese runs inside a mixed token, other than the last one, are converted with the engine's first candidate when you press `Space` or `Enter`.
+- `Backspace` in a Japanese token removes a whole romaji unit (`kya`), not one kana.
+- Learning is per token and does not depend on the surrounding words.
+
+## 10. Not verified
+
+- The composer has not run against a real Mozc or Mozkey server; all composer tests use a fake engine. Windows and a conversion bundle were not available in this work. Behavior to confirm on Windows: Mozc's handling of the mirrored lowercase keys, the revert-and-retype path (latency of `Backspace` and of the in-typing split), `CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION` on the isolated profile, and Zenz callbacks during a mixed token.
+- No keyboard UI exists yet (M2), so the candidate strip order and the `英 / あ` label have not been checked in a headset.
+
+---
+
+# 日本語
+
+状態: M3（Issue #8）の最初の作業単位、2026-12-01。英語版を正本とします。
+
+## 1. この作業単位に含まれるもの
+
+| パス | 役割 |
+|---|---|
+| `crates/trimasel-modeless` | `ConversionEngine` の上に置く、OS に依存しないモード切替なしの層（設計書 3.6節）。依存は `trimasel-conversion` だけで、サードパーティのクレートは使いません。 |
+| `src/classify.rs` | 1語（トークン）の言語判定。手がかりの評価、日本語と英語の区間への分割、入力欄の種類（field hint）を扱います。 |
+| `src/romaji.rs` | 文字列が自然なローマ字として読めるかを判定する、クリーンルームで書いた読み取り処理。 |
+| `src/lexicon.rs`、`data/english.txt` | TRIMASEL のために書いた小さな英単語リスト（727語）。 |
+| `src/syntax.rs` | URL、メールアドレス、パス、メンション、タグ、識別子、版番号、数字、短縮形の検出。 |
+| `src/store.rs`、`src/json.rs` | 端末内の上書き記録（`overrides.json`）と、小さな JSON 読み取り処理。 |
+| `src/composer.rs` | `ModelessComposer`。`ConversionEngine` のセッションを操作する入力制御。 |
+| `tests/eval.rs`、`tests/data/mixed_eval.tsv` | 回帰基準つきの日英混在評価スイート。 |
+| `tests/composer.rs`、`tests/store.rs` | 模擬エンジンを使った操作の試験と、記録ファイルの試験。 |
+
+このクレートには、Meltype をはじめとするコピーレフトなプロジェクトのコードやデータを一切取り込んでいません。ローマ字の読み取り処理、英単語リスト、評価データは TRIMASEL のために書いたものです。
+
+## 2. 語の言語の決め方
+
+トークンは、直前の確定または `Space` のあとに打ったキーの並びです。手がかりを次の順に調べ、最初に当てはまったもので決めます。
+
+1. **入力欄の種類** `ascii_only`、`url`、`password`: キーをそのまま入力します（5節）。
+2. **そのトークンに対する以前の選択**（端末内学習、4節）。
+3. **入力欄の種類** `ascii_preferred`: 英語を優先し、日本語は1回の操作で選べるまま残します。
+4. **構文**: URL（`https://`、`www.`、`host.tld`）、メールアドレス、パス、`@メンション`、`#タグ`、`snake_case`、`camelCase`、英字に続く数字（`user123`）、版番号（`v1.2`、`1.2.3`）、数字のかたまり（`123`、`1,000`、`10:30`、`50%`）、短縮形（`let's`）。数字のあとにローマ字が続くもの（`3ji`、`100en`）は日本語の助数詞として扱います。
+5. **分割**: 文字列を区間に分け、費用がもっとも小さい説明を選びます。
+   - 日本語の区間: 自然なローマ字として読める文字列（`romaji.rs`）。まれな仮名や小さい仮名にしか使わない綴り（`la`、`xtu`、`kwa`、`ca`、`wi`、`va`、`thu`）は自然な読みに数えません。
+   - 英語の区間: 英単語リストの語、学習で英語と覚えた語、またはローマ字として読めない文字列（未知の英語。費用が高い）。
+   - 大文字（`Shift` で入力）は日本語の区間に入りません。
+
+判定を予測しやすくするための規則:
+
+- **全体が自然なローマ字として読めるトークンは分割しません。** 日本語として扱います。例外は、トークン全体が英語扱いの印つきの語（`game`、`time`）である場合と、英語の直後に打った曖昧な語である場合です。
+- **曖昧な語**（`no`、`to`、`me`、`go`、`ai`、`in`、`do` など。英単語リストで `?` の印）は、英語の語の直後（`Space` をはさんだ次の語）でだけ英語になります。文の頭や日本語の後では日本語のままです。トークンの内部では分割の手がかりにしないので、`githubno` の `の` は日本語のままで、`Tokyo` は1語のままです。
+- **記号だけのトークン**（`.`、`!`）は直前の語の言語に合わせます。
+- 費用: どの区間も 6 に1文字あたり 2 を加えます（英単語リストの語は1文字あたり 1 なので、同点のときは長い英単語が勝ちます）。未知の英語は 16 に1文字あたり 3 を加えます。
+
+言語の判定に Zenz は使いません。V3 の基準測定（Issue #4、2026-11-30）で、Mozc のローマ字表が変換前に英字を取り込むこと、Zenz が保護の規則によって混在入力の多くを補正しないことがわかったため、英語は変換の前に切り分ける必要があります。日本語の区間は引き続き Zenz が補正し、切り分けた英語は前の文脈として Zenz に渡ります。
+
+## 3. `ModelessComposer` のキーと操作
+
+入力中のトークンのキーは、英語として表示している間も変換エンジンへ小文字で送ります。これにより Mozc の日本語の読みと候補が残ります。コンポーザーがトークンを自分で編集したときは、打ったキーから変換エンジン側の入力中文字列を作り直します（取り消してから打ち直します）。
+
+| キー／操作 | 英語のトークン | 日本語のトークン | 混在のトークン |
+|---|---|---|---|
+| 文字 | 追加 | 追加。変換中は Mozc が変換結果を確定し、新しいトークンが始まります | 追加。日本語の直前に打った英単語は、日本語の部分が2文字以上の仮名になり、かつトークンがもう英単語リストの語になりえない時点で切り分けます（`githubnowo` → `github` ＋ `のを`） |
+| `Space` | 語と半角スペースを確定 | 変換を始め、続けて押すと次の候補へ | 英語の区間はそのまま残し、最後より前の日本語の区間は変換エンジンの第1候補で変換します。最後の区間は、日本語なら変換、英語ならスペースつきで確定します |
+| `Enter` | 打ったとおりに確定 | 変換エンジンの表示どおりに確定 | `Space` と同じですが、最後の区間は表示どおりに確定します |
+| `Backspace` | 1文字削除 | ローマ字1単位（`sha`）を削除。変換中は入力中の状態に戻ります | 1文字削除。何も残っていなければ、最後に切り分けた英単語を編集できる状態に戻します |
+| `英 / あ` | 日本語に切り替え | 英語に切り替え（変換中は打ったとおりの語に戻ります） | 「すべて打ったとおり」に切り替え、もう一度押すと日本語 |
+| 候補バー | 打ったとおりの ASCII が先頭、続いて日本語の読みまたは Mozc の候補 | Mozc の候補の2番目に打ったとおりの ASCII を挿入 | 混在の読み、打ったとおりの ASCII、Mozc の入力中文字列 |
+| `Escape` | 入力中の文字列を破棄 | 変換中は入力中の状態に戻り、それ以外は破棄 | 破棄 |
+| カーソルキー | トークンを変換エンジンに任せます（そのトークンは学習しません） | 同じ | 同じ |
+
+何も入力していないとき、`Space` は半角スペースを入力し、`Enter`、`Backspace`、`Tab`、カーソルキーは入力欄にそのまま任せます（`consumed == false`）。変換サーバーが使えないとき（`ResilientEngine` が代替動作中）は、入力中の文字列を打ったとおりに確定し、以後のキーもそのまま入力するので、キーが失われることはありません。
+
+コンポーザーは確定した文字列を変換エンジンへ渡す前の文脈に追加します（`ComposerConfig::track_context`、200文字）。これにより Mozc と Zenz は、そのセッションで先に打った内容を参照できます。`set_context` を呼ぶと、入力欄の実際の文脈で置き換えます。
+
+## 4. 端末内学習と「学習履歴を消去」
+
+- **保存する内容**: トークン（前後の記号を除き、大文字と小文字は区別、64文字まで）と、利用者が選んだ言語、選んだ回数、変更の順番。それ以外の内容や時刻は保存しません。
+- **書き込む時機**: 利用者が自分で言語を選んだトークン（`英 / あ`、またはもう一方の言語の候補を選択）を確定したときだけです。既定の言語を選び直すと記録を消します。打っただけでは書き込みません。
+- **保存場所**: `StoragePaths::overrides_file`。Windows では `%LOCALAPPDATA%\trimasel\profile\overrides.json` です。一時ファイルに書いてから名前を変える方法で、途中の状態を残さずに書き込みます。記録は最大 2,000 件で、変更が古いものから消えます。壊れたファイルは `InvalidData` として報告し、書き換えません。
+- **効果**: 記録したトークンは、直接入力の入力欄の種類を除くすべての手がかりより優先します。英語として覚えた語（英字だけのもの）は分割にも使うので、`trimasel` を英語と教えた後は、`trimaselde` を `trimasel` ＋ `で` に分けます。全体がローマ字として読めるトークンを分割しない点は変わりません。
+- **学習履歴を消去**（`ModelessComposer::clear_learning_history`）: すべての記録とファイルを削除し、変換エンジンにも学習データの削除を求めます（隔離したプロファイルに対する Mozc の `CLEAR_USER_HISTORY` と `CLEAR_USER_PREDICTION`）。結果はどちらが成功したかを示します。変換サーバーが止まっている間は、Mozc 側は `Unavailable` を返します。
+
+ファイルの形式（版 1）は英語版の例のとおりです。
+
+## 5. プライベートモードと直接入力の入力欄
+
+- **プライベートモード**（`field_hint: "password"` または `set_private(true)`）: 印字できるキーは打ったとおりに確定し、`Space` はスペースを入力し、それ以外のキーは入力欄に任せます。コンポーザーは変換エンジンのセッションを作らず、キー、操作、文脈のいずれも変換エンジンへ送りません。そのため、打ったキーはかな漢字変換にも Zenz の補正にも渡りません。候補を表示せず、上書き記録にも書き込みません。プライベート中に渡された入力欄の文脈は保持しません。
+- **`ascii_only` と `url` の入力欄**: 同じようにキーをそのまま入力します。
+- **`ascii_preferred`**: 入力中の表示は保ったまま、どのトークンも英語を既定にします。
+- プライベートモードまたは直接入力の入力欄に切り替えると、入力中の文字列は確定せずに破棄します。前の入力欄の文字列がパスワード欄に入ることはありません。
+
+受け付ける入力欄の種類は、設計書の `chat`、`search`、`multiline`、`ascii_preferred`、`password`（4.5節）と、Issue #8 の `ascii_only`、`url` です（`FieldHint::from_protocol`）。
+
+## 6. 新しいクレート以外の変更
+
+- `ConversionEngine::clear_user_history()`（新しいトレイトメソッド。既定の実装は `Unsupported` を返します）: `MozcIpcBackend`（`CLEAR_USER_HISTORY` と `CLEAR_USER_PREDICTION` を送信）、`ResilientEngine`（主エンジンへ転送。主エンジンが止まっている間は `Unavailable`）、`AsciiFallbackEngine`（保存するものがないので `Ok`）で実装しました。既定の実装があるため、既存の実装は変更なしでコンパイルできます。Mozc はこれらのコマンドをセッションの外で扱うため、`EngineAction` ではなくトレイトメソッドにしました。
+- `StoragePaths::overrides_file`（新しいフィールド）: `<root>/profile/overrides.json`。
+
+## 7. 評価スイート
+
+実行方法は英語版のとおりです（`cargo test -p trimasel-modeless --test eval -- --nocapture`）。
+
+スイートは9区分、366件です。日本語のチャット語句、英語に見える日本語（`same`、`make`、`node`、`site`）、英単語、ソーシャル VR と技術の用語、直前の英語の有無を変えた曖昧な短い語、構文（URL、パス、識別子）、大文字の語、数字、そして V3 の基準測定にある `vrchatdeworldnihairu`、`githubnoprwomiru`、`okwakatta` などの混在トークンを含みます。判定が難しい既知の例も、利用者が望む答えのまま残し、誤りとして数えています。
+
+2026-12-01 の結果（Linux x86_64、Rust 1.100.0。判定は決定的なので、PC によって数値は変わりません）:
+
+| 指標 | 結果 | 回帰基準 |
+|---|---|---|
+| 全体の正解率 | 98.9%（362/366） | 93% 以上 |
+| 日本語を日本語以外と判定した率（誤検出） | 0.0%（0/181） | 2% 以下 |
+| 英語の再現率 | 98.8%（159/161） | 95% 以上 |
+| 曖昧な短い語 | 94.7%（36/38） | 90% 以上 |
+| 混在トークンの分割の完全一致 | 91.7%（22/24） | 85% 以上 |
+
+残った誤り: 文の頭の `hi`（`ひ` と読む）、英語の後の `sushi`（`すし` と読む）、`youtubedemiru`（全体が自然なローマ字なので分割しない）、`fortnitede`（`fortnite` が英単語リストにないので英語のまま）。
+
+数値の限界: 評価データは、判定処理を調整したのと同じ作業で書いたものです。そのため、この数値は回帰の検出に使うもので、一般的な正解率を示すものではありません。Issue #8 で触れている V3 の生のトレースはこの作業では参照できず、Issue #4 に記録された混在入力の例と、設計書 V3 の手順4の例だけを使いました。
+
+## 8. 英単語リストの出典とライセンス
+
+`data/english.txt` は TRIMASEL のために話題ごと（機能語、チャット、日常語、ソーシャル VR、ゲーム、技術、サービス名）に書いたもので、TRIMASEL の MIT ライセンスで配布します。サードパーティの単語リストを複製も改変もしていないため、`NOTICE.md` への記載義務も、14日ルールの対象となる依存も増えません。試験（`builtin_lexicon_is_consistent`）で、すべての語が小文字の ASCII であること、重複がないこと、自然なローマ字として読める語にだけ `+`（実際には英語）または `?`（曖昧）の印があることを確かめます。
+
+将来、より大きなサードパーティの単語リストを採用する場合は、追加する前に上流の原文でライセンスを確かめ、14日ルールを適用し、ライセンス台帳（設計書 6節）に記録します。
+
+## 9. 既知の限界
+
+- 全体が自然なローマ字として読めるトークンは分割しないため、スペースなしで日本語の直前に打った英単語は、全体がローマ字として読める場合は日本語のままです（`youtubedemiru`、`gamede`）。英単語の後で `Space` を押すか、`英 / あ` を押します。
+- 英単語リストにない英単語をスペースなしで日本語の直前に打った場合、日本語の部分が長くない限り分割しません（`fortnitede` は英語のまま）。
+- 文の頭の曖昧な語は日本語として読みます（`hi`、`no`）。`英 / あ` を1回押せばそのトークンは直り、選択は記録されます。
+- 混在トークンの中で最後以外の日本語の区間は、`Space` または `Enter` を押したときに変換エンジンの第1候補で変換します。
+- 日本語のトークンでの `Backspace` は、仮名1文字ではなくローマ字1単位（`kya`）を削除します。
+- 学習はトークン単位で、前後の語には依存しません。
+
+## 10. 未検証の事項
+
+- コンポーザーは実際の Mozc／Mozkey サーバーとは組み合わせて動かしていません。コンポーザーの試験はすべて模擬エンジンを使っています。この作業では Windows と変換バンドルを使えませんでした。Windows で確かめる事項: 小文字で送るキーに対する Mozc の扱い、取り消してから打ち直す処理（`Backspace` と入力中の切り分けの遅延）、隔離したプロファイルでの `CLEAR_USER_HISTORY` と `CLEAR_USER_PREDICTION`、混在トークンの入力中に届く Zenz のコールバック。
+- キーボードの UI（M2）がまだないため、候補バーの並びと `英 / あ` の表示はヘッドセットで確かめていません。

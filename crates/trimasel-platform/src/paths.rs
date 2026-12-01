@@ -11,6 +11,9 @@ pub struct StoragePaths {
     /// Isolated Mozc/Mozkey user profile (user history, user dictionary,
     /// Mozc config). Never `%LOCALAPPDATA%\Mozc` or `LocalLow\Mozc`.
     pub mozc_profile: PathBuf,
+    /// TRIMASEL's per-token Japanese/English choices (no-mode-switch
+    /// local learning, design Section 5.4).
+    pub overrides_file: PathBuf,
     /// Verified Zenz model files.
     pub models: PathBuf,
     /// Overlay and keyboard settings file.
@@ -23,6 +26,7 @@ impl StoragePaths {
         let root = root.as_ref().to_path_buf();
         Self {
             mozc_profile: root.join("profile").join("mozc"),
+            overrides_file: root.join("profile").join("overrides.json"),
             models: root.join("models"),
             config_file: root.join("config.json"),
             root,
@@ -72,6 +76,10 @@ mod tests {
     fn layout_under_root() {
         let p = StoragePaths::under("r");
         assert_eq!(p.mozc_profile, Path::new("r").join("profile").join("mozc"));
+        assert_eq!(
+            p.overrides_file,
+            Path::new("r").join("profile").join("overrides.json")
+        );
         assert_eq!(p.models, Path::new("r").join("models"));
         assert_eq!(p.config_file, Path::new("r").join("config.json"));
     }

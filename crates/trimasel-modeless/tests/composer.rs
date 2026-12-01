@@ -1,0 +1,392 @@
+//! Scenario tests of `ModelessComposer` over a fake engine (Issue #8
+//! acceptance criteria 1-4).
+
+mod fake;
+
+use std::time::Duration;
+
+use fake::FakeEngine;
+use trimasel_conversion::{ConversionEngine, Key, KeyStroke, ResilientEngine, RestartPolicy};
+use trimasel_modeless::{
+    ComposerState, FieldHint, Language, ModelessComposer, OverrideStore, Reason, TokenLanguage,
+    ViewCandidateId,
+};
+
+type Composer = ModelessComposer<FakeEngine>;
+
+fn composer() -> (Composer, FakeEngine) {
+    let engine = FakeEngine::default();
+    (
+        ModelessComposer::new(engine.clone(), OverrideStore::in_memory()),
+        engine,
+    )
+}
+
+/// Types `text` key by key (uppercase letters with Shift) and returns the
+/// text committed along the way plus the last state.
+fn type_keys<E: ConversionEngine>(
+    c: &mut ModelessComposer<E>,
+    text: &str,
+) -> (String, ComposerState) {
+    let mut committed = String::new();
+    let mut last = c.state();
+    for ch in text.chars() {
+        let stroke = match ch {
+            ' ' => KeyStroke::plain(Key::Space),
+            '\n' => KeyStroke::plain(Key::Enter),
+            c if c.is_ascii_uppercase() => KeyStroke::shifted(Key::Char(c)),
+            c => KeyStroke::plain(Key::Char(c)),
+        };
+        last = c.key(stroke).unwrap();
+        committed.extend(last.committed.iter().map(String::as_str));
+    }
+    (committed, last)
+}
+
+fn press<E: ConversionEngine>(c: &mut ModelessComposer<E>, key: Key) -> ComposerState {
+    c.key(KeyStroke::plain(key)).unwrap()
+}
+
+#[test]
+fn english_word_and_space_commit_ascii_with_a_space() {
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "hello");
+    assert_eq!(st.language, Some(TokenLanguage::English));
+    assert_eq!(st.preedit.text(), "hello");
+    assert_eq!(st.candidates[0].id, ViewCandidateId::RawAscii);
+    // The Japanese reading stays one press away.
+    assert!(
+        st.candidates
+            .iter()
+            .any(|x| x.language == Language::Japanese)
+    );
+    let st = press(&mut c, Key::Space);
+    assert_eq!(st.committed.as_deref(), Some("hello "));
+    assert!(st.is_idle());
+}
+
+#[test]
+fn japanese_word_converts_with_ascii_one_press_away() {
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "kyouha");
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+    assert_eq!(st.preedit.text(), "きょうは");
+    assert!(
+        st.candidates
+            .iter()
+            .any(|x| x.id == ViewCandidateId::RawAscii)
+    );
+    let st = press(&mut c, Key::Space);
+    assert_eq!(st.candidates[0].text, "今日は");
+    assert_eq!(st.candidates[1].id, ViewCandidateId::RawAscii);
+    assert_eq!(st.candidates[1].text, "kyouha");
+    let st = press(&mut c, Key::Enter);
+    assert_eq!(st.committed.as_deref(), Some("今日は"));
+}
+
+#[test]
+fn continuous_mixed_sentence_needs_no_mode_switch() {
+    let (mut c, engine) = composer();
+    let (committed, st) = type_keys(&mut c, "vrchatdeworldnihairu");
+    assert!(committed.is_empty(), "nothing is committed while typing");
+    // `vrchat` was split off while typing; the engine composes the rest.
+    assert_eq!(st.preedit.segments[0].text, "vrchat");
+    assert_eq!(st.preedit.text(), "vrchatでworldにはいる");
+    let st = press(&mut c, Key::Space);
+    assert_eq!(st.preedit.text(), "vrchatでworldに入る");
+    let st = press(&mut c, Key::Enter);
+    assert_eq!(st.committed.as_deref(), Some("vrchatでworldに入る"));
+    assert!(engine.log.lock().unwrap().sessions_created == 1);
+}
+
+#[test]
+fn english_word_before_a_particle_is_split_off() {
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "githubnoprwomiru");
+    assert_eq!(st.preedit.segments[0].text, "github");
+    let (committed, _) = type_keys(&mut c, " \n");
+    assert_eq!(committed, "githubのprを見る");
+    let (committed, _) = type_keys(&mut c, "okwakatta \n");
+    assert_eq!(committed, "ok分かった");
+}
+
+#[test]
+fn urls_identifiers_uppercase_and_numbers_stay_ascii() {
+    let (mut c, _) = composer();
+    for (input, expected) in [
+        ("https://example.com/a?b=1\n", "https://example.com/a?b=1"),
+        ("foo_bar \n", "foo_bar "),
+        ("camelCase \n", "camelCase "),
+        ("@kein5 \n", "@kein5 "),
+        ("#vrchat \n", "#vrchat "),
+        ("Discord ", "Discord "),
+        ("VRChat ", "VRChat "),
+        ("123 ", "123 "),
+        ("v1.2.3 ", "v1.2.3 "),
+    ] {
+        let (committed, st) = type_keys(&mut c, input);
+        assert_eq!(committed, expected, "{input:?}");
+        assert!(st.is_idle(), "{input:?}");
+    }
+    // A number followed by romaji is a Japanese counter.
+    let (_, st) = type_keys(&mut c, "3ji");
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+}
+
+#[test]
+fn english_phrases_flow_word_by_word() {
+    let (mut c, _) = composer();
+    // `me` and `go` are ambiguous; after an English word they stay English.
+    let (committed, _) = type_keys(&mut c, "let me go home ");
+    assert_eq!(committed, "let me go home ");
+    // At the start of a message `no` reads as Japanese.
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "no");
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+}
+
+#[test]
+fn toggle_flips_immediately_and_is_remembered_across_restarts() {
+    let dir = fake::temp_dir("toggle");
+    let path = dir.join("profile").join("overrides.json");
+    let engine = FakeEngine::default();
+    let mut c = ModelessComposer::new(engine.clone(), OverrideStore::open(&path).unwrap());
+
+    let (_, st) = type_keys(&mut c, "make");
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+    let st = c.toggle_language().unwrap();
+    assert_eq!(st.language, Some(TokenLanguage::English));
+    assert_eq!(st.reason, Some(Reason::Manual));
+    assert_eq!(st.preedit.text(), "make");
+    let st = press(&mut c, Key::Space);
+    assert_eq!(st.committed.as_deref(), Some("make "));
+    assert!(
+        path.is_file(),
+        "the choice is saved when the token is committed"
+    );
+
+    // A new composer (TRIMASEL restarted) reads the choice back.
+    drop(c);
+    let mut c = ModelessComposer::new(engine, OverrideStore::open(&path).unwrap());
+    let (_, st) = type_keys(&mut c, "make");
+    assert_eq!(st.language, Some(TokenLanguage::English));
+    assert_eq!(st.reason, Some(Reason::Learned));
+
+    // Flipping back to the default forgets the entry again.
+    c.toggle_language().unwrap();
+    press(&mut c, Key::Enter);
+    assert!(c.store().is_empty());
+}
+
+#[test]
+fn toggle_while_converting_returns_to_the_typed_word() {
+    let (mut c, _) = composer();
+    type_keys(&mut c, "kyouha ");
+    let st = c.toggle_language().unwrap();
+    assert_eq!(st.language, Some(TokenLanguage::English));
+    assert_eq!(st.preedit.text(), "kyouha");
+    let st = c.toggle_language().unwrap();
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+    assert_eq!(st.preedit.text(), "きょうは");
+}
+
+#[test]
+fn picking_the_other_language_candidate_is_learned() {
+    let (mut c, _) = composer();
+    type_keys(&mut c, "kyouha ");
+    let st = c.select(ViewCandidateId::RawAscii).unwrap();
+    assert_eq!(st.committed.as_deref(), Some("kyouha"));
+    assert_eq!(
+        c.store().get("kyouha").map(|e| e.prefer),
+        Some(Language::English)
+    );
+    // Picking an ordinary Japanese candidate of a Japanese word learns
+    // nothing new.
+    let (mut c, _) = composer();
+    type_keys(&mut c, "ame ");
+    let st = c.state();
+    let second = st.candidates.iter().find(|x| x.text == "飴").unwrap().id;
+    let st = c.select(second).unwrap();
+    assert_eq!(st.committed.as_deref(), Some("飴"));
+    assert!(c.store().is_empty());
+}
+
+#[test]
+fn clear_learning_history_restores_default_ranking() {
+    let dir = fake::temp_dir("clear");
+    let path = dir.join("profile").join("overrides.json");
+    let engine = FakeEngine::default();
+    let mut c = ModelessComposer::new(engine.clone(), OverrideStore::open(&path).unwrap());
+    type_keys(&mut c, "make");
+    c.toggle_language().unwrap();
+    press(&mut c, Key::Enter);
+    assert!(path.is_file());
+
+    let report = c.clear_learning_history();
+    assert!(report.is_complete(), "{report:?}");
+    assert!(!path.exists(), "the file is deleted");
+    assert!(c.store().is_empty());
+    assert_eq!(engine.log.lock().unwrap().clears, 1, "Mozc history too");
+    // A new message (no English word right before it).
+    c.set_context("", "");
+    let (_, st) = type_keys(&mut c, "make");
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+    // Still empty after a restart.
+    assert!(OverrideStore::open(&path).unwrap().is_empty());
+}
+
+#[test]
+fn private_mode_sends_nothing_and_learns_nothing() {
+    for private in [FieldHint::Password, FieldHint::Chat] {
+        let dir = fake::temp_dir("private");
+        let path = dir.join("overrides.json");
+        let engine = FakeEngine::default();
+        let mut c = ModelessComposer::new(engine.clone(), OverrideStore::open(&path).unwrap());
+        if private == FieldHint::Password {
+            c.set_field_hint(FieldHint::Password).unwrap();
+        } else {
+            c.set_private(true).unwrap();
+        }
+        c.set_context("my secret context", "");
+        let (committed, st) = type_keys(&mut c, "Secret pass1 kyouha\n");
+        assert!(st.private);
+        // Keys arrive as typed; Enter is left to the field.
+        assert_eq!(committed, "Secret pass1 kyouha");
+        assert!(!st.consumed);
+        assert!(c.toggle_language().unwrap().candidates.is_empty());
+        let st = press(&mut c, Key::Backspace);
+        assert!(!st.consumed);
+
+        let log = engine.log.lock().unwrap();
+        assert_eq!(log.text_calls(), 0, "zero keystrokes reach conversion");
+        assert_eq!(log.sessions_created, 0);
+        assert_eq!(c.store().writes(), 0, "zero writes to learning storage");
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn ascii_only_and_url_fields_type_directly() {
+    for hint in [FieldHint::AsciiOnly, FieldHint::Url] {
+        let (mut c, engine) = composer();
+        c.set_field_hint(hint).unwrap();
+        let (committed, _) = type_keys(&mut c, "kyouha example");
+        assert_eq!(committed, "kyouha example");
+        assert_eq!(engine.log.lock().unwrap().text_calls(), 0);
+    }
+    // `ascii_preferred` keeps composition with English first.
+    let (mut c, _) = composer();
+    c.set_field_hint(FieldHint::AsciiPreferred).unwrap();
+    let (_, st) = type_keys(&mut c, "kyouha");
+    assert_eq!(st.language, Some(TokenLanguage::English));
+    let st = c.toggle_language().unwrap();
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+}
+
+#[test]
+fn backspace_edits_romaji_units_and_reopens_split_words() {
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "kisha");
+    assert_eq!(st.preedit.text(), "きしゃ");
+    let st = press(&mut c, Key::Backspace);
+    assert_eq!(st.preedit.text(), "き");
+
+    let (mut c, _) = composer();
+    type_keys(&mut c, "githubno");
+    press(&mut c, Key::Backspace);
+    let st = press(&mut c, Key::Backspace);
+    assert_eq!(st.preedit.text(), "github");
+    assert_eq!(st.language, Some(TokenLanguage::English));
+
+    // `ok` was split off while typing; Backspace walks back into it.
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "okwaka");
+    assert_eq!(st.preedit.segments[0].text, "ok");
+    assert_eq!(st.preedit.text(), "okわか");
+    assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "okわ");
+    assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "ok");
+    let st = press(&mut c, Key::Backspace);
+    assert_eq!(st.preedit.text(), "お");
+}
+
+#[test]
+fn punctuation_follows_the_previous_language() {
+    let (mut c, _) = composer();
+    type_keys(&mut c, "wakatta \n");
+    let (_, st) = type_keys(&mut c, ".");
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "ok!");
+    assert_eq!(st.language, Some(TokenLanguage::English));
+}
+
+#[test]
+fn committed_text_becomes_context_for_the_engine() {
+    let (mut c, engine) = composer();
+    c.set_context("前の文。", "");
+    type_keys(&mut c, "hello ");
+    type_keys(&mut c, "kyouha");
+    let log = engine.log.lock().unwrap();
+    assert_eq!(
+        log.contexts.last().map(|(p, _)| p.as_str()),
+        Some("前の文。hello ")
+    );
+}
+
+#[test]
+fn degraded_engine_never_drops_keys() {
+    let primary = FakeEngine::default();
+    let resilient = ResilientEngine::new(
+        Box::new(primary.clone()),
+        RestartPolicy {
+            backoff: vec![Duration::from_secs(3600)],
+        },
+    );
+    let mut c = ModelessComposer::new(resilient, OverrideStore::in_memory());
+    c.engine_mut().start().unwrap();
+    let (_, st) = type_keys(&mut c, "kyou");
+    assert_eq!(st.preedit.text(), "きょう");
+    // The conversion server crashes and cannot restart.
+    primary
+        .allow_start
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    primary.up.store(false, std::sync::atomic::Ordering::SeqCst);
+    let (committed, st) = type_keys(&mut c, "ha");
+    assert_eq!(committed, "kyouha", "every key arrives as typed");
+    assert!(st.is_idle());
+    let (committed, _) = type_keys(&mut c, "ok ");
+    assert_eq!(committed, "ok ");
+}
+
+#[test]
+fn degraded_engine_during_a_mixed_token_commits_keys_once() {
+    let primary = FakeEngine::default();
+    let resilient = ResilientEngine::new(
+        Box::new(primary.clone()),
+        RestartPolicy {
+            backoff: vec![Duration::from_secs(3600)],
+        },
+    );
+    let mut c = ModelessComposer::new(resilient, OverrideStore::in_memory());
+    c.engine_mut().start().unwrap();
+    let (_, st) = type_keys(&mut c, "deworldnihairu");
+    assert_eq!(st.language, Some(TokenLanguage::Mixed));
+    primary
+        .allow_start
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    primary.up.store(false, std::sync::atomic::Ordering::SeqCst);
+    let st = press(&mut c, Key::Space);
+    assert_eq!(st.committed.as_deref(), Some("deworldnihairu"));
+    assert!(st.is_idle());
+}
+
+#[test]
+fn debug_output_leaves_typed_text_out() {
+    let (mut c, _) = composer();
+    type_keys(&mut c, "himitsu");
+    let mut store = OverrideStore::in_memory();
+    store.record("himitsu", Language::English).unwrap();
+    for text in [format!("{c:?}"), format!("{store:?}")] {
+        assert!(!text.contains("himitsu"), "{text}");
+    }
+}
