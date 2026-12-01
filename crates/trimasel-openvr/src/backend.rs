@@ -1,0 +1,647 @@
+//! `OpenVrBackend`: TRIMASEL's `VrBackend` over a runtime-loaded
+//! `openvr_api` (Windows v1; the same code builds for Linux SteamVR).
+//!
+//! Input uses controller-state polling (`IVRSystem::GetControllerState`)
+//! and device poses (`GetDeviceToAbsoluteTrackingPose`); see
+//! `docs/m2-overlay.md` for why SteamVR Input action sets are deferred.
+
+use std::collections::BTreeSet;
+use std::ffi::{CStr, CString, c_void};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use libloading::Library;
+use trimasel_vr::{
+    ControllerSample, FrameInput, Hand, HapticPulse, Hit, OverlayId, OverlaySpec, Pose, Ray,
+    Texture, Vec3, VrBackend, VrError,
+};
+
+use crate::ffi::{self, overlay as ov, system as sys};
+use crate::locate;
+
+/// `true` when OpenVR reports intersection UVs with `v = 0` at the bottom
+/// of the image (OpenGL convention, as for overlay mouse events). Not
+/// verified on hardware yet; `TRIMASEL_OPENVR_FLIP_V=0` turns the flip off
+/// for an on-device check without rebuilding.
+const UV_ORIGIN_BOTTOM_LEFT: bool = true;
+
+struct SystemFns {
+    get_time_since_last_vsync: ffi::GetTimeSinceLastVsync,
+    get_poses: ffi::GetDeviceToAbsoluteTrackingPose,
+    get_activity_level: ffi::GetTrackedDeviceActivityLevel,
+    get_index_for_role: ffi::GetTrackedDeviceIndexForControllerRole,
+    get_float_property: ffi::GetFloatTrackedDeviceProperty,
+    poll_next_event: ffi::PollNextEvent,
+    get_controller_state: ffi::GetControllerState,
+    trigger_haptic_pulse: ffi::TriggerHapticPulse,
+    acknowledge_quit_exiting: ffi::AcknowledgeQuitExiting,
+}
+
+struct OverlayFns {
+    create: ffi::CreateOverlay,
+    destroy: ffi::DestroyOverlay,
+    error_name: ffi::GetOverlayErrorNameFromEnum,
+    set_sort_order: ffi::SetOverlaySortOrder,
+    set_width: ffi::SetOverlayF32,
+    set_curvature: ffi::SetOverlayF32,
+    set_transform_absolute: ffi::SetOverlayTransformAbsolute,
+    show: ffi::OverlayOp,
+    hide: ffi::OverlayOp,
+    wait_frame_sync: ffi::WaitFrameSync,
+    compute_intersection: ffi::ComputeOverlayIntersection,
+    set_raw: ffi::SetOverlayRaw,
+    is_dashboard_visible: ffi::IsDashboardVisible,
+}
+
+/// The OpenVR runtime connection.
+pub struct OpenVrBackend {
+    shutdown: ffi::VR_ShutdownInternal,
+    system: SystemFns,
+    overlay: OverlayFns,
+    overlays: BTreeSet<u64>,
+    poses: [ffi::TrackedDevicePose; ffi::MAX_TRACKED_DEVICE_COUNT],
+    controller_index: [ffi::TrackedDeviceIndex; 2],
+    frame_seconds: f32,
+    vsync_to_photons: f32,
+    flip_v: bool,
+    quit: bool,
+    library_path: PathBuf,
+    // Dropped last: every function pointer above points into it.
+    _library: Library,
+}
+
+impl std::fmt::Debug for OpenVrBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenVrBackend")
+            .field("library", &self.library_path)
+            .field("overlays", &self.overlays.len())
+            .finish()
+    }
+}
+
+fn mat_to_pose(m: &ffi::HmdMatrix34) -> Pose {
+    Pose { m: m.m }
+}
+
+fn pose_to_mat(p: &Pose) -> ffi::HmdMatrix34 {
+    ffi::HmdMatrix34 { m: p.m }
+}
+
+fn vec3(v: &ffi::HmdVector3) -> Vec3 {
+    Vec3::new(v.v[0], v.v[1], v.v[2])
+}
+
+/// # Safety
+/// `lib` must be OpenVR's client library and `T` the export's exact type.
+unsafe fn symbol<T: Copy>(lib: &Library, name: &[u8]) -> Result<T, VrError> {
+    // SAFETY: guaranteed by the caller.
+    unsafe { lib.get::<T>(name) }.map(|s| *s).map_err(|e| {
+        VrError::RuntimeUnavailable(format!(
+            "{} lacks {}: {e}",
+            locate::LIBRARY_NAME,
+            String::from_utf8_lossy(name).trim_end_matches('\0')
+        ))
+    })
+}
+
+macro_rules! table_entry {
+    ($table:expr, $index:expr, $what:literal) => {
+        // SAFETY: `$table` came from VR_GetGenericInterface for an interface
+        // version whose table has more than `$index` entries (ffi.rs), and
+        // the target type matches the header declaration.
+        unsafe { ffi::entry($table, $index) }
+            .ok_or_else(|| VrError::Init(format!("OpenVR function {} is missing", $what)))?
+    };
+}
+
+impl OpenVrBackend {
+    /// Loads `openvr_api` from the default locations and starts an overlay
+    /// application connection.
+    pub fn connect() -> Result<Self, VrError> {
+        let candidates = locate::default_candidates();
+        let mut tried = Vec::new();
+        for path in candidates {
+            if !path.is_file() {
+                tried.push(format!("{} (not found)", path.display()));
+                continue;
+            }
+            return Self::connect_with(&path);
+        }
+        Err(VrError::RuntimeUnavailable(format!(
+            "SteamVR's {} was not found. Install SteamVR from Steam and start it once. Tried: {}",
+            locate::LIBRARY_NAME,
+            if tried.is_empty() {
+                "no locations".to_owned()
+            } else {
+                tried.join("; ")
+            }
+        )))
+    }
+
+    /// Loads the library at `path` and starts an overlay application.
+    pub fn connect_with(path: &Path) -> Result<Self, VrError> {
+        // SAFETY: loading OpenVR's client library runs its initializers,
+        // which have no preconditions; the path is absolute.
+        let library = unsafe { Library::new(path) }.map_err(|e| {
+            VrError::RuntimeUnavailable(format!("cannot load {}: {e}", path.display()))
+        })?;
+        // SAFETY: the types match the exports in openvr_capi.h.
+        let (shutdown, get_interface, describe) = unsafe {
+            (
+                symbol::<ffi::VR_ShutdownInternal>(&library, b"VR_ShutdownInternal\0")?,
+                symbol::<ffi::VR_GetGenericInterface>(&library, b"VR_GetGenericInterface\0")?,
+                symbol::<ffi::VR_GetVRInitErrorAsEnglishDescription>(
+                    &library,
+                    b"VR_GetVRInitErrorAsEnglishDescription\0",
+                )
+                .ok(),
+            )
+        };
+        let describe_error = |code: i32| -> String {
+            describe
+                // SAFETY: the export returns a static C string or null.
+                .map(|d| unsafe { d(code) })
+                .filter(|p| !p.is_null())
+                // SAFETY: non-null pointers from OpenVR are NUL-terminated.
+                .map(|p| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+                .map(|s| {
+                    if s.contains(&code.to_string()) {
+                        s
+                    } else {
+                        format!("{s} (error {code})")
+                    }
+                })
+                .unwrap_or_else(|| format!("error {code}"))
+        };
+
+        let mut error = 0i32;
+        // SAFETY: VR_InitInternal2 accepts a valid error pointer, an
+        // application type, and a null startup-info string.
+        unsafe {
+            if let Ok(init2) = symbol::<ffi::VR_InitInternal2>(&library, b"VR_InitInternal2\0") {
+                init2(&mut error, ffi::APPLICATION_OVERLAY, std::ptr::null());
+            } else {
+                let init = symbol::<ffi::VR_InitInternal>(&library, b"VR_InitInternal\0")?;
+                init(&mut error, ffi::APPLICATION_OVERLAY);
+            }
+        }
+        if error != 0 {
+            return Err(VrError::Init(describe_error(error)));
+        }
+
+        let table = |name: &str| -> Result<*const *const c_void, VrError> {
+            let c = CString::new(name).expect("interface name has no NUL");
+            let mut err = 0i32;
+            // SAFETY: valid NUL-terminated name and error pointer.
+            let p = unsafe { get_interface(c.as_ptr(), &mut err) };
+            if p == 0 || err != 0 {
+                Err(VrError::Init(format!(
+                    "SteamVR does not offer {name}; update SteamVR ({})",
+                    describe_error(err)
+                )))
+            } else {
+                Ok(p as *const *const c_void)
+            }
+        };
+        let fail = |e: VrError| {
+            // SAFETY: init succeeded above, so shutdown is valid.
+            unsafe { shutdown() };
+            e
+        };
+        let sys_table = table(ffi::SYSTEM_INTERFACE).map_err(fail)?;
+        let ov_table = table(ffi::OVERLAY_INTERFACE).map_err(fail)?;
+        let resolve = || -> Result<(SystemFns, OverlayFns), VrError> {
+            Ok((
+                SystemFns {
+                    get_time_since_last_vsync: table_entry!(
+                        sys_table,
+                        sys::GET_TIME_SINCE_LAST_VSYNC,
+                        "GetTimeSinceLastVsync"
+                    ),
+                    get_poses: table_entry!(
+                        sys_table,
+                        sys::GET_DEVICE_TO_ABSOLUTE_TRACKING_POSE,
+                        "GetDeviceToAbsoluteTrackingPose"
+                    ),
+                    get_activity_level: table_entry!(
+                        sys_table,
+                        sys::GET_TRACKED_DEVICE_ACTIVITY_LEVEL,
+                        "GetTrackedDeviceActivityLevel"
+                    ),
+                    get_index_for_role: table_entry!(
+                        sys_table,
+                        sys::GET_TRACKED_DEVICE_INDEX_FOR_CONTROLLER_ROLE,
+                        "GetTrackedDeviceIndexForControllerRole"
+                    ),
+                    get_float_property: table_entry!(
+                        sys_table,
+                        sys::GET_FLOAT_TRACKED_DEVICE_PROPERTY,
+                        "GetFloatTrackedDeviceProperty"
+                    ),
+                    poll_next_event: table_entry!(sys_table, sys::POLL_NEXT_EVENT, "PollNextEvent"),
+                    get_controller_state: table_entry!(
+                        sys_table,
+                        sys::GET_CONTROLLER_STATE,
+                        "GetControllerState"
+                    ),
+                    trigger_haptic_pulse: table_entry!(
+                        sys_table,
+                        sys::TRIGGER_HAPTIC_PULSE,
+                        "TriggerHapticPulse"
+                    ),
+                    acknowledge_quit_exiting: table_entry!(
+                        sys_table,
+                        sys::ACKNOWLEDGE_QUIT_EXITING,
+                        "AcknowledgeQuit_Exiting"
+                    ),
+                },
+                OverlayFns {
+                    create: table_entry!(ov_table, ov::CREATE_OVERLAY, "CreateOverlay"),
+                    destroy: table_entry!(ov_table, ov::DESTROY_OVERLAY, "DestroyOverlay"),
+                    error_name: table_entry!(
+                        ov_table,
+                        ov::GET_OVERLAY_ERROR_NAME_FROM_ENUM,
+                        "GetOverlayErrorNameFromEnum"
+                    ),
+                    set_sort_order: table_entry!(
+                        ov_table,
+                        ov::SET_OVERLAY_SORT_ORDER,
+                        "SetOverlaySortOrder"
+                    ),
+                    set_width: table_entry!(
+                        ov_table,
+                        ov::SET_OVERLAY_WIDTH_IN_METERS,
+                        "SetOverlayWidthInMeters"
+                    ),
+                    set_curvature: table_entry!(
+                        ov_table,
+                        ov::SET_OVERLAY_CURVATURE,
+                        "SetOverlayCurvature"
+                    ),
+                    set_transform_absolute: table_entry!(
+                        ov_table,
+                        ov::SET_OVERLAY_TRANSFORM_ABSOLUTE,
+                        "SetOverlayTransformAbsolute"
+                    ),
+                    show: table_entry!(ov_table, ov::SHOW_OVERLAY, "ShowOverlay"),
+                    hide: table_entry!(ov_table, ov::HIDE_OVERLAY, "HideOverlay"),
+                    wait_frame_sync: table_entry!(ov_table, ov::WAIT_FRAME_SYNC, "WaitFrameSync"),
+                    compute_intersection: table_entry!(
+                        ov_table,
+                        ov::COMPUTE_OVERLAY_INTERSECTION,
+                        "ComputeOverlayIntersection"
+                    ),
+                    set_raw: table_entry!(ov_table, ov::SET_OVERLAY_RAW, "SetOverlayRaw"),
+                    is_dashboard_visible: table_entry!(
+                        ov_table,
+                        ov::IS_DASHBOARD_VISIBLE,
+                        "IsDashboardVisible"
+                    ),
+                },
+            ))
+        };
+        let (system, overlay) = resolve().map_err(fail)?;
+
+        let flip_v = match std::env::var("TRIMASEL_OPENVR_FLIP_V").as_deref() {
+            Ok("0") => false,
+            Ok("1") => true,
+            _ => UV_ORIGIN_BOTTOM_LEFT,
+        };
+        let mut backend = Self {
+            shutdown,
+            system,
+            overlay,
+            overlays: BTreeSet::new(),
+            poses: [ffi::TrackedDevicePose::default(); ffi::MAX_TRACKED_DEVICE_COUNT],
+            controller_index: [ffi::TRACKED_DEVICE_INDEX_INVALID; 2],
+            frame_seconds: 1.0 / 90.0,
+            vsync_to_photons: 0.0,
+            flip_v,
+            quit: false,
+            library_path: path.to_path_buf(),
+            _library: library,
+        };
+        backend.read_display_timing();
+        Ok(backend)
+    }
+
+    /// Path of the loaded `openvr_api`.
+    pub fn library_path(&self) -> &Path {
+        &self.library_path
+    }
+
+    fn float_property(&self, device: ffi::TrackedDeviceIndex, prop: i32) -> Option<f32> {
+        let mut err = 0i32;
+        // SAFETY: valid device index type, property id, and error pointer.
+        let v = unsafe { (self.system.get_float_property)(device, prop, &mut err) };
+        (err == 0 && v.is_finite()).then_some(v)
+    }
+
+    fn read_display_timing(&mut self) {
+        let hmd = ffi::TRACKED_DEVICE_INDEX_HMD;
+        if let Some(hz) = self
+            .float_property(hmd, ffi::PROP_DISPLAY_FREQUENCY_FLOAT)
+            .filter(|hz| *hz > 1.0)
+        {
+            self.frame_seconds = 1.0 / hz;
+        }
+        if let Some(s) = self.float_property(hmd, ffi::PROP_SECONDS_FROM_VSYNC_TO_PHOTONS_FLOAT) {
+            self.vsync_to_photons = s.clamp(0.0, 0.1);
+        }
+    }
+
+    /// Seconds from now until the next frame's photons, for pose
+    /// prediction.
+    fn predicted_seconds(&self) -> f32 {
+        let mut since = 0.0f32;
+        let mut frame = 0u64;
+        // SAFETY: valid out pointers.
+        let ok = unsafe { (self.system.get_time_since_last_vsync)(&mut since, &mut frame) };
+        if !ok {
+            return 0.0;
+        }
+        (self.frame_seconds - since + self.vsync_to_photons).clamp(0.0, 0.1)
+    }
+
+    fn overlay_error(&self, code: i32, what: &str) -> VrError {
+        // SAFETY: returns a static C string or null.
+        let name = unsafe { (self.overlay.error_name)(code) };
+        let name = if name.is_null() {
+            format!("error {code}")
+        } else {
+            // SAFETY: non-null pointers from OpenVR are NUL-terminated.
+            unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        VrError::Overlay(format!("{what}: {name}"))
+    }
+
+    fn check(&self, code: i32, what: &str) -> Result<(), VrError> {
+        if code == ffi::OVERLAY_ERROR_NONE {
+            Ok(())
+        } else {
+            Err(self.overlay_error(code, what))
+        }
+    }
+
+    fn handle(&self, id: OverlayId) -> Result<u64, VrError> {
+        if self.overlays.contains(&id.0) {
+            Ok(id.0)
+        } else {
+            Err(VrError::Overlay(format!("unknown overlay {}", id.0)))
+        }
+    }
+
+    fn controller(&mut self, hand: Hand) -> ControllerSample {
+        let role = match hand {
+            Hand::Left => ffi::ROLE_LEFT_HAND,
+            Hand::Right => ffi::ROLE_RIGHT_HAND,
+        };
+        // SAFETY: plain value call.
+        let index = unsafe { (self.system.get_index_for_role)(role) };
+        self.controller_index[hand.index()] = index;
+        if index == ffi::TRACKED_DEVICE_INDEX_INVALID
+            || index as usize >= ffi::MAX_TRACKED_DEVICE_COUNT
+        {
+            return ControllerSample::default();
+        }
+        let pose = self.poses[index as usize];
+        let mut state = ffi::ControllerState::default();
+        // SAFETY: valid out pointer and the struct's exact size.
+        let ok = unsafe {
+            (self.system.get_controller_state)(
+                index,
+                &mut state,
+                size_of::<ffi::ControllerState>() as u32,
+            )
+        };
+        let (pressed, axis) = if ok {
+            // Copy out of a possibly packed struct before use.
+            let pressed = state.button_pressed;
+            let axis = state.axis;
+            (pressed, axis)
+        } else {
+            (0, [ffi::ControllerAxis::default(); 5])
+        };
+        let bit = |b: u32| pressed & (1u64 << b) != 0;
+        let analog = axis[ffi::TRIGGER_AXIS].x;
+        let trigger = if bit(ffi::BUTTON_TRIGGER) {
+            analog.max(1.0)
+        } else if analog.is_finite() {
+            analog.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        ControllerSample {
+            connected: pose.device_is_connected,
+            aim: (pose.pose_is_valid && pose.device_is_connected)
+                .then(|| mat_to_pose(&pose.device_to_absolute_tracking))
+                .filter(Pose::is_finite),
+            trigger: trigger.min(1.0),
+            grip: bit(ffi::BUTTON_GRIP),
+        }
+    }
+}
+
+impl VrBackend for OpenVrBackend {
+    fn runtime_name(&self) -> &str {
+        "OpenVR"
+    }
+
+    fn create_overlay(&mut self, spec: &OverlaySpec) -> Result<OverlayId, VrError> {
+        let key = CString::new(spec.key.as_str())
+            .map_err(|_| VrError::Overlay("overlay key contains NUL".into()))?;
+        let name = CString::new(spec.name.as_str())
+            .map_err(|_| VrError::Overlay("overlay name contains NUL".into()))?;
+        let mut handle = 0u64;
+        // SAFETY: valid C strings and out pointer.
+        let code = unsafe { (self.overlay.create)(key.as_ptr(), name.as_ptr(), &mut handle) };
+        self.check(code, "CreateOverlay")?;
+        self.overlays.insert(handle);
+        let id = OverlayId(handle);
+        // SAFETY: `handle` was just created.
+        let code = unsafe { (self.overlay.set_sort_order)(handle, spec.sort_order) };
+        self.check(code, "SetOverlaySortOrder")?;
+        self.set_width(id, spec.width_m)?;
+        Ok(id)
+    }
+
+    fn destroy_overlay(&mut self, id: OverlayId) {
+        if self.overlays.remove(&id.0) {
+            // SAFETY: the handle belongs to this connection.
+            unsafe { (self.overlay.destroy)(id.0) };
+        }
+    }
+
+    fn set_texture(&mut self, id: OverlayId, texture: &Texture<'_>) -> Result<(), VrError> {
+        let h = self.handle(id)?;
+        let expected = texture.width as usize * texture.height as usize * 4;
+        if texture.rgba.len() != expected {
+            return Err(VrError::Overlay(format!(
+                "texture has {} bytes, expected {expected}",
+                texture.rgba.len()
+            )));
+        }
+        // SAFETY: the buffer holds width * height * 4 bytes and OpenVR
+        // copies it before returning; it does not write through the
+        // pointer despite the non-const parameter.
+        let code = unsafe {
+            (self.overlay.set_raw)(
+                h,
+                texture.rgba.as_ptr() as *mut c_void,
+                texture.width,
+                texture.height,
+                4,
+            )
+        };
+        self.check(code, "SetOverlayRaw")
+    }
+
+    fn set_width(&mut self, id: OverlayId, width_m: f32) -> Result<(), VrError> {
+        let h = self.handle(id)?;
+        // SAFETY: valid handle.
+        let code = unsafe { (self.overlay.set_width)(h, width_m) };
+        self.check(code, "SetOverlayWidthInMeters")
+    }
+
+    fn set_curvature(&mut self, id: OverlayId, curvature: f32) -> Result<(), VrError> {
+        let h = self.handle(id)?;
+        // SAFETY: valid handle.
+        let code = unsafe { (self.overlay.set_curvature)(h, curvature.clamp(0.0, 1.0)) };
+        self.check(code, "SetOverlayCurvature")
+    }
+
+    fn set_transform(&mut self, id: OverlayId, pose: &Pose) -> Result<(), VrError> {
+        let h = self.handle(id)?;
+        let m = pose_to_mat(pose);
+        // SAFETY: valid handle and matrix pointer.
+        let code = unsafe {
+            (self.overlay.set_transform_absolute)(h, ffi::TRACKING_UNIVERSE_STANDING, &m)
+        };
+        self.check(code, "SetOverlayTransformAbsolute")
+    }
+
+    fn set_visible(&mut self, id: OverlayId, visible: bool) -> Result<(), VrError> {
+        let h = self.handle(id)?;
+        // SAFETY: valid handle.
+        let code = unsafe {
+            if visible {
+                (self.overlay.show)(h)
+            } else {
+                (self.overlay.hide)(h)
+            }
+        };
+        self.check(
+            code,
+            if visible {
+                "ShowOverlay"
+            } else {
+                "HideOverlay"
+            },
+        )
+    }
+
+    fn poll(&mut self) -> Result<FrameInput, VrError> {
+        let mut event = ffi::VrEvent::default();
+        // SAFETY: valid out pointer and the struct's exact size.
+        while unsafe { (self.system.poll_next_event)(&mut event, size_of::<ffi::VrEvent>() as u32) }
+        {
+            let kind = event.event_type;
+            if kind == ffi::EVENT_QUIT && !self.quit {
+                self.quit = true;
+                // SAFETY: no arguments; tells SteamVR this process exits.
+                unsafe { (self.system.acknowledge_quit_exiting)() };
+            }
+        }
+        let predicted = self.predicted_seconds();
+        // SAFETY: the array holds MAX_TRACKED_DEVICE_COUNT poses.
+        unsafe {
+            (self.system.get_poses)(
+                ffi::TRACKING_UNIVERSE_STANDING,
+                predicted,
+                self.poses.as_mut_ptr(),
+                ffi::MAX_TRACKED_DEVICE_COUNT as u32,
+            );
+        }
+        let hmd_pose = self.poses[ffi::TRACKED_DEVICE_INDEX_HMD as usize];
+        let hmd = (hmd_pose.pose_is_valid && hmd_pose.device_is_connected)
+            .then(|| mat_to_pose(&hmd_pose.device_to_absolute_tracking))
+            .filter(Pose::is_finite);
+        // SAFETY: plain value call.
+        let activity = unsafe { (self.system.get_activity_level)(ffi::TRACKED_DEVICE_INDEX_HMD) };
+        // SAFETY: no arguments.
+        let dashboard_visible = unsafe { (self.overlay.is_dashboard_visible)() };
+        let controllers = [self.controller(Hand::Left), self.controller(Hand::Right)];
+        Ok(FrameInput {
+            hmd,
+            headset_active: activity != ffi::ACTIVITY_STANDBY,
+            dashboard_visible,
+            controllers,
+            quit_requested: self.quit,
+        })
+    }
+
+    fn intersect(&mut self, id: OverlayId, ray: &Ray) -> Option<Hit> {
+        let h = self.handle(id).ok()?;
+        let mut params = ffi::IntersectionParams {
+            source: ffi::HmdVector3 {
+                v: [ray.origin.x, ray.origin.y, ray.origin.z],
+            },
+            direction: ffi::HmdVector3 {
+                v: [ray.direction.x, ray.direction.y, ray.direction.z],
+            },
+            origin: ffi::TRACKING_UNIVERSE_STANDING,
+        };
+        let mut results = ffi::IntersectionResults::default();
+        // SAFETY: valid handle and pointers to initialized structs.
+        let hit = unsafe { (self.overlay.compute_intersection)(h, &mut params, &mut results) };
+        if !hit {
+            return None;
+        }
+        let [u, v] = results.uvs.v;
+        let v = if self.flip_v { 1.0 - v } else { v };
+        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+            return None;
+        }
+        Some(Hit {
+            uv: [u, v],
+            point: vec3(&results.point),
+            normal: vec3(&results.normal),
+            distance: results.distance,
+        })
+    }
+
+    fn haptic(&mut self, hand: Hand, pulse: HapticPulse) {
+        let index = self.controller_index[hand.index()];
+        if index == ffi::TRACKED_DEVICE_INDEX_INVALID {
+            return;
+        }
+        // Legacy pulses take a duration only (at most 3999 us).
+        let us = pulse.duration.as_micros().min(3999) as u16;
+        if us > 0 {
+            // SAFETY: plain value call.
+            unsafe { (self.system.trigger_haptic_pulse)(index, 0, us) };
+        }
+    }
+
+    fn wait_frame(&mut self, timeout: Duration) {
+        let ms = timeout.as_millis().clamp(1, 1000) as u32;
+        // SAFETY: plain value call.
+        let code = unsafe { (self.overlay.wait_frame_sync)(ms) };
+        if code != ffi::OVERLAY_ERROR_NONE {
+            std::thread::sleep(Duration::from_secs_f32(self.frame_seconds));
+        }
+    }
+}
+
+impl Drop for OpenVrBackend {
+    fn drop(&mut self) {
+        for h in std::mem::take(&mut self.overlays) {
+            // SAFETY: handles belong to this connection.
+            unsafe { (self.overlay.destroy)(h) };
+        }
+        // SAFETY: init succeeded in connect_with; called once.
+        unsafe { (self.shutdown)() };
+    }
+}

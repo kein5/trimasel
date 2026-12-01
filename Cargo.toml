@@ -8,6 +8,11 @@ members = [
     "crates/trimasel-models",
     "crates/trimasel-protocol",
     "crates/trimasel-protocol-tools",
+    "crates/trimasel-vr",
+    "crates/trimasel-openvr",
+    "crates/trimasel-ui",
+    "crates/trimasel-overlay",
+    "crates/trimasel-app",
 ]
 
 [workspace.package]
@@ -23,6 +28,10 @@ trimasel-conversion = { path = "crates/trimasel-conversion" }
 trimasel-platform = { path = "crates/trimasel-platform" }
 trimasel-mozc = { path = "crates/trimasel-mozc" }
 trimasel-protocol = { path = "crates/trimasel-protocol" }
+trimasel-vr = { path = "crates/trimasel-vr" }
+trimasel-openvr = { path = "crates/trimasel-openvr" }
+trimasel-ui = { path = "crates/trimasel-ui" }
+trimasel-overlay = { path = "crates/trimasel-overlay" }
 # Versions are pinned exactly; see docs/m1-conversion-core.md for release dates
 # and licenses (14-day rule in AGENTS.md).
 prost = { version = "=0.14.6", default-features = false, features = ["std", "derive"] }
@@ -30,6 +39,11 @@ windows-sys = { version = "=0.61.2" }
 # Local protocol JSON (M5); release dates and licenses in docs/m5-local-protocol.md.
 serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+# M2 overlay (docs/m2-overlay.md Section 6 lists release dates and licenses;
+# serde and serde_json above are shared with M2).
+tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "simd"] }
+cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash"] }
+libloading = { version = "=0.9.1" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

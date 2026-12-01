@@ -1,0 +1,415 @@
+# M2 keyboard overlay: structure, decisions, and checks
+
+Status: M2 work package (Issue #7), 2026-12-01. Authoritative language: English; the Japanese edition follows ([日本語](#日本語)).
+
+## 1. What this package contains
+
+| Path | Role |
+|---|---|
+| `crates/trimasel-vr` | The `VrBackend` boundary (D16, design Section 4.7): overlays, poses, laser intersection, controller input, and haptics, with no OpenVR or OpenXR type. Also rigid-transform math, software intersection for flat and curved overlays (`OverlayGeometry`, for OpenXR and tests), and `MockVrBackend` for headless tests. No dependencies. |
+| `crates/trimasel-openvr` | `OpenVrBackend`, the Windows v1 implementation. Loads `openvr_api` from your SteamVR installation with `libloading` and calls the flat C API through its function tables. Also builds for Linux SteamVR. |
+| `crates/trimasel-ui` | The keyboard canvas (D4, D5, D8, D15): layout and hit-testing, the view model, a font-independent display list (`Scene`), the rasterizer over `tiny-skia` and `cosmic-text`, `FontProvider` implementations, sample states, and a small PNG writer. |
+| `crates/trimasel-overlay` | The OS-independent overlay core: per-hand laser state (press-lock, hysteresis, repeat), One Euro Filter smoothing, placement modes, settings with atomic writes, the bridge to `ConversionEngine`, and the per-frame loop `OverlayApp` over any `VrBackend`. |
+| `crates/trimasel-app` | `trimasel.exe`. Connects to SteamVR, starts the conversion engine in the background, and runs `OverlayApp`. `--render-preview <folder>` writes PNG images of sample keyboard states without VR. |
+
+The UI and overlay crates call no Windows API and see no OpenVR type. Conversion goes only through the `ConversionEngine` trait of M1; the overlay sends key strokes and engine actions and shows the state the engine returns.
+
+## 2. One frame
+
+1. `VrBackend::poll` returns the headset pose, both controllers (aim pose, trigger pull, grip), dashboard visibility, headset activity, and a quit request.
+2. While the SteamVR dashboard is open or the headset is in standby, every press is cancelled without firing and the trigger is ignored until it has been released once.
+3. The placement mode computes the keyboard pose (Section 3.4).
+4. For each hand: a ray along the controller's `-Z` axis (tilted by `ray_pitch_deg`) is intersected with the keyboard (`ComputeOverlayIntersection` on OpenVR). The hit's texture coordinates become a canvas point, which the One Euro Filter smooths and the layout hit-tests. The laser state machine turns hover changes, trigger pulls, and releases into events.
+5. Activated keys go to `KeyboardController`, which sends `KeyStroke`s or `EngineAction`s across the `ConversionEngine` boundary. Committed text and keys the engine did not use go to an `OutputSink` (Generic mode in M4, ASTAROT mode in M5).
+6. The canvas is rendered again only when what it shows changed (hover target, press state, composition, candidates, status), then uploaded with `SetOverlayRaw`.
+7. Each hand's small pointer overlay is placed on the hit point, and a short beam overlay (0.25 m) follows the controller.
+
+## 3. Behavior
+
+### 3.1 Laser input (design Section 3.3)
+
+- A trigger pull of 0.70 or more presses; the press is released below 0.40 (hysteresis).
+- Pressing locks the hovered element; releasing fires it. While the trigger is held, the laser may move up to 40 % of the element's width or height outside it. Moving farther, or off the keyboard, cancels the press; the neighboring key never fires.
+- Hover is sticky for 12 px around the hovered element, so the highlight does not flicker on a boundary.
+- `Backspace`, `←`, and `→` repeat after 400 ms, then every 70 ms (at most two repeats per frame, so a stalled frame cannot delete a burst). A short press fires once on release. Letter keys never repeat.
+- Haptics: 300 µs on hover enter, 1500 µs on press. The OpenVR legacy pulse has no amplitude control; the amplitude setting is kept for backends that have one.
+- Pulling the trigger while pointing away from the keyboard does nothing unless `dismiss_on_outside_click` is on (off by default).
+
+### 3.2 Keyboard and composition (design Sections 3.4 and 3.5)
+
+- Layout: permanent number row (`1`–`0`, `-`, `BackSpace`), `q`–`p` with `[` `]`, `a`–`l` with `確定 / Enter`, `Shift` with `z`–`m` `,` `.` `?` `!`, and `記号`, `英 / あ`, `Space / 変換`, `←`, `→`, `取消`. The `記号` layer replaces the letter rows with all 32 ASCII symbols and keeps the number row (D5). Symbols are sent as ASCII keys; the engine decides their Japanese form (for example `[` becomes `「` in Mozc).
+- `Shift` is one-shot; two presses within 450 ms lock it until the next press.
+- While a conversion with a focused segment shows candidates, digit keys `1`–`7` pick the candidate in that strip slot (marked with a dot on the key). Otherwise digits type.
+- The candidate strip shows up to 7 candidates of the engine's current page. `▼ 他の候補` opens a 3 x 5 grid over the keys with up to 15 candidates of the page.
+- Hover-lock: when the candidate list changes without your action (for example after Zenz rescoring) while a laser points at the strip, the grid, or `More`, the list on screen stays still for up to 1.5 s or until the laser leaves. Clicking a held candidate selects the candidate with the same text in the new list; if it is gone, the click only refreshes the list.
+- `英 / あ` sends `TransliterateHalfAscii` while composing. The two-way override with local learning belongs to M3's decision layer.
+- `取消` sends `Revert` and discards the draft.
+- Committed text is shown dimmed before the composition (last 24 characters) until `Enter` is sent with no composition.
+
+### 3.3 Opening and closing (D6)
+
+- `閉じる ×` hides the keyboard and keeps the composition in the engine; nothing is committed or reverted.
+- While the keyboard is closed, a small `あ` button rides on the anchor controller (left by default). Pointing the other laser at it and pulling the trigger reopens the keyboard; the trigger still held from that click does not press a key.
+- In play-space mode each opening spawns in front of you. A `下書きを保持中` chip shows that a kept draft is waiting.
+
+### 3.4 Placement (design Sections 3.2 and 3.8)
+
+| Mode | Behavior | Defaults |
+|---|---|---|
+| Play space (default) | Spawns 0.75 m from your eyes, 20° below eye level, facing you, and stays fixed. | Width 0.62 m, curvature 0.10 (radius about 0.99 m) |
+| View (`視線`) | Follows your heading and position smoothly (time constant 0.25 s), ignoring head pitch and roll. | Same as above |
+| Hand (`手元`) | Rides above the anchor controller, tilted toward you. | Width 0.36 m, flat |
+
+The `配置` button cycles the modes and saves the choice. Gripping while pointing at the drag bar moves and rotates the keyboard with the controller; in view and hand modes the new offset is kept. `正面に戻す` puts the keyboard back at the default spot in front of you.
+
+### 3.5 Conversion warm-up (design Section 3.7)
+
+The conversion engine starts on a background thread. Until it is ready, keys go to the M1 `AsciiFallbackEngine` and are committed as typed, and the status shows `日本語変換を起動中…`. The status then shows `日本語変換オン`, or `変換停止中・英字で入力` when Japanese conversion is not available.
+
+### 3.6 Settings file
+
+`config.json` in TRIMASEL's data folder (`%LOCALAPPDATA%\trimasel\config.json` on Windows). Fields: `placement` (`mode`, `distance_m`, `below_eye_deg`, `width_m`, `curvature`, `follow_time_s`, `anchor_hand`, `anchored_width_m`), `laser` (thresholds, `cancel_margin`, `hover_margin_px`, smoothing parameters, `ray_pitch_deg`, `dismiss_on_outside_click`), `key_repeat`, `haptics`, `language` (`japanese` or `english`), and `font_family`.
+
+- Missing fields take defaults and unknown fields are ignored, so older and newer files load.
+- Values are clamped to usable ranges, so a hand-edited file cannot put the keyboard out of reach.
+- Writes go to a temporary file in the same folder, which is flushed to disk and then renamed over `config.json`.
+- A file that is not valid JSON is not overwritten at startup; defaults are used until you change a setting on the keyboard.
+
+## 4. Decisions taken in M2
+
+Issue #7 asked four questions to settle during M2. The table also records two choices the implementation needed.
+
+| Question | Decision in M2 | Reason |
+|---|---|---|
+| Pointer smoothing and rendering | One Euro Filter on the canvas point (minimum cutoff 2.0 Hz, beta 0.01) and one small pointer overlay per hand on the keyboard surface. The hovered element is highlighted on the canvas. | The pointer moves every frame. A separate overlay moves by transform only, so the 1600 x 800 canvas is uploaded only when its content changes. |
+| SteamVR Input action sets vs controller-state polling | Controller-state polling (`IVRSystem::GetControllerState` and device poses) for M2. Two-tier action sets are left for a maintainer decision (Section 7). | Polling needs no action manifest or per-controller binding files, and it reads input without binding the movement sticks, so locomotion keeps working. |
+| Windows font folders | Both `%WINDIR%\Fonts` and the per-user folder `%LOCALAPPDATA%\Microsoft\Windows\Fonts`. `font_family` in the settings puts your preferred family first. | Fonts installed "for this user only" live in the per-user folder. |
+| Desktop preview | Development only: `trimasel --render-preview <folder>` writes PNG files. No window. | A window could take keyboard focus from the target app in Generic mode and would add a windowing dependency. |
+| Texture upload | `SetOverlayRaw` with the CPU buffer. | Keeps the renderer free of Direct3D and works on Linux SteamVR; the cost is checked in the real-headset test. |
+| `openvr_api` source | Loaded from your SteamVR installation (or `TRIMASEL_OPENVR_API`, or next to `trimasel.exe`); not bundled. | No OpenVR binary is redistributed; SteamVR updates the library. |
+
+## 5. Build and test
+
+```bat
+cargo test --workspace
+```
+
+| Tests | What they check |
+|---|---|
+| `trimasel-vr` (8) | Pose math, flat and curved intersection round trips, front-side-only hits, the mock backend. |
+| `trimasel-ui` unit (8) | Layout: permanent number row, no overlapping keys, every required key, all 32 ASCII symbols on the `記号` layer, hit priority, UV mapping; font folders; PNG checksums. |
+| `trimasel-ui` snapshots (4) | Scene snapshots of nine states (idle, hover by both hands, press-locked, multi-segment preedit with the candidate strip, expanded grid, symbol layer, caps lock, kept draft with direct input, warm-up with context) against `tests/snapshots/*.scene.txt`; bit-exact raster fingerprints without fonts (produced on x86_64; debug and release builds give the same values); key-state pixels; identical output when rendering twice with the system fonts, and legend ink. |
+| `trimasel-overlay` unit (20) | Laser state machine, One Euro Filter, placement modes and grip drag, settings load, clamp, and atomic save. |
+| `trimasel-overlay` headless (20) | The full loop over `MockVrBackend` with a scripted engine: dual-hand typing and haptics, cancel on drift, repeat, placement cycling and saved settings, grip drag and recenter, close and reopen with the draft kept, outside clicks, dashboard and standby release, hover-lock, digit selection, the grid, Shift, Enter pass-through, render-on-change, quit, and warm-up. |
+| `trimasel-openvr` (5) | Function-table positions, null entries, and the search order for `openvr_api`. |
+
+Useful variables:
+
+- `TRIMASEL_UPDATE_SNAPSHOTS=1` rewrites the golden files; `TRIMASEL_SNAPSHOT_DIR=<folder>` also writes PNG images of every sample state.
+- `TRIMASEL_OPENVR_API=<absolute path>` loads a specific `openvr_api`.
+- `TRIMASEL_OPENVR_FLIP_V=0` or `1` overrides the assumed origin of OpenVR's intersection UVs (Section 7).
+- `TRIMASEL_MOZC_DIR=<folder>` points to the conversion bundle; by default `trimasel.exe` looks in the `mozc` folder next to it and falls back to direct input when it is absent.
+
+## 6. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
+
+Direct dependencies added in M2:
+
+| Crate | Version | Released | License | Use |
+|---|---|---|---|---|
+| `tiny-skia` | 0.12.0 | 2026-02-02 | BSD-3-Clause | shape rasterization (`std`, `simd`; no PNG feature) |
+| `cosmic-text` | 0.19.0 | 2026-04-22 | MIT OR Apache-2.0 | shaping and glyph rasterization (`std`, `swash`; no Fontconfig feature) |
+| `libloading` | 0.9.1 | 2026-11-13 | ISC | loading `openvr_api` |
+| `serde` | 1.0.229 | 2026-07-18 | MIT OR Apache-2.0 | settings |
+| `serde_json` | 1.0.154 | 2026-10-11 | MIT OR Apache-2.0 | settings, `openvrpaths.vrpath` |
+
+Transitive crates added in M2 (all at least 14 days old on 2026-12-01):
+
+| Crate | Version | Released | License |
+|---|---|---|---|
+| `arrayref` | 0.3.9 | 2024-09-14 | BSD-2-Clause |
+| `arrayvec` | 0.7.8 | 2026-07-02 | MIT OR Apache-2.0 |
+| `bitflags` | 2.13.2 | 2026-09-10 | MIT OR Apache-2.0 |
+| `bytemuck` | 1.25.2 | 2026-07-19 | Zlib OR Apache-2.0 OR MIT |
+| `bytemuck_derive` | 1.12.1 | 2026-09-11 | Zlib OR Apache-2.0 OR MIT |
+| `cfg-if` | 1.0.5 | 2026-09-16 | MIT OR Apache-2.0 |
+| `core_maths` | 0.1.1 | 2025-02-01 | MIT |
+| `font-types` | 0.11.3, 0.12.7 | 2026-04-13, 2026-10-15 | MIT OR Apache-2.0 |
+| `fontdb` | 0.23.0 | 2024-10-09 | MIT |
+| `harfrust` | 0.5.2 | 2026-03-04 | MIT |
+| `itoa` | 1.0.19 | 2026-11-09 | MIT OR Apache-2.0 |
+| `libc` | 0.2.191 | 2026-10-16 | MIT OR Apache-2.0 (Linux only) |
+| `libm` | 0.2.16 | 2026-01-24 | MIT |
+| `linebender_resource_handle` | 0.1.1 | 2025-09-16 | Apache-2.0 OR MIT |
+| `log` | 0.4.35 | 2026-10-30 | MIT OR Apache-2.0 |
+| `memchr` | 2.8.3 | 2026-07-08 | Unlicense OR MIT |
+| `memmap2` | 0.9.12 | 2026-10-21 | MIT OR Apache-2.0 |
+| `once_cell` | 1.21.4 | 2026-03-12 | MIT OR Apache-2.0 |
+| `rangemap` | 1.8.0 | 2026-08-14 | MIT OR Apache-2.0 |
+| `read-fonts` | 0.37.0, 0.41.0 | 2026-01-07, 2026-07-03 | MIT OR Apache-2.0 |
+| `rustc-hash` | 2.1.3 | 2026-07-02 | Apache-2.0 OR MIT |
+| `self_cell` | 1.3.0 | 2026-07-16 | Apache-2.0 OR GPL-2.0-only |
+| `serde_core` | 1.0.229 | 2026-07-18 | MIT OR Apache-2.0 |
+| `serde_derive` | 1.0.229 | 2026-07-18 | MIT OR Apache-2.0 (build) |
+| `skrifa` | 0.40.0, 0.44.0 | 2026-01-07, 2026-07-04 | MIT OR Apache-2.0 |
+| `slotmap` | 1.1.1 | 2025-12-06 | Zlib |
+| `smallvec` | 1.16.5 | 2026-11-06 | MIT OR Apache-2.0 |
+| `smol_str` | 0.3.7 | 2026-10-20 | MIT OR Apache-2.0 |
+| `strict-num` | 0.1.1 | 2023-05-27 | MIT |
+| `swash` | 0.2.10 | 2026-07-17 | Apache-2.0 OR MIT |
+| `syn` | 3.0.10 | 2026-11-09 | MIT OR Apache-2.0 (build) |
+| `sys-locale` | 0.3.2 | 2024-11-01 | MIT OR Apache-2.0 |
+| `tiny-skia-path` | 0.12.0 | 2026-02-02 | BSD-3-Clause |
+| `tinyvec` | 1.13.3 | 2026-09-13 | Zlib OR Apache-2.0 OR MIT |
+| `ttf-parser` | 0.25.1 | 2024-11-29 | MIT OR Apache-2.0 |
+| `unicode-bidi` | 0.3.18 | 2024-12-16 | MIT OR Apache-2.0 |
+| `unicode-linebreak` | 0.1.5 | 2023-07-25 | Apache-2.0 |
+| `unicode-script` | 0.5.9 | 2026-11-02 | MIT OR Apache-2.0 |
+| `unicode-segmentation` | 1.13.3 | 2026-06-01 | MIT OR Apache-2.0 |
+| `version_check` | 0.9.5 | 2024-07-25 | MIT OR Apache-2.0 (build) |
+| `yazi` | 0.2.2 | 2026-11-01 | Apache-2.0 OR MIT |
+| `zeno` | 0.3.3 | 2025-05-08 | Apache-2.0 OR MIT |
+| `zmij` | 1.0.23 | 2026-07-13 | MIT |
+
+Versions newer than the rule allowed at resolution time were pinned back: `arrayvec` 0.7.9 → 0.7.8, `rangemap` 1.9.0 → 1.8.0, and `smallvec` 1.16.6 → 1.16.5. The M1 pins (`anyhow` 1.0.104, `bytes` 1.12.1) are unchanged.
+
+License handling (every license permits redistribution with TRIMASEL's MIT application):
+
+- Every crate above is listed in `NOTICE.md` Section 2 with the notice of the license TRIMASEL uses, including BSD-3-Clause (`tiny-skia`, `tiny-skia-path`), BSD-2-Clause (`arrayref`), ISC (`libloading`), Zlib (`slotmap`), and Apache-2.0 (`unicode-linebreak`, which has no other option). Build-only crates are listed without notices, as for M1.
+- Dual-licensed crates are used under their permissive option: `self_cell` under Apache-2.0 (not GPL-2.0-only), `memchr` under MIT, `bytemuck` and `tinyvec` under MIT.
+- OpenVR: `openvr_api` is loaded from your SteamVR installation and is not redistributed. The FFI declarations in `crates/trimasel-openvr/src/ffi.rs` follow `openvr_capi.h` and `openvr.h` of OpenVR SDK v2.15.6 (2026-03-27, BSD-3-Clause); no SDK file is included. Its BSD-3-Clause notice is in `NOTICE.md` Section 7.1 as a precaution.
+- Fonts: system fonts are read at run time; none is bundled (D8).
+
+## 7. Verified, not verified, and open items
+
+Verified on the Linux development host (x86_64, Rust 1.100.0) on 2026-12-01:
+
+- `cargo test --workspace`: every test passes, including the 65 new M2 tests.
+- `cargo clippy --workspace --all-targets` for `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc`: no findings. The Windows build was type-checked only; it was not linked or run.
+- `OpenVrBackend` against a stand-in `libopenvr_api.so` compiled from the v2.15.6 headers (not committed): every function-table position called the intended function, struct sizes matched, and the quit event, pose prediction, UV flip, haptics, and shutdown behaved as written.
+- `trimasel` on Linux found the installed SteamVR runtime through `openvrpaths.vrpath`, loaded its `libopenvr_api.so`, and stopped at `Hmd Not Found (108)` because no headset was connected.
+- Rendered PNGs of all sample states were reviewed with Noto Sans CJK JP.
+
+Not verified (Windows with SteamVR and a headset were not available):
+
+- Launch and rendering with SteamVR on Windows, and the unattended SERGULATH runs listed in Issue #7.
+- The real-headset check of kanji and kana readability, curvature comfort, and frame time while typing beside a running VR scene.
+- Assumptions in `OpenVrBackend` to confirm on a device: intersection UVs use a bottom-left origin (`TRIMASEL_OPENVR_FLIP_V` switches it), `SetOverlayCurvature` bends toward the viewer, `SetOverlayRaw` rows run top to bottom, `GetControllerState` delivers buttons to an overlay application while a game runs, the raw controller pose points where you aim (`ray_pitch_deg` corrects it), and the cost of `SetOverlayRaw` for a 1600 x 800 canvas.
+- Windows font rendering (Yu Gothic UI and Meiryo).
+
+Not in M2 (design items left for later work):
+
+- Candidate pages beyond the engine's current page, and thumbstick scrolling (Section 3.4).
+- Choosing a segment by pointing at the preview bar, and the segment shrink and extend buttons (Sections 3.4 and 3.5).
+- The `[Restart]` action when conversion stopped (Section 3.7); only the status is shown.
+- The optional click sound (Section 3.3).
+- Summoning by a SteamVR binding, tray, or hotkey (Section 3.1); the wrist button is the only way to reopen.
+- Text delivery (M4, M5) and the two-way `英 / あ` override (M3).
+
+---
+
+# 日本語
+
+状態: M2（Issue #7）の作業単位、2026-12-01。英語版を正本とします。
+
+## 1. この作業単位に含まれるもの
+
+| パス | 役割 |
+|---|---|
+| `crates/trimasel-vr` | `VrBackend` 境界（D16、設計書 4.7節）。オーバーレイ、姿勢、レーザーの交点、コントローラー入力、触覚振動を、OpenVR や OpenXR の型を出さずに扱います。剛体変換の計算、平面と湾曲面のソフトウェア交差判定（`OverlayGeometry`。OpenXR と試験向け）、ヘッドレス試験用の `MockVrBackend` も含みます。依存クレートなし。 |
+| `crates/trimasel-openvr` | Windows v1 の実装 `OpenVrBackend`。お使いの SteamVR から `openvr_api` を `libloading` で読み込み、フラット C API を関数テーブル経由で呼びます。Linux の SteamVR 向けにもビルドできます。 |
+| `crates/trimasel-ui` | キーボードのキャンバス（D4、D5、D8、D15）。配列と当たり判定、表示モデル、フォントに依存しない表示リスト（`Scene`）、`tiny-skia` と `cosmic-text` の上のラスタライザ、`FontProvider` の実装、見本の状態、小さな PNG 書き出し。 |
+| `crates/trimasel-overlay` | OS に依存しないオーバーレイ中核。手ごとのレーザー状態（押下ロック、ヒステリシス、リピート）、One Euro Filter による平滑化、配置モード、原子的に書き込む設定、`ConversionEngine` への橋渡し、任意の `VrBackend` 上で動くフレーム処理 `OverlayApp`。 |
+| `crates/trimasel-app` | `trimasel.exe`。SteamVR に接続し、変換エンジンを裏で起動して `OverlayApp` を動かします。`--render-preview <フォルダー>` は VR なしで見本状態の PNG を書き出します。 |
+
+UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の型も扱いません。変換は M1 の `ConversionEngine` トレイトだけを通します。オーバーレイはキー入力とエンジン操作を送り、エンジンが返した状態を表示するだけです。
+
+## 2. 1フレームの流れ
+
+1. `VrBackend::poll` が、ヘッドセットの姿勢、両手のコントローラー（照準の姿勢、トリガーの引き量、グリップ）、ダッシュボードの表示状態、ヘッドセットの活動状態、終了要求を返します。
+2. SteamVR ダッシュボードの表示中やヘッドセットのスタンバイ中は、押下中のキーを発火させずに取り消し、トリガーを一度離すまで入力を受け付けません。
+3. 配置モードがキーボードの姿勢を決めます（3.4節）。
+4. 手ごとに、コントローラーの `-Z` 軸方向（`ray_pitch_deg` で傾けられます）のレイとキーボードの交点を求めます（OpenVR では `ComputeOverlayIntersection`）。交点のテクスチャ座標をキャンバス上の点に直し、One Euro Filter で平滑化してから当たり判定にかけます。レーザーの状態機械が、ホバーの変化、トリガーの引き、離しをイベントに変えます。
+5. 発火したキーは `KeyboardController` へ渡り、`ConversionEngine` 境界越しに `KeyStroke` か `EngineAction` として送られます。確定した文字と、エンジンが使わなかったキーは `OutputSink` へ渡ります（汎用モードは M4、ASTAROT モードは M5 で実装）。
+6. キャンバスは、表示内容（ホバー先、押下状態、変換中文字列、候補、状態表示）が変わったときだけ描き直し、`SetOverlayRaw` で送ります。
+7. 手ごとの小さなポインター用オーバーレイを交点に置き、短いレーザー（0.25 m）をコントローラーに追従させます。
+
+## 3. 動作
+
+### 3.1 レーザー入力（設計書 3.3節）
+
+- トリガーを 0.70 以上引くと押下、0.40 未満に戻すと解除です（ヒステリシス）。
+- 押下するとホバー中の要素に固定し、離すと発火します。トリガーを引いている間は、要素の幅または高さの 40 % まで外へずれても固定が続きます。それ以上ずれるか、キーボードから外れると押下を取り消し、隣のキーは発火しません。
+- ホバーは要素の周囲 12 px まで維持するので、境界で強調表示がちらつきません。
+- `Backspace`、`←`、`→` は 400 ms 後から 70 ms ごとにリピートします（1フレームに最大2回。フレームが詰まっても一気に削除しません）。短い押下は離したときに1回だけ発火します。文字キーはリピートしません。
+- 触覚振動はホバー時 300 µs、押下時 1500 µs です。OpenVR の従来方式の振動は強さを指定できないため、強さの設定は対応するバックエンド向けに残しています。
+- キーボード以外を指してトリガーを引いても、`dismiss_on_outside_click` を有効にしない限り何も起きません（既定は無効）。
+
+### 3.2 キーボードと変換中文字列（設計書 3.4節、3.5節）
+
+- 配列: 常設の数字行（`1`〜`0`、`-`、`BackSpace`）、`q`〜`p` と `[` `]`、`a`〜`l` と `確定 / Enter`、`Shift` と `z`〜`m` `,` `.` `?` `!`、そして `記号`、`英 / あ`、`Space / 変換`、`←`、`→`、`取消`。`記号` レイヤーは文字の行を ASCII 記号32種に置き換え、数字行は残します（D5）。記号は ASCII のキーとして送り、日本語での形はエンジンが決めます（例: Mozc では `[` が `「` になります）。
+- `Shift` は1回だけ有効です。450 ms 以内に2回押すと、次に押すまで固定されます。
+- 文節に焦点がある変換で候補が出ている間は、数字キー `1`〜`7` が候補バーの同じ番号の候補を選びます（キーに点で印が付きます）。それ以外では数字を入力します。
+- 候補バーにはエンジンの現在のページから最大7件を表示します。`▼ 他の候補` でキーの上に 3 x 5 のグリッドを開き、そのページの最大15件を表示します。
+- ホバーロック: レーザーが候補バー、グリッド、`他の候補` を指している間に、操作なしで候補が変わった場合（Zenz の再評価など）、画面上の候補を最大 1.5 秒、またはレーザーが離れるまで動かしません。固定中の候補を押すと、新しい候補一覧から同じ文字列の候補を選びます。見つからない場合は一覧を更新するだけです。
+- `英 / あ` は変換中に `TransliterateHalfAscii` を送ります。学習付きの双方向の切り替えは M3 の判定層の担当です。
+- `取消` は `Revert` を送り、下書きを捨てます。
+- 確定した文字は、変換中文字列の前に薄く表示します（最大24文字）。変換中文字列がない状態で `Enter` を送ると消えます。
+
+### 3.3 開く・閉じる（D6）
+
+- `閉じる ×` はキーボードを隠し、変換中文字列をエンジン内に残します。確定も取り消しもしません。
+- 閉じている間は、基準のコントローラー（既定は左手）に小さな `あ` ボタンが付きます。もう片方のレーザーで指してトリガーを引くとキーボードが再び開きます。そのときに引いたままのトリガーでキーが押されることはありません。
+- 空間固定モードでは、開くたびに正面に現れます。保持した下書きがあるときは `下書きを保持中` の表示が出ます。
+
+### 3.4 配置（設計書 3.2節、3.8節）
+
+| モード | 動作 | 既定値 |
+|---|---|---|
+| 空間固定（既定） | 目から 0.75 m、目の高さより 20° 下に、こちらを向いて現れ、その場に留まります。 | 幅 0.62 m、湾曲 0.10（半径 約 0.99 m） |
+| 視線（`視線`） | 頭の向きと位置に滑らかに追従します（時定数 0.25 秒）。頭の上下の傾きと左右の傾きは無視します。 | 上と同じ |
+| 手元（`手元`） | 基準のコントローラーの上に、こちらへ傾けて付きます。 | 幅 0.36 m、平面 |
+
+`配置` ボタンでモードを順に切り替え、選んだモードを保存します。移動バーを指してグリップを握ると、コントローラーと一緒にキーボードを移動・回転できます。視線モードと手元モードでは新しい位置関係を保ちます。`正面に戻す` はキーボードを正面の既定位置へ戻します。
+
+### 3.5 変換の起動待ち（設計書 3.7節）
+
+変換エンジンは別スレッドで起動します。準備ができるまでは、キーを M1 の `AsciiFallbackEngine` へ送り、打ったとおりに確定します。状態表示は `日本語変換を起動中…` です。準備ができると `日本語変換オン`、日本語変換が使えないときは `変換停止中・英字で入力` を表示します。
+
+### 3.6 設定ファイル
+
+TRIMASEL のデータフォルダーの `config.json`（Windows では `%LOCALAPPDATA%\trimasel\config.json`）です。項目: `placement`（`mode`、`distance_m`、`below_eye_deg`、`width_m`、`curvature`、`follow_time_s`、`anchor_hand`、`anchored_width_m`）、`laser`（しきい値、`cancel_margin`、`hover_margin_px`、平滑化の係数、`ray_pitch_deg`、`dismiss_on_outside_click`）、`key_repeat`、`haptics`、`language`（`japanese` または `english`）、`font_family`。
+
+- 欠けている項目は既定値になり、未知の項目は無視します。古いファイルも新しいファイルも読めます。
+- 値は使える範囲に丸めます。手で編集したファイルでも、キーボードが手の届かない位置に行くことはありません。
+- 書き込みは同じフォルダーの一時ファイルに書いてディスクへ確実に保存し、`config.json` へ名前を変えて置き換えます。
+- JSON として読めないファイルは起動時に上書きしません。キーボード上で設定を変えるまで既定値を使います。
+
+## 4. M2 で決めたこと
+
+Issue #7 で M2 中に確認するとされた4項目と、実装に必要だった2項目の判断です。
+
+| 項目 | M2 での判断 | 理由 |
+|---|---|---|
+| ポインターの平滑化と描画 | キャンバス上の点に One Euro Filter（最小カットオフ 2.0 Hz、beta 0.01）をかけ、手ごとの小さなポインター用オーバーレイをキーボード面に置きます。ホバー中の要素はキャンバス上で強調します。 | ポインターは毎フレーム動きます。別のオーバーレイなら姿勢の更新だけで動かせるため、1600 x 800 のキャンバスは内容が変わったときだけ送れば済みます。 |
+| SteamVR Input のアクションセットかコントローラー状態の取得か | M2 はコントローラー状態の取得（`IVRSystem::GetControllerState` とデバイス姿勢）。2段階のアクションセットは保守担当者の判断待ちです（7節）。 | アクションマニフェストやコントローラーごとの割り当てファイルが要りません。移動用スティックを割り当てずに入力を読めるので、VR 内の移動も妨げません。 |
+| Windows のフォントの探索先 | `%WINDIR%\Fonts` と利用者別の `%LOCALAPPDATA%\Microsoft\Windows\Fonts` の両方。設定の `font_family` で好みのフォントを最優先にできます。 | 「このユーザーのみ」にインストールしたフォントは利用者別のフォルダーに入ります。 |
+| デスクトッププレビュー | 開発用のみ。`trimasel --render-preview <フォルダー>` で PNG を書き出します。ウィンドウは作りません。 | ウィンドウがあると汎用モードで入力先アプリのキーボードフォーカスを奪うおそれがあり、ウィンドウ用の依存も増えます。 |
+| テクスチャの送り方 | CPU のバッファを `SetOverlayRaw` で送ります。 | 描画側に Direct3D を持ち込まずに済み、Linux の SteamVR でも動きます。負荷は実機確認で調べます。 |
+| `openvr_api` の入手元 | お使いの SteamVR から読み込みます（`TRIMASEL_OPENVR_API` か `trimasel.exe` と同じフォルダーにあればそれを使います）。同梱しません。 | OpenVR のバイナリを再配布せずに済み、ライブラリは SteamVR の更新で新しくなります。 |
+
+## 5. ビルドと試験
+
+```bat
+cargo test --workspace
+```
+
+| 試験 | 確かめること |
+|---|---|
+| `trimasel-vr`（8件） | 姿勢の計算、平面と湾曲面の交差判定の往復、表側だけの当たり、モックバックエンド。 |
+| `trimasel-ui` 単体（8件） | 配列（常設の数字行、キーの重なりなし、必須キーの存在、`記号` レイヤーに ASCII 記号32種、当たり判定の優先順位、UV 変換）、フォントの探索先、PNG のチェックサム。 |
+| `trimasel-ui` スナップショット（4件） | 9状態（待機、両手のホバー、押下ロック、複数文節の変換中文字列と候補バー、展開グリッド、記号レイヤー、Shift 固定、直接入力中の保持した下書き、文脈付きの起動待ち）の表示リストを `tests/snapshots/*.scene.txt` と比較。フォントなしのラスタの指紋がビット単位で一致すること（x86_64 で作成。debug と release のビルドで同じ値になります）。キーの状態が画素に出ること。お使いの PC のフォントで2回描いても同じ結果になり、凡例の文字が描かれること。 |
+| `trimasel-overlay` 単体（20件） | レーザーの状態機械、One Euro Filter、配置モードとグリップ移動、設定の読み込み・丸め・原子的な保存。 |
+| `trimasel-overlay` ヘッドレス（20件） | `MockVrBackend` と台本どおりに動くエンジンで、全体の流れを確かめます。両手の入力と触覚振動、ずれによる取り消し、リピート、配置モードの切り替えと設定の保存、グリップ移動と正面復帰、下書きを残した閉じる・再表示、領域外の押下、ダッシュボードとスタンバイでの解除、ホバーロック、数字キーでの候補選択、グリッド、Shift、Enter の素通し、変化時だけの再描画、終了、起動待ち。 |
+| `trimasel-openvr`（5件） | 関数テーブルの位置、空の項目、`openvr_api` の探索順。 |
+
+便利な環境変数:
+
+- `TRIMASEL_UPDATE_SNAPSHOTS=1` で比較用ファイルを書き直します。`TRIMASEL_SNAPSHOT_DIR=<フォルダー>` を付けると、見本状態の PNG も書き出します。
+- `TRIMASEL_OPENVR_API=<絶対パス>` で特定の `openvr_api` を読み込みます。
+- `TRIMASEL_OPENVR_FLIP_V=0` または `1` で、OpenVR の交点 UV の原点の想定を上書きします（7節）。
+- `TRIMASEL_MOZC_DIR=<フォルダー>` で変換バンドルの場所を指定します。既定では `trimasel.exe` と同じ場所の `mozc` フォルダーを探し、なければ直接入力になります。
+
+## 6. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
+
+M2 で追加した直接の依存:
+
+| クレート | 版 | 公開日 | ライセンス | 用途 |
+|---|---|---|---|---|
+| `tiny-skia` | 0.12.0 | 2026-02-02 | BSD-3-Clause | 図形の描画（`std`、`simd`。PNG 機能は使わない） |
+| `cosmic-text` | 0.19.0 | 2026-04-22 | MIT OR Apache-2.0 | 文字の整形とグリフ描画（`std`、`swash`。Fontconfig 機能は使わない） |
+| `libloading` | 0.9.1 | 2026-11-13 | ISC | `openvr_api` の読み込み |
+| `serde` | 1.0.229 | 2026-07-18 | MIT OR Apache-2.0 | 設定 |
+| `serde_json` | 1.0.154 | 2026-10-11 | MIT OR Apache-2.0 | 設定、`openvrpaths.vrpath` |
+
+M2 で追加した推移的な依存（2026-12-01 の時点ですべて公開から14日以上）:
+
+| クレート | 版 | 公開日 | ライセンス |
+|---|---|---|---|
+| `arrayref` | 0.3.9 | 2024-09-14 | BSD-2-Clause |
+| `arrayvec` | 0.7.8 | 2026-07-02 | MIT OR Apache-2.0 |
+| `bitflags` | 2.13.2 | 2026-09-10 | MIT OR Apache-2.0 |
+| `bytemuck` | 1.25.2 | 2026-07-19 | Zlib OR Apache-2.0 OR MIT |
+| `bytemuck_derive` | 1.12.1 | 2026-09-11 | Zlib OR Apache-2.0 OR MIT |
+| `cfg-if` | 1.0.5 | 2026-09-16 | MIT OR Apache-2.0 |
+| `core_maths` | 0.1.1 | 2025-02-01 | MIT |
+| `font-types` | 0.11.3, 0.12.7 | 2026-04-13, 2026-10-15 | MIT OR Apache-2.0 |
+| `fontdb` | 0.23.0 | 2024-10-09 | MIT |
+| `harfrust` | 0.5.2 | 2026-03-04 | MIT |
+| `itoa` | 1.0.19 | 2026-11-09 | MIT OR Apache-2.0 |
+| `libc` | 0.2.191 | 2026-10-16 | MIT OR Apache-2.0 （Linux のみ） |
+| `libm` | 0.2.16 | 2026-01-24 | MIT |
+| `linebender_resource_handle` | 0.1.1 | 2025-09-16 | Apache-2.0 OR MIT |
+| `log` | 0.4.35 | 2026-10-30 | MIT OR Apache-2.0 |
+| `memchr` | 2.8.3 | 2026-07-08 | Unlicense OR MIT |
+| `memmap2` | 0.9.12 | 2026-10-21 | MIT OR Apache-2.0 |
+| `once_cell` | 1.21.4 | 2026-03-12 | MIT OR Apache-2.0 |
+| `rangemap` | 1.8.0 | 2026-08-14 | MIT OR Apache-2.0 |
+| `read-fonts` | 0.37.0, 0.41.0 | 2026-01-07, 2026-07-03 | MIT OR Apache-2.0 |
+| `rustc-hash` | 2.1.3 | 2026-07-02 | Apache-2.0 OR MIT |
+| `self_cell` | 1.3.0 | 2026-07-16 | Apache-2.0 OR GPL-2.0-only |
+| `serde_core` | 1.0.229 | 2026-07-18 | MIT OR Apache-2.0 |
+| `serde_derive` | 1.0.229 | 2026-07-18 | MIT OR Apache-2.0 （ビルド時のみ） |
+| `skrifa` | 0.40.0, 0.44.0 | 2026-01-07, 2026-07-04 | MIT OR Apache-2.0 |
+| `slotmap` | 1.1.1 | 2025-12-06 | Zlib |
+| `smallvec` | 1.16.5 | 2026-11-06 | MIT OR Apache-2.0 |
+| `smol_str` | 0.3.7 | 2026-10-20 | MIT OR Apache-2.0 |
+| `strict-num` | 0.1.1 | 2023-05-27 | MIT |
+| `swash` | 0.2.10 | 2026-07-17 | Apache-2.0 OR MIT |
+| `syn` | 3.0.10 | 2026-11-09 | MIT OR Apache-2.0 （ビルド時のみ） |
+| `sys-locale` | 0.3.2 | 2024-11-01 | MIT OR Apache-2.0 |
+| `tiny-skia-path` | 0.12.0 | 2026-02-02 | BSD-3-Clause |
+| `tinyvec` | 1.13.3 | 2026-09-13 | Zlib OR Apache-2.0 OR MIT |
+| `ttf-parser` | 0.25.1 | 2024-11-29 | MIT OR Apache-2.0 |
+| `unicode-bidi` | 0.3.18 | 2024-12-16 | MIT OR Apache-2.0 |
+| `unicode-linebreak` | 0.1.5 | 2023-07-25 | Apache-2.0 |
+| `unicode-script` | 0.5.9 | 2026-11-02 | MIT OR Apache-2.0 |
+| `unicode-segmentation` | 1.13.3 | 2026-06-01 | MIT OR Apache-2.0 |
+| `version_check` | 0.9.5 | 2024-07-25 | MIT OR Apache-2.0 （ビルド時のみ） |
+| `yazi` | 0.2.2 | 2026-11-01 | Apache-2.0 OR MIT |
+| `zeno` | 0.3.3 | 2025-05-08 | Apache-2.0 OR MIT |
+| `zmij` | 1.0.23 | 2026-07-13 | MIT |
+
+依存関係を解決した時点で14日ルールより新しかった版は、古い版に固定し直しました: `arrayvec` 0.7.9 → 0.7.8、`rangemap` 1.9.0 → 1.8.0、`smallvec` 1.16.6 → 1.16.5。M1 で固定した版（`anyhow` 1.0.104、`bytes` 1.12.1）は変えていません。
+
+ライセンスの扱い（いずれも TRIMASEL の MIT のアプリとともに再配布できます）:
+
+- 上の表のクレートはすべて、TRIMASEL が使うライセンスの表記とともに `NOTICE.md` 2節に載せています。BSD-3-Clause（`tiny-skia`、`tiny-skia-path`）、BSD-2-Clause（`arrayref`）、ISC（`libloading`）、Zlib（`slotmap`）、Apache-2.0（選択肢がほかにない `unicode-linebreak`）も含みます。ビルド時にだけ使うクレートは、M1 と同じく表記なしで一覧にだけ載せています。
+- 複数ライセンスのクレートは許容的なほうを選びます: `self_cell` は Apache-2.0（GPL-2.0-only は選ばない）、`memchr` は MIT、`bytemuck` と `tinyvec` は MIT。
+- OpenVR: `openvr_api` はお使いの SteamVR から読み込み、再配布しません。`crates/trimasel-openvr/src/ffi.rs` の FFI 宣言は OpenVR SDK v2.15.6（2026-03-27、BSD-3-Clause）の `openvr_capi.h` と `openvr.h` に従っており、SDK のファイルは含めていません。念のため BSD-3-Clause の表示を `NOTICE.md` 7.1節に載せています。
+- フォント: システムフォントを実行時に読むだけで、同梱しません（D8）。
+
+## 7. 確認したこと、確認していないこと、未決の事項
+
+Linux の開発環境（x86_64、Rust 1.100.0）で 2026-12-01 に確認したこと:
+
+- `cargo test --workspace`: M2 で追加した65件を含め、すべて成功。
+- `cargo clippy --workspace --all-targets` を `x86_64-unknown-linux-gnu` と `x86_64-pc-windows-msvc` で実行し、指摘なし。Windows 版は型検査のみで、リンクも実行もしていません。
+- v2.15.6 のヘッダーからコンパイルした代用の `libopenvr_api.so`（コミットしていません）に対して `OpenVrBackend` を動かし、関数テーブルの各位置が意図した関数を呼ぶこと、構造体のサイズ、終了イベント、姿勢の予測、UV の反転、触覚振動、終了処理が書いたとおりに動くことを確認しました。
+- Linux の `trimasel` が `openvrpaths.vrpath` からインストール済みの SteamVR を見つけて `libopenvr_api.so` を読み込み、ヘッドセット未接続のため `Hmd Not Found (108)` で止まることを確認しました。
+- 見本状態をすべて Noto Sans CJK JP で PNG に描き、目で確認しました。
+
+確認していないこと（SteamVR とヘッドセットのある Windows 環境がないため）:
+
+- Windows の SteamVR での起動と描画、Issue #7 の SERGULATH による無人試験。
+- 実機ヘッドセットでの漢字・かなの読みやすさ、湾曲の操作感、VR シーンの横で入力したときのフレーム時間。
+- 実機で確かめる `OpenVrBackend` の前提: 交点の UV は左下が原点（`TRIMASEL_OPENVR_FLIP_V` で切り替え可）、`SetOverlayCurvature` は見る人の側へ曲がる、`SetOverlayRaw` の行は上から下、ゲーム実行中もオーバーレイアプリに `GetControllerState` のボタン入力が届く、コントローラーの姿勢の向きが狙った方向と合う（ずれは `ray_pitch_deg` で補正）、1600 x 800 のキャンバスを `SetOverlayRaw` で送る負荷。
+- Windows のフォント（游ゴシック UI、メイリオ）での見た目。
+
+M2 に含めなかったこと（後の作業に残した設計項目）:
+
+- エンジンの現在のページより先の候補ページと、スティックでのスクロール（3.4節）。
+- プレビューバーを指して文節を選ぶ操作と、文節の縮小・拡大ボタン（3.4節、3.5節）。
+- 変換停止時の `[再起動]` 操作（3.7節）。今は状態の表示だけです。
+- 任意のクリック音（3.3節）。
+- SteamVR の割り当て、タスクトレイ、ホットキーからの呼び出し（3.1節）。再表示の手段は手元のボタンだけです。
+- 文字の送り先（M4、M5）と、双方向の `英 / あ` 切り替え（M3）。

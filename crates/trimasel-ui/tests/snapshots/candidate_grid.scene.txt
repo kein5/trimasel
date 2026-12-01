@@ -1,0 +1,61 @@
+scene 1600x800 bg #0e1014
+fill 16.0,20.0 112.0x40.0 r20 #1f2a3a
+text 16.0,20.0 112.0x40.0 s22 w600 #f4f6fa Center fit "汎用"
+circle 150.0,40.0 r9.0 fill #4cd17a
+text 168.0,12.0 268.0x56.0 s22 w600 #f4f6fa Left fit "日本語変換オン"
+fill 453.0,17.0 550.0x46.0 r24 #171a21
+text 453.0,17.0 550.0x46.0 s22 w600 #8a93a3 Center fit "≡  グリップでつかんで移動  ≡"
+fill 1025.0,17.0 190.0x46.0 r12 #1f2a3a
+text 1025.0,17.0 190.0x46.0 s22 w600 #f4f6fa Center fit "配置: 固定"
+fill 1237.0,17.0 190.0x46.0 r12 #1f2a3a
+text 1237.0,17.0 190.0x46.0 s22 w600 #f4f6fa Center fit "正面に戻す"
+fill 1449.0,17.0 130.0x46.0 r12 #1f2a3a
+text 1449.0,17.0 130.0x46.0 s22 w600 #f4f6fa Center fit "閉じる ×"
+fill 16.0,76.0 1568.0x112.0 r14 #171a21
+spans 40.0,76.0 1520.0x112.0 s46 w600
+  span #8a93a3 None "明日の集合は"
+  span #f4f6fa Thin "駅前の"
+  span #f4f6fa Bold bg #2b3c5c "広場"
+  span #f4f6fa Thin "で"
+fill 16.0,196.0 1568.0x96.0 r14 #171a21
+fill 1439.0,201.0 140.0x86.0 r12 #1f2a3a
+text 1439.0,201.0 140.0x86.0 s22 w600 #f4f6fa Center fit "▲ 閉じる"
+fill 16.0,300.0 1568.0x490.0 r14 #171a21
+fill 21.0,305.0 303.6x153.3 r12 #272c36
+stroke 23.0,307.0 299.6x149.3 r12 #9cc2ff w3
+text 31.0,309.0 40.0x26.0 s22 w600 #8a93a3 Left "1"
+text 33.0,319.0 279.6x133.3 s44 w600 #f4f6fa Center fit "広場"
+fill 334.6,305.0 303.6x153.3 r12 #272c36
+text 344.6,309.0 40.0x26.0 s22 w600 #8a93a3 Left "2"
+text 346.6,319.0 279.6x133.3 s44 w600 #f4f6fa Center fit "ひろば"
+fill 648.2,305.0 303.6x153.3 r12 #272c36
+text 658.2,309.0 40.0x26.0 s22 w600 #8a93a3 Left "3"
+text 660.2,319.0 279.6x133.3 s44 w600 #f4f6fa Center fit "ヒロバ"
+fill 961.8,305.0 303.6x153.3 r12 #272c36
+text 971.8,309.0 40.0x26.0 s22 w600 #8a93a3 Left "4"
+text 973.8,319.0 279.6x133.3 s44 w600 #f4f6fa Center fit "広葉"
+fill 1275.4,305.0 303.6x153.3 r12 #272c36
+text 1285.4,309.0 40.0x26.0 s22 w600 #8a93a3 Left "5"
+text 1287.4,319.0 279.6x133.3 s44 w600 #f4f6fa Center fit "弘場"
+fill 21.0,468.3 303.6x153.3 r12 #272c36
+text 31.0,472.3 40.0x26.0 s22 w600 #8a93a3 Left "6"
+text 33.0,482.3 279.6x133.3 s44 w600 #f4f6fa Center fit "広庭"
+fill 334.6,468.3 303.6x153.3 r12 #272c36
+text 344.6,472.3 40.0x26.0 s22 w600 #8a93a3 Left "7"
+text 346.6,482.3 279.6x133.3 s44 w600 #f4f6fa Center fit "hiroba"
+fill 648.2,468.3 303.6x153.3 r12 #363d4b
+stroke 650.2,470.3 299.6x149.3 r12 #f5a62b w4
+text 658.2,472.3 40.0x26.0 s22 w600 #8a93a3 Left "8"
+text 660.2,482.3 279.6x133.3 s44 w600 #f4f6fa Center fit "ﾋﾛﾊﾞ"
+fill 961.8,468.3 303.6x153.3 r12 #272c36
+text 971.8,472.3 40.0x26.0 s22 w600 #8a93a3 Left "9"
+text 973.8,482.3 279.6x133.3 s44 w600 #f4f6fa Center fit "廣場"
+fill 1275.4,468.3 303.6x153.3 r12 #272c36
+text 1285.4,472.3 40.0x26.0 s22 w600 #8a93a3 Left "10"
+text 1287.4,482.3 279.6x133.3 s44 w600 #f4f6fa Center fit "ＨＩＲＯＢＡ"
+fill 21.0,631.7 303.6x153.3 r12 #272c36
+text 31.0,635.7 40.0x26.0 s22 w600 #8a93a3 Left "11"
+text 33.0,645.7 279.6x133.3 s44 w600 #f4f6fa Center fit "Hiroba"
+fill 334.6,631.7 303.6x153.3 r12 #272c36
+text 344.6,635.7 40.0x26.0 s22 w600 #8a93a3 Left "12"
+text 346.6,645.7 279.6x133.3 s44 w600 #f4f6fa Center fit "HIROBA"

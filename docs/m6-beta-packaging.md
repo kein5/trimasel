@@ -125,11 +125,11 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <empty scratch folder>
 
 Pending markers in `NOTICE.md` (each blocks a release package):
 
-1. Crates added by M2–M5.
+1. Crates added by M2–M5 (resolved by M2 on 2026-12-01: every crate of M1 to M5 is listed with its notice; M3 added no third-party crate).
 2. The exact set of components linked into the conversion server executables (left open by V2).
 3. Build options of `llama-server.exe`: embedded web UI assets and a TLS library.
 4. Redistribution terms of the Visual C++ runtime files, or static linking.
-5. `openvr_api.dll`, if M2 bundles it.
+5. `openvr_api.dll`, if M2 bundles it (resolved by M2 on 2026-12-01: it is loaded from the SteamVR installation and not bundled; the OpenVR SDK notice is in `NOTICE.md` Section 7.1 as a precaution).
 6. The English word list of M3 (resolved by M3 on 2026-12-01: the list was written for TRIMASEL under its MIT License and needs no separate notice).
 
 Decisions for the maintainer:
@@ -258,11 +258,11 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダ�
 
 `NOTICE.md` の確認待ちの印（どれか1つでも残るとリリース用の配布物は作れません）:
 
-1. M2〜M5 で追加されるクレート。
+1. M2〜M5 で追加されるクレート（2026-12-01 に M2 で解消。M1〜M5 のクレートはすべて表記とともに載せ済みで、M3 はサードパーティのクレートを追加していない）。
 2. 変換サーバーの実行ファイルに実際にリンクされる部品の一覧（V2 で未確定）。
 3. `llama-server.exe` のビルド設定: Web UI の資産と TLS ライブラリの有無。
 4. Visual C++ ランタイムのファイルの再頒布条件、または静的リンク。
-5. M2 が同梱する場合の `openvr_api.dll`。
+5. M2 が同梱する場合の `openvr_api.dll`（2026-12-01 に M2 で解消。SteamVR のインストール先から読み込み、同梱しない。念のため OpenVR SDK の表記を `NOTICE.md` 7.1節に載せている）。
 6. M3 の英単語リスト（2026-12-01 に M3 で解消。TRIMASEL のために作成した MIT ライセンスのリストで、個別の表記は不要）。
 
 保守担当者の判断が必要な事項:

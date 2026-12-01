@@ -1,0 +1,9 @@
+idle 6a32fcdd0e5abbdf
+hovered 04b77bce9adb5fbb
+press_locked a76df9c5b15c7c1f
+preedit_segments b6c81dd33ab33695
+candidate_grid 90b2d74c69951574
+symbols_layer 25b88cd70bf49c94
+caps_lock 2608a9f9f294f1d8
+draft_direct 3d4153ec85ceb440
+starting_context c41c5a1bd27c231b
