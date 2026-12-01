@@ -1,14 +1,18 @@
 //! Windows v1 adapters: Named Pipe transport for the Mozc session IPC, the
 //! current-user Named Pipe endpoint of TRIMASEL's local protocol, Job Object
-//! supervision, Low-integrity profile folder, and a per-user single-instance
-//! lock.
+//! supervision, Low-integrity profile folder, a per-user single-instance
+//! lock, the `SendInput` text emitter for Generic mode, and the WinHTTP
+//! downloader for optional models.
 
+mod download;
 mod handle;
 mod job;
 mod local_pipe;
 mod pipe;
 mod security;
+mod send_input;
 
+pub use download::WinHttpDownloader;
 pub use job::JobObjectSupervisor;
 pub use local_pipe::{
     LOCAL_PIPE_PREFIX, NamedPipeListener, NamedPipeStream, current_user_sid,
@@ -16,6 +20,7 @@ pub use local_pipe::{
 };
 pub use pipe::NamedPipeTransport;
 pub use security::{SingleInstanceLock, ensure_low_integrity_dir};
+pub use send_input::Win32SendInputEmitter;
 
 /// Encodes `s` as a NUL-terminated UTF-16 string.
 pub(crate) fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {

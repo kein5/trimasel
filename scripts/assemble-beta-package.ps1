@@ -1,0 +1,173 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+  Assembles TRIMASEL's Windows beta package (portable ZIP archive).
+
+.DESCRIPTION
+  Package layout:
+
+    TRIMASEL-<Version>-windows-x64\
+      trimasel.exe
+      LICENSE                  TRIMASEL's MIT license
+      NOTICE.md                third-party notices
+      MANIFEST.txt             SHA-256, size, and path of every other file
+      conversion\              made by scripts/assemble-mozc-bundle.ps1
+        mozc_server.exe, mozc_zenz_scorer.exe, trimasel_mozc_launcher.exe,
+        llama-server.exe, and (when the C++ runtime is not linked
+        statically) msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
+
+  The package holds no user data. Settings, conversion learning, the user
+  dictionary, and downloaded models live under %LOCALAPPDATA%\trimasel, so
+  replacing the package folder with a newer one keeps them, and deleting
+  the folder removes only the program. Nothing is written to
+  %LOCALAPPDATA%\Mozc or to the Windows IME settings.
+
+  The script refuses to build when:
+    - the conversion bundle holds anything but the files above, including a
+      Zenz model (*.gguf or a models folder; D2: the model is downloaded
+      only after you agree) or a Qt library (LGPL-3.0, excluded by V1);
+    - NOTICE.md still has a pending marker (a line starting with
+      "[PENDING:"). -AllowPendingNotices builds a test package named
+      "...-not-for-release" instead;
+    - the output folder already exists.
+
+  Writes <name>.zip and <name>.zip.sha256 next to the package folder.
+
+.EXAMPLE
+  pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe `
+       -ConversionBundle <bundle folder> -Version 0.1.0-beta.1 -Out <dir>
+#>
+param(
+    [Parameter(Mandatory)] [string]$TrimaselExe,
+    [Parameter(Mandatory)] [string]$ConversionBundle,
+    [Parameter(Mandatory)] [string]$Version,
+    [Parameter(Mandatory)] [string]$Out,
+    # Folder with LICENSE and NOTICE.md (default: this repository).
+    [string]$RepoRoot = (Join-Path $PSScriptRoot '..'),
+    [switch]$AllowPendingNotices,
+    [switch]$NoZip
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$required = @('mozc_server.exe', 'mozc_zenz_scorer.exe', 'trimasel_mozc_launcher.exe', 'llama-server.exe')
+$optional = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+
+if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') {
+    throw "Version '$Version' is not of the form 1.2.3 or 1.2.3-beta.1."
+}
+
+# --- Notices -----------------------------------------------------------------
+$license = Join-Path $RepoRoot 'LICENSE'
+$notice = Join-Path $RepoRoot 'NOTICE.md'
+foreach ($f in $license, $notice) {
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing $f." }
+}
+# Same rule as trimasel_models::pending_notice_lines.
+$pending = @(Get-Content -LiteralPath $notice -Encoding utf8 |
+        Where-Object { $_ -match '^\s*(-\s+)?\[PENDING:' })
+$releasable = $pending.Count -eq 0
+if (-not $releasable -and -not $AllowPendingNotices) {
+    $list = ($pending | ForEach-Object { "  $($_.Trim())" }) -join "`n"
+    throw "NOTICE.md has $($pending.Count) pending item(s); resolve them before building a release package:`n$list"
+}
+
+# --- Conversion bundle ---------------------------------------------------------
+if (-not (Test-Path -LiteralPath $ConversionBundle -PathType Container)) {
+    throw "Conversion bundle folder $ConversionBundle not found."
+}
+$bundleRoot = (Resolve-Path -LiteralPath $ConversionBundle).Path
+$entries = @(Get-ChildItem -LiteralPath $bundleRoot -Recurse -Force)
+$problems = @()
+foreach ($e in $entries) {
+    $rel = $e.FullName.Substring($bundleRoot.Length).TrimStart('\', '/')
+    if ($e.PSIsContainer) {
+        if ($e.Name -ieq 'models') {
+            $problems += "${rel}: the Zenz model is never bundled (D2); use a bundle made without -ModelForTests."
+        } else {
+            $problems += "${rel}: unexpected folder."
+        }
+    } elseif ($e.Extension -ieq '.gguf') {
+        $problems += "${rel}: model files are never bundled (D2)."
+    } elseif ($e.Name -like 'Qt*.dll') {
+        $problems += "${rel}: Qt (LGPL-3.0) is excluded from TRIMASEL's package."
+    } elseif ($rel -ne $e.Name -or ($required + $optional) -notcontains $e.Name) {
+        $problems += "${rel}: not part of the conversion bundle."
+    }
+}
+foreach ($name in $required) {
+    if (-not (Test-Path -LiteralPath (Join-Path $bundleRoot $name) -PathType Leaf)) {
+        $problems += "${name}: missing from the conversion bundle."
+    }
+}
+$presentRuntime = @($optional | Where-Object { Test-Path -LiteralPath (Join-Path $bundleRoot $_) -PathType Leaf })
+if ($presentRuntime.Count -ne 0 -and $presentRuntime.Count -ne $optional.Count) {
+    $problems += "The Visual C++ runtime is incomplete: ship all of $($optional -join ', ') or none."
+}
+if ($problems.Count -gt 0) {
+    throw "Refusing the conversion bundle:`n  $($problems -join "`n  ")"
+}
+
+function Assert-PortableExecutable([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $head = New-Object byte[] 2
+        $read = $stream.Read($head, 0, 2)
+    } finally {
+        $stream.Dispose()
+    }
+    if ($read -ne 2 -or $head[0] -ne 0x4D -or $head[1] -ne 0x5A) {
+        throw "$Path is not a Windows executable."
+    }
+}
+if (-not (Test-Path -LiteralPath $TrimaselExe -PathType Leaf)) { throw "$TrimaselExe not found." }
+Assert-PortableExecutable (Resolve-Path -LiteralPath $TrimaselExe).Path
+foreach ($name in $required) { Assert-PortableExecutable (Join-Path $bundleRoot $name) }
+
+# --- Layout ----------------------------------------------------------------------
+$name = "TRIMASEL-$Version-windows-x64"
+if (-not $releasable) { $name += '-not-for-release' }
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$pkg = Join-Path $Out $name
+$zip = "$pkg.zip"
+foreach ($p in $pkg, $zip, "$zip.sha256") {
+    if (Test-Path -LiteralPath $p) { throw "$p already exists; remove it first." }
+}
+New-Item -ItemType Directory -Path $pkg | Out-Null
+$conv = Join-Path $pkg 'conversion'
+New-Item -ItemType Directory -Path $conv | Out-Null
+
+Copy-Item -LiteralPath $TrimaselExe -Destination (Join-Path $pkg 'trimasel.exe')
+Copy-Item -LiteralPath $license -Destination (Join-Path $pkg 'LICENSE')
+Copy-Item -LiteralPath $notice -Destination (Join-Path $pkg 'NOTICE.md')
+foreach ($n in $required + $presentRuntime) {
+    Copy-Item -LiteralPath (Join-Path $bundleRoot $n) -Destination (Join-Path $conv $n)
+}
+
+# --- Manifest ----------------------------------------------------------------------
+$pkgRoot = (Resolve-Path -LiteralPath $pkg).Path
+$lines = @(Get-ChildItem -LiteralPath $pkgRoot -Recurse -File | ForEach-Object {
+        $rel = $_.FullName.Substring($pkgRoot.Length).TrimStart('\', '/') -replace '/', '\'
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+        "$hash  $($_.Length.ToString().PadLeft(10))  $rel"
+    } | Sort-Object { $_.Substring(78) })
+$header = @("TRIMASEL $Version for Windows x64", 'SHA-256, size in bytes, and path of each file in this package.')
+if (-not $releasable) {
+    $header += 'NOT FOR RELEASE: NOTICE.md still lists pending items.'
+}
+(($header + '' + $lines) -join "`r`n") + "`r`n" |
+    Set-Content -LiteralPath (Join-Path $pkg 'MANIFEST.txt') -Encoding utf8NoBOM -NoNewline
+
+if (-not $NoZip) {
+    Compress-Archive -LiteralPath $pkg -DestinationPath $zip
+    $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+    "$zipHash  $name.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+}
+
+[pscustomobject]@{
+    Package    = $pkg
+    Zip        = if ($NoZip) { $null } else { $zip }
+    Releasable = $releasable
+    Files      = $lines.Count
+}

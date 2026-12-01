@@ -5,7 +5,8 @@
 //! tested against a Linux Mozc server yet. TRIMASEL's local protocol uses
 //! [`UnixSocketListener`] and [`UnixSocketStream`] on a socket file in a
 //! folder only the current user can open. A Linux `ProcessSupervisor`
-//! (`PR_SET_PDEATHSIG`, process groups, or pidfd) is not implemented yet.
+//! (`PR_SET_PDEATHSIG`, process groups, or pidfd) and a Linux `TextEmitter`
+//! (X11, Wayland, or uinput) are not implemented yet.
 
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};

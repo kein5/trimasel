@@ -35,6 +35,10 @@ pub const LAUNCHER_EXE: &str = "trimasel_mozc_launcher.exe";
 /// Session-pipe prefix of TRIMASEL's isolated build (patch `0003`).
 pub const ISOLATED_PIPE_PREFIX: &str = r"\\.\pipe\trimasel.mozc.";
 
+/// Environment variable that names the verified Zenz model for the server
+/// (set from [`MozcBackendConfig::zenz_model`]).
+pub const ZENZ_MODEL_ENV: &str = "TRIMASEL_MOZC_ZENZ_MODEL";
+
 /// Settings of one backend instance.
 #[derive(Clone, Debug)]
 pub struct MozcBackendConfig {
@@ -58,6 +62,12 @@ pub struct MozcBackendConfig {
     pub zenz_threads: Option<u32>,
     /// Zenz settings applied after start (Mozkey only).
     pub zenz: ZenzSettings,
+    /// Verified Zenz model file (from `trimasel-models`), passed to the
+    /// server as `TRIMASEL_MOZC_ZENZ_MODEL` (Mozkey only). The scorer of
+    /// fork branch `trimasel/v1.1.0` does not read this variable yet and
+    /// loads `models\zenz-v3.2-small-Q5_K_M.gguf` next to itself; see
+    /// `docs/m6-beta-packaging.md`.
+    pub zenz_model: Option<PathBuf>,
     /// Mozkey live conversion while typing. Zenz needs it, so it is turned
     /// on whenever Zenz is enabled.
     pub live_conversion: bool,
@@ -77,6 +87,7 @@ impl MozcBackendConfig {
             below_normal_priority: false,
             zenz_threads: Some(2),
             zenz: ZenzSettings::default(),
+            zenz_model: None,
             live_conversion: false,
             history_learning: true,
         }
@@ -181,6 +192,12 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         if let Some(n) = self.config.zenz_threads {
             spec.env_set
                 .push(("MOZC_ZENZ_THREADS".into(), OsString::from(n.to_string())));
+        }
+        if self.config.flavor == EngineFlavor::Mozkey
+            && let Some(model) = &self.config.zenz_model
+        {
+            spec.env_set
+                .push((ZENZ_MODEL_ENV.into(), model.clone().into_os_string()));
         }
         spec.launch_timeout = self.config.startup_timeout;
         spec
@@ -639,3 +656,92 @@ mod windows_impl {
 
 #[cfg(windows)]
 pub use windows_impl::WindowsMozcBackend;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct NoSupervisor;
+
+    impl ProcessSupervisor for NoSupervisor {
+        fn launch(
+            &mut self,
+            _: &LaunchSpec,
+        ) -> Result<trimasel_platform::Launched, SupervisorError> {
+            Err(SupervisorError::Launcher("not used in this test".into()))
+        }
+        fn main_pid(&self) -> Option<u32> {
+            None
+        }
+        fn is_main_alive(&self) -> bool {
+            false
+        }
+        fn member_pids(&self) -> Vec<u32> {
+            Vec::new()
+        }
+        fn shutdown(&mut self) {}
+    }
+
+    #[derive(Debug)]
+    struct NoTransport;
+
+    impl IpcTransport for NoTransport {
+        fn round_trip(
+            &self,
+            _: &str,
+            _: &[u8],
+            _: Option<u32>,
+            _: Duration,
+        ) -> Result<Vec<u8>, TransportError> {
+            Err(TransportError::NotFound)
+        }
+    }
+
+    fn env_of(config: MozcBackendConfig) -> Vec<(OsString, OsString)> {
+        MozcIpcBackend::new(config, NoSupervisor, NoTransport)
+            .launch_spec()
+            .env_set
+    }
+
+    fn config(flavor: EngineFlavor) -> MozcBackendConfig {
+        MozcBackendConfig::new(flavor, PathBuf::from("bundle"), PathBuf::from("profile"))
+    }
+
+    #[test]
+    fn verified_model_path_is_passed_to_mozkey_only() {
+        let mut c = config(EngineFlavor::Mozkey);
+        c.zenz_model = Some(PathBuf::from("models").join("zenz-v3.2-small-Q5_K_M.gguf"));
+        let env = env_of(c.clone());
+        assert!(
+            env.contains(&(
+                OsString::from(ZENZ_MODEL_ENV),
+                PathBuf::from("models")
+                    .join("zenz-v3.2-small-Q5_K_M.gguf")
+                    .into_os_string()
+            ))
+        );
+
+        c.flavor = EngineFlavor::UpstreamMozc;
+        assert!(!env_of(c).iter().any(|(k, _)| k == ZENZ_MODEL_ENV));
+        assert!(
+            !env_of(config(EngineFlavor::Mozkey))
+                .iter()
+                .any(|(k, _)| k == ZENZ_MODEL_ENV)
+        );
+    }
+
+    #[test]
+    fn inherited_model_variables_are_removed_before_ours_are_set() {
+        let spec = MozcIpcBackend::new(config(EngineFlavor::Mozkey), NoSupervisor, NoTransport)
+            .launch_spec();
+        // TRIMASEL_MOZC_ZENZ_MODEL from the user's environment is removed by
+        // the prefix rule, so only the value set by TRIMASEL reaches the
+        // server.
+        assert!(
+            spec.env_remove_prefixes
+                .iter()
+                .any(|p| ZENZ_MODEL_ENV.starts_with(p.as_str()))
+        );
+    }
+}
