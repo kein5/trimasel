@@ -1,0 +1,609 @@
+//! Bounded restart with backoff, and graceful degradation to ASCII input.
+//!
+//! Design Section 3.7: when the conversion server crashes or stops
+//! answering, TRIMASEL restarts it a bounded number of times with backoff.
+//! While it is unavailable, typing continues as direct ASCII input and no
+//! key is dropped.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use crate::ascii::AsciiFallbackEngine;
+use crate::engine::{ConversionEngine, ZenzExtension};
+use crate::types::{
+    AsyncDelay, ConversionState, EngineAction, EngineCapabilities, EngineError, EngineFlavor,
+    EngineHealth, EngineResult, KeyStroke, SessionHandle,
+};
+
+/// Restart limits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestartPolicy {
+    /// Wait before restart attempt `n` (0-based). The number of entries is
+    /// the number of automatic restart attempts; after the last one fails,
+    /// the engine stays on ASCII input until [`ResilientEngine::restart_now`].
+    pub backoff: Vec<Duration>,
+}
+
+impl Default for RestartPolicy {
+    fn default() -> Self {
+        Self {
+            backoff: vec![
+                Duration::from_millis(250),
+                Duration::from_secs(1),
+                Duration::from_secs(4),
+            ],
+        }
+    }
+}
+
+/// Source of the current time (replaceable in tests).
+pub trait Clock: Send {
+    fn now(&self) -> Instant;
+}
+
+/// The system monotonic clock.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+#[derive(Debug)]
+enum Mode {
+    Primary,
+    Fallback {
+        reason: String,
+        /// Failed restart attempts since the last healthy period.
+        attempts: usize,
+        retry_at: Option<Instant>,
+    },
+}
+
+#[derive(Debug, Default)]
+struct OuterSession {
+    primary: Option<SessionHandle>,
+    fallback: Option<SessionHandle>,
+    preceding: String,
+    following: String,
+}
+
+/// Wraps a primary engine and an [`AsciiFallbackEngine`].
+pub struct ResilientEngine<C: Clock = SystemClock> {
+    primary: Box<dyn ConversionEngine>,
+    fallback: AsciiFallbackEngine,
+    policy: RestartPolicy,
+    clock: C,
+    mode: Mode,
+    sessions: HashMap<u64, OuterSession>,
+    next_session: u64,
+    /// Generation of the primary backend; sessions created before a restart
+    /// are recreated lazily.
+    primary_generation: u64,
+    session_generation: HashMap<u64, u64>,
+}
+
+impl<C: Clock> std::fmt::Debug for ResilientEngine<C> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResilientEngine")
+            .field("mode", &self.mode)
+            .field("sessions", &self.sessions.len())
+            .finish()
+    }
+}
+
+impl ResilientEngine<SystemClock> {
+    pub fn new(primary: Box<dyn ConversionEngine>, policy: RestartPolicy) -> Self {
+        Self::with_clock(primary, policy, SystemClock)
+    }
+}
+
+impl<C: Clock> ResilientEngine<C> {
+    pub fn with_clock(primary: Box<dyn ConversionEngine>, policy: RestartPolicy, clock: C) -> Self {
+        Self {
+            primary,
+            fallback: AsciiFallbackEngine::new(),
+            policy,
+            clock,
+            mode: Mode::Fallback {
+                reason: "not started".to_owned(),
+                attempts: 0,
+                retry_at: None,
+            },
+            sessions: HashMap::new(),
+            next_session: 0,
+            primary_generation: 0,
+            session_generation: HashMap::new(),
+        }
+    }
+
+    /// `true` while key strokes go to the primary engine.
+    pub fn is_primary_active(&self) -> bool {
+        matches!(self.mode, Mode::Primary)
+    }
+
+    /// User-requested restart (the "[Restart]" action in design Section
+    /// 3.7). Resets the attempt counter and tries to start right away.
+    pub fn restart_now(&mut self) -> EngineResult<()> {
+        self.primary.stop();
+        self.mode = Mode::Fallback {
+            reason: "restarting".to_owned(),
+            attempts: 0,
+            retry_at: None,
+        };
+        self.try_start_primary()
+    }
+
+    fn try_start_primary(&mut self) -> EngineResult<()> {
+        match self.primary.start() {
+            Ok(()) => {
+                self.mode = Mode::Primary;
+                self.primary_generation += 1;
+                Ok(())
+            }
+            Err(e) => {
+                self.primary.stop();
+                let attempts = match &self.mode {
+                    Mode::Fallback { attempts, .. } => *attempts,
+                    Mode::Primary => 0,
+                };
+                self.enter_fallback(e.to_string(), attempts);
+                Err(e)
+            }
+        }
+    }
+
+    /// Records a failed start or a backend failure and schedules the next
+    /// automatic attempt, if any remain.
+    fn enter_fallback(&mut self, reason: String, attempts_before: usize) {
+        let retry_at = self
+            .policy
+            .backoff
+            .get(attempts_before)
+            .map(|wait| self.clock.now() + *wait);
+        self.mode = Mode::Fallback {
+            reason,
+            attempts: attempts_before,
+            retry_at,
+        };
+    }
+
+    fn on_backend_failure(&mut self, error: &EngineError) {
+        self.primary.stop();
+        self.enter_fallback(error.to_string(), 0);
+    }
+
+    /// Tries a scheduled restart if it is due.
+    fn maybe_restart(&mut self) {
+        let Mode::Fallback {
+            attempts, retry_at, ..
+        } = &self.mode
+        else {
+            return;
+        };
+        let Some(at) = *retry_at else {
+            return;
+        };
+        if self.clock.now() < at {
+            return;
+        }
+        let attempts = *attempts;
+        match self.primary.start() {
+            Ok(()) => {
+                self.mode = Mode::Primary;
+                self.primary_generation += 1;
+            }
+            Err(e) => {
+                self.primary.stop();
+                self.enter_fallback(e.to_string(), attempts + 1);
+            }
+        }
+    }
+
+    fn outer(&mut self, session: SessionHandle) -> EngineResult<&mut OuterSession> {
+        self.sessions
+            .get_mut(&session.0)
+            .ok_or(EngineError::UnknownSession(session))
+    }
+
+    /// Returns the primary session for `session`, creating it (and replaying
+    /// the context) after a restart.
+    fn primary_session(&mut self, session: SessionHandle) -> EngineResult<SessionHandle> {
+        let generation = self.primary_generation;
+        let stale = self.session_generation.get(&session.0) != Some(&generation);
+        let outer = self.outer(session)?;
+        if let (Some(h), false) = (outer.primary, stale) {
+            return Ok(h);
+        }
+        let (preceding, following) = (outer.preceding.clone(), outer.following.clone());
+        let handle = self.primary.create_session()?;
+        if !preceding.is_empty() || !following.is_empty() {
+            self.primary.set_context(handle, &preceding, &following)?;
+        }
+        self.outer(session)?.primary = Some(handle);
+        self.session_generation.insert(session.0, generation);
+        Ok(handle)
+    }
+
+    fn fallback_session(&mut self, session: SessionHandle) -> EngineResult<SessionHandle> {
+        if let Some(h) = self.outer(session)?.fallback {
+            return Ok(h);
+        }
+        let h = self.fallback.create_session()?;
+        self.outer(session)?.fallback = Some(h);
+        Ok(h)
+    }
+
+    /// Runs `op` on the primary engine when it is active; on a backend
+    /// failure, or when the primary is down, runs `fallback_op` instead.
+    fn route<T>(
+        &mut self,
+        session: SessionHandle,
+        op: impl FnOnce(&mut dyn ConversionEngine, SessionHandle) -> EngineResult<T>,
+        fallback_op: impl FnOnce(&mut AsciiFallbackEngine, SessionHandle) -> EngineResult<T>,
+    ) -> EngineResult<T> {
+        self.maybe_restart();
+        if self.is_primary_active() {
+            let result = match self.primary_session(session) {
+                Ok(h) => op(self.primary.as_mut(), h),
+                Err(e) => Err(e),
+            };
+            match result {
+                Ok(v) => return Ok(v),
+                Err(e) if e.is_backend_failure() => self.on_backend_failure(&e),
+                Err(e) => return Err(e),
+            }
+        }
+        let h = self.fallback_session(session)?;
+        fallback_op(&mut self.fallback, h)
+    }
+}
+
+impl<C: Clock> ConversionEngine for ResilientEngine<C> {
+    fn flavor(&self) -> EngineFlavor {
+        if self.is_primary_active() {
+            self.primary.flavor()
+        } else {
+            EngineFlavor::AsciiFallback
+        }
+    }
+
+    fn start(&mut self) -> EngineResult<()> {
+        if self.is_primary_active() {
+            return Ok(());
+        }
+        self.mode = Mode::Fallback {
+            reason: "starting".to_owned(),
+            attempts: 0,
+            retry_at: None,
+        };
+        // A failed start is not an error for the caller: typing continues in
+        // ASCII and restarts are scheduled.
+        let _ = self.try_start_primary();
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        self.primary.stop();
+        self.fallback.stop();
+        self.sessions.clear();
+        self.session_generation.clear();
+        self.mode = Mode::Fallback {
+            reason: "stopped".to_owned(),
+            attempts: 0,
+            retry_at: None,
+        };
+    }
+
+    fn health(&self) -> EngineHealth {
+        match &self.mode {
+            Mode::Primary => self.primary.health(),
+            Mode::Fallback { reason, .. } => EngineHealth::Degraded {
+                reason: reason.clone(),
+            },
+        }
+    }
+
+    fn capabilities(&self) -> EngineCapabilities {
+        if self.is_primary_active() {
+            self.primary.capabilities()
+        } else {
+            self.fallback.capabilities()
+        }
+    }
+
+    fn create_session(&mut self) -> EngineResult<SessionHandle> {
+        self.next_session += 1;
+        let handle = SessionHandle(self.next_session);
+        self.sessions.insert(handle.0, OuterSession::default());
+        Ok(handle)
+    }
+
+    fn delete_session(&mut self, session: SessionHandle) -> EngineResult<()> {
+        let outer = self
+            .sessions
+            .remove(&session.0)
+            .ok_or(EngineError::UnknownSession(session))?;
+        let current = self.session_generation.remove(&session.0) == Some(self.primary_generation);
+        if let (Some(h), true, true) = (outer.primary, current, self.is_primary_active())
+            && let Err(e) = self.primary.delete_session(h)
+            && e.is_backend_failure()
+        {
+            self.on_backend_failure(&e);
+        }
+        if let Some(h) = outer.fallback {
+            let _ = self.fallback.delete_session(h);
+        }
+        Ok(())
+    }
+
+    fn set_context(
+        &mut self,
+        session: SessionHandle,
+        preceding_text: &str,
+        following_text: &str,
+    ) -> EngineResult<()> {
+        let outer = self.outer(session)?;
+        outer.preceding = preceding_text.to_owned();
+        outer.following = following_text.to_owned();
+        self.route(
+            session,
+            |e, h| e.set_context(h, preceding_text, following_text),
+            |_, _| Ok(()),
+        )
+    }
+
+    fn send_key(
+        &mut self,
+        session: SessionHandle,
+        key: KeyStroke,
+    ) -> EngineResult<ConversionState> {
+        self.route(
+            session,
+            |e, h| e.send_key(h, key),
+            |f, h| f.send_key(h, key),
+        )
+    }
+
+    fn send_action(
+        &mut self,
+        session: SessionHandle,
+        action: EngineAction,
+    ) -> EngineResult<ConversionState> {
+        let fallback_action = action.clone();
+        self.route(
+            session,
+            |e, h| e.send_action(h, action),
+            |f, h| f.send_action(h, fallback_action),
+        )
+    }
+
+    fn next_async_delay(&self, session: SessionHandle) -> Option<AsyncDelay> {
+        if !self.is_primary_active()
+            || self.session_generation.get(&session.0) != Some(&self.primary_generation)
+        {
+            return None;
+        }
+        let h = self.sessions.get(&session.0)?.primary?;
+        self.primary.next_async_delay(h)
+    }
+
+    fn poll_async(&mut self, session: SessionHandle) -> EngineResult<Option<ConversionState>> {
+        if self.next_async_delay(session).is_none() {
+            return Ok(None);
+        }
+        self.route(session, |e, h| e.poll_async(h), |_, _| Ok(None))
+    }
+
+    fn zenz(&mut self) -> Option<&mut dyn ZenzExtension> {
+        if self.is_primary_active() {
+            self.primary.zenz()
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct FakeClock(Arc<Mutex<Option<Instant>>>);
+
+    impl FakeClock {
+        fn advance(&self, d: Duration) {
+            let mut t = self.0.lock().unwrap();
+            *t = Some(t.unwrap_or_else(Instant::now) + d);
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn now(&self) -> Instant {
+            let mut t = self.0.lock().unwrap();
+            *t.get_or_insert_with(Instant::now)
+        }
+    }
+
+    /// A primary engine whose availability the test controls.
+    #[derive(Clone, Default)]
+    struct Switch {
+        up: Arc<Mutex<bool>>,
+        starts: Arc<AtomicU32>,
+        allow_start: Arc<Mutex<bool>>,
+    }
+
+    struct FakePrimary {
+        sw: Switch,
+        next: u64,
+    }
+
+    impl ConversionEngine for FakePrimary {
+        fn flavor(&self) -> EngineFlavor {
+            EngineFlavor::Mozkey
+        }
+        fn start(&mut self) -> EngineResult<()> {
+            self.sw.starts.fetch_add(1, Ordering::SeqCst);
+            if *self.sw.allow_start.lock().unwrap() {
+                *self.sw.up.lock().unwrap() = true;
+                Ok(())
+            } else {
+                Err(EngineError::Unavailable("cannot start".into()))
+            }
+        }
+        fn stop(&mut self) {
+            *self.sw.up.lock().unwrap() = false;
+        }
+        fn health(&self) -> EngineHealth {
+            EngineHealth::Ready
+        }
+        fn capabilities(&self) -> EngineCapabilities {
+            EngineCapabilities {
+                kana_kanji: true,
+                ..Default::default()
+            }
+        }
+        fn create_session(&mut self) -> EngineResult<SessionHandle> {
+            self.up()?;
+            self.next += 1;
+            Ok(SessionHandle(self.next))
+        }
+        fn delete_session(&mut self, _: SessionHandle) -> EngineResult<()> {
+            self.up()
+        }
+        fn set_context(&mut self, _: SessionHandle, _: &str, _: &str) -> EngineResult<()> {
+            self.up()
+        }
+        fn send_key(&mut self, _: SessionHandle, key: KeyStroke) -> EngineResult<ConversionState> {
+            self.up()?;
+            Ok(ConversionState {
+                committed: Some(format!("jp:{:?}", key.key)),
+                consumed: true,
+                ..Default::default()
+            })
+        }
+        fn send_action(
+            &mut self,
+            _: SessionHandle,
+            _: EngineAction,
+        ) -> EngineResult<ConversionState> {
+            self.up()?;
+            Ok(ConversionState::default())
+        }
+        fn next_async_delay(&self, _: SessionHandle) -> Option<AsyncDelay> {
+            None
+        }
+        fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
+            Ok(None)
+        }
+    }
+
+    impl FakePrimary {
+        fn up(&self) -> EngineResult<()> {
+            if *self.sw.up.lock().unwrap() {
+                Ok(())
+            } else {
+                Err(EngineError::Unavailable("down".into()))
+            }
+        }
+    }
+
+    fn setup() -> (ResilientEngine<FakeClock>, Switch, FakeClock) {
+        let sw = Switch::default();
+        *sw.allow_start.lock().unwrap() = true;
+        let clock = FakeClock::default();
+        let engine = ResilientEngine::with_clock(
+            Box::new(FakePrimary {
+                sw: sw.clone(),
+                next: 0,
+            }),
+            RestartPolicy::default(),
+            clock.clone(),
+        );
+        (engine, sw, clock)
+    }
+
+    #[test]
+    fn crash_degrades_to_ascii_without_dropping_the_key() {
+        let (mut engine, sw, _clock) = setup();
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        assert_eq!(
+            engine.send_key(s, 'a'.into()).unwrap().committed.as_deref(),
+            Some("jp:Char('a')")
+        );
+        *sw.up.lock().unwrap() = false; // server crashed
+        *sw.allow_start.lock().unwrap() = false;
+        let out = engine.send_key(s, 'b'.into()).unwrap();
+        assert_eq!(out.committed.as_deref(), Some("b"));
+        assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));
+        assert_eq!(engine.flavor(), EngineFlavor::AsciiFallback);
+    }
+
+    #[test]
+    fn restarts_with_backoff_then_gives_up() {
+        let (mut engine, sw, clock) = setup();
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        *sw.up.lock().unwrap() = false;
+        *sw.allow_start.lock().unwrap() = false;
+        engine.send_key(s, 'a'.into()).unwrap();
+        let starts_after_crash = sw.starts.load(Ordering::SeqCst);
+
+        // Before the first backoff elapses, no restart is attempted.
+        clock.advance(Duration::from_millis(100));
+        engine.send_key(s, 'b'.into()).unwrap();
+        assert_eq!(sw.starts.load(Ordering::SeqCst), starts_after_crash);
+
+        // Three scheduled attempts, then none.
+        for wait in [250, 1000, 4000] {
+            clock.advance(Duration::from_millis(wait));
+            engine.send_key(s, 'c'.into()).unwrap();
+        }
+        assert_eq!(sw.starts.load(Ordering::SeqCst), starts_after_crash + 3);
+        clock.advance(Duration::from_secs(60));
+        engine.send_key(s, 'd'.into()).unwrap();
+        assert_eq!(sw.starts.load(Ordering::SeqCst), starts_after_crash + 3);
+        assert!(!engine.is_primary_active());
+
+        // A manual restart works once the server can start again.
+        *sw.allow_start.lock().unwrap() = true;
+        engine.restart_now().unwrap();
+        assert!(engine.is_primary_active());
+        assert_eq!(
+            engine.send_key(s, 'e'.into()).unwrap().committed.as_deref(),
+            Some("jp:Char('e')")
+        );
+    }
+
+    #[test]
+    fn automatic_restart_recovers_and_recreates_sessions() {
+        let (mut engine, sw, clock) = setup();
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "前の文", "").unwrap();
+        *sw.up.lock().unwrap() = false;
+        engine.send_key(s, 'a'.into()).unwrap();
+        assert!(!engine.is_primary_active());
+        clock.advance(Duration::from_millis(250));
+        let out = engine.send_key(s, 'b'.into()).unwrap();
+        assert!(engine.is_primary_active());
+        assert_eq!(out.committed.as_deref(), Some("jp:Char('b')"));
+    }
+
+    #[test]
+    fn failed_initial_start_still_accepts_typing() {
+        let (mut engine, sw, _clock) = setup();
+        *sw.allow_start.lock().unwrap() = false;
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        assert_eq!(
+            engine.send_key(s, 'x'.into()).unwrap().committed.as_deref(),
+            Some("x")
+        );
+    }
+}

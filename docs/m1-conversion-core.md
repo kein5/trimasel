@@ -1,0 +1,187 @@
+# M1 conversion core: build, test, and pinned components
+
+Status: first M1 work package (Issue #6), 2026-12-01. Authoritative language: English; the Japanese edition follows ([日本語](#日本語)).
+
+## 1. What this package contains
+
+| Path | Role |
+|---|---|
+| `crates/trimasel-conversion` | OS-independent `ConversionEngine` trait (design Section 4.4), engine-neutral types, the optional `ZenzExtension`, `AsciiFallbackEngine`, and `ResilientEngine` (bounded restart with backoff, direct ASCII input while conversion is unavailable). No dependencies. |
+| `crates/trimasel-platform` | Platform boundaries (Section 4.7): `IpcTransport`, `ProcessSupervisor`, `StoragePaths`. Windows adapters: `NamedPipeTransport`, `JobObjectSupervisor`, `ensure_low_integrity_dir`, `SingleInstanceLock`. Unix: `UnixSocketTransport` and XDG paths (compiled, not tested against a Linux Mozc server). |
+| `crates/trimasel-mozc` | `MozcIpcBackend`: `commands.proto` over the platform transport, with `mozc_server.exe` as a supervised child (D9, D14). Prost code generated from the vendored `.proto` files in `crates/trimasel-mozc/proto/`. |
+| `tools/protogen` | Regenerates the prost code (separate Cargo workspace; not part of the app). |
+| `scripts/assemble-mozc-bundle.ps1` | Builds a conversion bundle from binaries built from source and refuses binaries committed in the fork. |
+| `scripts/check-dependency-ages.ps1` | Lists every crate in a `Cargo.lock` with its publish date and license and flags versions younger than 14 days. |
+
+None of these crates depends on SteamVR, OpenVR, or any UI library.
+
+## 2. How the conversion server is started
+
+1. `MozcIpcBackend::start` gives the profile folder (default `%LOCALAPPDATA%\trimasel\profile\mozc`) a Low mandatory integrity label. `mozc_server.exe` runs at Low integrity and can write only to such a folder (V2 test T8).
+2. `JobObjectSupervisor` creates a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and without any breakaway flag, starts `trimasel_mozc_launcher.exe` suspended, puts it into the job, and resumes it.
+3. The launcher (built in the fork from Mozc's `base/win32/win_sandbox`, V2 decision 2) starts `mozc_server.exe` exactly as Mozc's own client does, prints `server_pid=<pid>`, and exits. Mozc's sandbox job nests inside TRIMASEL's job, so the server, `mozc_zenz_scorer.exe`, and `llama-server.exe` all stay in it.
+4. The backend reads `session.ipc` from the profile, checks the IPC protocol version (3) and the server PID, and sends every request only after `GetNamedPipeServerProcessId` confirms the supervised PID.
+5. The backend reads the server config, sets the TRIMASEL-owned fields, and writes it back: MS-IME keymap, history learning, and on Mozkey live conversion, Zenz, and all four Zenz feedback-learning switches. Mozkey turns these on when they are unset, so TRIMASEL always sets them. Zenz feedback learning stays off by default (Issue #5 decision ★4).
+
+Environment of the server: variables starting with `LLAMA_`, `MOZC_ZENZ_`, or `TRIMASEL_MOZC_` are removed, then `TRIMASEL_MOZC_PROFILE_DIR` and `MOZC_ZENZ_THREADS=2` (V3 decision 2) are set. The server runs at normal priority by default; `MozcBackendConfig::below_normal_priority` starts it below normal.
+
+When the server exits or stops answering, the backend ends the whole job (V3 decision 5) and `ResilientEngine` switches to direct ASCII input. It retries after 0.25 s, 1 s, and 4 s, then waits for a manual restart. A key typed while the server is down is committed as typed and never dropped.
+
+## 3. Build and test
+
+Requirements on your PC: Windows 10 or later x64, Rust `1.100.0` (pinned in `rust-toolchain.toml`), and the MSVC linker (the V2 portable MSVC 14.44 setup works; run its `setup_x64.bat` first).
+
+```bat
+cargo test --workspace
+```
+
+The unit tests need no bundle. The bundle tests in `crates/trimasel-mozc/tests/` need a conversion bundle and print `SKIPPED` when it is not configured:
+
+```bat
+set TRIMASEL_TEST_MOZKEY_DIR=<bundle folder>
+rem optional, for the D14 switch test:
+set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<upstream bundle folder>
+cargo test -p trimasel-mozc -- --test-threads=1
+```
+
+Build the bundle from TRIMASEL's Mozkey fork (`kein5/mozkey`, branch `trimasel/v1.1.0`):
+
+```bat
+bazelisk --nowindows_enable_symlinks build --config release_build --platforms=//:windows-x86_64 ^
+  //server:mozc_server_win //zenz_scorer:mozc_zenz_scorer //trimasel:trimasel_mozc_launcher
+pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <fork>\src ^
+  -LlamaServer <llama.cpp build>\bin\llama-server.exe -VcRuntimeDir <VC redist> -Out <bundle folder>
+```
+
+The Zenz model is not part of the bundle (D2). The Zenz test needs `models\zenz-v3.2-small-Q5_K_M.gguf` in the bundle folder (`-ModelForTests`) and is skipped without it.
+
+## 4. TRIMASEL's Mozkey fork
+
+Branch `trimasel/v1.1.0` in `kein5/mozkey` starts at Mozkey tag `v1.1.0` (`7f8af6b`, 2026-11-11) and carries one commit per change:
+
+| Change | Files |
+|---|---|
+| `0001` OSS dictionary only | `data/dictionary_oss/BUILD.bazel` |
+| `0002` portable Windows SDK (build only) | `bazel/windows_sdk_repository.bzl` |
+| `0003` isolation of pipe, kernel-object, registry, profile, and scorer names | `base/const.h`, `base/system_util.cc`, `protocol/config.proto`, `zenz_scorer/main.cc` |
+| `0004` Zenz feedback store in the Mozc user profile, with the two Mozkey tests updated | `session/zenz_feedback_store.cc`, `session/zenz_feedback_store_test.cc`, `session/session_test.cc` |
+| Launcher helper | `trimasel/BUILD.bazel`, `trimasel/mozc_launcher_main.cc` (new files) |
+
+The committed prebuilt `llama-server.exe` and GGUF model stay in the fork (Issue #5 decision ★5); `assemble-mozc-bundle.ps1` refuses every file inside the fork's source tree.
+
+## 5. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
+
+| Component | Version | Released | License | Use |
+|---|---|---|---|---|
+| Rust toolchain | 1.100.0 | 2026-11-12 | MIT OR Apache-2.0 | build |
+| `prost`, `prost-derive` | 0.14.6 | 2026-11-12 | Apache-2.0 | runtime / derive |
+| `bytes` | 1.12.1 | 2026-07-08 | MIT | runtime (via prost) |
+| `anyhow` | 1.0.104 | 2026-07-18 | MIT OR Apache-2.0 | build (prost-derive) |
+| `itertools` | 0.15.0 | 2026-06-16 | MIT OR Apache-2.0 | build (prost-derive) |
+| `either` | 1.19.0 | 2026-10-06 | MIT OR Apache-2.0 | build (via itertools) |
+| `proc-macro2` | 1.0.107 | 2026-07-19 | MIT OR Apache-2.0 | build |
+| `quote` | 1.0.47 | 2026-07-19 | MIT OR Apache-2.0 | build |
+| `syn` | 2.0.119 | 2026-07-15 | MIT OR Apache-2.0 | build |
+| `unicode-ident` | 1.0.27 | 2026-10-12 | (MIT OR Apache-2.0) AND Unicode-3.0 | build |
+| `windows-sys` | 0.61.2 | 2025-10-06 | MIT OR Apache-2.0 | runtime (Windows) |
+| `windows-link` | 0.2.1 | 2025-10-06 | MIT OR Apache-2.0 | runtime (Windows) |
+| protoc (code generation only) | 34.1 | 2026-03-20 | BSD-3-Clause | `tools/protogen` |
+| `prost-build` and its dependencies | 0.14.6 (see `tools/protogen/Cargo.lock`) | all ≥ 14 days | MIT / Apache-2.0 / Zlib / Unlicense combinations | `tools/protogen` only |
+| Mozc protocol files (vendored) | Mozkey `v1.1.0` + `0003` | 2026-11-11 | BSD-3-Clause | `crates/trimasel-mozc/proto/` |
+
+Versions newer than the rule allowed at resolution time were pinned back: `bytes` 1.12.2 → 1.12.1, `anyhow` 1.0.105 → 1.0.104, and in `tools/protogen` `regex` 1.13.2 → 1.13.1, `regex-automata` 0.4.19 → 0.4.18, `regex-syntax` 0.8.12 → 0.8.11, `hashbrown` 0.17.2 → 0.17.1. Every license above permits redistribution with TRIMASEL's MIT application; Apache-2.0 components need their license text in `NOTICE.md` once binaries are distributed (M6).
+
+---
+
+# 日本語
+
+状態: M1（Issue #6）の最初の作業単位、2026-12-01。英語版を正本とします。
+
+## 1. この作業単位に含まれるもの
+
+| パス | 役割 |
+|---|---|
+| `crates/trimasel-conversion` | OS に依存しない `ConversionEngine` トレイト（設計書 4.4節）、エンジンに依存しない型、任意の `ZenzExtension`、`AsciiFallbackEngine`、`ResilientEngine`（回数を限った再起動とバックオフ、変換が使えない間の ASCII 直接入力）。依存クレートなし。 |
+| `crates/trimasel-platform` | プラットフォーム境界（4.7節）: `IpcTransport`、`ProcessSupervisor`、`StoragePaths`。Windows 実装: `NamedPipeTransport`、`JobObjectSupervisor`、`ensure_low_integrity_dir`、`SingleInstanceLock`。Unix 向け: `UnixSocketTransport` と XDG のパス（コンパイルのみ。Linux の Mozc サーバーとの組み合わせは未試験）。 |
+| `crates/trimasel-mozc` | `MozcIpcBackend`: プラットフォームの通信路の上で `commands.proto` を話し、`mozc_server.exe` を監督下の子プロセスとして扱う（D9、D14）。prost のコードは `crates/trimasel-mozc/proto/` に置いた `.proto` から生成。 |
+| `tools/protogen` | prost のコードを生成し直すツール（別の Cargo ワークスペース。アプリには含まれない）。 |
+| `scripts/assemble-mozc-bundle.ps1` | ソースからビルドしたバイナリだけで変換バンドルを作る。フォークにコミット済みのバイナリは受け付けない。 |
+| `scripts/check-dependency-ages.ps1` | `Cargo.lock` の全クレートの公開日とライセンスを一覧にし、公開から14日未満の版を指摘する。 |
+
+どのクレートも SteamVR、OpenVR、UI ライブラリに依存しません。
+
+## 2. 変換サーバーの起動の流れ
+
+1. `MozcIpcBackend::start` は、プロファイルのフォルダー（既定は `%LOCALAPPDATA%\trimasel\profile\mozc`）に Low の整合性ラベルを付けます。`mozc_server.exe` は Low の整合性で動くため、このラベルがないフォルダーには書き込めません（V2 の試験 T8）。
+2. `JobObjectSupervisor` は、`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 付きで、ジョブからの離脱を許すフラグを持たない Job Object を作り、`trimasel_mozc_launcher.exe` を一時停止状態で起動してジョブに入れてから再開します。
+3. 起動補助プログラム（フォーク内で Mozc の `base/win32/win_sandbox` を使ってビルド。V2 の判断2）は、Mozc 自身のクライアントと同じ方法で `mozc_server.exe` を起動し、`server_pid=<pid>` を出力して終了します。Mozc のサンドボックスのジョブは TRIMASEL のジョブの内側に入れ子になるため、サーバー、`mozc_zenz_scorer.exe`、`llama-server.exe` はすべてこのジョブに残ります。
+4. バックエンドはプロファイル内の `session.ipc` を読み、IPC プロトコルの版（3）とサーバーの PID を確かめます。要求を送る前には毎回、`GetNamedPipeServerProcessId` で監督中の PID であることを確認します。
+5. バックエンドはサーバーの設定を読み出し、TRIMASEL が管理する項目を書き換えて戻します。MS-IME のキー割り当て、履歴学習、そして Mozkey ではライブ変換、Zenz、Zenz フィードバック学習の4つのスイッチです。Mozkey はこれらが未設定だと有効にするため、TRIMASEL は常に明示的に設定します。Zenz のフィードバック学習は既定で無効です（Issue #5 の判断 ★4）。
+
+サーバーの環境変数: `LLAMA_`、`MOZC_ZENZ_`、`TRIMASEL_MOZC_` で始まる変数を取り除いてから、`TRIMASEL_MOZC_PROFILE_DIR` と `MOZC_ZENZ_THREADS=2`（V3 の判断2）を設定します。サーバーは既定では通常の優先度で動きます。`MozcBackendConfig::below_normal_priority` を有効にすると通常より低い優先度で起動します。
+
+サーバーが終了したり応答しなくなったりすると、バックエンドはジョブ全体を終了させ（V3 の判断5）、`ResilientEngine` は ASCII の直接入力に切り替えます。0.25秒、1秒、4秒の間隔で再起動を試み、それでも失敗した場合は手動の再起動を待ちます。サーバーが止まっている間に打ったキーは、打ったとおりに確定され、捨てられることはありません。
+
+## 3. ビルドと試験
+
+お使いの PC に必要なもの: Windows 10 以降の x64、Rust `1.100.0`（`rust-toolchain.toml` で固定）、MSVC のリンカー（V2 のポータブル MSVC 14.44 で動きます。先にその `setup_x64.bat` を実行します）。
+
+```bat
+cargo test --workspace
+```
+
+単体試験にバンドルは要りません。`crates/trimasel-mozc/tests/` のバンドル試験は変換バンドルが必要で、設定がないときは `SKIPPED` と表示して終わります。
+
+```bat
+set TRIMASEL_TEST_MOZKEY_DIR=<バンドルのフォルダー>
+rem D14 の切り替え試験を行う場合:
+set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<上流版バンドルのフォルダー>
+cargo test -p trimasel-mozc -- --test-threads=1
+```
+
+バンドルは TRIMASEL の Mozkey フォーク（`kein5/mozkey` のブランチ `trimasel/v1.1.0`）から作ります。
+
+```bat
+bazelisk --nowindows_enable_symlinks build --config release_build --platforms=//:windows-x86_64 ^
+  //server:mozc_server_win //zenz_scorer:mozc_zenz_scorer //trimasel:trimasel_mozc_launcher
+pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <フォーク>\src ^
+  -LlamaServer <llama.cpp のビルド>\bin\llama-server.exe -VcRuntimeDir <VC 再頒布ファイル> -Out <バンドルのフォルダー>
+```
+
+Zenz のモデルはバンドルに含めません（D2）。Zenz の試験には、バンドルのフォルダーに `models\zenz-v3.2-small-Q5_K_M.gguf` が必要です（`-ModelForTests`）。ない場合、その試験は飛ばされます。
+
+## 4. TRIMASEL の Mozkey フォーク
+
+`kein5/mozkey` のブランチ `trimasel/v1.1.0` は Mozkey のタグ `v1.1.0`（`7f8af6b`、2026-11-11）から始まり、変更ごとに1つのコミットを持ちます。
+
+| 変更 | ファイル |
+|---|---|
+| `0001` OSS 辞書のみ | `data/dictionary_oss/BUILD.bazel` |
+| `0002` ポータブルな Windows SDK（ビルド専用） | `bazel/windows_sdk_repository.bzl` |
+| `0003` パイプ、カーネルオブジェクト、レジストリ、プロファイル、スコアラーの名前の隔離 | `base/const.h`、`base/system_util.cc`、`protocol/config.proto`、`zenz_scorer/main.cc` |
+| `0004` Zenz フィードバックの保存先を Mozc のユーザープロファイルへ。Mozkey の試験2つも修正 | `session/zenz_feedback_store.cc`、`session/zenz_feedback_store_test.cc`、`session/session_test.cc` |
+| 起動補助プログラム | `trimasel/BUILD.bazel`、`trimasel/mozc_launcher_main.cc`（新規ファイル） |
+
+フォークにコミット済みのビルド済み `llama-server.exe` と GGUF モデルは残します（Issue #5 の判断 ★5）。`assemble-mozc-bundle.ps1` はフォークのソースツリー内のファイルをすべて拒否します。
+
+## 5. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
+
+| 部品 | 版 | 公開日 | ライセンス | 用途 |
+|---|---|---|---|---|
+| Rust ツールチェーン | 1.100.0 | 2026-11-12 | MIT OR Apache-2.0 | ビルド |
+| `prost`、`prost-derive` | 0.14.6 | 2026-11-12 | Apache-2.0 | 実行時／derive |
+| `bytes` | 1.12.1 | 2026-07-08 | MIT | 実行時（prost 経由） |
+| `anyhow` | 1.0.104 | 2026-07-18 | MIT OR Apache-2.0 | ビルド（prost-derive） |
+| `itertools` | 0.15.0 | 2026-06-16 | MIT OR Apache-2.0 | ビルド（prost-derive） |
+| `either` | 1.19.0 | 2026-10-06 | MIT OR Apache-2.0 | ビルド（itertools 経由） |
+| `proc-macro2` | 1.0.107 | 2026-07-19 | MIT OR Apache-2.0 | ビルド |
+| `quote` | 1.0.47 | 2026-07-19 | MIT OR Apache-2.0 | ビルド |
+| `syn` | 2.0.119 | 2026-07-15 | MIT OR Apache-2.0 | ビルド |
+| `unicode-ident` | 1.0.27 | 2026-10-12 | (MIT OR Apache-2.0) AND Unicode-3.0 | ビルド |
+| `windows-sys` | 0.61.2 | 2025-10-06 | MIT OR Apache-2.0 | 実行時（Windows） |
+| `windows-link` | 0.2.1 | 2025-10-06 | MIT OR Apache-2.0 | 実行時（Windows） |
+| protoc（コード生成のみ） | 34.1 | 2026-03-20 | BSD-3-Clause | `tools/protogen` |
+| `prost-build` とその依存 | 0.14.6（`tools/protogen/Cargo.lock` を参照） | すべて14日以上前 | MIT／Apache-2.0／Zlib／Unlicense の組み合わせ | `tools/protogen` のみ |
+| Mozc のプロトコル定義（同梱） | Mozkey `v1.1.0` ＋ `0003` | 2026-11-11 | BSD-3-Clause | `crates/trimasel-mozc/proto/` |
+
+依存関係を解決した時点で14日ルールより新しかった版は古い版に固定し直しました: `bytes` 1.12.2 → 1.12.1、`anyhow` 1.0.105 → 1.0.104、`tools/protogen` では `regex` 1.13.2 → 1.13.1、`regex-automata` 0.4.19 → 0.4.18、`regex-syntax` 0.8.12 → 0.8.11、`hashbrown` 0.17.2 → 0.17.1。表のライセンスはいずれも TRIMASEL の MIT のアプリとともに再配布できます。Apache-2.0 の部品は、バイナリを配布する段階（M6）で `NOTICE.md` にライセンス本文を載せる必要があります。

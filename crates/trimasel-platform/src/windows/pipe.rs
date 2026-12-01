@@ -1,0 +1,232 @@
+//! Mozc session IPC over a Windows Named Pipe.
+//!
+//! Mozc's Windows server serves one message-mode pipe instance per request:
+//! the client opens the pipe, writes one request message, reads one response
+//! message, and closes. Overlapped I/O bounds every step by the timeout.
+
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_MORE_DATA, ERROR_PIPE_BUSY, GENERIC_READ,
+    GENERIC_WRITE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, ReadFile, WriteFile,
+};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::Pipes::{
+    GetNamedPipeServerProcessId, PIPE_READMODE_MESSAGE, SetNamedPipeHandleState, WaitNamedPipeW,
+};
+use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+
+use super::handle::OwnedHandle;
+use super::{last_error, wide};
+use crate::ipc::{IpcTransport, TransportError};
+
+/// Largest response TRIMASEL accepts (Mozc responses are a few KiB).
+const MAX_RESPONSE: usize = 8 * 1024 * 1024;
+const READ_CHUNK: usize = 64 * 1024;
+
+/// Named Pipe client transport.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NamedPipeTransport;
+
+fn os(context: &'static str) -> TransportError {
+    TransportError::Io {
+        code: last_error(),
+        context,
+    }
+}
+
+fn remaining_ms(deadline: Instant) -> Option<u32> {
+    let left = deadline.checked_duration_since(Instant::now())?;
+    if left.is_zero() {
+        return None;
+    }
+    Some(left.as_millis().clamp(1, u128::from(u32::MAX - 1)) as u32)
+}
+
+fn open(name: &[u16], deadline: Instant) -> Result<OwnedHandle, TransportError> {
+    loop {
+        // SAFETY: `name` is a NUL-terminated UTF-16 string; other pointer
+        // arguments are null as allowed by CreateFileW.
+        let h = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                std::ptr::null_mut(),
+            )
+        };
+        if let Some(h) = OwnedHandle::new(h) {
+            return Ok(h);
+        }
+        let code = last_error();
+        if code == ERROR_FILE_NOT_FOUND as i32 {
+            return Err(TransportError::NotFound);
+        }
+        if code != ERROR_PIPE_BUSY as i32 {
+            return Err(TransportError::Io {
+                code,
+                context: "CreateFileW",
+            });
+        }
+        let Some(ms) = remaining_ms(deadline) else {
+            return Err(TransportError::Timeout);
+        };
+        // SAFETY: `name` is a NUL-terminated UTF-16 string.
+        let ok = unsafe { WaitNamedPipeW(name.as_ptr(), ms) };
+        if ok == 0 && remaining_ms(deadline).is_none() {
+            return Err(TransportError::Timeout);
+        }
+    }
+}
+
+/// Runs one overlapped operation to completion or timeout. `start` issues
+/// the call and returns its BOOL result. Returns the bytes transferred and
+/// whether the message continues (`ERROR_MORE_DATA`).
+fn overlapped<F>(
+    pipe: &OwnedHandle,
+    deadline: Instant,
+    context: &'static str,
+    start: F,
+) -> Result<(u32, bool), TransportError>
+where
+    F: FnOnce(*mut OVERLAPPED) -> i32,
+{
+    // SAFETY: creating an unnamed manual-reset event has no preconditions.
+    let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    let event = OwnedHandle::new(event).ok_or_else(|| os("CreateEventW"))?;
+    // SAFETY: OVERLAPPED is plain data; all-zero is its documented initial state.
+    let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+    ov.hEvent = event.raw();
+    let ok = start(&mut ov);
+    if ok == 0 {
+        let code = last_error();
+        if code == ERROR_MORE_DATA as i32 {
+            // Completed synchronously with more data to read.
+        } else if code != ERROR_IO_PENDING as i32 {
+            return Err(TransportError::Io { code, context });
+        } else {
+            let ms = remaining_ms(deadline).unwrap_or(0);
+            // SAFETY: `event` is a valid event handle.
+            let wait = unsafe { WaitForSingleObject(event.raw(), ms) };
+            if wait == WAIT_TIMEOUT {
+                // SAFETY: `ov` is the OVERLAPPED of the pending operation on
+                // `pipe`; after cancelling we wait for completion so the
+                // kernel no longer references `ov` or the buffer.
+                unsafe {
+                    CancelIoEx(pipe.raw(), &ov);
+                    let mut n = 0;
+                    GetOverlappedResult(pipe.raw(), &ov, &mut n, 1);
+                }
+                return Err(TransportError::Timeout);
+            }
+            if wait != WAIT_OBJECT_0 {
+                return Err(os("WaitForSingleObject"));
+            }
+        }
+    }
+    let mut n = 0u32;
+    // SAFETY: the operation on `ov` has completed (or completed
+    // synchronously); GetOverlappedResult only reads its status.
+    let done = unsafe { GetOverlappedResult(pipe.raw(), &ov, &mut n, 1) };
+    if done != 0 {
+        return Ok((n, false));
+    }
+    let code = last_error();
+    if code == ERROR_MORE_DATA as i32 {
+        Ok((n, true))
+    } else {
+        Err(TransportError::Io { code, context })
+    }
+}
+
+impl IpcTransport for NamedPipeTransport {
+    fn round_trip(
+        &self,
+        endpoint: &str,
+        request: &[u8],
+        expected_server_pid: Option<u32>,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, TransportError> {
+        let deadline = Instant::now() + timeout;
+        let name = wide(endpoint);
+        let pipe = open(&name, deadline)?;
+
+        if let Some(expected) = expected_server_pid {
+            let mut actual = 0u32;
+            // SAFETY: `pipe` is a valid pipe handle; `actual` is writable.
+            if unsafe { GetNamedPipeServerProcessId(pipe.raw(), &mut actual) } == 0 {
+                return Err(os("GetNamedPipeServerProcessId"));
+            }
+            if actual != expected {
+                return Err(TransportError::WrongServer { expected, actual });
+            }
+        }
+
+        let mode = PIPE_READMODE_MESSAGE;
+        // SAFETY: `pipe` is a valid pipe handle; `mode` outlives the call.
+        if unsafe { SetNamedPipeHandleState(pipe.raw(), &mode, std::ptr::null(), std::ptr::null()) }
+            == 0
+        {
+            return Err(os("SetNamedPipeHandleState"));
+        }
+
+        let len = u32::try_from(request.len()).map_err(|_| TransportError::Io {
+            code: -1,
+            context: "request too large",
+        })?;
+        // SAFETY: `request` stays alive and unmoved until `overlapped`
+        // returns, which waits for (or cancels and drains) the operation.
+        let (written, _) = overlapped(&pipe, deadline, "WriteFile", |ov| unsafe {
+            WriteFile(pipe.raw(), request.as_ptr(), len, std::ptr::null_mut(), ov)
+        })?;
+        if written != len {
+            return Err(TransportError::Io {
+                code: -1,
+                context: "short write",
+            });
+        }
+
+        let mut response = Vec::new();
+        let mut chunk = vec![0u8; READ_CHUNK];
+        loop {
+            let buf = chunk.as_mut_ptr();
+            // SAFETY: `chunk` stays alive and unmoved until `overlapped`
+            // returns, which waits for (or cancels and drains) the operation.
+            let (n, more) = overlapped(&pipe, deadline, "ReadFile", |ov| unsafe {
+                ReadFile(pipe.raw(), buf, READ_CHUNK as u32, std::ptr::null_mut(), ov)
+            })?;
+            response.extend_from_slice(&chunk[..n as usize]);
+            if response.len() > MAX_RESPONSE {
+                return Err(TransportError::Io {
+                    code: -1,
+                    context: "response too large",
+                });
+            }
+            if !more {
+                return Ok(response);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_pipe_is_not_found() {
+        let r = NamedPipeTransport.round_trip(
+            r"\\.\pipe\trimasel.test.does-not-exist",
+            b"x",
+            None,
+            Duration::from_millis(200),
+        );
+        assert_eq!(r, Err(TransportError::NotFound));
+    }
+}
