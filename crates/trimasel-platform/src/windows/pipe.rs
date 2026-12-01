@@ -11,7 +11,8 @@ use windows_sys::Win32::Foundation::{
     GENERIC_WRITE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, ReadFile, WriteFile,
+    CreateFileW, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES, OPEN_EXISTING, ReadFile,
+    WriteFile,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
@@ -46,7 +47,13 @@ fn remaining_ms(deadline: Instant) -> Option<u32> {
     Some(left.as_millis().clamp(1, u128::from(u32::MAX - 1)) as u32)
 }
 
-fn open(name: &[u16], deadline: Instant) -> Result<OwnedHandle, TransportError> {
+/// Opens the client end of a pipe, waiting while every instance is busy.
+/// `flags` are the `CreateFileW` flags (overlapped I/O, security QoS).
+pub(super) fn open(
+    name: &[u16],
+    deadline: Instant,
+    flags: FILE_FLAGS_AND_ATTRIBUTES,
+) -> Result<OwnedHandle, TransportError> {
     loop {
         // SAFETY: `name` is a NUL-terminated UTF-16 string; other pointer
         // arguments are null as allowed by CreateFileW.
@@ -57,7 +64,7 @@ fn open(name: &[u16], deadline: Instant) -> Result<OwnedHandle, TransportError> 
                 0,
                 std::ptr::null(),
                 OPEN_EXISTING,
-                FILE_FLAG_OVERLAPPED,
+                flags,
                 std::ptr::null_mut(),
             )
         };
@@ -155,7 +162,7 @@ impl IpcTransport for NamedPipeTransport {
     ) -> Result<Vec<u8>, TransportError> {
         let deadline = Instant::now() + timeout;
         let name = wide(endpoint);
-        let pipe = open(&name, deadline)?;
+        let pipe = open(&name, deadline, FILE_FLAG_OVERLAPPED)?;
 
         if let Some(expected) = expected_server_pid {
             let mut actual = 0u32;

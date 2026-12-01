@@ -45,10 +45,18 @@ Not in the package:
 | `quote` | 1.0.47 | MIT OR Apache-2.0 | build only |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 | build only |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | build only |
+| `serde` | 1.0.229 | MIT OR Apache-2.0 (MIT chosen) | compiled in (local protocol, M5) |
+| `serde_core` | 1.0.229 | MIT OR Apache-2.0 (MIT chosen) | compiled in (local protocol, M5) |
+| `serde_json` | 1.0.154 | MIT OR Apache-2.0 (MIT chosen) | compiled in (local protocol, M5) |
+| `itoa` | 1.0.19 | MIT OR Apache-2.0 (MIT chosen) | compiled in (local protocol, M5) |
+| `memchr` | 2.8.3 | Unlicense OR MIT (MIT chosen) | compiled in (local protocol, M5) |
+| `zmij` | 1.0.23 | MIT | compiled in (local protocol, M5) |
+| `serde_derive` | 1.0.229 | MIT OR Apache-2.0 | build only |
+| `syn` | 3.0.10 | MIT OR Apache-2.0 | build only (via `serde_derive`) |
 
-Versions, release dates, and the 14-day check are recorded in `docs/m1-conversion-core.md` Section 5. "Build only" crates run while TRIMASEL is compiled and are not part of `trimasel.exe`; they are listed so that the list matches `Cargo.lock`. A unit test in `crates/trimasel-models` fails when a crate in `Cargo.lock` is missing from this table.
+Versions, release dates, and the 14-day check are recorded in `docs/m1-conversion-core.md` Section 5 and, for the M5 crates, `docs/m5-local-protocol.md` Section 7. "Build only" crates run while TRIMASEL is compiled and are not part of `trimasel.exe`; they are listed so that the list matches `Cargo.lock`. A unit test in `crates/trimasel-models` fails when a crate in `Cargo.lock` is missing from this table.
 
-[PENDING: crates added by milestones M2–M5 (for example the 2D canvas and text crates of D15) must be added to this table, with their notices, before a release package is built.]
+[PENDING: crates added by milestones M2 and M3 (for example the 2D canvas and text crates of D15) must be added to this table, with their notices, before a release package is built.]
 
 ### `prost`, `prost-derive`
 
@@ -108,6 +116,62 @@ DEALINGS IN THE SOFTWARE.
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE
+```
+
+### `serde`, `serde_core`, `serde_json`, `itoa`, `zmij`
+
+These crates ship this MIT license text without a copyright line:
+
+```text
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### `memchr`
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ### `unicode-ident`
@@ -828,7 +892,7 @@ TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布していま�
 
 ## 2. `trimasel.exe` に含まれる Rust クレート
 
-一覧とライセンスは英語版2節の表のとおりです。「build only」と記したクレートはビルド時にだけ動き、`trimasel.exe` には含まれません。`Cargo.lock` と一致させるために載せています。`Cargo.lock` にあるクレートがこの表に無いと、`crates/trimasel-models` の単体試験が失敗します。M2〜M5 で追加されるクレートは、リリース用の配布物を作る前にこの表と表記へ加える必要があります（確認待ち）。
+一覧とライセンスは英語版2節の表のとおりです。「build only」と記したクレートはビルド時にだけ動き、`trimasel.exe` には含まれません。`Cargo.lock` と一致させるために載せています。`Cargo.lock` にあるクレートがこの表に無いと、`crates/trimasel-models` の単体試験が失敗します。M5 で追加したクレート（ローカルプロトコルの JSON 処理）は表と表記に載せ済みです。M2 と M3 で追加されるクレートは、リリース用の配布物を作る前にこの表と表記へ加える必要があります（確認待ち）。
 
 ## 3. 変換サーバー（`conversion\`）
 
