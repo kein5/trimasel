@@ -4,6 +4,11 @@ members = [
     "crates/trimasel-conversion",
     "crates/trimasel-platform",
     "crates/trimasel-mozc",
+    "crates/trimasel-vr",
+    "crates/trimasel-openvr",
+    "crates/trimasel-ui",
+    "crates/trimasel-overlay",
+    "crates/trimasel-app",
 ]
 
 [workspace.package]
@@ -17,10 +22,21 @@ publish = false
 [workspace.dependencies]
 trimasel-conversion = { path = "crates/trimasel-conversion" }
 trimasel-platform = { path = "crates/trimasel-platform" }
+trimasel-mozc = { path = "crates/trimasel-mozc" }
+trimasel-vr = { path = "crates/trimasel-vr" }
+trimasel-openvr = { path = "crates/trimasel-openvr" }
+trimasel-ui = { path = "crates/trimasel-ui" }
+trimasel-overlay = { path = "crates/trimasel-overlay" }
 # Versions are pinned exactly; see docs/m1-conversion-core.md for release dates
 # and licenses (14-day rule in AGENTS.md).
 prost = { version = "=0.14.6", default-features = false, features = ["std", "derive"] }
 windows-sys = { version = "=0.61.2" }
+# M2 overlay (docs/m2-overlay.md Section 6 lists release dates and licenses).
+tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "simd"] }
+cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash"] }
+libloading = { version = "=0.9.1" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

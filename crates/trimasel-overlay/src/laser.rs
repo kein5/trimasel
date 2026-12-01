@@ -1,0 +1,456 @@
+//! Per-hand laser state: hover, press-lock with hysteresis, and key repeat
+//! (design Section 3.3).
+//!
+//! - Pulling the trigger locks the hovered element. Releasing it completes
+//!   the click.
+//! - While the trigger is held, the laser may wander inside the element
+//!   plus a cancel margin (a fraction of the element size). Moving farther,
+//!   or off the keyboard, cancels the press: the neighbor never fires.
+//! - Repeating keys fire after a delay and then at a fixed interval.
+//! - After [`LaserPointer::suspend`] (dashboard open, headset in standby),
+//!   nothing fires until the trigger has been released once.
+
+use std::time::{Duration, Instant};
+
+use trimasel_ui::{HitContext, Layout, Point, Target};
+
+/// Tuning of one laser.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LaserConfig {
+    pub press_threshold: f32,
+    pub release_threshold: f32,
+    /// Fraction of the element's width and height allowed outside it.
+    pub cancel_margin: f32,
+    /// Pixels of hover stickiness around the hovered element.
+    pub hover_margin: f32,
+    pub repeat_delay: Duration,
+    pub repeat_interval: Duration,
+}
+
+impl Default for LaserConfig {
+    fn default() -> Self {
+        Self {
+            press_threshold: 0.70,
+            release_threshold: 0.40,
+            cancel_margin: 0.40,
+            hover_margin: 12.0,
+            repeat_delay: Duration::from_millis(400),
+            repeat_interval: Duration::from_millis(70),
+        }
+    }
+}
+
+/// What happened in one update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaserEvent {
+    /// The laser moved onto a new element (light haptic pulse).
+    HoverEnter(Target),
+    /// The trigger locked an element (crisp haptic pulse).
+    Pressed(Target),
+    /// The element fires: a completed click or a repeat.
+    Activate(Target),
+    /// The press ended without firing.
+    Cancelled(Target),
+    /// The trigger was pulled while pointing at nothing on the keyboard.
+    PressedOutside,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum State {
+    Idle,
+    Locked {
+        target: Target,
+        next_repeat: Option<Instant>,
+        repeated: bool,
+    },
+    /// Waiting for the trigger to be released.
+    Cancelled,
+}
+
+/// One hand's laser.
+#[derive(Clone, Debug)]
+pub struct LaserPointer {
+    config: LaserConfig,
+    hover: Option<Target>,
+    state: State,
+    trigger_down: bool,
+    /// `false` after a suspend until the trigger has been seen released.
+    armed: bool,
+}
+
+/// At most this many repeats fire in one update, so a stalled frame does
+/// not burst many deletions at once.
+const MAX_REPEATS_PER_UPDATE: u32 = 2;
+
+impl LaserPointer {
+    pub fn new(config: LaserConfig) -> Self {
+        Self {
+            config,
+            hover: None,
+            state: State::Idle,
+            trigger_down: false,
+            armed: true,
+        }
+    }
+
+    pub fn set_config(&mut self, config: LaserConfig) {
+        self.config = config;
+    }
+
+    /// The hovered element.
+    pub fn hover(&self) -> Option<Target> {
+        self.hover
+    }
+
+    /// The press-locked element.
+    pub fn locked(&self) -> Option<Target> {
+        match self.state {
+            State::Locked { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+
+    /// `true` while the trigger is held past the press threshold.
+    pub fn trigger_down(&self) -> bool {
+        self.trigger_down
+    }
+
+    /// Cancels any press without firing, clears hover, and ignores the
+    /// trigger until it is released. Used when the dashboard opens, the
+    /// headset enters standby, or the keyboard closes.
+    pub fn suspend(&mut self) -> Option<LaserEvent> {
+        let event = match self.state {
+            State::Locked { target, .. } => Some(LaserEvent::Cancelled(target)),
+            _ => None,
+        };
+        self.state = State::Idle;
+        self.hover = None;
+        self.armed = false;
+        event
+    }
+
+    fn update_trigger(&mut self, trigger: f32) -> (bool, bool) {
+        let down = if self.trigger_down {
+            trigger > self.config.release_threshold
+        } else {
+            trigger >= self.config.press_threshold
+        };
+        let rising = down && !self.trigger_down;
+        let falling = !down && self.trigger_down;
+        self.trigger_down = down;
+        (rising, falling)
+    }
+
+    fn update_hover(
+        &mut self,
+        point: Option<Point>,
+        layout: &Layout,
+        ctx: &HitContext,
+    ) -> Option<LaserEvent> {
+        let new = match (point, self.hover) {
+            (None, _) => None,
+            (Some(p), Some(h))
+                if layout
+                    .target_rect(h)
+                    .inflate(self.config.hover_margin, self.config.hover_margin)
+                    .contains(p)
+                    && layout.hit(layout.target_rect(h).center(), ctx) == Some(h) =>
+            {
+                Some(h)
+            }
+            (Some(p), _) => layout.hit(p, ctx),
+        };
+        let changed = new != self.hover;
+        self.hover = new;
+        match new {
+            Some(t) if changed => Some(LaserEvent::HoverEnter(t)),
+            _ => None,
+        }
+    }
+
+    /// Advances the laser by one frame. `point` is the laser's position on
+    /// the canvas, or `None` when it misses the keyboard; `trigger` is the
+    /// trigger pull from 0 to 1.
+    pub fn update(
+        &mut self,
+        now: Instant,
+        point: Option<Point>,
+        trigger: f32,
+        layout: &Layout,
+        ctx: &HitContext,
+        repeats: impl Fn(Target) -> bool,
+    ) -> Vec<LaserEvent> {
+        let mut events = Vec::new();
+        let (rising, falling) = self.update_trigger(trigger);
+        if !self.armed {
+            if !self.trigger_down {
+                self.armed = true;
+            }
+            events.extend(self.update_hover(point, layout, ctx));
+            return events;
+        }
+
+        match self.state {
+            State::Idle => {
+                events.extend(self.update_hover(point, layout, ctx));
+                if rising {
+                    match self.hover {
+                        Some(target) => {
+                            self.state = State::Locked {
+                                target,
+                                next_repeat: repeats(target)
+                                    .then(|| now + self.config.repeat_delay),
+                                repeated: false,
+                            };
+                            events.push(LaserEvent::Pressed(target));
+                        }
+                        None => {
+                            self.state = State::Cancelled;
+                            events.push(LaserEvent::PressedOutside);
+                        }
+                    }
+                }
+            }
+            State::Locked {
+                target,
+                next_repeat,
+                repeated,
+            } => {
+                let rect = layout.target_rect(target);
+                let zone = rect.inflate(
+                    rect.w * self.config.cancel_margin,
+                    rect.h * self.config.cancel_margin,
+                );
+                let inside = point.is_some_and(|p| zone.contains(p));
+                if !inside {
+                    events.push(LaserEvent::Cancelled(target));
+                    self.state = if self.trigger_down {
+                        State::Cancelled
+                    } else {
+                        State::Idle
+                    };
+                    self.hover = None;
+                    events.extend(self.update_hover(point, layout, ctx));
+                } else if falling {
+                    if !repeated {
+                        events.push(LaserEvent::Activate(target));
+                    }
+                    self.state = State::Idle;
+                    events.extend(self.update_hover(point, layout, ctx));
+                } else if let Some(mut due) = next_repeat {
+                    let mut fired = 0;
+                    while now >= due && fired < MAX_REPEATS_PER_UPDATE {
+                        events.push(LaserEvent::Activate(target));
+                        due += self.config.repeat_interval;
+                        fired += 1;
+                    }
+                    if now >= due {
+                        // Drop the backlog instead of bursting later.
+                        due = now + self.config.repeat_interval;
+                    }
+                    self.state = State::Locked {
+                        target,
+                        next_repeat: Some(due),
+                        repeated: repeated || fired > 0,
+                    };
+                }
+            }
+            State::Cancelled => {
+                if !self.trigger_down {
+                    self.state = State::Idle;
+                }
+                events.extend(self.update_hover(point, layout, ctx));
+            }
+        }
+        events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trimasel_ui::{KeyKind, Layer};
+
+    struct Rig {
+        layout: Layout,
+        laser: LaserPointer,
+        t0: Instant,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            Self {
+                layout: Layout::standard(),
+                laser: LaserPointer::new(LaserConfig::default()),
+                t0: Instant::now(),
+            }
+        }
+
+        fn key(&self, c: char) -> Target {
+            Target::Key(self.layout.find_char(Layer::Letters, c).unwrap())
+        }
+
+        fn center(&self, t: Target) -> Point {
+            self.layout.target_rect(t).center()
+        }
+
+        fn step(&mut self, ms: u64, point: Option<Point>, trigger: f32) -> Vec<LaserEvent> {
+            let layout = self.layout.clone();
+            self.laser.update(
+                self.t0 + Duration::from_millis(ms),
+                point,
+                trigger,
+                &layout,
+                &HitContext::default(),
+                |t| match t {
+                    Target::Key(i) => layout.keys[i].letters.repeats(),
+                    _ => false,
+                },
+            )
+        }
+    }
+
+    #[test]
+    fn click_fires_on_release() {
+        let mut r = Rig::new();
+        let g = r.key('g');
+        let p = r.center(g);
+        assert_eq!(r.step(0, Some(p), 0.0), vec![LaserEvent::HoverEnter(g)]);
+        assert_eq!(r.step(10, Some(p), 0.9), vec![LaserEvent::Pressed(g)]);
+        assert_eq!(r.step(20, Some(p), 0.5), vec![], "hysteresis keeps it held");
+        assert_eq!(r.step(30, Some(p), 0.1), vec![LaserEvent::Activate(g)]);
+    }
+
+    #[test]
+    fn tremor_inside_margin_does_not_slip_to_neighbor() {
+        let mut r = Rig::new();
+        let (g, h) = (r.key('g'), r.key('h'));
+        let rect = r.layout.target_rect(g);
+        let p = r.center(g);
+        r.step(0, Some(p), 0.0);
+        r.step(10, Some(p), 1.0);
+        // 30 % of the key width into the right neighbor.
+        let drift = Point::new(rect.right() + rect.w * 0.3, p.y);
+        assert_eq!(r.layout.hit(drift, &HitContext::default()), Some(h));
+        assert_eq!(r.step(20, Some(drift), 1.0), vec![]);
+        assert_eq!(r.laser.locked(), Some(g));
+        // The locked key fires; only then does hover move to the neighbor.
+        assert_eq!(
+            r.step(30, Some(drift), 0.0),
+            vec![LaserEvent::Activate(g), LaserEvent::HoverEnter(h)]
+        );
+    }
+
+    #[test]
+    fn drift_beyond_margin_cancels_instead_of_firing_neighbor() {
+        let mut r = Rig::new();
+        let (g, h) = (r.key('g'), r.key('h'));
+        let rect = r.layout.target_rect(g);
+        let p = r.center(g);
+        r.step(0, Some(p), 0.0);
+        r.step(10, Some(p), 1.0);
+        let far = Point::new(rect.right() + rect.w * 0.45, p.y);
+        assert_eq!(
+            r.step(20, Some(far), 1.0),
+            vec![LaserEvent::Cancelled(g), LaserEvent::HoverEnter(h)]
+        );
+        // Releasing over the neighbor fires nothing.
+        assert_eq!(r.step(30, Some(far), 0.0), vec![]);
+        // The next pull works normally.
+        assert_eq!(r.step(40, Some(far), 1.0), vec![LaserEvent::Pressed(h)]);
+    }
+
+    #[test]
+    fn leaving_the_keyboard_cancels() {
+        let mut r = Rig::new();
+        let g = r.key('g');
+        let p = r.center(g);
+        r.step(0, Some(p), 0.0);
+        r.step(10, Some(p), 1.0);
+        assert_eq!(r.step(20, None, 1.0), vec![LaserEvent::Cancelled(g)]);
+        assert_eq!(r.step(30, Some(p), 1.0), vec![LaserEvent::HoverEnter(g)]);
+        assert_eq!(r.step(40, Some(p), 0.0), vec![], "no click after cancel");
+    }
+
+    #[test]
+    fn backspace_repeats_after_delay_and_letters_do_not() {
+        let mut r = Rig::new();
+        let bs = Target::Key(
+            r.layout
+                .find_key(Layer::Letters, KeyKind::Backspace)
+                .unwrap(),
+        );
+        let p = r.center(bs);
+        r.step(0, Some(p), 0.0);
+        r.step(0, Some(p), 1.0);
+        let mut fired = Vec::new();
+        for ms in (10..=700).step_by(10) {
+            for e in r.step(ms, Some(p), 1.0) {
+                if e == LaserEvent::Activate(bs) {
+                    fired.push(ms);
+                }
+            }
+        }
+        assert_eq!(fired.first(), Some(&400), "first repeat after 400 ms");
+        assert_eq!(fired[1] - fired[0], 70);
+        assert_eq!(fired.len(), 1 + (700 - 400) / 70);
+        assert_eq!(
+            r.step(710, Some(p), 0.0),
+            vec![],
+            "no extra fire on release"
+        );
+
+        let g = r.key('g');
+        let pg = r.center(g);
+        r.step(800, Some(pg), 0.0);
+        r.step(810, Some(pg), 1.0);
+        for ms in (820..=2000).step_by(10) {
+            assert!(
+                r.step(ms, Some(pg), 1.0).is_empty(),
+                "letters do not repeat"
+            );
+        }
+        assert_eq!(r.step(2010, Some(pg), 0.0), vec![LaserEvent::Activate(g)]);
+    }
+
+    #[test]
+    fn short_backspace_press_fires_once_on_release() {
+        let mut r = Rig::new();
+        let bs = Target::Key(
+            r.layout
+                .find_key(Layer::Letters, KeyKind::Backspace)
+                .unwrap(),
+        );
+        let p = r.center(bs);
+        r.step(0, Some(p), 0.0);
+        r.step(0, Some(p), 1.0);
+        assert_eq!(r.step(150, Some(p), 0.0), vec![LaserEvent::Activate(bs)]);
+    }
+
+    #[test]
+    fn suspend_cancels_and_waits_for_release() {
+        let mut r = Rig::new();
+        let g = r.key('g');
+        let p = r.center(g);
+        r.step(0, Some(p), 0.0);
+        r.step(10, Some(p), 1.0);
+        assert_eq!(r.laser.suspend(), Some(LaserEvent::Cancelled(g)));
+        // The runtime reports a released trigger while the dashboard is
+        // open, then the still-held trigger when it closes.
+        assert_eq!(r.step(20, Some(p), 1.0), vec![LaserEvent::HoverEnter(g)]);
+        assert_eq!(r.step(30, Some(p), 1.0), vec![]);
+        assert_eq!(
+            r.step(40, Some(p), 0.0),
+            vec![],
+            "release after suspend does not click"
+        );
+        assert_eq!(r.step(50, Some(p), 1.0), vec![LaserEvent::Pressed(g)]);
+    }
+
+    #[test]
+    fn pull_outside_is_reported() {
+        let mut r = Rig::new();
+        assert_eq!(r.step(0, None, 1.0), vec![LaserEvent::PressedOutside]);
+        assert_eq!(r.step(10, None, 1.0), vec![]);
+    }
+}

@@ -1,0 +1,580 @@
+//! Unattended overlay tests against the headless `MockVrBackend`.
+//!
+//! They cover, in software, the behaviors Issue #7 lists for the SERGULATH
+//! virtual-device runs: dual-hand hit-testing, press-lock hysteresis,
+//! key repeat, placement modes, grip drag, recenter, draft preservation on
+//! dismiss, and dashboard / standby safety. They do not replace the runs
+//! against a real SteamVR runtime.
+
+mod common;
+
+use std::time::Duration;
+
+use common::{EngineCall, FakeEngine, Rig};
+use trimasel_conversion::{EngineAction, Key, KeyStroke};
+use trimasel_overlay::{
+    EngineHost, HOVER_LOCK_MAX, KeyboardController, OverlayApp, PlacementMode, RecordingSink,
+    Settings, SinkEvent, TickOutcome, level_head,
+};
+use trimasel_ui::{EngineStatus, KeyKind, NoFonts, Renderer, Target};
+use trimasel_vr::{Hand, MockVrBackend, Pose, Vec3};
+
+#[test]
+fn keyboard_appears_in_front_with_texture_and_pointer_overlays() {
+    let mut rig = Rig::new();
+    let kb = rig.app.keyboard_overlay();
+    let o = rig.backend().overlay(kb).clone();
+    assert!(o.visible);
+    assert_eq!(o.texture_size, Some((1600, 800)));
+    assert_eq!(o.width_m, 0.62);
+    assert_eq!(o.curvature, 0.10);
+    let pose = o.pose.expect("placed");
+    let eye = rig.backend().frame.hmd.unwrap().position();
+    let d = (pose.position() - eye).length();
+    assert!((0.65..=0.85).contains(&d));
+    let launcher = rig.app.launcher_overlay();
+    assert!(!rig.backend().overlay(launcher).visible);
+}
+
+#[test]
+fn both_hands_type_independently_with_haptics() {
+    let mut rig = Rig::new();
+    let (a, k) = (rig.key('a'), rig.key('k'));
+    rig.aim(Hand::Left, a);
+    rig.aim(Hand::Right, k);
+    let view = rig.app.shown_view().unwrap().clone();
+    assert_eq!(
+        view.hover,
+        [Some(a), Some(k)],
+        "each hand hovers its own key"
+    );
+    rig.backend().haptics.clear();
+    rig.trigger(Hand::Left, 1.0);
+    rig.trigger(Hand::Right, 1.0);
+    let view = rig.app.shown_view().unwrap().clone();
+    assert_eq!(view.pressed, [Some(a), Some(k)], "both press-locked");
+    rig.trigger(Hand::Right, 0.0);
+    rig.trigger(Hand::Left, 0.0);
+    assert_eq!(rig.typed(), "ka", "fires in release order");
+    let hands: Vec<Hand> = rig.backend().haptics.iter().map(|(h, _)| *h).collect();
+    assert_eq!(
+        hands,
+        vec![Hand::Left, Hand::Right],
+        "press pulses per hand"
+    );
+    let pulse = rig.backend().haptics[0].1;
+    assert_eq!(pulse.duration, Duration::from_micros(1500));
+    // Pointer overlays sit on the keyboard surface.
+    for hand in Hand::ALL {
+        let p = rig.app.pointer_overlay(hand);
+        assert!(rig.backend().overlay(p).visible, "{hand:?} pointer shown");
+    }
+}
+
+#[test]
+fn hover_enter_gives_light_pulse() {
+    let mut rig = Rig::new();
+    rig.backend().haptics.clear();
+    let g = rig.key('g');
+    rig.aim(Hand::Right, g);
+    let pulses = &rig.backend().haptics;
+    assert!(!pulses.is_empty());
+    assert!(
+        pulses
+            .iter()
+            .all(|(h, p)| *h == Hand::Right && p.duration == Duration::from_micros(300))
+    );
+}
+
+#[test]
+fn drifting_beyond_cancel_margin_never_fires_the_neighbor() {
+    let mut rig = Rig::new();
+    let g = rig.key('g');
+    rig.aim(Hand::Right, g);
+    rig.trigger(Hand::Right, 1.0);
+    let rect = rig.app.layout().target_rect(g);
+    let far = rig.app.layout().point_to_uv(trimasel_ui::Point::new(
+        rect.right() + rect.w * 0.6,
+        rect.center().y,
+    ));
+    rig.aim_uv(Hand::Right, far);
+    rig.trigger(Hand::Right, 0.0);
+    assert_eq!(rig.typed(), "", "cancelled, neither g nor h");
+
+    // Small tremor inside the margin still types the locked key.
+    rig.aim(Hand::Right, g);
+    rig.trigger(Hand::Right, 1.0);
+    let near = rig.app.layout().point_to_uv(trimasel_ui::Point::new(
+        rect.right() + rect.w * 0.2,
+        rect.center().y,
+    ));
+    rig.aim_uv(Hand::Right, near);
+    rig.trigger(Hand::Right, 0.0);
+    assert_eq!(rig.typed(), "g");
+}
+
+#[test]
+fn backspace_and_arrows_repeat_letters_do_not() {
+    let mut rig = Rig::new();
+    let bs = rig.kind(KeyKind::Backspace);
+    rig.aim(Hand::Right, bs);
+    rig.trigger(Hand::Right, 1.0);
+    rig.run_ms(1000);
+    rig.trigger(Hand::Right, 0.0);
+    let n = rig
+        .calls()
+        .iter()
+        .filter(|c| **c == EngineCall::Key(Key::Backspace.into()))
+        .count();
+    // First repeat at 400 ms, then every 70 ms: about 9 in one second.
+    assert!((8..=10).contains(&n), "backspaces: {n}");
+    // Backspace with no composition reaches the target field.
+    assert!(
+        rig.sink()
+            .iter()
+            .all(|e| *e == SinkEvent::Key(Key::Backspace.into()))
+    );
+
+    let left = rig.kind(KeyKind::Left);
+    rig.aim(Hand::Left, left);
+    rig.trigger(Hand::Left, 1.0);
+    rig.run_ms(600);
+    rig.trigger(Hand::Left, 0.0);
+    let lefts = rig
+        .calls()
+        .iter()
+        .filter(|c| **c == EngineCall::Key(Key::Left.into()))
+        .count();
+    assert!(lefts >= 3, "left arrow repeats: {lefts}");
+
+    let q = rig.key('q');
+    rig.aim(Hand::Right, q);
+    rig.trigger(Hand::Right, 1.0);
+    rig.run_ms(1500);
+    rig.trigger(Hand::Right, 0.0);
+    assert_eq!(rig.typed(), "q", "letters type once");
+}
+
+#[test]
+fn placement_button_cycles_modes_and_saves_settings() {
+    let dir = std::env::temp_dir().join(format!("trimasel-overlay-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("config.json");
+    let mut rig = Rig::with(Settings::default(), Some(path.clone()), FakeEngine::new());
+    let kb = rig.app.keyboard_overlay();
+
+    rig.click(Hand::Right, Target::Placement);
+    assert_eq!(rig.app.placement().mode(), PlacementMode::Head);
+    assert_eq!(
+        Settings::load(&path).unwrap().placement.mode,
+        PlacementMode::Head
+    );
+    // Head mode follows your heading.
+    rig.backend().aim_away(Hand::Right);
+    rig.backend().frame.hmd = Some(Pose::from_yaw(1.0, Vec3::new(0.0, 1.6, 0.0)));
+    rig.run_ms(2000);
+    let pose = rig.backend().overlay(kb).pose.unwrap();
+    let hmd = rig.backend().frame.hmd.unwrap();
+    let ahead = level_head(&hmd).inverse().transform_point(pose.position());
+    assert!(
+        ahead.z < -0.5 && ahead.x.abs() < 0.05,
+        "in front after turning: {ahead:?}"
+    );
+
+    // Controller mode: compact and flat on the left controller.
+    rig.backend().frame.hmd = Some(Pose::translation(Vec3::new(0.0, 1.6, 0.0)));
+    rig.run_ms(2000);
+    rig.click(Hand::Right, Target::Placement);
+    assert_eq!(rig.app.placement().mode(), PlacementMode::Controller);
+    let o = rig.backend().overlay(kb).clone();
+    assert_eq!((o.width_m, o.curvature), (0.36, 0.0));
+    let left = rig.backend().frame.controllers[0].aim.unwrap();
+    let rel = left.inverse().transform_point(o.pose.unwrap().position());
+    assert!(rel.y > 0.05, "above the left controller: {rel:?}");
+
+    rig.backend().aim_away(Hand::Right);
+    rig.backend().frame.controllers[0].aim =
+        Some(Pose::looking_at(Vec3::new(-0.1, 1.2, -0.2), Vec3::new(-0.1, 1.5, -0.6)).unwrap());
+    rig.run_ms(100);
+    let pointer_at = rig.app.placement().pose().unwrap();
+    let kb_pose = Pose::looking_at(Vec3::new(-0.1, 1.2, -0.2), Vec3::new(-0.1, 1.5, -0.6))
+        .unwrap()
+        .then(&trimasel_overlay::default_hand_offset());
+    assert!((pointer_at.position() - kb_pose.position()).length() < 1e-4);
+
+    // Back to play-space mode.
+    let uv = rig.uv(Target::Placement);
+    rig.backend().frame.controllers[1].aim = Some(Pose::translation(Vec3::new(0.2, 1.1, 0.0)));
+    assert!(rig.backend().aim_at(Hand::Right, kb, uv));
+    rig.ticks(30);
+    rig.trigger(Hand::Right, 1.0);
+    rig.trigger(Hand::Right, 0.0);
+    assert_eq!(rig.app.placement().mode(), PlacementMode::Playspace);
+    assert_eq!(
+        Settings::load(&path).unwrap().placement.mode,
+        PlacementMode::Playspace
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn grip_on_drag_bar_moves_keyboard_and_recenter_brings_it_back() {
+    let mut rig = Rig::new();
+    let kb = rig.app.keyboard_overlay();
+    let before = rig.backend().overlay(kb).pose.unwrap();
+    rig.aim(Hand::Right, Target::DragBar);
+    rig.backend().set_grip(Hand::Right, true);
+    rig.tick();
+    assert_eq!(rig.app.placement().dragging(), Some(Hand::Right));
+    // Move the hand 20 cm right and turn it to the right.
+    let start = rig.backend().frame.controllers[1].aim.unwrap();
+    let moved = Pose::translation(Vec3::new(0.2, 0.0, 0.0))
+        .then(&start)
+        .then(&Pose::rotation_y(-0.3));
+    rig.backend().frame.controllers[1].aim = Some(moved);
+    rig.ticks(3);
+    let during = rig.backend().overlay(kb).pose.unwrap();
+    assert!((during.position() - before.position()).length() > 0.15);
+    let turned = during.forward().dot(before.forward());
+    assert!(turned < 0.99, "the keyboard turned with the hand: {turned}");
+    rig.backend().set_grip(Hand::Right, false);
+    rig.tick();
+    assert_eq!(rig.app.placement().dragging(), None);
+    rig.backend().aim_away(Hand::Right);
+    rig.ticks(5);
+    let after = rig.backend().overlay(kb).pose.unwrap();
+    assert_eq!(after, during, "stays where you left it");
+    assert!(rig.typed().is_empty(), "dragging types nothing");
+
+    // Turn and step aside, then press Recenter once.
+    rig.backend().frame.hmd = Some(Pose::from_yaw(1.2, Vec3::new(0.5, 1.6, 0.5)));
+    let recenter_uv = rig.uv(Target::Recenter);
+    rig.backend().frame.controllers[1].aim = Some(Pose::translation(Vec3::new(0.2, 1.1, 0.0)));
+    assert!(rig.backend().aim_at(Hand::Right, kb, recenter_uv));
+    rig.ticks(30);
+    rig.trigger(Hand::Right, 1.0);
+    rig.trigger(Hand::Right, 0.0);
+    let hmd = rig.backend().frame.hmd.unwrap();
+    let pose = rig.backend().overlay(kb).pose.unwrap();
+    let local = level_head(&hmd).inverse().transform_point(pose.position());
+    assert!(
+        local.z < -0.6 && local.x.abs() < 1e-3,
+        "in front of you again: {local:?}"
+    );
+}
+
+#[test]
+fn close_keeps_draft_and_launcher_reopens_it() {
+    let mut rig = Rig::new();
+    rig.click(Hand::Right, rig.key('k'));
+    rig.click(Hand::Right, rig.key('a'));
+    assert_eq!(rig.preedit(), "ka");
+    rig.click(Hand::Right, Target::Close);
+    assert!(!rig.app.is_visible());
+    let kb = rig.app.keyboard_overlay();
+    assert!(!rig.backend().overlay(kb).visible);
+    let launcher = rig.app.launcher_overlay();
+    assert!(
+        rig.backend().overlay(launcher).visible,
+        "reopen button on the left hand"
+    );
+    assert_eq!(rig.preedit(), "ka", "draft kept");
+    assert!(rig.sink().is_empty(), "nothing committed on close");
+    assert!(
+        !rig.calls().iter().any(|c| matches!(
+            c,
+            EngineCall::Action(EngineAction::Revert | EngineAction::Submit)
+        )),
+        "no revert or commit on close"
+    );
+
+    // Hold the right controller in front of the launcher, point, and pull.
+    let lp = rig.backend().overlay(launcher).pose.unwrap();
+    rig.backend().frame.controllers[1].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    let geometry_ok = rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]);
+    assert!(geometry_ok);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+    rig.trigger(Hand::Right, 0.0);
+    rig.ticks(2);
+    let view = rig.app.shown_view().unwrap().clone();
+    assert!(view.draft_kept, "draft chip shows");
+    assert_eq!(rig.preedit(), "ka");
+    assert_eq!(rig.typed(), "ka", "the launcher click typed nothing");
+
+    // Clear / Cancel discards it explicitly.
+    let clear = rig.kind(KeyKind::Clear);
+    rig.click(Hand::Right, clear);
+    assert_eq!(rig.preedit(), "");
+    assert!(!rig.app.shown_view().unwrap().draft_kept);
+}
+
+#[test]
+fn click_outside_does_not_close_unless_enabled() {
+    let mut rig = Rig::new();
+    rig.backend().aim_away(Hand::Right);
+    rig.ticks(3);
+    rig.trigger(Hand::Right, 1.0);
+    rig.trigger(Hand::Right, 0.0);
+    assert!(rig.app.is_visible(), "disabled by default");
+
+    let mut s = Settings::default();
+    s.laser.dismiss_on_outside_click = true;
+    let mut rig = Rig::with(s, None, FakeEngine::new());
+    rig.backend().aim_away(Hand::Right);
+    rig.ticks(3);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(!rig.app.is_visible());
+}
+
+#[test]
+fn dashboard_open_releases_presses_without_firing() {
+    let mut rig = Rig::new();
+    let g = rig.key('g');
+    rig.aim(Hand::Right, g);
+    rig.trigger(Hand::Right, 1.0);
+    assert_eq!(rig.app.shown_view().unwrap().pressed[1], Some(g));
+    // The dashboard opens; SteamVR withholds buttons (trigger reads 0).
+    rig.backend().frame.dashboard_visible = true;
+    rig.backend().set_trigger(Hand::Right, 0.0);
+    rig.ticks(20);
+    assert_eq!(rig.typed(), "", "no click from the forced release");
+    let view = rig.app.shown_view().unwrap().clone();
+    assert_eq!(view.pressed, [None, None]);
+    assert_eq!(view.hover, [None, None], "no stuck hover");
+    // The dashboard closes while the trigger is still held.
+    rig.backend().frame.dashboard_visible = false;
+    rig.trigger(Hand::Right, 1.0);
+    rig.ticks(10);
+    rig.trigger(Hand::Right, 0.0);
+    assert_eq!(
+        rig.typed(),
+        "",
+        "held trigger after the dashboard does not click"
+    );
+    rig.trigger(Hand::Right, 1.0);
+    rig.trigger(Hand::Right, 0.0);
+    assert_eq!(rig.typed(), "g", "next deliberate click works");
+}
+
+#[test]
+fn headset_standby_releases_presses_and_repeat() {
+    let mut rig = Rig::new();
+    let bs = rig.kind(KeyKind::Backspace);
+    rig.aim(Hand::Left, bs);
+    rig.trigger(Hand::Left, 1.0);
+    rig.run_ms(500);
+    let before = rig.calls().len();
+    assert!(before >= 1, "repeat started");
+    rig.backend().frame.headset_active = false;
+    rig.run_ms(1000);
+    assert_eq!(rig.calls().len(), before, "repeat stops in standby");
+    rig.backend().frame.headset_active = true;
+    rig.run_ms(500);
+    assert_eq!(rig.calls().len(), before, "still held: no new presses");
+    rig.trigger(Hand::Left, 0.0);
+    assert_eq!(rig.calls().len(), before);
+}
+
+#[test]
+fn candidates_freeze_under_the_laser_until_it_leaves() {
+    let (engine, calls) = FakeEngine::new();
+    let engine = engine.with_async_reorder(Duration::from_millis(100));
+    let mut rig = Rig::with(Settings::default(), None, (engine, calls));
+    rig.click(Hand::Right, rig.key('k'));
+    rig.click(Hand::Right, rig.key('a'));
+    // Hover candidate 2 before converting so the laser is already there.
+    rig.aim(Hand::Left, Target::Candidate(1));
+    rig.click(Hand::Right, rig.kind(KeyKind::Space));
+    let first: Vec<String> = rig
+        .app
+        .shown_view()
+        .unwrap()
+        .candidates
+        .iter()
+        .map(|c| c.text.clone())
+        .collect();
+    assert_eq!(first[0], "ka0");
+    // The asynchronous reorder arrives while the left laser hovers.
+    rig.run_ms(300);
+    assert!(rig.app.controller().candidates_frozen());
+    let shown: Vec<String> = rig
+        .app
+        .shown_view()
+        .unwrap()
+        .candidates
+        .iter()
+        .map(|c| c.text.clone())
+        .collect();
+    assert_eq!(shown, first, "list does not move under the laser");
+    // Clicking the frozen slot picks the text you saw, not its new slot.
+    rig.trigger(Hand::Left, 1.0);
+    rig.trigger(Hand::Left, 0.0);
+    let selected = rig.calls().into_iter().rev().find_map(|c| match c {
+        EngineCall::Action(EngineAction::SelectCandidate(id)) => Some(id.0),
+        _ => None,
+    });
+    // "ka1" moved from index 1 to index 2 after the reorder.
+    assert_eq!(selected, Some(2));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("ka1".into())));
+}
+
+#[test]
+fn frozen_candidates_update_when_the_laser_leaves_or_time_runs_out() {
+    let (engine, calls) = FakeEngine::new();
+    let engine = engine.with_async_reorder(Duration::from_millis(50));
+    let mut rig = Rig::with(Settings::default(), None, (engine, calls));
+    rig.click(Hand::Right, rig.key('n'));
+    rig.aim(Hand::Left, Target::Candidate(0));
+    rig.click(Hand::Right, rig.kind(KeyKind::Space));
+    rig.run_ms(200);
+    assert!(rig.app.controller().candidates_frozen());
+    rig.run_ms(HOVER_LOCK_MAX.as_millis() as u64);
+    assert!(
+        !rig.app.controller().candidates_frozen(),
+        "hover-lock expires"
+    );
+    assert_eq!(rig.app.shown_view().unwrap().candidates[0].text, "n8");
+}
+
+#[test]
+fn number_keys_pick_candidates_while_converting() {
+    let mut rig = Rig::new();
+    rig.click(Hand::Right, rig.key('a'));
+    rig.click(Hand::Right, rig.key('3'));
+    assert_eq!(rig.preedit(), "a3", "digits type while composing");
+    rig.click(Hand::Right, rig.kind(KeyKind::Space));
+    assert!(rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, rig.key('3'));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("a32".into())));
+}
+
+#[test]
+fn more_opens_the_grid_and_grid_cells_select() {
+    let mut rig = Rig::new();
+    rig.click(Hand::Right, rig.key('x'));
+    rig.click(Hand::Right, rig.kind(KeyKind::Space));
+    rig.click(Hand::Right, Target::More);
+    assert!(rig.app.shown_view().unwrap().grid_open);
+    rig.click(Hand::Right, Target::GridCell(8));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("x8".into())));
+    assert!(!rig.app.shown_view().unwrap().grid_open);
+}
+
+#[test]
+fn shift_is_one_shot_and_double_press_locks() {
+    let mut rig = Rig::new();
+    let shift = rig.kind(KeyKind::Shift);
+    rig.click(Hand::Right, shift);
+    rig.click(Hand::Right, rig.key('v'));
+    rig.click(Hand::Right, rig.key('r'));
+    assert_eq!(rig.typed(), "Vr");
+    // Two presses in quick succession lock it.
+    rig.aim(Hand::Right, shift);
+    for _ in 0..2 {
+        rig.trigger(Hand::Right, 1.0);
+        rig.trigger(Hand::Right, 0.0);
+    }
+    rig.click(Hand::Right, rig.key('o'));
+    rig.click(Hand::Right, rig.key('k'));
+    assert_eq!(rig.typed(), "VrOK");
+    let uppercase_shifted = rig
+        .calls()
+        .into_iter()
+        .any(|c| c == EngineCall::Key(KeyStroke::shifted(Key::Char('O'))));
+    assert!(uppercase_shifted);
+}
+
+#[test]
+fn enter_without_composition_goes_to_the_target_field() {
+    let mut rig = Rig::new();
+    rig.click(Hand::Right, rig.key('h'));
+    rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+    rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+    assert_eq!(
+        rig.sink(),
+        vec![
+            SinkEvent::Text("h".into()),
+            SinkEvent::Key(Key::Enter.into())
+        ]
+    );
+}
+
+#[test]
+fn canvas_is_rendered_only_when_it_changes() {
+    let mut rig = Rig::new();
+    let kb = rig.app.keyboard_overlay();
+    rig.backend().aim_away(Hand::Right);
+    rig.backend().aim_away(Hand::Left);
+    rig.ticks(5);
+    let uploads = rig.backend().overlay(kb).uploads;
+    rig.ticks(100);
+    assert_eq!(
+        rig.backend().overlay(kb).uploads,
+        uploads,
+        "idle frames upload nothing"
+    );
+    rig.aim(Hand::Right, rig.key('j'));
+    let after = rig.backend().overlay(kb).uploads;
+    assert!(
+        after > uploads && after <= uploads + 2,
+        "hover change uploads once: {}",
+        after - uploads
+    );
+}
+
+#[test]
+fn quit_request_ends_the_loop() {
+    let mut rig = Rig::new();
+    rig.backend().frame.quit_requested = true;
+    assert_eq!(rig.tick(), TickOutcome::Exit);
+}
+
+#[test]
+fn keys_typed_during_engine_warm_up_are_not_dropped() {
+    let (mut engine, _calls) = FakeEngine::new();
+    engine.start_delay = Duration::from_millis(300);
+    let sink = RecordingSink::new();
+    let events = sink.handle();
+    let host = EngineHost::start_in_background(move || Box::new(engine));
+    let controller = KeyboardController::new(host, Box::new(sink));
+    let mut app = OverlayApp::new(
+        MockVrBackend::new(),
+        controller,
+        Renderer::new(&NoFonts),
+        Settings::default(),
+        None,
+    )
+    .unwrap();
+    let mut now = std::time::Instant::now();
+    app.tick(now).unwrap();
+    assert_eq!(app.shown_view().unwrap().engine, EngineStatus::Starting);
+    let kb = app.keyboard_overlay();
+    let l = app.layout().clone();
+    let uv = l.point_to_uv(
+        l.target_rect(Target::Key(
+            l.find_char(trimasel_ui::Layer::Letters, 'o').unwrap(),
+        ))
+        .center(),
+    );
+    assert!(app.backend_mut().aim_at(Hand::Right, kb, uv));
+    for _ in 0..30 {
+        now += common::FRAME;
+        app.tick(now).unwrap();
+    }
+    for v in [1.0, 0.0] {
+        app.backend_mut().set_trigger(Hand::Right, v);
+        now += common::FRAME;
+        app.tick(now).unwrap();
+    }
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![SinkEvent::Text("o".into())],
+        "typed directly"
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    now += common::FRAME;
+    app.tick(now).unwrap();
+    assert_eq!(app.shown_view().unwrap().engine, EngineStatus::Ready);
+}

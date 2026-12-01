@@ -1,0 +1,27 @@
+[package]
+name = "trimasel-app"
+description = "trimasel.exe: the SteamVR keyboard overlay application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "trimasel"
+path = "src/main.rs"
+
+[dependencies]
+trimasel-conversion.workspace = true
+trimasel-openvr.workspace = true
+trimasel-overlay.workspace = true
+trimasel-platform.workspace = true
+trimasel-ui.workspace = true
+trimasel-vr.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+trimasel-mozc.workspace = true
+
+[lints]
+workspace = true

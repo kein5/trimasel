@@ -1,0 +1,16 @@
+[package]
+name = "trimasel-ui"
+description = "Keyboard layout, hit-testing, and CPU 2D canvas (tiny-skia + cosmic-text) for TRIMASEL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cosmic-text.workspace = true
+tiny-skia.workspace = true
+
+[lints]
+workspace = true
