@@ -56,7 +56,7 @@ Not in the package:
 
 Versions, release dates, and the 14-day check are recorded in `docs/m1-conversion-core.md` Section 5 and, for the M5 crates, `docs/m5-local-protocol.md` Section 7. "Build only" crates run while TRIMASEL is compiled and are not part of `trimasel.exe`; they are listed so that the list matches `Cargo.lock`. A unit test in `crates/trimasel-models` fails when a crate in `Cargo.lock` is missing from this table.
 
-[PENDING: crates added by milestones M2 and M3 (for example the 2D canvas and text crates of D15) must be added to this table, with their notices, before a release package is built.]
+[PENDING: crates added by milestone M2 (for example the 2D canvas and text crates of D15) must be added to this table, with their notices, before a release package is built.]
 
 ### `prost`, `prost-derive`
 
@@ -892,7 +892,7 @@ TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布していま�
 
 ## 2. `trimasel.exe` に含まれる Rust クレート
 
-一覧とライセンスは英語版2節の表のとおりです。「build only」と記したクレートはビルド時にだけ動き、`trimasel.exe` には含まれません。`Cargo.lock` と一致させるために載せています。`Cargo.lock` にあるクレートがこの表に無いと、`crates/trimasel-models` の単体試験が失敗します。M5 で追加したクレート（ローカルプロトコルの JSON 処理）は表と表記に載せ済みです。M2 と M3 で追加されるクレートは、リリース用の配布物を作る前にこの表と表記へ加える必要があります（確認待ち）。
+一覧とライセンスは英語版2節の表のとおりです。「build only」と記したクレートはビルド時にだけ動き、`trimasel.exe` には含まれません。`Cargo.lock` と一致させるために載せています。`Cargo.lock` にあるクレートがこの表に無いと、`crates/trimasel-models` の単体試験が失敗します。M5 で追加したクレート（ローカルプロトコルの JSON 処理）は表と表記に載せ済みで、M3 はサードパーティのクレートを追加していません。M2 で追加されるクレートは、リリース用の配布物を作る前にこの表と表記へ加える必要があります（確認待ち）。
 
 ## 3. 変換サーバー（`conversion\`）
 
