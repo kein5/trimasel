@@ -1,0 +1,205 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+  Checks the rules of assemble-beta-package.ps1 with small stand-in files.
+
+.DESCRIPTION
+  Builds fake inputs (files that start with "MZ") in -WorkDir, runs the
+  packaging script for each rule, and prints PASS or FAIL per case. Exits
+  with 1 when a case fails. Runs on Windows and, with PowerShell 7, on
+  Linux.
+
+.EXAMPLE
+  pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <empty scratch folder>
+#>
+param(
+    [Parameter(Mandatory)] [string]$WorkDir
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$script = Join-Path $PSScriptRoot 'assemble-beta-package.ps1'
+$repo = Join-Path $PSScriptRoot '..'
+$failures = 0
+
+if (Test-Path -LiteralPath $WorkDir) { Remove-Item -LiteralPath $WorkDir -Recurse -Force }
+New-Item -ItemType Directory -Path $WorkDir | Out-Null
+$WorkDir = (Resolve-Path -LiteralPath $WorkDir).Path
+
+function New-Exe([string]$Path) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+    [IO.File]::WriteAllBytes($Path, [byte[]](0x4D, 0x5A) + [Text.Encoding]::ASCII.GetBytes((Split-Path $Path -Leaf)))
+}
+
+function New-Bundle([string]$Name, [switch]$NoRuntime) {
+    $dir = Join-Path $WorkDir $Name
+    foreach ($f in 'mozc_server.exe', 'mozc_zenz_scorer.exe', 'trimasel_mozc_launcher.exe', 'llama-server.exe') {
+        New-Exe (Join-Path $dir $f)
+    }
+    if (-not $NoRuntime) {
+        foreach ($f in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { New-Exe (Join-Path $dir $f) }
+    }
+    $dir
+}
+
+function New-Repo([string]$Name, [string]$Notice) {
+    $dir = Join-Path $WorkDir $Name
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $dir 'LICENSE')
+    Set-Content -LiteralPath (Join-Path $dir 'NOTICE.md') -Value $Notice -Encoding utf8
+    $dir
+}
+
+$exe = Join-Path $WorkDir 'trimasel.exe'
+New-Exe $exe
+$cleanRepo = New-Repo 'repo-clean' "# Third-party notices`n`nLines marked ``[PENDING: …]`` are open; none remain.`n"
+$pendingRepo = New-Repo 'repo-pending' "# Third-party notices`n`n[PENDING: something to confirm.]`n- [PENDING: another item.]`n"
+
+function Invoke-Case([string]$Title, [scriptblock]$Body) {
+    try {
+        & $Body
+        Write-Host "PASS  $Title"
+    } catch {
+        $script:failures++
+        Write-Host "FAIL  $Title`n      $($_.Exception.Message)"
+    }
+}
+
+function Assert-Refused([hashtable]$Arguments, [string]$Pattern) {
+    $refused = $false
+    try {
+        & $script @Arguments | Out-Null
+    } catch {
+        if ($_.Exception.Message -notmatch $Pattern) {
+            throw "refused for another reason: $($_.Exception.Message)"
+        }
+        $refused = $true
+    }
+    if (-not $refused) { throw 'the package was built but should have been refused' }
+}
+
+function Base-Args([string]$OutName, [string]$Bundle, [string]$Repo = $cleanRepo) {
+    @{
+        TrimaselExe      = $exe
+        ConversionBundle = $Bundle
+        Version          = '0.1.0-beta.1'
+        Out              = (Join-Path $WorkDir $OutName)
+        RepoRoot         = $Repo
+    }
+}
+
+Invoke-Case 'builds the documented layout with a manifest and a checksummed zip' {
+    $bundle = New-Bundle 'bundle-ok'
+    $a = Base-Args 'out-ok' $bundle
+    $result = & $script @a
+    if (-not $result.Releasable) { throw 'expected a releasable package' }
+    $pkg = $result.Package
+    $expected = @('LICENSE', 'MANIFEST.txt', 'NOTICE.md', 'trimasel.exe',
+        'conversion/llama-server.exe', 'conversion/mozc_server.exe', 'conversion/mozc_zenz_scorer.exe',
+        'conversion/msvcp140.dll', 'conversion/trimasel_mozc_launcher.exe',
+        'conversion/vcruntime140.dll', 'conversion/vcruntime140_1.dll') | Sort-Object
+    $root = (Resolve-Path -LiteralPath $pkg).Path
+    $actual = @(Get-ChildItem -LiteralPath $root -Recurse -File |
+            ForEach-Object { $_.FullName.Substring($root.Length + 1) -replace '\\', '/' }) | Sort-Object
+    if (($actual -join ',') -ne ($expected -join ',')) { throw "layout: $($actual -join ', ')" }
+    $manifest = Get-Content -LiteralPath (Join-Path $pkg 'MANIFEST.txt')
+    $listed = @($manifest | Where-Object { $_ -match '^[0-9a-f]{64}  ' })
+    if ($listed.Count -ne 10) { throw "manifest lists $($listed.Count) files" }
+    $line = $listed | Where-Object { $_ -match 'conversion\\mozc_server\.exe$' }
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg 'conversion/mozc_server.exe')).Hash.ToLowerInvariant()
+    if (-not $line -or -not $line.StartsWith($hash)) { throw 'manifest hash of mozc_server.exe is wrong' }
+    if ($manifest -match 'NOT FOR RELEASE') { throw 'releasable package marked not for release' }
+    $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $result.Zip).Hash.ToLowerInvariant()
+    $recorded = (Get-Content -LiteralPath "$($result.Zip).sha256").Split(' ')[0]
+    if ($zipHash -ne $recorded) { throw 'zip checksum file does not match' }
+    if ((Get-Content -LiteralPath (Join-Path $pkg 'NOTICE.md') -Raw) -ne (Get-Content -LiteralPath (Join-Path $cleanRepo 'NOTICE.md') -Raw)) {
+        throw 'NOTICE.md was not copied unchanged'
+    }
+}
+
+Invoke-Case 'accepts a bundle without the Visual C++ runtime (static runtime)' {
+    $bundle = New-Bundle 'bundle-static' -NoRuntime
+    $a = Base-Args 'out-static' $bundle
+    $result = & $script @a -NoZip
+    if (Test-Path -LiteralPath (Join-Path $result.Package 'conversion/msvcp140.dll')) { throw 'unexpected runtime DLL' }
+}
+
+Invoke-Case 'refuses while NOTICE.md has pending items' {
+    $bundle = New-Bundle 'bundle-pending'
+    Assert-Refused (Base-Args 'out-pending' $bundle $pendingRepo) '2 pending item'
+    if (Test-Path -LiteralPath (Join-Path $WorkDir 'out-pending')) { throw 'output folder was created' }
+}
+
+Invoke-Case 'builds a not-for-release test package with -AllowPendingNotices' {
+    $bundle = New-Bundle 'bundle-test'
+    $a = Base-Args 'out-test' $bundle $pendingRepo
+    $result = & $script @a -AllowPendingNotices
+    if ($result.Releasable) { throw 'marked releasable' }
+    if ((Split-Path $result.Package -Leaf) -ne 'TRIMASEL-0.1.0-beta.1-windows-x64-not-for-release') { throw "name: $($result.Package)" }
+    if (-not (Select-String -LiteralPath (Join-Path $result.Package 'MANIFEST.txt') -Pattern 'NOT FOR RELEASE' -Quiet)) {
+        throw 'manifest lacks the not-for-release line'
+    }
+}
+
+Invoke-Case 'refuses a bundle that contains a model file' {
+    $bundle = New-Bundle 'bundle-gguf'
+    New-Exe (Join-Path $bundle 'zenz.gguf')
+    Assert-Refused (Base-Args 'out-gguf' $bundle) 'never bundled \(D2\)'
+}
+
+Invoke-Case 'refuses a bundle with a models folder (test bundle)' {
+    $bundle = New-Bundle 'bundle-models'
+    New-Exe (Join-Path $bundle 'models/zenz-v3.2-small-Q5_K_M.gguf')
+    Assert-Refused (Base-Args 'out-models' $bundle) 'never bundled \(D2\)'
+}
+
+Invoke-Case 'refuses Qt libraries' {
+    $bundle = New-Bundle 'bundle-qt'
+    New-Exe (Join-Path $bundle 'Qt6Core.dll')
+    Assert-Refused (Base-Args 'out-qt' $bundle) 'LGPL-3.0'
+}
+
+Invoke-Case 'refuses unknown files' {
+    $bundle = New-Bundle 'bundle-extra'
+    New-Exe (Join-Path $bundle 'mozc_tool.exe')
+    Assert-Refused (Base-Args 'out-extra' $bundle) 'not part of the conversion bundle'
+}
+
+Invoke-Case 'refuses a bundle without the scorer' {
+    $bundle = New-Bundle 'bundle-missing'
+    Remove-Item -LiteralPath (Join-Path $bundle 'mozc_zenz_scorer.exe')
+    Assert-Refused (Base-Args 'out-missing' $bundle) 'mozc_zenz_scorer.exe: missing'
+}
+
+Invoke-Case 'refuses an incomplete Visual C++ runtime' {
+    $bundle = New-Bundle 'bundle-partial-runtime'
+    Remove-Item -LiteralPath (Join-Path $bundle 'vcruntime140_1.dll')
+    Assert-Refused (Base-Args 'out-partial-runtime' $bundle) 'runtime is incomplete'
+}
+
+Invoke-Case 'refuses a file that is not a Windows executable' {
+    $bundle = New-Bundle 'bundle-not-pe'
+    Set-Content -LiteralPath (Join-Path $bundle 'llama-server.exe') -Value 'text'
+    Assert-Refused (Base-Args 'out-not-pe' $bundle) 'not a Windows executable'
+}
+
+Invoke-Case 'refuses to overwrite an earlier package' {
+    $bundle = New-Bundle 'bundle-twice'
+    $a = Base-Args 'out-twice' $bundle
+    & $script @a | Out-Null
+    Assert-Refused $a 'already exists'
+}
+
+Invoke-Case 'refuses a malformed version' {
+    $bundle = New-Bundle 'bundle-version'
+    $a = Base-Args 'out-version' $bundle
+    $a.Version = 'beta'
+    Assert-Refused $a 'is not of the form'
+}
+
+if ($failures -gt 0) {
+    Write-Host "$failures case(s) failed."
+    exit 1
+}
+Write-Host 'All cases passed.'

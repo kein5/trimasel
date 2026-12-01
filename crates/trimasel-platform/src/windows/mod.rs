@@ -1,13 +1,16 @@
 //! Windows v1 adapters: Named Pipe transport, Job Object supervision,
-//! Low-integrity profile folder, a per-user single-instance lock, and the
-//! `SendInput` text emitter for Generic mode.
+//! Low-integrity profile folder, a per-user single-instance lock, the
+//! `SendInput` text emitter for Generic mode, and the WinHTTP downloader for
+//! optional models.
 
+mod download;
 mod handle;
 mod job;
 mod pipe;
 mod security;
 mod send_input;
 
+pub use download::WinHttpDownloader;
 pub use job::JobObjectSupervisor;
 pub use pipe::NamedPipeTransport;
 pub use security::{SingleInstanceLock, ensure_low_integrity_dir};
