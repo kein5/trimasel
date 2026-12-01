@@ -174,9 +174,9 @@ Versions newer than the rule allowed at resolution time were pinned back: `array
 
 License handling (every license permits redistribution with TRIMASEL's MIT application):
 
-- Notices to reproduce in `NOTICE.md` before binaries are distributed (M6): BSD-3-Clause (`tiny-skia`, `tiny-skia-path`), BSD-2-Clause (`arrayref`), ISC (`libloading`), Zlib (`slotmap`), and Apache-2.0 (`unicode-linebreak`, which has no other option).
+- Every crate above is listed in `NOTICE.md` Section 2 with the notice of the license TRIMASEL uses, including BSD-3-Clause (`tiny-skia`, `tiny-skia-path`), BSD-2-Clause (`arrayref`), ISC (`libloading`), Zlib (`slotmap`), and Apache-2.0 (`unicode-linebreak`, which has no other option). Build-only crates are listed without notices, as for M1.
 - Dual-licensed crates are used under their permissive option: `self_cell` under Apache-2.0 (not GPL-2.0-only), `memchr` under MIT, `bytemuck` and `tinyvec` under MIT.
-- OpenVR: `openvr_api` is loaded from your SteamVR installation and is not redistributed. The FFI declarations in `crates/trimasel-openvr/src/ffi.rs` follow `openvr_capi.h` and `openvr.h` of OpenVR SDK v2.15.6 (2026-03-27, BSD-3-Clause); no SDK file is included. Its BSD-3-Clause notice is added to `NOTICE.md` in M6 as a precaution.
+- OpenVR: `openvr_api` is loaded from your SteamVR installation and is not redistributed. The FFI declarations in `crates/trimasel-openvr/src/ffi.rs` follow `openvr_capi.h` and `openvr.h` of OpenVR SDK v2.15.6 (2026-03-27, BSD-3-Clause); no SDK file is included. Its BSD-3-Clause notice is in `NOTICE.md` Section 7.1 as a precaution.
 - Fonts: system fonts are read at run time; none is bundled (D8).
 
 ## 7. Verified, not verified, and open items
@@ -383,9 +383,9 @@ M2 で追加した推移的な依存（2026-12-01 の時点ですべて公開か
 
 ライセンスの扱い（いずれも TRIMASEL の MIT のアプリとともに再配布できます）:
 
-- バイナリを配布する前（M6）に `NOTICE.md` へ載せる表示: BSD-3-Clause（`tiny-skia`、`tiny-skia-path`）、BSD-2-Clause（`arrayref`）、ISC（`libloading`）、Zlib（`slotmap`）、Apache-2.0（選択肢がほかにない `unicode-linebreak`）。
+- 上の表のクレートはすべて、TRIMASEL が使うライセンスの表記とともに `NOTICE.md` 2節に載せています。BSD-3-Clause（`tiny-skia`、`tiny-skia-path`）、BSD-2-Clause（`arrayref`）、ISC（`libloading`）、Zlib（`slotmap`）、Apache-2.0（選択肢がほかにない `unicode-linebreak`）も含みます。ビルド時にだけ使うクレートは、M1 と同じく表記なしで一覧にだけ載せています。
 - 複数ライセンスのクレートは許容的なほうを選びます: `self_cell` は Apache-2.0（GPL-2.0-only は選ばない）、`memchr` は MIT、`bytemuck` と `tinyvec` は MIT。
-- OpenVR: `openvr_api` はお使いの SteamVR から読み込み、再配布しません。`crates/trimasel-openvr/src/ffi.rs` の FFI 宣言は OpenVR SDK v2.15.6（2026-03-27、BSD-3-Clause）の `openvr_capi.h` と `openvr.h` に従っており、SDK のファイルは含めていません。念のため M6 で BSD-3-Clause の表示を `NOTICE.md` に加えます。
+- OpenVR: `openvr_api` はお使いの SteamVR から読み込み、再配布しません。`crates/trimasel-openvr/src/ffi.rs` の FFI 宣言は OpenVR SDK v2.15.6（2026-03-27、BSD-3-Clause）の `openvr_capi.h` と `openvr.h` に従っており、SDK のファイルは含めていません。念のため BSD-3-Clause の表示を `NOTICE.md` 7.1節に載せています。
 - フォント: システムフォントを実行時に読むだけで、同梱しません（D8）。
 
 ## 7. 確認したこと、確認していないこと、未決の事項

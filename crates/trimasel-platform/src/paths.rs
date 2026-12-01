@@ -64,9 +64,128 @@ impl StoragePaths {
     }
 }
 
+impl StoragePaths {
+    /// Folders that hold your TRIMASEL data: the root, plus the config
+    /// folder when it lives outside the root (XDG layout).
+    fn data_folders(&self) -> Vec<&Path> {
+        let mut folders = vec![self.root.as_path()];
+        if let Some(config_dir) = self.config_file.parent()
+            && !config_dir.starts_with(&self.root)
+        {
+            folders.push(config_dir);
+        }
+        folders
+    }
+
+    /// Deletes all data TRIMASEL keeps for you: conversion learning and the
+    /// user dictionary (`profile`), downloaded models (`models`), and
+    /// settings. Intended for the explicit "remove my data" choice when you
+    /// uninstall; an upgrade never calls it.
+    ///
+    /// Only folders named `trimasel` are deleted, and the profile and model
+    /// folders must lie inside the root, so a desktop IME's data
+    /// (`%LOCALAPPDATA%\Mozc`, `LocalLow\Mozc`) is never touched. Stop the
+    /// conversion server first: Windows cannot delete files that are open.
+    /// Returns the folders that existed and were deleted.
+    pub fn remove_user_data(&self) -> io::Result<Vec<PathBuf>> {
+        let refuse = |what: &str, path: &Path| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("refusing to delete {what} {}", path.display()),
+            )
+        };
+        for inner in [&self.mozc_profile, &self.models] {
+            if !inner.starts_with(&self.root) || inner == &self.root {
+                return Err(refuse("a folder outside TRIMASEL's root:", inner));
+            }
+        }
+        let folders = self.data_folders();
+        for folder in &folders {
+            let named_trimasel = folder
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("trimasel"));
+            if !named_trimasel {
+                return Err(refuse("a folder not named trimasel:", folder));
+            }
+        }
+        let mut removed = Vec::new();
+        for folder in folders {
+            match std::fs::remove_dir_all(folder) {
+                Ok(()) => removed.push(folder.to_path_buf()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(removed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "trimasel-platform-test-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn remove_user_data_deletes_only_the_trimasel_folder() {
+        let base = scratch("remove");
+        let paths = StoragePaths::under(base.join("trimasel"));
+        std::fs::create_dir_all(&paths.mozc_profile).unwrap();
+        std::fs::create_dir_all(&paths.models).unwrap();
+        std::fs::write(paths.mozc_profile.join("user_history.db"), b"x").unwrap();
+        std::fs::write(paths.models.join("model.gguf"), b"x").unwrap();
+        std::fs::write(&paths.config_file, b"{}").unwrap();
+        // A desktop IME's profile next to TRIMASEL's folder.
+        std::fs::create_dir_all(base.join("Mozc")).unwrap();
+        std::fs::write(base.join("Mozc").join("config1.db"), b"x").unwrap();
+
+        let removed = paths.remove_user_data().unwrap();
+        assert_eq!(removed, vec![paths.root.clone()]);
+        assert!(!paths.root.exists());
+        assert!(base.join("Mozc").join("config1.db").is_file());
+        // Nothing left to delete is not an error.
+        assert_eq!(paths.remove_user_data().unwrap(), Vec::<PathBuf>::new());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn remove_user_data_refuses_unexpected_roots() {
+        let base = scratch("refuse");
+        std::fs::write(base.join("keep.txt"), b"x").unwrap();
+        let err = StoragePaths::under(&base).remove_user_data().unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+        let mut paths = StoragePaths::under(base.join("trimasel"));
+        paths.models = base.join("elsewhere");
+        let err = paths.remove_user_data().unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(base.join("keep.txt").is_file());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn remove_user_data_includes_a_separate_config_folder() {
+        let base = scratch("xdg");
+        let mut paths = StoragePaths::under(base.join("data").join("trimasel"));
+        paths.config_file = base.join("config").join("trimasel").join("config.json");
+        std::fs::create_dir_all(&paths.models).unwrap();
+        std::fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+        std::fs::write(&paths.config_file, b"{}").unwrap();
+        let removed = paths.remove_user_data().unwrap();
+        assert_eq!(removed.len(), 2);
+        assert!(!paths.config_file.exists());
+        assert!(base.join("config").is_dir());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn layout_under_root() {

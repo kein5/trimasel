@@ -1,0 +1,274 @@
+# M6 beta packaging: Windows package, model consent flow, and license notices
+
+Status: first M6 work package (Issue #11), 2026-12-01. Authoritative language: English; the Japanese edition follows ([日本語](#日本語)).
+
+This package adds the parts of Issue #11 that do not depend on M2–M5: the package assembly, the Zenz download flow with consent and verification, and the license notices. The overlay UI (M2) renders the dialog and screen contents defined here; until then they exist as data and tests only.
+
+## 1. What this package contains
+
+| Path | Role |
+|---|---|
+| `NOTICE.md` | Third-party notices for everything in the package and for the optional Zenz model, with license texts taken from the upstream sources. Open items carry a `[PENDING: …]` marker at the start of the line. |
+| `crates/trimasel-models` | OS-independent model handling: the pinned catalog (`ZENZ_V3_2_SMALL`), the consent dialog contents and `Consent` token, `ModelStore` (check, download, add from file, remove), SHA-256, and the license screen contents. Depends only on `trimasel-platform`. |
+| `crates/trimasel-platform/src/download.rs` | `Downloader` boundary (one HTTPS `GET`, streamed to a sink) and `parse_https_url`. |
+| `crates/trimasel-platform/src/windows/download.rs` | `WinHttpDownloader`: WinHTTP with the system proxy and certificate store, TLS 1.2/1.3, redirects only from HTTPS to HTTPS. |
+| `StoragePaths::remove_user_data` | Deletes TRIMASEL's data folder when you choose to remove your data on uninstall. Deletes only folders named `trimasel`. |
+| `MozcBackendConfig::zenz_model` | Passes the verified model path to the conversion server as `TRIMASEL_MOZC_ZENZ_MODEL` (Section 3.4). |
+| `scripts/assemble-beta-package.ps1` | Builds the portable ZIP package and refuses unsafe inputs (Section 2). |
+| `scripts/test-assemble-beta-package.ps1` | Checks every rule of the assembly script with stand-in files. |
+
+No new third-party dependency was added. The WinHTTP bindings come from the already pinned `windows-sys` 0.61.2 (feature `Win32_Networking_WinHttp`). SHA-256 is implemented in `trimasel-models` and checked against the FIPS 180-4 example vectors.
+
+## 2. Windows package
+
+The first beta is a portable ZIP archive. No installer tool is adopted yet (Section 6, decision 1).
+
+```text
+TRIMASEL-<version>-windows-x64\
+  trimasel.exe
+  LICENSE              TRIMASEL's MIT license
+  NOTICE.md            third-party notices
+  MANIFEST.txt         SHA-256, size, and path of every other file
+  conversion\
+    mozc_server.exe, mozc_zenz_scorer.exe, trimasel_mozc_launcher.exe,
+    llama-server.exe, msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
+```
+
+Build it after `scripts/assemble-mozc-bundle.ps1` (without `-ModelForTests`):
+
+```bat
+pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe ^
+  -ConversionBundle <bundle folder> -Version 0.1.0-beta.1 -Out <folder>
+```
+
+The script writes the folder, `<name>.zip`, and `<name>.zip.sha256`. It refuses to build when:
+
+- the conversion bundle holds a model (`*.gguf` or a `models` folder; D2), a Qt library (LGPL-3.0; V1), a missing executable, an incomplete set of Visual C++ runtime files, or any other file;
+- an executable does not start with the `MZ` header;
+- `NOTICE.md` has a pending marker. `-AllowPendingNotices` builds a test package named `…-not-for-release` instead, and `MANIFEST.txt` says so;
+- the output already exists.
+
+Install, upgrade, and uninstall follow from the layout:
+
+- **Install**: extract the folder anywhere you can write to; no administrator rights are needed.
+- **Upgrade**: replace the folder with the newer one. Settings, conversion learning, the user dictionary, and downloaded models live in `%LOCALAPPDATA%\trimasel\` (`StoragePaths`), outside the package, so they are kept.
+- **Uninstall**: delete the folder. Your data stays unless you also choose to remove it; `StoragePaths::remove_user_data` deletes `%LOCALAPPDATA%\trimasel\` and nothing else. TRIMASEL never writes to `%LOCALAPPDATA%\Mozc`, `LocalLow\Mozc`, or the Windows IME settings (M1, `desktop_ime_profiles_and_pipes_are_untouched`).
+
+## 3. Zenz model: consent, download, and verification
+
+### 3.1 Flow
+
+1. At start, the app calls `ModelStore::check(&ZENZ_V3_2_SMALL)` on `StoragePaths::models`. It reads local files only. `Missing` or `Invalid` keeps Zenz off; Japanese input works without it. `check` also deletes a leftover `.part` file, renames a file you placed under its source name (`ggml-model-Q5_K_M.gguf`), and restores a missing attribution file.
+2. When you open the Zenz setting, the app shows `ModelStore::consent_request(spec).dialog(lang)`: model name, author, exact size (`73,871,936` bytes), SHA-256, source URL pinned to revision `ef3e66e`, license with link, destination folder, and the full attribution text.
+3. Only the dialog's accept button calls `ConsentRequest::accept`, which returns the `Consent` that `ModelStore::download` requires. No other code path can start a download.
+4. `download` writes to `zenz-v3.2-small-Q5_K_M.gguf.part`, stops early when the server announces another size or sends more bytes than pinned, and checks size and SHA-256 before renaming the file into place. A mismatch, an error, or a cancel deletes the partial file; a model that was installed before stays in place.
+5. The attribution file `zenz-v3.2-small-gguf.ATTRIBUTION.txt` (English and Japanese) is written next to the model.
+
+### 3.2 Without network access
+
+`ModelStore::install_from_file` takes a file you copied yourself (for example downloaded on another device from the pinned URL), checks size and SHA-256, and copies it into the model folder. A file already in the model folder is renamed instead of copied. Placing `ggml-model-Q5_K_M.gguf` in the model folder by hand also works; `check` picks it up.
+
+### 3.3 Files
+
+| File in `%LOCALAPPDATA%\trimasel\models\` | Written by |
+|---|---|
+| `zenz-v3.2-small-Q5_K_M.gguf` | `download` or `install_from_file` after verification. The name is the one Mozkey's scorer expects. |
+| `zenz-v3.2-small-gguf.ATTRIBUTION.txt` | Every successful install and every `check` that finds a verified model. |
+| `zenz-v3.2-small-Q5_K_M.gguf.part` | During a download only. |
+
+### 3.4 Where the conversion server finds the model
+
+The scorer of fork branch `trimasel/v1.1.0` loads the model only from `models\zenz-v3.2-small-Q5_K_M.gguf` next to `mozc_zenz_scorer.exe` (`zenz_scorer/main.cc`, `LoadOptions`; the `MOZC_ZENZ_MODEL` override exists only in debug builds). The design (Section 5.4) and `StoragePaths::models` put models in `%LOCALAPPDATA%\trimasel\models\` instead, so that an upgrade keeps them. TRIMASEL now passes the verified path as `TRIMASEL_MOZC_ZENZ_MODEL` (`MozcBackendConfig::zenz_model`, Mozkey only); the M1 rule that strips inherited `TRIMASEL_MOZC_*` variables still applies first. The fork does not read this variable yet; see Section 6, decision 2.
+
+### 3.5 Wiring for M2
+
+```rust
+let paths = StoragePaths::for_current_user()?;
+let store = ModelStore::new(&paths.models);
+let verified = match store.check(&ZENZ_V3_2_SMALL)? {
+    ModelState::Ready(model) => Some(model),
+    ModelState::Missing | ModelState::Invalid { .. } => None,
+};
+let mut config = MozcBackendConfig::new(EngineFlavor::Mozkey, conversion_dir, paths.mozc_profile.clone());
+config.zenz.enabled = verified.is_some();
+config.zenz_model = verified.as_ref().map(|m| m.path().to_path_buf());
+// License screen: license_screen(lang, if verified.is_some() { &[&ZENZ_V3_2_SMALL] } else { &[] })
+```
+
+Stop the conversion server before `ModelStore::remove` or before replacing a model it has open; Windows cannot delete an open file.
+
+## 4. The four places of the Zenz attribution (design Section 6.2)
+
+| Place | Implementation | State |
+|---|---|---|
+| 1. Download consent dialog | `ConsentRequest::dialog` (`ConsentDialog::attribution`) | Contents done; rendering in M2 |
+| 2. About / License screen while the model is installed | `license_screen(lang, installed)` | Contents done; rendering in M2 |
+| 3. File next to the model | `ModelStore` writes `zenz-v3.2-small-gguf.ATTRIBUTION.txt` | Done |
+| 4. `NOTICE.md` | Section 6 "Optional components downloaded on request" | Done |
+
+All four use the text in `crates/trimasel-models/src/catalog.rs`. Unit tests check that `NOTICE.md` and `docs/design.md` contain the same text, so a change in one place without the others fails the tests. The license screen embeds `LICENSE` and `NOTICE.md` at compile time, so it always shows the files that ship.
+
+## 5. Tests
+
+```bat
+cargo test --workspace
+pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <empty scratch folder>
+```
+
+- `trimasel-models` unit tests: SHA-256 vectors; catalog and attribution consistency; dialog contents; `NOTICE.md` contains the required upstream notices and every crate in `Cargo.lock`; the license screen shows the model attribution only while installed.
+- `trimasel-models/tests/store.rs`: download with consent, checksum mismatch, oversize and truncated bodies, wrong announced length, cancel, network failure keeping the previous model, the pinned HTTPS URL, damaged files, adoption of a placed file, attribution restore, manual install (copy and rename), and removal. A fake downloader is used; no network.
+- `trimasel-platform`: URL parsing (HTTPS only), `remove_user_data` (deletes only the `trimasel` folder, keeps a neighbouring `Mozc` folder, refuses unexpected roots).
+- `trimasel-mozc`: the model path reaches the Mozkey server environment only.
+- Windows only, never by default: `trimasel-models/tests/network.rs` downloads the real model through WinHTTP and verifies it. Run it with `set TRIMASEL_TEST_ALLOW_NETWORK=1` and `cargo test -p trimasel-models --test network -- --ignored`.
+
+## 6. Open items and decisions
+
+Pending markers in `NOTICE.md` (each blocks a release package):
+
+1. Crates added by M2–M5.
+2. The exact set of components linked into the conversion server executables (left open by V2).
+3. Build options of `llama-server.exe`: embedded web UI assets and a TLS library.
+4. Redistribution terms of the Visual C++ runtime files, or static linking.
+5. `openvr_api.dll`, if M2 bundles it.
+6. The English word list of M3.
+
+Decisions for the maintainer:
+
+1. **Package format for the first beta.** (a) Portable ZIP only (implemented; no new tool, no administrator rights). (b) Add an installer (WiX or Inno Setup), which needs a 14-day and license check of the tool and a Windows test of install, upgrade, and uninstall. Recommendation: (a) for the first beta.
+2. **Model location for the scorer.** (a) Add a fork patch so the release scorer reads `TRIMASEL_MOZC_ZENZ_MODEL` (one small change in `zenz_scorer/main.cc`; keeps models in `%LOCALAPPDATA%\trimasel\models\` across upgrades). (b) Store the model in `conversion\models\` inside the package folder (works with the current fork, but an upgrade by replacing the folder loses the model, and the folder must be writable). Recommendation: (a).
+3. **Visual C++ runtime.** (a) Confirm the redistribution terms of portable MSVC 14.44 and keep the three DLLs. (b) Link the C++ runtime statically in the fork and the llama.cpp build. Recommendation: (b), because it removes non-open-source files from the package.
+
+Not done in this package because it needs M2–M5: rendering the dialog and the license screen, the "remove my data" choice in the UI, the user guide (English and Japanese), and the Windows install, upgrade, and uninstall test of a real package.
+
+---
+
+# 日本語
+
+状態: M6（Issue #11）の最初の作業単位、2026-12-01。英語版を正本とします。
+
+この作業単位では、Issue #11 のうち M2〜M5 に依存しない部分を追加しました。配布物の組み立て、同意と照合を伴う Zenz のダウンロード、ライセンス表記です。ここで定めたダイアログと画面の内容はオーバーレイ UI（M2）が描画します。それまでは、データと試験としてだけ存在します。
+
+## 1. この作業単位に含まれるもの
+
+| パス | 役割 |
+|---|---|
+| `NOTICE.md` | 配布物に含まれるすべての部品と、任意の Zenz モデルについてのサードパーティ表記。ライセンス本文は上流のソースから取得しました。未確認の事項には行頭に `[PENDING: …]` の印を付けています。 |
+| `crates/trimasel-models` | OS に依存しないモデルの扱い: 固定したモデルの一覧（`ZENZ_V3_2_SMALL`）、同意ダイアログの内容と `Consent` トークン、`ModelStore`（確認、ダウンロード、ファイルからの追加、削除）、SHA-256、ライセンス画面の内容。依存先は `trimasel-platform` だけです。 |
+| `crates/trimasel-platform/src/download.rs` | `Downloader` の境界（HTTPS の `GET` を1回行い、受け取り側へ順に渡す）と `parse_https_url`。 |
+| `crates/trimasel-platform/src/windows/download.rs` | `WinHttpDownloader`: WinHTTP を使い、システムのプロキシ設定と証明書ストア、TLS 1.2/1.3 を利用します。リダイレクトは HTTPS から HTTPS へのものだけ従います。 |
+| `StoragePaths::remove_user_data` | アンインストール時にデータの削除を選んだとき、TRIMASEL のデータフォルダーを削除します。削除するのは `trimasel` という名前のフォルダーだけです。 |
+| `MozcBackendConfig::zenz_model` | 照合済みのモデルの場所を `TRIMASEL_MOZC_ZENZ_MODEL` として変換サーバーに渡します（3.4節）。 |
+| `scripts/assemble-beta-package.ps1` | ポータブル ZIP の配布物を作り、安全でない入力を拒否します（2節）。 |
+| `scripts/test-assemble-beta-package.ps1` | 組み立てスクリプトのすべての規則を、代わりのファイルで確かめます。 |
+
+新しいサードパーティ依存は追加していません。WinHTTP の呼び出しには、固定済みの `windows-sys` 0.61.2（機能 `Win32_Networking_WinHttp`）を使います。SHA-256 は `trimasel-models` の中で実装し、FIPS 180-4 の例示値で確かめています。
+
+## 2. Windows 向け配布物
+
+最初のベータはポータブル ZIP にしました。インストーラー作成ツールはまだ採用していません（6節の判断1）。
+
+```text
+TRIMASEL-<版>-windows-x64\
+  trimasel.exe
+  LICENSE              TRIMASEL の MIT ライセンス
+  NOTICE.md            サードパーティ表記
+  MANIFEST.txt         ほかの全ファイルの SHA-256、サイズ、パス
+  conversion\
+    mozc_server.exe, mozc_zenz_scorer.exe, trimasel_mozc_launcher.exe,
+    llama-server.exe, msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
+```
+
+`scripts/assemble-mozc-bundle.ps1`（`-ModelForTests` なし）のあとに作ります。
+
+```bat
+pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe ^
+  -ConversionBundle <バンドルのフォルダー> -Version 0.1.0-beta.1 -Out <出力先>
+```
+
+スクリプトはフォルダー、`<名前>.zip`、`<名前>.zip.sha256` を書き出します。次の場合は作りません。
+
+- 変換バンドルにモデル（`*.gguf` または `models` フォルダー。D2）、Qt ライブラリ（LGPL-3.0。V1）が含まれる場合、実行ファイルが欠けている場合、Visual C++ ランタイムのファイルがそろっていない場合、それ以外のファイルがある場合。
+- 実行ファイルが `MZ` ヘッダーで始まらない場合。
+- `NOTICE.md` に確認待ちの印が残っている場合。`-AllowPendingNotices` を付けると、代わりに `…-not-for-release` という名前の試験用配布物を作り、`MANIFEST.txt` にもその旨を書きます。
+- 出力先がすでにある場合。
+
+インストール、更新、アンインストールの動きは、この構成から決まります。
+
+- **インストール**: 書き込みできる任意の場所にフォルダーを展開します。管理者権限は要りません。
+- **更新**: フォルダーを新しい版に置き換えます。設定、変換の学習、ユーザー辞書、ダウンロードしたモデルは配布物の外の `%LOCALAPPDATA%\trimasel\`（`StoragePaths`）にあるため、そのまま残ります。
+- **アンインストール**: フォルダーを削除します。データは、削除も選んだ場合を除いて残ります。`StoragePaths::remove_user_data` が削除するのは `%LOCALAPPDATA%\trimasel\` だけです。TRIMASEL は `%LOCALAPPDATA%\Mozc`、`LocalLow\Mozc`、Windows の IME 設定に書き込みません（M1 の `desktop_ime_profiles_and_pipes_are_untouched`）。
+
+## 3. Zenz モデル: 同意、ダウンロード、照合
+
+### 3.1 流れ
+
+1. 起動時、アプリは `StoragePaths::models` に対して `ModelStore::check(&ZENZ_V3_2_SMALL)` を呼びます。読むのはローカルのファイルだけです。`Missing` または `Invalid` のときは Zenz を無効のままにし、日本語入力は Zenz なしで動きます。`check` は、残っていた `.part` ファイルの削除、入手元の名前（`ggml-model-Q5_K_M.gguf`）で置かれたファイルの名前の変更、欠けた帰属表示ファイルの書き直しも行います。
+2. Zenz の設定を開くと、アプリは `ModelStore::consent_request(spec).dialog(lang)` を表示します。モデル名、作者、正確なサイズ（`73,871,936`バイト）、SHA-256、リビジョン `ef3e66e` に固定した入手元 URL、ライセンスとそのリンク、保存先、帰属表示の全文です。
+3. `ModelStore::download` に必要な `Consent` を返す `ConsentRequest::accept` は、ダイアログの承諾ボタンだけが呼びます。ほかの経路からダウンロードを始めることはできません。
+4. `download` は `zenz-v3.2-small-Q5_K_M.gguf.part` に書き込みます。サーバーが別のサイズを告げたときや、固定したサイズより多く送ってきたときは途中で止めます。サイズと SHA-256 を確かめてから正式な名前に変えます。一致しないとき、失敗したとき、取り消したときは途中のファイルを削除し、それまで導入していたモデルはそのまま残します。
+5. モデルの隣に帰属表示ファイル `zenz-v3.2-small-gguf.ATTRIBUTION.txt`（英語と日本語）を書きます。
+
+### 3.2 ネットワークにつながらない場合
+
+`ModelStore::install_from_file` は、利用者が自分で用意したファイル（たとえば別の端末で固定 URL からダウンロードしたもの）を受け取り、サイズと SHA-256 を確かめてからモデルフォルダーにコピーします。すでにモデルフォルダーにあるファイルは、コピーせずに名前を変えます。`ggml-model-Q5_K_M.gguf` を手でモデルフォルダーに置いた場合も、`check` が取り込みます。
+
+### 3.3 ファイル
+
+| `%LOCALAPPDATA%\trimasel\models\` 内のファイル | 書き込むもの |
+|---|---|
+| `zenz-v3.2-small-Q5_K_M.gguf` | 照合のあとに `download` または `install_from_file` が書きます。Mozkey のスコアラーが探す名前です。 |
+| `zenz-v3.2-small-gguf.ATTRIBUTION.txt` | 導入に成功したとき、および照合済みのモデルを見つけた `check` が書きます。 |
+| `zenz-v3.2-small-Q5_K_M.gguf.part` | ダウンロード中だけ存在します。 |
+
+### 3.4 変換サーバーがモデルを見つける場所
+
+フォークのブランチ `trimasel/v1.1.0` のスコアラーは、`mozc_zenz_scorer.exe` の隣の `models\zenz-v3.2-small-Q5_K_M.gguf` からしかモデルを読みません（`zenz_scorer/main.cc` の `LoadOptions`。`MOZC_ZENZ_MODEL` による上書きはデバッグビルドだけです）。一方、設計書（5.4節）と `StoragePaths::models` は、更新してもモデルが残るように `%LOCALAPPDATA%\trimasel\models\` に置きます。TRIMASEL は照合済みの場所を `TRIMASEL_MOZC_ZENZ_MODEL` として渡すようにしました（`MozcBackendConfig::zenz_model`、Mozkey のときだけ）。引き継いだ `TRIMASEL_MOZC_*` 変数を取り除く M1 の規則は、その前に適用されます。フォークはまだこの変数を読みません。6節の判断2を参照してください。
+
+### 3.5 M2 での組み込み方
+
+英語版3.5節のコード例のとおりです。モデルを導入しているときだけ `config.zenz.enabled` を有効にし、`config.zenz_model` に照合済みの場所を渡し、ライセンス画面には導入中のモデルだけを渡します。
+
+`ModelStore::remove` を呼ぶ前や、変換サーバーが開いているモデルを置き換える前には、変換サーバーを止めてください。Windows は開いているファイルを削除できません。
+
+## 4. Zenz の帰属表示の4か所（設計書6.2節）
+
+| 場所 | 実装 | 状態 |
+|---|---|---|
+| 1. ダウンロード同意画面 | `ConsentRequest::dialog`（`ConsentDialog::attribution`） | 内容は完成。描画は M2 |
+| 2. モデル導入中の「このアプリについて／ライセンス」画面 | `license_screen(lang, installed)` | 内容は完成。描画は M2 |
+| 3. モデルの隣のファイル | `ModelStore` が `zenz-v3.2-small-gguf.ATTRIBUTION.txt` を書く | 完成 |
+| 4. `NOTICE.md` | 6節「Optional components downloaded on request」 | 完成 |
+
+4か所とも `crates/trimasel-models/src/catalog.rs` の文面を使います。`NOTICE.md` と `docs/design.md` が同じ文面を含むことを単体試験で確かめているため、1か所だけ変えると試験が失敗します。ライセンス画面は `LICENSE` と `NOTICE.md` をコンパイル時に取り込むため、配布物に入るファイルと常に同じ内容を表示します。
+
+## 5. 試験
+
+```bat
+cargo test --workspace
+pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダー>
+```
+
+- `trimasel-models` の単体試験: SHA-256 の例示値、モデル一覧と帰属表示の整合、ダイアログの内容、`NOTICE.md` が必要な上流の表記と `Cargo.lock` の全クレートを含むこと、ライセンス画面がモデル導入中だけ帰属表示を出すこと。
+- `trimasel-models/tests/store.rs`: 同意付きのダウンロード、チェックサムの不一致、長すぎる本文と途中で切れた本文、告げられたサイズの違い、取り消し、通信失敗時に前のモデルが残ること、固定した HTTPS の URL、壊れたファイル、置かれたファイルの取り込み、帰属表示の書き直し、手動導入（コピーと名前の変更）、削除。偽のダウンローダーを使い、ネットワークは使いません。
+- `trimasel-platform`: URL の解析（HTTPS のみ）、`remove_user_data`（`trimasel` フォルダーだけを削除し、隣の `Mozc` フォルダーを残し、想定外の場所を拒否する）。
+- `trimasel-mozc`: モデルの場所が Mozkey のサーバーの環境にだけ渡ること。
+- Windows だけで、既定では実行しない試験: `trimasel-models/tests/network.rs` は WinHTTP で本物のモデルをダウンロードして照合します。`set TRIMASEL_TEST_ALLOW_NETWORK=1` のうえで `cargo test -p trimasel-models --test network -- --ignored` を実行します。
+
+## 6. 残件と判断事項
+
+`NOTICE.md` の確認待ちの印（どれか1つでも残るとリリース用の配布物は作れません）:
+
+1. M2〜M5 で追加されるクレート。
+2. 変換サーバーの実行ファイルに実際にリンクされる部品の一覧（V2 で未確定）。
+3. `llama-server.exe` のビルド設定: Web UI の資産と TLS ライブラリの有無。
+4. Visual C++ ランタイムのファイルの再頒布条件、または静的リンク。
+5. M2 が同梱する場合の `openvr_api.dll`。
+6. M3 の英単語リスト。
+
+保守担当者の判断が必要な事項:
+
+1. **最初のベータの配布形式**: (a) ポータブル ZIP のみ（実装済み。新しいツールも管理者権限も不要）。(b) インストーラー（WiX または Inno Setup）を加える。ツールの14日ルールとライセンスの確認、Windows でのインストール・更新・アンインストールの試験が必要です。推奨は最初のベータでは (a) です。
+2. **スコアラーが読むモデルの場所**: (a) リリースビルドのスコアラーが `TRIMASEL_MOZC_ZENZ_MODEL` を読むパッチをフォークに加える（`zenz_scorer/main.cc` の小さな変更。モデルは `%LOCALAPPDATA%\trimasel\models\` に置かれ、更新しても残ります）。(b) モデルを配布物フォルダー内の `conversion\models\` に置く（今のフォークのままで動きますが、フォルダーを置き換える更新でモデルが消え、フォルダーに書き込める必要があります）。推奨は (a) です。
+3. **Visual C++ ランタイム**: (a) ポータブル MSVC 14.44 の再頒布条件を確認し、3つの DLL を同梱し続ける。(b) フォークと llama.cpp のビルドで C++ ランタイムを静的リンクする。推奨は (b) です。オープンソースでないファイルを配布物からなくせるためです。
+
+M2〜M5 が必要なため、この作業単位では行っていないこと: ダイアログとライセンス画面の描画、UI での「データも削除する」の選択、利用者ガイド（英語と日本語）、実際の配布物を使った Windows でのインストール・更新・アンインストールの試験。
