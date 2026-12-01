@@ -90,7 +90,7 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 ## 4. Session rules
 
 1. **One session at a time.** A new `open_keyboard` from any connection ends the current session: its client gets `keyboard_closed` (`superseded`) before the new client gets `keyboard_opened`.
-2. **Disconnects.** When a client disconnects or stays silent for 30 s (no frame, including no `pong` to TRIMASEL's `ping`), TRIMASEL ends its session (`client_closed`) and keeps serving everyone else. Nothing is sent to the gone client.
+2. **Disconnects.** When a client disconnects or stays silent for 30 s (no frame, including no `pong` to TRIMASEL's `ping`), TRIMASEL ends its session (`client_closed`) and keeps serving everyone else. Nothing is sent to the gone client. When TRIMASEL closes a connection itself, the client has 2 s to read the last frames before the stream is shut down; a client that stops reading cannot hold the connection open.
 3. **Field context.** For every field except `password`, the text before the cursor (or selection) goes to `ConversionEngine::set_context` as `preceding_text`, and the text after it as `following_text`, each trimmed to 256 characters next to the cursor. TRIMASEL refreshes the context after each commit and from every `commit_ack` that carries `updated_text`.
 4. **Password fields.** TRIMASEL creates no conversion session for a `password` field. `initial_text` and the typed keys never reach the conversion engine, nothing is learned, and no `composition_update` is sent. Printable ASCII keys are committed one by one; other characters are not committed. A password field never keeps a draft, and opening a field as `password` discards any draft it had before.
 5. **Keys outside a composition.** `Enter` submits (`commit` with `submit_field: true`), or inserts `\n` in a `multiline` field. `Backspace` and `Delete` edit TRIMASEL's model of the field and send a `replace_all` commit with the new text and `cursor_pos`. When a commit was refused without `updated_text`, the model may be wrong, so these keys are not sent until a later `commit_ack` brings `updated_text`. Arrow keys, `Home`, `End`, and `Tab` are not sent to the client in `v1`.
@@ -154,7 +154,15 @@ Release dates come from crates.io; licenses come from the `license` field and th
 
 ## 8. Not verified yet
 
-- **Windows run.** These changes were built and tested on Linux (Unix domain socket). The Windows adapter passed `cargo clippy --target x86_64-pc-windows-msvc` but has not run: the Named Pipe tests, the DACL check, and the transport tests over the pipe still need `cargo test --workspace` on Windows.
+- **Windows run.** These changes were built and tested on Linux (Unix domain socket). The Windows adapter passed `cargo clippy --target x86_64-pc-windows-msvc` but has not run. `cargo test --workspace` on Windows still has to confirm the Named Pipe tests and the transport tests over the pipe. The Named Pipe tests cover these behaviors:
+  - The DACL holds exactly one entry, which allows the current user.
+  - A second server on the same name is refused.
+  - After shutdown, no read or write succeeds.
+  - A zero-byte write does not end the stream.
+  - Data written before the server closes is still read.
+
+  Run them once under a local account and once under an Entra ID account, whose SIDs start with `S-1-12-1-`.
+- **Pipe name hardening.** If creating the next pipe instance fails after a client connects, the name can become free once that connection closes. A later instance is then created without `FILE_FLAG_FIRST_PIPE_INSTANCE`. Checking the owner of every later instance would close this gap; it is left until it can be tested on Windows.
 - **ASTAROT thin receiver.** No end-to-end check with ASTAROT's receiver has been run, and no versions can be recorded yet. It needs ASTAROT's receiver built against Section 3 of this document, and the M2 overlay for real VR text entry; until then the headless host stands in for the overlay.
 - **Mozkey through the host.** `--engine mozkey` has not been run; the M1 bundle tests cover the context path into Mozc (`set_context`).
 
@@ -252,7 +260,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 ## 4. セッションの規則
 
 1. **同時に1セッション。** どの接続から `open_keyboard` が来ても、今のセッションは終わります。前のクライアントに `keyboard_closed`（`superseded`）を送ってから、新しいクライアントに `keyboard_opened` を送ります。
-2. **切断。** クライアントが切断したとき、または30秒間何も送ってこないとき（TRIMASEL の `ping` への `pong` がない場合を含む）、TRIMASEL はそのセッションを終えて（`client_closed`）、ほかの接続への提供を続けます。切断したクライアントには何も送りません。
+2. **切断。** クライアントが切断したとき、または30秒間何も送ってこないとき（TRIMASEL の `ping` への `pong` がない場合を含む）、TRIMASEL はそのセッションを終えて（`client_closed`）、ほかの接続への提供を続けます。切断したクライアントには何も送りません。TRIMASEL の側から接続を閉じるときは、クライアントが最後のフレームを読むために2秒待ってから通信路を閉じます。読むのをやめたクライアントが接続を開いたままにすることはできません。
 3. **入力欄の文脈。** `password` 以外の入力欄では、カーソル（または選択範囲）より前の文字を `preceding_text`、後ろの文字を `following_text` として `ConversionEngine::set_context` に渡します。どちらもカーソルに近い側の256文字までに切り詰めます。確定のたびと、`updated_text` 付きの `commit_ack` を受けるたびに文脈を更新します。
 4. **パスワード欄。** `password` の入力欄には変換セッションを作りません。`initial_text` も打ったキーも変換エンジンには届かず、何も学習せず、`composition_update` も送りません。印字可能な ASCII のキーを1文字ずつ確定し、それ以外の文字は確定しません。パスワード欄は下書きを持たず、`password` として開いた入力欄に以前の下書きがあれば捨てます。
 5. **未確定の文字がないときのキー。** `Enter` は送信（`submit_field: true` の `commit`）になり、`multiline` の入力欄では `\n` を挿入します。`Backspace` と `Delete` は TRIMASEL の入力欄モデルを編集し、新しい文字列と `cursor_pos` を `replace_all` の確定で送ります。`updated_text` なしで確定が拒否された後はモデルがずれている可能性があるため、後の `commit_ack` で `updated_text` が届くまでこれらのキーは送りません。矢印キー、`Home`、`End`、`Tab` は `v1` ではクライアントへ送りません。
@@ -316,6 +324,14 @@ cargo test --workspace
 
 ## 8. 未検証の事項
 
-- **Windows での実行。** 今回の変更は Linux（Unix ドメインソケット）でビルドと試験をしました。Windows 実装は `cargo clippy --target x86_64-pc-windows-msvc` を通りましたが、まだ動かしていません。名前付きパイプの試験、DACL の確認、パイプ越しの通信試験は、Windows で `cargo test --workspace` を実行して確かめる必要があります。
+- **Windows での実行。** 今回の変更は Linux（Unix ドメインソケット）でビルドと試験をしました。Windows 実装は `cargo clippy --target x86_64-pc-windows-msvc` を通りましたが、まだ動かしていません。名前付きパイプの試験とパイプ越しの通信試験は、Windows で `cargo test --workspace` を実行して確かめる必要があります。名前付きパイプの試験は次の動作を確認します。
+  - DACL の項目が現在の利用者を許可する1つだけであること。
+  - 同じ名前の2つ目のサーバーが拒否されること。
+  - 終了後は読み書きが成功しないこと。
+  - 0バイトの書き込みで通信が終わらないこと。
+  - サーバーが閉じる前に書いたデータを読めること。
+
+  ローカルアカウントと、SID が `S-1-12-1-` で始まる Entra ID のアカウントの両方で実行してください。
+- **パイプ名の保護の強化。** クライアントの接続後に次のパイプのインスタンスを作れなかった場合、その接続が閉じた時点で名前が空く可能性があります。その後のインスタンスは `FILE_FLAG_FIRST_PIPE_INSTANCE` なしで作られます。後から作るインスタンスごとに所有者を確かめればこの隙間はなくなりますが、Windows で試験できるようになるまで見送りました。
 - **ASTAROT の薄い受信側。** ASTAROT の受信側との結合試験はまだ行っておらず、記録できる版もありません。この文書の3章に沿って作った ASTAROT 側の受信部と、実際の VR 入力欄での入力には M2 のオーバーレイが必要です。それまでは画面なしのホストがオーバーレイの代わりを務めます。
 - **ホスト経由の Mozkey。** `--engine mozkey` はまだ動かしていません。Mozc への文脈の受け渡し（`set_context`）は M1 のバンドル試験で確認しています。

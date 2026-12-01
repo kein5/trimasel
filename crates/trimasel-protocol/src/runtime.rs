@@ -24,6 +24,9 @@ use crate::server::{ConnId, HostEvent, Output, ProtocolServer};
 const OUTBOX: usize = 256;
 /// Events queued for the core before readers wait.
 const INBOX: usize = 1024;
+/// Time a closing connection gets to receive its last frames before its
+/// stream is shut down, even if the client stopped reading.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 /// Overlay input forwarded to the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,9 +54,12 @@ struct Connection {
 }
 
 impl Connection {
-    /// Lets the writer send what is queued, then close the stream.
-    fn finish(self) {
+    /// Lets the writer send what is queued, then close the stream. Returns
+    /// the shutdown to run if the writer has not finished by
+    /// [`CLOSE_GRACE`] (a client that stopped reading blocks it).
+    fn finish(self) -> Box<dyn Fn() + Send> {
         drop(self.outbox);
+        self.shutdown
     }
 
     /// Closes the stream now.
@@ -263,15 +269,60 @@ fn spawn_reader<S: IpcStream>(id: ConnId, stream: S, tx: SyncSender<Event>) {
         });
 }
 
+/// Open connections and connections being closed.
+#[derive(Default)]
+struct Links {
+    conns: HashMap<ConnId, Connection>,
+    /// Shutdowns to run at their deadline (see [`Connection::finish`]).
+    closing: Vec<(Instant, Box<dyn Fn() + Send>)>,
+}
+
+impl Links {
+    fn finish(&mut self, id: ConnId) {
+        if let Some(c) = self.conns.remove(&id) {
+            self.closing
+                .push((Instant::now() + CLOSE_GRACE, c.finish()));
+        }
+    }
+
+    fn abort(&mut self, id: ConnId) {
+        if let Some(c) = self.conns.remove(&id) {
+            c.abort();
+        }
+    }
+
+    /// Shuts down connections whose grace period has passed.
+    fn expire(&mut self, now: Instant) {
+        self.closing.retain(|(at, shutdown)| {
+            if *at <= now {
+                shutdown();
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.closing.iter().map(|(at, _)| *at).min()
+    }
+}
+
 fn core_loop<E: ConversionEngine>(
     mut server: ProtocolServer<E>,
     rx: Receiver<Event>,
     events: mpsc::Sender<HostEvent>,
 ) {
-    let mut conns: HashMap<ConnId, Connection> = HashMap::new();
+    let mut links = Links::default();
     loop {
         let now = Instant::now();
-        let event = match server.next_wakeup(now) {
+        links.expire(now);
+        let wake = server
+            .next_wakeup(now)
+            .into_iter()
+            .chain(links.next_deadline())
+            .min();
+        let event = match wake {
             Some(at) => match rx.recv_timeout(at.saturating_duration_since(now)) {
                 Ok(e) => Some(e),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -286,7 +337,7 @@ fn core_loop<E: ConversionEngine>(
         let out = match event {
             None => server.poll(now),
             Some(Event::Accepted(id, c)) => {
-                conns.insert(id, c);
+                links.conns.insert(id, c);
                 server.connect(id, now)
             }
             Some(Event::Frame(id, frame)) => match &frame {
@@ -294,9 +345,7 @@ fn core_loop<E: ConversionEngine>(
                 Err(e) => server.receive(id, Err(e), now),
             },
             Some(Event::Closed(id)) => {
-                if let Some(c) = conns.remove(&id) {
-                    c.abort();
-                }
+                links.abort(id);
                 server.disconnect(id)
             }
             Some(Event::Host(command)) => match command {
@@ -310,32 +359,44 @@ fn core_loop<E: ConversionEngine>(
             },
             Some(Event::Shutdown) => {
                 let out = server.shutdown();
-                apply(&mut server, &mut conns, out, &events);
+                apply(&mut server, &mut links, out, &events);
                 break;
             }
         };
-        apply(&mut server, &mut conns, out, &events);
+        apply(&mut server, &mut links, out, &events);
         // Keep pings and timeouts running while events arrive back to back.
         let now = Instant::now();
         if server.next_wakeup(now).is_some_and(|at| at <= now) {
             let out = server.poll(now);
-            apply(&mut server, &mut conns, out, &events);
+            apply(&mut server, &mut links, out, &events);
         }
     }
-    for (_, c) in conns.drain() {
-        c.finish();
+    let ids: Vec<ConnId> = links.conns.keys().copied().collect();
+    for id in ids {
+        links.finish(id);
+    }
+    // Give the writers their grace period without delaying the caller.
+    if !links.closing.is_empty() {
+        let _ = std::thread::Builder::new()
+            .name("trimasel-ipc-linger".into())
+            .spawn(move || {
+                while let Some(at) = links.next_deadline() {
+                    std::thread::sleep(at.saturating_duration_since(Instant::now()));
+                    links.expire(Instant::now());
+                }
+            });
     }
 }
 
 fn apply<E: ConversionEngine>(
     server: &mut ProtocolServer<E>,
-    conns: &mut HashMap<ConnId, Connection>,
+    links: &mut Links,
     out: Output,
     events: &mpsc::Sender<HostEvent>,
 ) {
     let mut stuck = Vec::new();
     for (id, message) in out.messages {
-        if let Some(c) = conns.get(&id)
+        if let Some(c) = links.conns.get(&id)
             && c.outbox.try_send(message.encode()).is_err()
             && !stuck.contains(&id)
         {
@@ -343,18 +404,47 @@ fn apply<E: ConversionEngine>(
         }
     }
     for id in out.disconnect {
-        if let Some(c) = conns.remove(&id) {
-            c.finish();
-        }
+        links.finish(id);
     }
     for e in out.events {
         let _ = events.send(e);
     }
     for id in stuck {
-        if let Some(c) = conns.remove(&id) {
-            c.abort();
+        if links.conns.contains_key(&id) {
+            links.abort(id);
             let more = server.disconnect(id);
-            apply(server, conns, more, events);
+            apply(server, links, more, events);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn closing_connections_are_shut_down_after_the_grace_period() {
+        let shut = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&shut);
+        let (outbox, _queue) = mpsc::sync_channel(1);
+        let mut links = Links::default();
+        links.conns.insert(
+            7,
+            Connection {
+                outbox,
+                shutdown: Box::new(move || flag.store(true, Ordering::SeqCst)),
+            },
+        );
+        let start = Instant::now();
+        links.finish(7);
+        assert!(links.conns.is_empty());
+        let deadline = links.next_deadline().unwrap();
+        assert!(deadline >= start + CLOSE_GRACE);
+        links.expire(deadline - Duration::from_millis(1));
+        assert!(!shut.load(Ordering::SeqCst));
+        links.expire(deadline);
+        assert!(shut.load(Ordering::SeqCst));
+        assert!(links.next_deadline().is_none());
     }
 }

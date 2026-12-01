@@ -74,8 +74,10 @@ pub trait IpcStream: io::Read + io::Write + Send + fmt::Debug + Sized + 'static 
     /// another writes.
     fn try_clone(&self) -> io::Result<Self>;
 
-    /// Ends the connection for every handle. Blocked and later reads return
-    /// end of stream (`Ok(0)`); later writes fail.
+    /// Ends the connection for every handle in this process: blocked and
+    /// later reads on any clone return end of stream (`Ok(0)`), and later
+    /// writes fail. The other end sees the end of the stream once every
+    /// handle of the connection is dropped (on Unix, right away).
     fn shutdown(&self);
 }
 

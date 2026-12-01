@@ -27,7 +27,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
-    SDDL_REVISION_1, SE_KERNEL_OBJECT,
+    SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
     EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
@@ -344,9 +344,10 @@ impl NamedPipeListener {
             return Ok(Connect::Stopped);
         }
         if wait != WAIT_OBJECT_0 {
+            let e = os("WaitForMultipleObjects");
             // SAFETY: as above.
             unsafe { cancel_and_drain(pipe, &ov) };
-            return Err(os("WaitForMultipleObjects"));
+            return Err(e);
         }
         let mut n = 0u32;
         // SAFETY: the operation has completed.
@@ -388,11 +389,12 @@ impl IpcListener for NamedPipeListener {
                     *pending = self.create_instance(false).ok();
                     return NamedPipeStream::from_handle(pipe).map_err(io_error("CreateEventW"));
                 }
-                Connect::Gone => {}
-                Connect::Stopped => {
-                    *pending = Some(pipe);
-                    return Err(TransportError::Closed);
+                Connect::Gone => {
+                    // Create the replacement before this instance closes,
+                    // so the name never becomes free.
+                    *pending = Some(self.create_instance(false)?);
                 }
+                Connect::Stopped => return Err(TransportError::Closed),
             }
         }
     }
@@ -416,6 +418,11 @@ impl StreamInner {
     /// Runs one overlapped read or write issued by `start`. Returns the
     /// bytes transferred, or `None` when the stream was shut down.
     fn run(&self, start: impl FnOnce(*mut OVERLAPPED) -> BOOL) -> io::Result<Option<u32>> {
+        // An operation that could complete at once would otherwise still
+        // succeed after shutdown.
+        if is_signaled(&self.shutdown) {
+            return Ok(None);
+        }
         let event = new_event()?;
         // SAFETY: OVERLAPPED is plain data; all-zero is its initial state.
         let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
@@ -504,7 +511,7 @@ impl NamedPipeStream {
         let status = unsafe {
             GetSecurityInfo(
                 self.inner.pipe.raw(),
-                SE_KERNEL_OBJECT,
+                SE_FILE_OBJECT,
                 info,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
@@ -555,7 +562,7 @@ fn owned_by(pipe: &OwnedHandle, user: &UserSid) -> Result<bool, TransportError> 
     let status = unsafe {
         GetSecurityInfo(
             pipe.raw(),
-            SE_KERNEL_OBJECT,
+            SE_FILE_OBJECT,
             OWNER_SECURITY_INFORMATION,
             &mut owner,
             std::ptr::null_mut(),
@@ -587,16 +594,21 @@ impl io::Read for NamedPipeStream {
         let len = buf.len().min(u32::MAX as usize) as u32;
         let ptr = buf.as_mut_ptr();
         let pipe = self.inner.pipe.raw();
-        // SAFETY: `buf` stays borrowed until `run` returns, and `run`
-        // completes or cancels and drains the operation before returning.
-        let result = self
-            .inner
-            .run(|ov| unsafe { ReadFile(pipe, ptr, len, std::ptr::null_mut(), ov) });
-        match result {
-            Ok(Some(n)) => Ok(n as usize),
-            Ok(None) => Ok(0),
-            Err(e) if is_disconnect(&e) => Ok(0),
-            Err(e) => Err(e),
+        loop {
+            // SAFETY: `buf` stays borrowed until `run` returns, and `run`
+            // completes or cancels and drains the operation before returning.
+            let result = self
+                .inner
+                .run(|ov| unsafe { ReadFile(pipe, ptr, len, std::ptr::null_mut(), ov) });
+            return match result {
+                // A successful zero-byte read means the peer wrote zero
+                // bytes; the end of the stream comes as ERROR_BROKEN_PIPE.
+                Ok(Some(0)) => continue,
+                Ok(Some(n)) => Ok(n as usize),
+                Ok(None) => Ok(0),
+                Err(e) if is_disconnect(&e) => Ok(0),
+                Err(e) => Err(e),
+            };
         }
     }
 }
@@ -655,7 +667,9 @@ mod tests {
     fn endpoint_names_the_current_user() {
         let e = local_protocol_endpoint().unwrap();
         let sid = e.strip_prefix(LOCAL_PIPE_PREFIX).unwrap();
-        assert!(sid.starts_with("S-1-5-"), "{e}");
+        // Local and domain accounts start with S-1-5-, Entra ID accounts
+        // with S-1-12-1-.
+        assert!(sid.starts_with("S-1-"), "{e}");
     }
 
     #[test]
@@ -677,25 +691,133 @@ mod tests {
         assert_eq!(client.read(&mut [0u8; 4]).unwrap(), 0);
     }
 
+    /// The DACL of the pipe as (ACE type, access mask, SID is the current
+    /// user) for each entry, read with the ACL API so SDDL aliases do not
+    /// matter.
+    fn dacl_entries(stream: &NamedPipeStream) -> Vec<(u8, u32, bool)> {
+        use windows_sys::Win32::Security::{
+            ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
+            DACL_SECURITY_INFORMATION, GetAce, GetAclInformation,
+        };
+        let user = UserSid::current().unwrap();
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: valid pipe handle; `dacl` points into `sd`, freed below.
+        let status = unsafe {
+            GetSecurityInfo(
+                stream.inner.pipe.raw(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut dacl,
+                std::ptr::null_mut(),
+                &mut sd,
+            )
+        };
+        assert_eq!(status, 0);
+        assert!(!dacl.is_null(), "a null DACL would allow everyone");
+        // SAFETY: ACL_SIZE_INFORMATION is plain data.
+        let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: `dacl` is valid; `info` has the requested size.
+        let ok = unsafe {
+            GetAclInformation(
+                dacl,
+                (&mut info as *mut ACL_SIZE_INFORMATION).cast(),
+                std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+                AclSizeInformation,
+            )
+        };
+        assert_ne!(ok, 0);
+        let mut entries = Vec::new();
+        for i in 0..info.AceCount {
+            let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+            // SAFETY: `i` is below the ACE count of a valid ACL.
+            assert_ne!(unsafe { GetAce(dacl, i, &mut ace) }, 0);
+            // SAFETY: every ACE starts with an ACE_HEADER.
+            let header = unsafe { *ace.cast::<ACE_HEADER>() };
+            // SAFETY: allowed and denied ACEs share the ACCESS_ALLOWED_ACE
+            // layout (header, mask, SID).
+            let (mask, sid) = unsafe {
+                let a = ace.cast::<ACCESS_ALLOWED_ACE>();
+                ((*a).Mask, std::ptr::addr_of_mut!((*a).SidStart).cast())
+            };
+            // SAFETY: both SIDs are valid.
+            let is_user = unsafe { EqualSid(sid, user.psid()) } != 0;
+            entries.push((header.AceType, mask, is_user));
+        }
+        // SAFETY: allocated by GetSecurityInfo.
+        unsafe {
+            LocalFree(sd as HLOCAL);
+        }
+        entries
+    }
+
     #[test]
     fn dacl_allows_only_the_current_user() {
+        /// `ACCESS_ALLOWED_ACE_TYPE` from `winnt.h`.
+        const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
         let listener = NamedPipeListener::bind(&unique("dacl")).unwrap();
         let client = NamedPipeStream::connect(listener.endpoint(), Duration::from_secs(2)).unwrap();
-        let sid = current_user_sid().unwrap();
         let sddl = client.security_sddl().unwrap();
-        assert!(sddl.starts_with(&format!("O:{sid}D:")), "{sddl}");
-        let dacl = &sddl[sddl.find("D:").unwrap() + 2..];
-        assert!(dacl.starts_with('P'), "DACL is not protected: {sddl}");
-        let aces: Vec<&str> = dacl
-            .split('(')
-            .skip(1)
-            .map(|a| a.trim_end_matches(')'))
-            .collect();
-        assert_eq!(aces.len(), 1, "{sddl}");
-        let fields: Vec<&str> = aces[0].split(';').collect();
-        assert_eq!(fields[0], "A", "{sddl}");
-        assert!(matches!(fields[2], "FA" | "GA"), "{sddl}");
-        assert_eq!(fields[5], sid, "{sddl}");
+        let entries = dacl_entries(&client);
+        assert_eq!(entries.len(), 1, "{sddl}");
+        let (ace_type, mask, is_user) = entries[0];
+        assert_eq!(ace_type, ACCESS_ALLOWED_ACE_TYPE, "{sddl}");
+        assert!(is_user, "{sddl}");
+        assert_ne!(mask, 0, "{sddl}");
+        let user = UserSid::current().unwrap();
+        assert!(owned_by(&client.inner.pipe, &user).unwrap(), "{sddl}");
+    }
+
+    #[test]
+    fn shutdown_stops_io_that_could_complete_at_once() {
+        let listener = NamedPipeListener::bind(&unique("shutnow")).unwrap();
+        let mut client =
+            NamedPipeStream::connect(listener.endpoint(), Duration::from_secs(2)).unwrap();
+        let mut server = listener.accept().unwrap();
+        client.write_all(b"queued\n").unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        server.shutdown();
+        assert_eq!(server.read(&mut [0u8; 16]).unwrap(), 0);
+        assert!(server.write_all(b"x").is_err());
+    }
+
+    #[test]
+    fn zero_byte_write_does_not_end_the_stream() {
+        let listener = NamedPipeListener::bind(&unique("zero")).unwrap();
+        let mut client =
+            NamedPipeStream::connect(listener.endpoint(), Duration::from_secs(2)).unwrap();
+        let mut server = listener.accept().unwrap();
+        let pipe = client.inner.pipe.raw();
+        let event = new_event().unwrap();
+        // SAFETY: OVERLAPPED is plain data; all-zero is its initial state.
+        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+        ov.hEvent = event.raw();
+        let mut written = 0u32;
+        // SAFETY: a zero-length write reads no buffer; GetOverlappedResult
+        // waits until the kernel is done with `ov`.
+        unsafe {
+            WriteFile(pipe, std::ptr::null(), 0, std::ptr::null_mut(), &mut ov);
+            GetOverlappedResult(pipe, &ov, &mut written, 1);
+        }
+        client.write_all(b"ok\n").unwrap();
+        let mut buf = [0u8; 3];
+        server.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"ok\n");
+    }
+
+    #[test]
+    fn data_written_before_a_server_close_is_still_read() {
+        let listener = NamedPipeListener::bind(&unique("linger")).unwrap();
+        let mut client =
+            NamedPipeStream::connect(listener.endpoint(), Duration::from_secs(2)).unwrap();
+        let mut server = listener.accept().unwrap();
+        server.write_all(b"last words\n").unwrap();
+        drop(server);
+        let mut text = Vec::new();
+        client.read_to_end(&mut text).unwrap();
+        assert_eq!(text, b"last words\n");
     }
 
     #[test]

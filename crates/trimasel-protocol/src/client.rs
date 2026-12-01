@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use trimasel_platform::IpcStream;
 
-use crate::frame::{FrameReader, write_frame};
+use crate::frame::FrameReader;
 use crate::message::{ClientMessage, ServerMessage, WireMessage};
 
 /// What the client received.
@@ -42,20 +42,63 @@ impl std::fmt::Display for RecvError {
 
 impl std::error::Error for RecvError {}
 
+/// The stream halves shared by a client, its reader thread, and its
+/// senders. Both are emptied on close, so the connection's handles are
+/// released and the other end sees the end of the stream.
+#[derive(Debug)]
+struct Shared<S> {
+    /// Used for sending; held while a write is blocked.
+    writer: Mutex<Option<S>>,
+    /// Used only to shut the stream down, so closing never waits for a
+    /// blocked write.
+    closer: Mutex<Option<S>>,
+}
+
+impl<S: IpcStream> Shared<S> {
+    fn write(&self, bytes: &[u8]) -> io::Result<()> {
+        let mut w = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let stream = w
+            .as_mut()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "connection closed"))?;
+        stream.write_all(bytes)?;
+        stream.flush()
+    }
+
+    fn write_frame(&self, frame: &str) -> io::Result<()> {
+        let mut bytes = Vec::with_capacity(frame.len() + 1);
+        bytes.extend_from_slice(frame.as_bytes());
+        bytes.push(b'\n');
+        self.write(&bytes)
+    }
+
+    fn close(&self) {
+        let closer = self.closer.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(c) = closer {
+            // Wakes a blocked write and the reader thread.
+            c.shutdown();
+        }
+        self.writer.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+}
+
 /// One connection to TRIMASEL. A reader thread decodes incoming frames and,
 /// when `auto_pong` is set, answers `ping` right away.
 #[derive(Debug)]
 pub struct ProtocolClient<S: IpcStream> {
-    writer: Arc<Mutex<S>>,
+    shared: Arc<Shared<S>>,
     incoming: Receiver<Incoming>,
 }
 
 impl<S: IpcStream> ProtocolClient<S> {
     pub fn new(stream: S, auto_pong: bool) -> io::Result<Self> {
         let reader = stream.try_clone()?;
-        let writer = Arc::new(Mutex::new(stream));
+        let closer = stream.try_clone()?;
+        let shared = Arc::new(Shared {
+            writer: Mutex::new(Some(stream)),
+            closer: Mutex::new(Some(closer)),
+        });
         let (tx, incoming) = mpsc::channel();
-        let pong_writer = Arc::clone(&writer);
+        let pong = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("trimasel-ipc-client".into())
             .spawn(move || {
@@ -65,10 +108,7 @@ impl<S: IpcStream> ProtocolClient<S> {
                         Ok(line) => match ServerMessage::decode(&line) {
                             Ok(m) => {
                                 if let (true, ServerMessage::Ping(p)) = (auto_pong, &m) {
-                                    let pong = ClientMessage::Pong(*p).encode();
-                                    let mut w =
-                                        pong_writer.lock().unwrap_or_else(|e| e.into_inner());
-                                    let _ = write_frame(&mut *w, &pong);
+                                    let _ = pong.write_frame(&ClientMessage::Pong(*p).encode());
                                 }
                                 Incoming::Message(m)
                             }
@@ -82,13 +122,13 @@ impl<S: IpcStream> ProtocolClient<S> {
                 }
                 let _ = tx.send(Incoming::Closed);
             })?;
-        Ok(Self { writer, incoming })
+        Ok(Self { shared, incoming })
     }
 
     /// A handle that can send from another thread.
     pub fn sender(&self) -> ClientSender<S> {
         ClientSender {
-            writer: Arc::clone(&self.writer),
+            shared: Arc::clone(&self.shared),
         }
     }
 
@@ -99,15 +139,12 @@ impl<S: IpcStream> ProtocolClient<S> {
 
     /// Sends one frame as given (for malformed-frame tests).
     pub fn send_frame(&self, frame: &str) -> io::Result<()> {
-        let mut w = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        write_frame(&mut *w, frame)
+        self.shared.write_frame(frame)
     }
 
     /// Sends raw bytes (for framing tests).
     pub fn send_bytes(&self, bytes: &[u8]) -> io::Result<()> {
-        let mut w = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        w.write_all(bytes)?;
-        w.flush()
+        self.shared.write(bytes)
     }
 
     /// Next item, or `None` after `timeout`.
@@ -142,25 +179,23 @@ impl<S: IpcStream> ProtocolClient<S> {
         }
     }
 
-    /// Closes the connection.
+    /// Closes the connection. A blocked send returns an error, and TRIMASEL
+    /// sees the end of the stream once the reader thread has stopped.
     pub fn close(&self) {
-        self.writer
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .shutdown();
+        self.shared.close();
     }
 }
 
 /// Sending half of a [`ProtocolClient`], usable from any thread.
 #[derive(Debug)]
 pub struct ClientSender<S: IpcStream> {
-    writer: Arc<Mutex<S>>,
+    shared: Arc<Shared<S>>,
 }
 
 impl<S: IpcStream> Clone for ClientSender<S> {
     fn clone(&self) -> Self {
         Self {
-            writer: Arc::clone(&self.writer),
+            shared: Arc::clone(&self.shared),
         }
     }
 }
@@ -168,16 +203,12 @@ impl<S: IpcStream> Clone for ClientSender<S> {
 impl<S: IpcStream> ClientSender<S> {
     /// Sends one frame as given.
     pub fn send_frame(&self, frame: &str) -> io::Result<()> {
-        let mut w = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        write_frame(&mut *w, frame)
+        self.shared.write_frame(frame)
     }
 
     /// Closes the connection.
     pub fn close(&self) {
-        self.writer
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .shutdown();
+        self.shared.close();
     }
 }
 
