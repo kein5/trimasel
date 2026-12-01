@@ -3,7 +3,8 @@
 //! Mozc on Linux serves its session IPC on an abstract Unix domain socket.
 //! This transport is compiled on Unix targets but has not been tested
 //! against a Linux Mozc server yet. A Linux `ProcessSupervisor`
-//! (`PR_SET_PDEATHSIG`, process groups, or pidfd) is not implemented yet.
+//! (`PR_SET_PDEATHSIG`, process groups, or pidfd) and a Linux `TextEmitter`
+//! (X11, Wayland, or uinput) are not implemented yet.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
