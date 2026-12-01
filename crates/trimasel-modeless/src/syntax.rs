@@ -1,0 +1,281 @@
+//! Syntactic ASCII signals: URLs, e-mail addresses, paths, mentions, tags,
+//! identifiers, version strings, and number blocks.
+
+/// A syntax pattern that marks a token as ASCII.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Syntax {
+    /// `https://...`, `www.example.com`, `example.co.jp/path`.
+    Url,
+    /// `name@example.com`.
+    Email,
+    /// `C:\Users`, `/usr/bin`, `./file`, `~/notes`.
+    Path,
+    /// `@name`.
+    Mention,
+    /// `#tag`.
+    Tag,
+    /// `snake_case`, `camelCase`, letters followed by digits (`user123`), or
+    /// letters joined by programming symbols (`a=b`, `x+y`).
+    Identifier,
+    /// `v1.2`, `1.2.3`.
+    Version,
+    /// Digits with number punctuation only (`123`, `1,000`, `10:30`,
+    /// `50%`).
+    Number,
+    /// English contraction (`let's`, `don't`).
+    Contraction,
+}
+
+/// Top-level domains that mark `label.label` as a host name. Kept short on
+/// purpose: Japanese sentences typed without spaces (`hai.sorede`) must not
+/// look like host names.
+const TLDS: &[&str] = &[
+    "com", "net", "org", "io", "jp", "dev", "app", "gg", "tv", "info", "edu", "gov", "uk", "us",
+    "de", "fr", "kr", "tw", "cn", "ai", "xyz", "moe",
+];
+
+/// Punctuation that may surround a word (`"hello,"`, `(ok)`) without being
+/// part of it.
+pub fn is_edge_punctuation(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ','
+            | '!'
+            | '?'
+            | ';'
+            | ':'
+            | '('
+            | ')'
+            | '['
+            | ']'
+            | '{'
+            | '}'
+            | '"'
+            | '\''
+            | '。'
+            | '、'
+            | '！'
+            | '？'
+            | '「'
+            | '」'
+            | '『'
+            | '』'
+            | '（'
+            | '）'
+    )
+}
+
+/// Sentence punctuation that may also appear inside a Japanese composition
+/// typed without spaces (`sou,demo` -> `そう、でも`).
+pub fn is_sentence_punctuation(c: char) -> bool {
+    matches!(c, '.' | ',' | '!' | '?' | '。' | '、' | '！' | '？')
+}
+
+/// Removes edge punctuation, returning `(leading, core, trailing)`.
+pub fn trim_edges(token: &str) -> (&str, &str, &str) {
+    let start = token
+        .char_indices()
+        .find(|&(_, c)| !is_edge_punctuation(c))
+        .map_or(token.len(), |(i, _)| i);
+    let end = token
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| !is_edge_punctuation(c))
+        .map_or(start, |(i, c)| i + c.len_utf8());
+    let end = end.max(start);
+    // `n'` at the end is romaji for `ん`, not a closing quote.
+    let end = if token[end..].starts_with('\'') && token[start..end].ends_with('n') {
+        end + 1
+    } else {
+        end
+    };
+    (&token[..start], &token[start..end], &token[end..])
+}
+
+fn is_host_label(label: &str) -> bool {
+    !label.is_empty()
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn looks_like_host(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    labels.len() >= 2
+        && labels.iter().all(|l| is_host_label(l))
+        && TLDS.contains(&labels[labels.len() - 1].to_ascii_lowercase().as_str())
+}
+
+fn is_number_block(core: &str) -> bool {
+    core.bytes().any(|b| b.is_ascii_digit())
+        && core.bytes().all(|b| {
+            b.is_ascii_digit() || matches!(b, b'.' | b',' | b':' | b'/' | b'%' | b'+' | b'-')
+        })
+}
+
+fn is_version(core: &str) -> bool {
+    let body = core
+        .strip_prefix('v')
+        .or_else(|| core.strip_prefix('V'))
+        .unwrap_or(core);
+    let parts: Vec<&str> = body.split('.').collect();
+    let prefixed = body.len() < core.len();
+    let numeric = parts
+        .iter()
+        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    // `1.5` is a number; `1.2.3` and `v1.2` are versions.
+    numeric && (parts.len() >= 3 || prefixed)
+}
+
+fn is_contraction(core: &str) -> bool {
+    let chars: Vec<char> = core.chars().collect();
+    chars.windows(3).any(|w| {
+        w[1] == '\''
+            && w[0].is_ascii_alphabetic()
+            && w[2].is_ascii_alphabetic()
+            // `n'a` and `n'ya` are romaji (`んあ`, `んや`).
+            && !(w[0].eq_ignore_ascii_case(&'n') && matches!(w[2].to_ascii_lowercase(), 'a' | 'i' | 'u' | 'e' | 'o' | 'y'))
+    })
+}
+
+/// Programming or markup symbols that never occur inside romaji.
+fn is_code_symbol(c: char) -> bool {
+    matches!(
+        c,
+        '_' | '='
+            | '&'
+            | '+'
+            | '*'
+            | '<'
+            | '>'
+            | '|'
+            | '~'
+            | '^'
+            | '$'
+            | ';'
+            | '"'
+            | '`'
+            | '{'
+            | '}'
+            | '['
+            | ']'
+            | '%'
+    )
+}
+
+/// Detects a syntax pattern in `core` (a token without edge punctuation).
+pub fn detect(core: &str) -> Option<Syntax> {
+    if core.is_empty() {
+        return None;
+    }
+    if core.contains("://") || core.to_ascii_lowercase().starts_with("www.") {
+        return Some(Syntax::Url);
+    }
+    if is_number_block(core) {
+        return Some(if is_version(core) {
+            Syntax::Version
+        } else {
+            Syntax::Number
+        });
+    }
+    if is_version(core) {
+        return Some(Syntax::Version);
+    }
+    if let Some(rest) = core.strip_prefix('@') {
+        if !rest.is_empty() && !rest.contains('@') {
+            return Some(Syntax::Mention);
+        }
+    } else if let Some((local, domain)) = core.split_once('@')
+        && !local.is_empty()
+        && domain.contains('.')
+    {
+        return Some(Syntax::Email);
+    }
+    if core.chars().count() > 1 && (core.starts_with('#') || core.starts_with('＃')) {
+        return Some(Syntax::Tag);
+    }
+    let host = core.split(['/', ':']).next().unwrap_or(core);
+    if looks_like_host(host) {
+        return Some(Syntax::Url);
+    }
+    if core.contains('/') || core.contains('\\') || core.starts_with('~') {
+        return Some(Syntax::Path);
+    }
+    if is_contraction(core) {
+        return Some(Syntax::Contraction);
+    }
+    let chars: Vec<char> = core.chars().collect();
+    let camel = chars
+        .windows(2)
+        .any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase());
+    let letters_then_digits = chars
+        .windows(2)
+        .any(|w| w[0].is_ascii_alphabetic() && w[1].is_ascii_digit());
+    let code = chars.iter().any(|&c| is_code_symbol(c))
+        || chars
+            .windows(3)
+            .any(|w| w[1] == ':' && w[0].is_ascii_alphanumeric() && w[2].is_ascii_alphanumeric())
+        || chars.windows(3).any(|w| {
+            // `a.b` between letters is a sentence end typed without a space
+            // only when both sides are lowercase words; `.` next to a digit
+            // or uppercase letter is code (`file.txt` is caught as a
+            // non-romaji word anyway).
+            w[1] == '.' && w[0].is_ascii_digit() && w[2].is_ascii_alphabetic()
+        });
+    if camel || letters_then_digits || code {
+        return Some(Syntax::Identifier);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_patterns() {
+        let cases = [
+            ("https://github.com/kein5", Some(Syntax::Url)),
+            ("www.example.com", Some(Syntax::Url)),
+            ("example.co.jp/path", Some(Syntax::Url)),
+            ("github.com", Some(Syntax::Url)),
+            ("name@example.com", Some(Syntax::Email)),
+            ("@kein", Some(Syntax::Mention)),
+            ("#vrchat", Some(Syntax::Tag)),
+            ("C:\\Users", Some(Syntax::Path)),
+            ("/usr/bin", Some(Syntax::Path)),
+            ("~/notes", Some(Syntax::Path)),
+            ("foo_bar", Some(Syntax::Identifier)),
+            ("fooBar", Some(Syntax::Identifier)),
+            ("user123", Some(Syntax::Identifier)),
+            ("a=b", Some(Syntax::Identifier)),
+            ("v1.2", Some(Syntax::Version)),
+            ("1.2.3", Some(Syntax::Version)),
+            ("v2", Some(Syntax::Version)),
+            ("123", Some(Syntax::Number)),
+            ("1.5", Some(Syntax::Number)),
+            ("1,000", Some(Syntax::Number)),
+            ("10:30", Some(Syntax::Number)),
+            ("50%", Some(Syntax::Number)),
+            ("let's", Some(Syntax::Contraction)),
+            ("don't", Some(Syntax::Contraction)),
+            ("kan'i", None),
+            ("hai.sorede", None),
+            ("sou,demo", None),
+            ("kyouha", None),
+            ("3ji", None),
+            ("ra-men", None),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(detect(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn trims_edge_punctuation() {
+        assert_eq!(trim_edges("(hello!)"), ("(", "hello", "!)"));
+        assert_eq!(trim_edges("..."), ("...", "", ""));
+        assert_eq!(trim_edges("kan'"), ("", "kan'", ""));
+        assert_eq!(trim_edges("wakatta。"), ("", "wakatta", "。"));
+    }
+}

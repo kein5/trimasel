@@ -473,6 +473,13 @@ name = "trimasel-conversion"
 version = "0.1.0"
 
 [[package]]
+name = "trimasel-modeless"
+version = "0.1.0"
+dependencies = [
+ "trimasel-conversion",
+]
+
+[[package]]
 name = "trimasel-models"
 version = "0.1.0"
 dependencies = [
@@ -514,6 +521,26 @@ name = "trimasel-platform"
 version = "0.1.0"
 dependencies = [
  "windows-sys",
+]
+
+[[package]]
+name = "trimasel-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "trimasel-conversion",
+ "trimasel-platform",
+]
+
+[[package]]
+name = "trimasel-protocol-tools"
+version = "0.1.0"
+dependencies = [
+ "trimasel-conversion",
+ "trimasel-mozc",
+ "trimasel-platform",
+ "trimasel-protocol",
 ]
 
 [[package]]

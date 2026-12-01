@@ -107,6 +107,11 @@ impl ConversionEngine for AsciiFallbackEngine {
         self.check(session)?;
         Ok(None)
     }
+
+    fn clear_user_history(&mut self) -> EngineResult<()> {
+        // Direct ASCII input keeps no learning data.
+        Ok(())
+    }
 }
 
 #[cfg(test)]

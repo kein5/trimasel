@@ -614,6 +614,23 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
             None
         }
     }
+
+    fn clear_user_history(&mut self) -> EngineResult<()> {
+        // Mozc keeps two learning stores in the isolated profile: the user
+        // history (conversion ranking) and the user prediction history.
+        // Mozkey's Zenz feedback store stays off by default (Issue #5) and
+        // is not reachable through these commands.
+        for kind in [
+            input::CommandType::ClearUserHistory,
+            input::CommandType::ClearUserPrediction,
+        ] {
+            self.call(&Input {
+                r#type: kind as i32,
+                ..Input::default()
+            })?;
+        }
+        Ok(())
+    }
 }
 
 impl<S: ProcessSupervisor, T: IpcTransport> ZenzExtension for MozcIpcBackend<S, T> {

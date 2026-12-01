@@ -48,13 +48,11 @@ Not in the package:
 | `font-types` | 0.12.7 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
 | `fontdb` | 0.23.0 | MIT | compiled in |
 | `harfrust` | 0.5.2 | MIT | compiled in |
-| `itoa` | 1.0.19 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
 | `libc` | 0.2.191 | MIT OR Apache-2.0 (MIT chosen) | Linux builds only (not in the Windows package) |
 | `libloading` | 0.9.1 | ISC | compiled in |
 | `libm` | 0.2.16 | MIT | compiled in |
 | `linebender_resource_handle` | 0.1.1 | Apache-2.0 OR MIT (MIT chosen) | compiled in |
 | `log` | 0.4.35 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
-| `memchr` | 2.8.3 | Unlicense OR MIT (MIT chosen) | compiled in |
 | `memmap2` | 0.9.12 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
 | `once_cell` | 1.21.4 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
 | `rangemap` | 1.8.0 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
@@ -62,9 +60,6 @@ Not in the package:
 | `read-fonts` | 0.41.0 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
 | `rustc-hash` | 2.1.3 | Apache-2.0 OR MIT (MIT chosen) | compiled in |
 | `self_cell` | 1.3.0 | Apache-2.0 OR GPL-2.0-only (Apache-2.0 chosen) | compiled in |
-| `serde` | 1.0.229 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
-| `serde_core` | 1.0.229 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
-| `serde_json` | 1.0.154 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
 | `skrifa` | 0.40.0 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
 | `skrifa` | 0.44.0 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
 | `slotmap` | 1.1.1 | Zlib | compiled in |
@@ -83,7 +78,6 @@ Not in the package:
 | `unicode-segmentation` | 1.13.3 | MIT OR Apache-2.0 (MIT chosen) | compiled in |
 | `yazi` | 0.2.2 | Apache-2.0 OR MIT (MIT chosen) | compiled in |
 | `zeno` | 0.3.3 | Apache-2.0 OR MIT (MIT chosen) | compiled in |
-| `zmij` | 1.0.23 | MIT | compiled in |
 | `prost-derive` | 0.14.6 | Apache-2.0 | build only (code generator) |
 | `anyhow` | 1.0.104 | MIT OR Apache-2.0 | build only |
 | `either` | 1.19.0 | MIT OR Apache-2.0 | build only |
@@ -92,14 +86,20 @@ Not in the package:
 | `quote` | 1.0.47 | MIT OR Apache-2.0 | build only |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 | build only |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | build only |
+| `serde` | 1.0.229 | MIT OR Apache-2.0 (MIT chosen) | compiled in (local protocol M5, overlay settings M2) |
+| `serde_core` | 1.0.229 | MIT OR Apache-2.0 (MIT chosen) | compiled in (local protocol M5, overlay settings M2) |
+| `serde_json` | 1.0.154 | MIT OR Apache-2.0 (MIT chosen) | compiled in (local protocol M5, overlay settings M2) |
+| `itoa` | 1.0.19 | MIT OR Apache-2.0 (MIT chosen) | compiled in (local protocol M5, overlay settings M2) |
+| `memchr` | 2.8.3 | Unlicense OR MIT (MIT chosen) | compiled in (local protocol M5, overlay settings M2) |
+| `zmij` | 1.0.23 | MIT | compiled in (local protocol M5, overlay settings M2) |
+| `serde_derive` | 1.0.229 | MIT OR Apache-2.0 | build only |
+| `syn` | 3.0.10 | MIT OR Apache-2.0 | build only (via `serde_derive`) |
 | `bytemuck_derive` | 1.12.1 | Zlib OR Apache-2.0 OR MIT (MIT chosen) | build only |
-| `serde_derive` | 1.0.229 | MIT OR Apache-2.0 (MIT chosen) | build only |
-| `syn` | 3.0.10 | MIT OR Apache-2.0 (MIT chosen) | build only |
 | `version_check` | 0.9.5 | MIT OR Apache-2.0 (MIT chosen) | build only |
 
-Versions, release dates, and the 14-day check are recorded in `docs/m1-conversion-core.md` Section 5 (M1) and `docs/m2-overlay.md` Section 6 (M2). "Build only" crates run while TRIMASEL is compiled and are not part of `trimasel.exe`; they are listed so that the list matches `Cargo.lock`. A unit test in `crates/trimasel-models` fails when a crate in `Cargo.lock` is missing from this table.
+Versions, release dates, and the 14-day check are recorded in `docs/m1-conversion-core.md` Section 5 (M1), `docs/m2-overlay.md` Section 6 (M2), and `docs/m5-local-protocol.md` Section 7 (M5). "Build only" crates run while TRIMASEL is compiled and are not part of `trimasel.exe`; they are listed so that the list matches `Cargo.lock`. A unit test in `crates/trimasel-models` fails when a crate in `Cargo.lock` is missing from this table.
 
-[PENDING: crates added by milestones M3 and M5 must be added to this table, with their notices, before a release package is built.]
+The crates of milestones M1 to M5 are all listed with their notices (2026-12-01; M3 added no third-party crate).
 
 ### `prost`, `prost-derive`
 
@@ -159,6 +159,62 @@ DEALINGS IN THE SOFTWARE.
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE
+```
+
+### `serde`, `serde_core`, `serde_json`, `itoa`, `zmij`, `once_cell`, `rustc-hash`, `smol_str`
+
+These crates ship this MIT license text without a copyright line:
+
+```text
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### `memchr`
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ### `unicode-ident`
@@ -485,36 +541,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### `itoa`, `once_cell`, `rustc-hash`, `serde`, `serde_core`, `serde_json`, `smol_str`, `zmij`
-
-MIT License.
-
-```text
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ```
 
 ### `libc`
@@ -857,34 +883,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### `memchr`
-
-MIT License.
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Andrew Gallant
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 ```
 
 ### `memmap2`
@@ -1721,7 +1719,7 @@ TRIMASEL's MIT License does not apply to this model.
 ## 7. Components decided in later milestones
 
 - OpenVR (BSD-3-Clause): `openvr_api.dll` is not in the package. TRIMASEL loads the copy installed with SteamVR (M2, 2026-12-01); see Section 7.1.
-- [PENDING: the English word list for mixed Japanese and English typing (M3): add its notice here once it is chosen and its license is checked.]
+- The English word list for mixed Japanese and English typing (M3, `crates/trimasel-modeless/data/english.txt`, 2026-12-01) was written for TRIMASEL and is covered by TRIMASEL's MIT License. It contains no third-party data, so no separate notice is needed.
 
 ### 7.1 OpenVR
 
@@ -2046,7 +2044,7 @@ TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布していま�
 
 ## 2. `trimasel.exe` に含まれる Rust クレート
 
-一覧とライセンスは英語版2節の表のとおりです。「build only」と記したクレートはビルド時にだけ動き、`trimasel.exe` には含まれません。`Cargo.lock` と一致させるために載せています。`Cargo.lock` にあるクレートがこの表に無いと、`crates/trimasel-models` の単体試験が失敗します。M2 で追加したクレート（2026-12-01）は、英語版2節に表記とともに載せています。版、公開日、14日ルールの確認は `docs/m1-conversion-core.md` 5節（M1）と `docs/m2-overlay.md` 6節（M2）に記録しています。M3 と M5 で追加されるクレートは、リリース用の配布物を作る前にこの表と表記へ加える必要があります（確認待ち）。
+一覧とライセンスは英語版2節の表のとおりです。「build only」と記したクレートはビルド時にだけ動き、`trimasel.exe` には含まれません。`Cargo.lock` と一致させるために載せています。`Cargo.lock` にあるクレートがこの表に無いと、`crates/trimasel-models` の単体試験が失敗します。M1〜M5 のクレートは、すべて表記とともに載せています（2026-12-01。M3 はサードパーティのクレートを追加していません）。版、公開日、14日ルールの確認は `docs/m1-conversion-core.md` 5節（M1）、`docs/m2-overlay.md` 6節（M2）、`docs/m5-local-protocol.md` 7節（M5）に記録しています。
 
 ## 3. 変換サーバー（`conversion\`）
 
@@ -2084,7 +2082,7 @@ Zenz v3.2 small（GGUF、Q5_K_M）— 任意でダウンロードするモデル
 ## 7. 後のマイルストーンで決まる部品
 
 - OpenVR（BSD-3-Clause）: `openvr_api.dll` は配布物に含めず、SteamVR に付属するファイルを読み込みます（M2、2026-12-01）。`trimasel.exe` が使う関数テーブルの位置、構造体の配置、定数は OpenVR SDK v2.15.6 のヘッダーに従っているため、念のため英語版7.1節にその表記を原文で載せています。
-- 日英混在入力のための英単語リスト（M3）: 選定してライセンスを確認したら、ここに表記を加えます（確認待ち）。
+- 日英混在入力のための英単語リスト（M3、`crates/trimasel-modeless/data/english.txt`、2026-12-01）: TRIMASEL のために作成したもので、TRIMASEL の MIT ライセンスに含まれます。サードパーティのデータを含まないため、個別の表記は不要です。
 
 ## 8. ライセンス本文
 

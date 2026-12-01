@@ -1,0 +1,154 @@
+//! Runs the standalone test client against the headless host as separate
+//! processes: hello → open_keyboard → composition_update → commit /
+//! commit_ack → close_keyboard → keyboard_closed.
+
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+fn endpoint(name: &str) -> String {
+    #[cfg(windows)]
+    {
+        format!(r"\\.\pipe\trimasel-test-{}-{name}", std::process::id())
+    }
+    #[cfg(unix)]
+    {
+        format!(
+            "{}/demo-{}-{name}.sock",
+            env!("CARGO_TARGET_TMPDIR"),
+            std::process::id()
+        )
+    }
+}
+
+/// Starts the host and waits until it listens. Returns the child and a
+/// channel with its remaining stdout lines.
+fn start_host(endpoint: &str, script: &str) -> (std::process::Child, mpsc::Receiver<String>) {
+    let mut host = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-host"))
+        .args([
+            "--endpoint",
+            endpoint,
+            "--engine",
+            "echo",
+            "--once",
+            "--type",
+            script,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (tx, rx) = mpsc::channel();
+    let stdout = host.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { return };
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let first = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(first, format!("listening {endpoint}"));
+    (host, rx)
+}
+
+#[test]
+fn test_client_runs_a_full_session_against_the_headless_host() {
+    let endpoint = endpoint("full");
+    let (mut host, host_lines) = start_host(&endpoint, "hello{space}{enter}");
+
+    let client = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+        .args([
+            "demo",
+            "--endpoint",
+            &endpoint,
+            "--text",
+            "前の文。",
+            "--close-after",
+            "1",
+            "--timeout",
+            "10",
+        ])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&client.stdout);
+    assert!(
+        client.status.success(),
+        "client failed: {}\n{out}",
+        String::from_utf8_lossy(&client.stderr)
+    );
+    // Each step of the flow, in order.
+    let steps = [
+        r#"-> {"v":1,"type":"hello""#,
+        r#"<- {"v":1,"type":"welcome","protocol_version":1"#,
+        r#"-> {"v":1,"type":"open_keyboard""#,
+        r#"<- {"v":1,"type":"keyboard_opened""#,
+        r#"<- {"v":1,"type":"composition_update""#,
+        r#"<- {"v":1,"type":"commit""#,
+        r#"-> {"v":1,"type":"commit_ack""#,
+        r#"-> {"v":1,"type":"close_keyboard""#,
+        r#"<- {"v":1,"type":"keyboard_closed""#,
+    ];
+    let mut rest = out.as_ref();
+    for step in steps {
+        let at = rest
+            .find(step)
+            .unwrap_or_else(|| panic!("missing {step} in order:\n{out}"));
+        rest = &rest[at + step.len()..];
+    }
+    assert!(out.contains(r#""text":"HELLO""#), "{out}");
+    assert!(
+        out.contains(
+            r#"keyboard closed: reason=ClientClosed has_draft=false; field: "前の文。HELLO""#
+        ),
+        "{out}"
+    );
+
+    // The host saw the context and exits after the session (--once).
+    let status = host.wait().unwrap();
+    assert!(status.success());
+    let host_out: Vec<String> = host_lines.try_iter().collect();
+    assert!(
+        host_out
+            .iter()
+            .any(|l| l.starts_with("opened ") && l.contains(r#"preceding="前の文。""#)),
+        "{host_out:?}"
+    );
+    assert!(
+        host_out
+            .iter()
+            .any(|l| l.starts_with("closed ") && l.contains("reason=ClientClosed")),
+        "{host_out:?}"
+    );
+}
+
+#[test]
+fn password_field_gets_raw_ascii_commits_without_composition() {
+    let endpoint = endpoint("pw");
+    let (mut host, _lines) = start_host(&endpoint, "pw1{enter}");
+    let client = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+        .args([
+            "demo",
+            "--endpoint",
+            &endpoint,
+            "--hint",
+            "password",
+            "--text",
+            "user:",
+            "--timeout",
+            "10",
+        ])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&client.stdout);
+    assert!(client.status.success(), "{out}");
+    assert!(!out.contains(r#""type":"composition_update""#), "{out}");
+    for c in ["p", "w", "1"] {
+        assert!(out.contains(&format!(r#""text":"{c}""#)), "{out}");
+    }
+    assert!(out.contains(r#"submitted: "user:pw1""#), "{out}");
+    assert!(out.contains("reason=Submitted"), "{out}");
+    assert!(host.wait().unwrap().success());
+}

@@ -1,0 +1,323 @@
+//! End-to-end tests over the platform endpoint: the threaded runtime, the
+//! framing, and a real connection (a Unix domain socket here, the
+//! current-user Named Pipe on Windows).
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use trimasel_conversion::{Key, KeyStroke};
+use trimasel_protocol::local::{self, LocalStream};
+use trimasel_protocol::message::*;
+use trimasel_protocol::testing::EchoEngine;
+use trimasel_protocol::{
+    HostEvent, Incoming, ProtocolClient, ProtocolServer, RecvError, ServerConfig, ServerRuntime,
+};
+
+const WAIT: Duration = Duration::from_secs(5);
+
+fn endpoint() -> String {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    #[cfg(windows)]
+    {
+        format!(r"\\.\pipe\trimasel-test-{}-{n}", std::process::id())
+    }
+    #[cfg(unix)]
+    {
+        format!(
+            "{}/ipc-{}-{n}.sock",
+            env!("CARGO_TARGET_TMPDIR"),
+            std::process::id()
+        )
+    }
+}
+
+fn start(config: ServerConfig) -> (ServerRuntime, Receiver<HostEvent>) {
+    let listener = local::bind(&endpoint()).unwrap();
+    let server = ProtocolServer::new(EchoEngine::new(), config, Instant::now());
+    ServerRuntime::start(listener, server)
+}
+
+fn connect(rt: &ServerRuntime, auto_pong: bool) -> ProtocolClient<LocalStream> {
+    let stream = local::connect(rt.endpoint(), WAIT).unwrap();
+    ProtocolClient::new(stream, auto_pong).unwrap()
+}
+
+fn hello(client: &ProtocolClient<LocalStream>, name: &str) {
+    client
+        .send(&ClientMessage::Hello(Hello {
+            client_name: name.into(),
+            client_version: Some("1.0".into()),
+            capabilities: vec![],
+        }))
+        .unwrap();
+    match client.recv(WAIT).unwrap() {
+        ServerMessage::Welcome(w) => assert_eq!(w.protocol_version, 1),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn open(client: &ProtocolClient<LocalStream>, session: &str, text: &str) {
+    client
+        .send(&ClientMessage::OpenKeyboard(OpenKeyboard {
+            session_id: session.into(),
+            request_id: None,
+            field_id: "chat".into(),
+            initial_text: text.into(),
+            cursor_pos: None,
+            selection_end: None,
+            field_hint: FieldHint::Chat,
+            purpose: Some("Chat".into()),
+            max_length: Some(144),
+            anchor_pose: None,
+        }))
+        .unwrap();
+    match client.recv_skipping_pings(WAIT).unwrap() {
+        ServerMessage::KeyboardOpened(k) => assert_eq!(k.session_id, session),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn wait_event(events: &Receiver<HostEvent>, pred: impl Fn(&HostEvent) -> bool) -> HostEvent {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let e = events
+            .recv_timeout(left)
+            .expect("expected host event did not arrive");
+        if pred(&e) {
+            return e;
+        }
+    }
+}
+
+#[test]
+fn full_flow_over_the_local_endpoint() {
+    let (rt, events) = start(ServerConfig::default());
+    let host = rt.host();
+    let client = connect(&rt, true);
+    hello(&client, "astarot-test");
+    open(&client, "s1", "こんにちは。");
+    let HostEvent::Opened(info) = wait_event(&events, |e| matches!(e, HostEvent::Opened(_))) else {
+        unreachable!()
+    };
+    assert_eq!(info.preceding_text, "こんにちは。");
+    assert_eq!(info.max_length, Some(144));
+
+    for c in "ok".chars() {
+        host.key(c.into());
+    }
+    let mut last = None;
+    while last.as_ref().is_none_or(|p: &String| p != "ok") {
+        match client.recv(WAIT).unwrap() {
+            ServerMessage::CompositionUpdate(c) => last = Some(c.preedit),
+            other => panic!("{other:?}"),
+        }
+    }
+    host.key(Key::Enter.into());
+    let commit = match client.recv(WAIT).unwrap() {
+        ServerMessage::Commit(c) => c,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((commit.text.as_str(), commit.commit_id), ("ok", 1));
+    assert!(matches!(
+        client.recv(WAIT).unwrap(),
+        ServerMessage::CompositionUpdate(c) if c.preedit.is_empty()
+    ));
+    client
+        .send(&ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 1,
+            accepted: true,
+            updated_text: Some("こんにちは。ok".into()),
+            updated_cursor_pos: Some(8),
+        }))
+        .unwrap();
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s1".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    assert_eq!(
+        client.recv(WAIT).unwrap(),
+        ServerMessage::KeyboardClosed(KeyboardClosed {
+            session_id: "s1".into(),
+            reason: CloseReason::ClientClosed,
+            has_draft: false,
+        })
+    );
+    wait_event(&events, |e| matches!(e, HostEvent::Closed { .. }));
+    rt.stop();
+}
+
+#[test]
+fn malformed_frames_on_the_wire_are_rejected() {
+    let (rt, _events) = start(ServerConfig::default());
+    let client = connect(&rt, true);
+    hello(&client, "astarot-test");
+    client.send_bytes(b"\xff\xfe not utf-8\n").unwrap();
+    client.send_frame("{ not json").unwrap();
+    let mut huge = vec![b'x'; trimasel_protocol::frame::MAX_FRAME_BYTES + 10];
+    huge.push(b'\n');
+    client.send_bytes(&huge).unwrap();
+    client
+        .send(&ClientMessage::Ping(Ping { ts_ms: 9 }))
+        .unwrap();
+    let codes: Vec<ErrorCode> = (0..3)
+        .map(|_| match client.recv(WAIT).unwrap() {
+            ServerMessage::Error(e) => {
+                assert!(e.recoverable);
+                e.code
+            }
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            ErrorCode::InvalidMessage,
+            ErrorCode::InvalidMessage,
+            ErrorCode::FrameTooLarge
+        ]
+    );
+    assert_eq!(
+        client.recv(WAIT).unwrap(),
+        ServerMessage::Pong(Ping { ts_ms: 9 })
+    );
+    rt.stop();
+}
+
+#[test]
+fn unsupported_version_closes_the_connection() {
+    let (rt, _events) = start(ServerConfig::default());
+    let client = connect(&rt, true);
+    client
+        .send_frame(r#"{"v":2,"type":"hello","client_name":"future"}"#)
+        .unwrap();
+    match client.recv(WAIT).unwrap() {
+        ServerMessage::Error(e) => {
+            assert_eq!(e.code, ErrorCode::UnsupportedVersion);
+            assert!(!e.recoverable);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(client.recv(WAIT), Err(RecvError::Closed));
+    rt.stop();
+}
+
+#[test]
+fn abrupt_disconnect_recovers_and_another_client_takes_over() {
+    let (rt, events) = start(ServerConfig::default());
+    let host = rt.host();
+    let first = connect(&rt, true);
+    hello(&first, "astarot-test");
+    open(&first, "s1", "");
+    host.key('a'.into());
+    assert!(matches!(
+        first.recv(WAIT).unwrap(),
+        ServerMessage::CompositionUpdate(_)
+    ));
+    // The client process dies without close_keyboard.
+    drop(first);
+    let closed = wait_event(&events, |e| matches!(e, HostEvent::Closed { .. }));
+    assert_eq!(
+        closed,
+        HostEvent::Closed {
+            session_id: "s1".into(),
+            reason: CloseReason::ClientClosed,
+            has_draft: true,
+        }
+    );
+
+    // A new connection (the client restarted) gets the draft back.
+    let second = connect(&rt, true);
+    hello(&second, "astarot-test");
+    open(&second, "s2", "");
+    match second.recv(WAIT).unwrap() {
+        ServerMessage::CompositionUpdate(c) => assert_eq!(c.preedit, "a"),
+        other => panic!("{other:?}"),
+    }
+    host.key(KeyStroke::from(Key::Enter));
+    match second.recv(WAIT).unwrap() {
+        ServerMessage::Commit(c) => {
+            assert_eq!((c.session_id.as_str(), c.text.as_str()), ("s2", "a"))
+        }
+        other => panic!("{other:?}"),
+    }
+    rt.stop();
+}
+
+#[test]
+fn a_second_client_supersedes_the_first() {
+    let (rt, _events) = start(ServerConfig::default());
+    let a = connect(&rt, true);
+    let b = connect(&rt, true);
+    hello(&a, "app-a");
+    hello(&b, "app-b");
+    open(&a, "a1", "");
+    open(&b, "b1", "");
+    assert_eq!(
+        a.recv(WAIT).unwrap(),
+        ServerMessage::KeyboardClosed(KeyboardClosed {
+            session_id: "a1".into(),
+            reason: CloseReason::Superseded,
+            has_draft: false,
+        })
+    );
+    rt.stop();
+}
+
+#[test]
+fn silent_clients_are_pinged_and_dead_ones_dropped() {
+    let config = ServerConfig {
+        ping_interval: Duration::from_millis(100),
+        peer_timeout: Duration::from_millis(400),
+        ..ServerConfig::default()
+    };
+    let (rt, _events) = start(config);
+    let alive = connect(&rt, true);
+    let dead = connect(&rt, false);
+    hello(&alive, "alive");
+    hello(&dead, "dead");
+    // The client that never answers is pinged, then disconnected.
+    assert!(matches!(dead.recv(WAIT).unwrap(), ServerMessage::Ping(_)));
+    assert_eq!(dead.recv(WAIT), Err(RecvError::Closed));
+    // The answering client stays connected through several ping rounds.
+    std::thread::sleep(Duration::from_millis(900));
+    alive.send(&ClientMessage::Ping(Ping { ts_ms: 1 })).unwrap();
+    assert_eq!(
+        alive.recv_skipping_pings(WAIT).unwrap(),
+        ServerMessage::Pong(Ping { ts_ms: 1 })
+    );
+    rt.stop();
+}
+
+#[test]
+fn stopping_the_server_closes_the_session_and_connections() {
+    let (rt, _events) = start(ServerConfig::default());
+    let client = connect(&rt, true);
+    hello(&client, "astarot-test");
+    open(&client, "s1", "");
+    let endpoint = rt.endpoint().to_owned();
+    rt.stop();
+    assert!(matches!(
+        client.recv(WAIT).unwrap(),
+        ServerMessage::KeyboardClosed(KeyboardClosed {
+            reason: CloseReason::UserDismissed,
+            ..
+        })
+    ));
+    assert!(matches!(client.next(WAIT), Some(Incoming::Closed)));
+    drop(client);
+    // The endpoint is free again once the server's handles are closed.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match local::bind(&endpoint) {
+            Ok(l) => break drop(l),
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => panic!("endpoint not released: {e}"),
+        }
+    }
+}
