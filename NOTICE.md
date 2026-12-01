@@ -537,7 +537,7 @@ TRIMASEL's MIT License does not apply to this model.
 ## 7. Components decided in later milestones
 
 - [PENDING: `openvr_api.dll` (OpenVR, BSD-3-Clause): add its notice here if M2 ships the file instead of loading the copy installed with SteamVR.]
-- [PENDING: the English word list for mixed Japanese and English typing (M3): add its notice here once it is chosen and its license is checked.]
+- The English word list for mixed Japanese and English typing (M3, `crates/trimasel-modeless/data/english.txt`, 2026-12-01) was written for TRIMASEL and is covered by TRIMASEL's MIT License. It contains no third-party data, so no separate notice is needed.
 
 ## 8. License texts
 
@@ -866,7 +866,7 @@ Zenz v3.2 small（GGUF、Q5_K_M）— 任意でダウンロードするモデル
 ## 7. 後のマイルストーンで決まる部品
 
 - `openvr_api.dll`（OpenVR、BSD-3-Clause）: M2 で SteamVR に付属するファイルを読み込まず同梱する場合は、ここに表記を加えます（確認待ち）。
-- 日英混在入力のための英単語リスト（M3）: 選定してライセンスを確認したら、ここに表記を加えます（確認待ち）。
+- 日英混在入力のための英単語リスト（M3、`crates/trimasel-modeless/data/english.txt`、2026-12-01）: TRIMASEL のために作成したもので、TRIMASEL の MIT ライセンスに含まれます。サードパーティのデータを含まないため、個別の表記は不要です。
 
 ## 8. ライセンス本文
 

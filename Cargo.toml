@@ -4,6 +4,7 @@ members = [
     "crates/trimasel-conversion",
     "crates/trimasel-platform",
     "crates/trimasel-mozc",
+    "crates/trimasel-modeless",
     "crates/trimasel-models",
 ]
 

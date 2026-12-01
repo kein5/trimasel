@@ -404,6 +404,24 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
             None
         }
     }
+
+    fn clear_user_history(&mut self) -> EngineResult<()> {
+        self.maybe_restart();
+        if !self.is_primary_active() {
+            // The learning data belongs to the primary backend; it cannot be
+            // cleared while that backend is down.
+            return Err(EngineError::Unavailable(
+                "conversion server is not running".into(),
+            ));
+        }
+        match self.primary.clear_user_history() {
+            Err(e) if e.is_backend_failure() => {
+                self.on_backend_failure(&e);
+                Err(e)
+            }
+            other => other,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -435,6 +453,7 @@ mod tests {
         up: Arc<Mutex<bool>>,
         starts: Arc<AtomicU32>,
         allow_start: Arc<Mutex<bool>>,
+        clears: Arc<AtomicU32>,
     }
 
     struct FakePrimary {
@@ -499,6 +518,11 @@ mod tests {
         }
         fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
             Ok(None)
+        }
+        fn clear_user_history(&mut self) -> EngineResult<()> {
+            self.up()?;
+            self.sw.clears.fetch_add(1, Ordering::SeqCst);
+            Ok(())
         }
     }
 
@@ -605,5 +629,30 @@ mod tests {
             engine.send_key(s, 'x'.into()).unwrap().committed.as_deref(),
             Some("x")
         );
+    }
+
+    #[test]
+    fn clear_user_history_needs_the_primary() {
+        let (mut engine, sw, _clock) = setup();
+        *sw.allow_start.lock().unwrap() = false;
+        engine.start().unwrap();
+        assert!(matches!(
+            engine.clear_user_history(),
+            Err(EngineError::Unavailable(_))
+        ));
+        *sw.allow_start.lock().unwrap() = true;
+        engine.restart_now().unwrap();
+        engine.clear_user_history().unwrap();
+        assert_eq!(sw.clears.load(Ordering::SeqCst), 1);
+        // A crash during the call degrades to ASCII input.
+        *sw.up.lock().unwrap() = false;
+        *sw.allow_start.lock().unwrap() = false;
+        assert!(engine.clear_user_history().is_err());
+        assert!(!engine.is_primary_active());
+    }
+
+    #[test]
+    fn ascii_fallback_has_nothing_to_clear() {
+        assert_eq!(AsciiFallbackEngine::new().clear_user_history(), Ok(()));
     }
 }
