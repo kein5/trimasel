@@ -93,6 +93,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "trimasel-models"
+version = "0.1.0"
+dependencies = [
+ "trimasel-platform",
+]
+
+[[package]]
 name = "trimasel-mozc"
 version = "0.1.0"
 dependencies = [

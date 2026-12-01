@@ -15,4 +15,5 @@ pub mod proto;
 pub use backend::WindowsMozcBackend;
 pub use backend::{
     IPC_PROTOCOL_VERSION, ISOLATED_PIPE_PREFIX, LAUNCHER_EXE, MozcBackendConfig, MozcIpcBackend,
+    ZENZ_MODEL_ENV,
 };

@@ -1,0 +1,15 @@
+[package]
+name = "trimasel-models"
+description = "Optional model download with consent, SHA-256 verification, and attribution for TRIMASEL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+trimasel-platform.workspace = true
+
+[lints]
+workspace = true

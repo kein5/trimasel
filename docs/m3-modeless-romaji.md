@@ -117,7 +117,7 @@ Limits of these figures: the cases were written for this package by the same wor
 
 ## 8. English lexicon: provenance and license
 
-`data/english.txt` was written for TRIMASEL by topic (function words, chat, everyday words, social VR, games, technology, services) and is distributed under TRIMASEL's MIT License. It is not copied or derived from any third-party word list, so it adds no `NOTICE.md` obligation and no dependency subject to the 14-day rule. A test (`builtin_lexicon_is_consistent`) checks that every word is lowercase ASCII, appears once, and carries a `+` (English in practice) or `?` (ambiguous) marker exactly when its letters read as natural romaji.
+`data/english.txt` was written for TRIMASEL by topic (function words, chat, everyday words, social VR, games, technology, services) and is distributed under TRIMASEL's MIT License. It is not copied or derived from any third-party word list, so it needs no separate notice (`NOTICE.md` Section 7 says so) and adds no dependency subject to the 14-day rule. A test (`builtin_lexicon_is_consistent`) checks that every word is lowercase ASCII, appears once, and carries a `+` (English in practice) or `?` (ambiguous) marker exactly when its letters read as natural romaji.
 
 If a larger third-party word list is adopted later, verify its license from the upstream text, apply the 14-day rule, and record it in the license ledger (design Section 6) before adding it.
 
@@ -244,7 +244,7 @@ If a larger third-party word list is adopted later, verify its license from the 
 
 ## 8. 英単語リストの出典とライセンス
 
-`data/english.txt` は TRIMASEL のために話題ごと（機能語、チャット、日常語、ソーシャル VR、ゲーム、技術、サービス名）に書いたもので、TRIMASEL の MIT ライセンスで配布します。サードパーティの単語リストを複製も改変もしていないため、`NOTICE.md` への記載義務も、14日ルールの対象となる依存も増えません。試験（`builtin_lexicon_is_consistent`）で、すべての語が小文字の ASCII であること、重複がないこと、自然なローマ字として読める語にだけ `+`（実際には英語）または `?`（曖昧）の印があることを確かめます。
+`data/english.txt` は TRIMASEL のために話題ごと（機能語、チャット、日常語、ソーシャル VR、ゲーム、技術、サービス名）に書いたもので、TRIMASEL の MIT ライセンスで配布します。サードパーティの単語リストを複製も改変もしていないため、個別の表記は不要で（`NOTICE.md` の7節に記載）、14日ルールの対象となる依存も増えません。試験（`builtin_lexicon_is_consistent`）で、すべての語が小文字の ASCII であること、重複がないこと、自然なローマ字として読める語にだけ `+`（実際には英語）または `?`（曖昧）の印があることを確かめます。
 
 将来、より大きなサードパーティの単語リストを採用する場合は、追加する前に上流の原文でライセンスを確かめ、14日ルールを適用し、ライセンス台帳（設計書 6節）に記録します。
 

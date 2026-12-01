@@ -5,6 +5,7 @@ members = [
     "crates/trimasel-platform",
     "crates/trimasel-mozc",
     "crates/trimasel-modeless",
+    "crates/trimasel-models",
 ]
 
 [workspace.package]
