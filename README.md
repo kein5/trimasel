@@ -4,7 +4,7 @@ A standalone SteamVR overlay keyboard for Japanese text input on Windows.
 
 [日本語](#日本語)
 
-> Status: design phase (2026-11-28). This repository currently contains design and governance documents only. No implementation code exists yet; the first work package is the conversion and licensing verification defined in [docs/design.md](docs/design.md).
+> Status: in development (2026-12-02). This repository contains the design documents and the code from the first work packages of milestones M1 to M6: the conversion core, the SteamVR keyboard overlay, the no-mode-switch romaji layer, Generic mode delivery, the ASTAROT local protocol, and Windows beta packaging. No release has been published yet. The notes for each milestone list what has been checked and what has not.
 
 ## What TRIMASEL does
 
@@ -28,6 +28,9 @@ TRIMASEL is an independent project in [kein5/trimasel](https://github.com/kein5/
 ## Documents
 
 - [docs/design.md](docs/design.md): architecture, UX design, conversion strategy, license ledger, Phase 0 verification plan, milestones, and recorded design decisions.
+- [docs/m1-conversion-core.md](docs/m1-conversion-core.md) to [docs/m6-beta-packaging.md](docs/m6-beta-packaging.md): what each milestone's work package built and how it was checked.
+- [docs/adr/](docs/adr/README.md): architecture decision records, and how to add one.
+- [NOTICE.md](NOTICE.md): third-party notices for the Windows package.
 - [AGENTS.md](AGENTS.md): working rules for contributors and AI agents on this repository.
 
 ## Naming
@@ -46,7 +49,7 @@ Third-party components planned for bundling or runtime use (such as Mozc/Mozkey,
 
 Windows上のSteamVRで日本語を入力するための、独立したオーバーレイキーボードです。
 
-> 状態: 設計段階（2026-11-28時点）。このリポジトリには現在、設計文書と運用ルールだけを置いています。実装コードはまだありません。最初の作業は[docs/design.md](docs/design.md)に定めた変換エンジンとライセンスの検証です。
+> 状態: 開発中（2026-12-02時点）。このリポジトリには、設計文書と、マイルストーンM1〜M6の最初の作業パッケージのコード（変換の中核、SteamVRのキーボードオーバーレイ、モード切替なしのローマ字入力、汎用モードの文字送出、ASTAROTローカルプロトコル、Windows向けベータ版のパッケージ作成）があります。リリースはまだ公開していません。確認した事項と確認していない事項は、各マイルストーンの記録に書いています。
 
 ## TRIMASELでできること
 
@@ -70,6 +73,9 @@ TRIMASELは[kein5/trimasel](https://github.com/kein5/trimasel)で管理する独
 ## 文書
 
 - [docs/design.md](docs/design.md): アーキテクチャ、UX設計、変換の設計、ライセンス台帳、フェーズ0検証計画、マイルストーン、設計判断の記録。
+- [docs/m1-conversion-core.md](docs/m1-conversion-core.md)〜[docs/m6-beta-packaging.md](docs/m6-beta-packaging.md): 各マイルストーンの作業パッケージで作ったものと、その確認方法。
+- [docs/adr/](docs/adr/README.md): 設計判断記録（ADR）と、その追加方法。
+- [NOTICE.md](NOTICE.md): Windows向けパッケージに含まれるサードパーティ製コンポーネントの表記。
 - [AGENTS.md](AGENTS.md): このリポジトリにおける開発者とAIエージェントの作業規約。
 
 ## 名称について
