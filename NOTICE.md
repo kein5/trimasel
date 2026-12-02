@@ -99,7 +99,7 @@ Not in the package:
 
 Versions, release dates, and the 14-day check are recorded in `docs/m1-conversion-core.md` Section 5 (M1), `docs/m2-overlay.md` Section 6 (M2), and `docs/m5-local-protocol.md` Section 7 (M5). "Build only" crates run while TRIMASEL is compiled and are not part of `trimasel.exe`; they are listed so that the list matches `Cargo.lock`. A unit test in `crates/trimasel-models` fails when a crate in `Cargo.lock` is missing from this table.
 
-The crates of milestones M1 to M5 are all listed with their notices (2026-12-01; M3 added no third-party crate).
+Every third-party crate in `Cargo.lock` is listed with its notice (checked on 2026-12-01, after milestones M1 to M6 were merged). The crates come from M1, M2, and M5; M3, M4, and M6 added none.
 
 ### `prost`, `prost-derive`
 
@@ -2044,7 +2044,7 @@ TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布していま�
 
 ## 2. `trimasel.exe` に含まれる Rust クレート
 
-一覧とライセンスは英語版2節の表のとおりです。「build only」と記したクレートはビルド時にだけ動き、`trimasel.exe` には含まれません。`Cargo.lock` と一致させるために載せています。`Cargo.lock` にあるクレートがこの表に無いと、`crates/trimasel-models` の単体試験が失敗します。M1〜M5 のクレートは、すべて表記とともに載せています（2026-12-01。M3 はサードパーティのクレートを追加していません）。版、公開日、14日ルールの確認は `docs/m1-conversion-core.md` 5節（M1）、`docs/m2-overlay.md` 6節（M2）、`docs/m5-local-protocol.md` 7節（M5）に記録しています。
+一覧とライセンスは英語版2節の表のとおりです。「build only」と記したクレートはビルド時にだけ動き、`trimasel.exe` には含まれません。`Cargo.lock` と一致させるために載せています。`Cargo.lock` にあるクレートがこの表に無いと、`crates/trimasel-models` の単体試験が失敗します。`Cargo.lock` にあるサードパーティのクレートは、すべて表記とともに載せています（M1〜M6 を取り込んだ後の 2026-12-01 に確認）。クレートを追加したのは M1、M2、M5 で、M3、M4、M6 は追加していません。版、公開日、14日ルールの確認は `docs/m1-conversion-core.md` 5節（M1）、`docs/m2-overlay.md` 6節（M2）、`docs/m5-local-protocol.md` 7節（M5）に記録しています。
 
 ## 3. 変換サーバー（`conversion\`）
 
