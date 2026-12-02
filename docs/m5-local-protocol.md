@@ -51,7 +51,7 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 |---|---|---|
 | `welcome` | `protocol_version` (1), `server_version`, `engine_status` (`ready`, `starting`, `degraded`), `capabilities` | Reply to `hello`. `capabilities` lists `composition_update`, `edit_mode`, `submit_field`, and, while Japanese conversion runs, `kana_kanji` and `zenz_rescoring`. `degraded` means typing works as direct ASCII input. |
 | `keyboard_opened` | `session_id`, `request_id?` | The keyboard is bound to the field. |
-| `composition_update` | `session_id`, `preedit`, `segments` (`[{"text", "style": "plain"\|"underline"\|"highlight"}]`), `active_segment` (index or `null`), `cursor` | Live preview of the uncommitted composition. Sent only when it changes; an empty `preedit` clears it. Clients that only apply commits may ignore it. Never sent for password fields. |
+| `composition_update` | `session_id`, `preedit`, `segments` (`[{"text", "style": "plain"\|"underline"\|"highlight"}]`), `active_segment` (index or `null`), `cursor` | Live preview of the uncommitted composition. Sent only when it changes; an empty `preedit` clears it. Clients that only apply commits may ignore it. Never sent for `password`, `ascii_only`, or `url` fields. |
 | `commit` | `session_id`, `commit_id` (1, 2, … per session), `text`, `edit_mode` (`insert_at_cursor`, `replace_selection`, `replace_all`), `submit_field`, `cursor_pos?` | Apply `text` to the field, then send `commit_ack`. `replace_all` replaces the whole field and moves the cursor to `cursor_pos`. `submit_field: true` (with empty `text`) means the user pressed the final send key. |
 | `keyboard_closed` | `session_id`, `reason` (`submitted`, `user_dismissed`, `cancelled`, `client_closed`, `superseded`), `has_draft` | The session ended. `has_draft` is `true` when TRIMASEL keeps uncommitted text for this field. |
 | `ping` / `pong` | `ts_ms` | TRIMASEL pings a client that has been silent for 10 s. |
@@ -91,7 +91,7 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 
 1. **One session at a time.** A new `open_keyboard` from any connection ends the current session: its client gets `keyboard_closed` (`superseded`) before the new client gets `keyboard_opened`.
 2. **Disconnects.** When a client disconnects or stays silent for 30 s (no frame, including no `pong` to TRIMASEL's `ping`), TRIMASEL ends its session (`client_closed`) and keeps serving everyone else. Nothing is sent to the gone client. When TRIMASEL closes a connection itself, the client has 2 s to read the last frames before the stream is shut down; a client that stops reading cannot hold the connection open.
-3. **Field context.** For every field except `password`, the text before the cursor (or selection) goes to `ConversionEngine::set_context` as `preceding_text`, and the text after it as `following_text`, each trimmed to 256 characters next to the cursor. TRIMASEL refreshes the context after each commit and from every `commit_ack` that carries `updated_text`.
+3. **Field context.** For every field except `password`, `ascii_only`, and `url` (fields without a conversion session), the text before the cursor (or selection) goes to `ConversionEngine::set_context` as `preceding_text`, and the text after it as `following_text`, each trimmed to 256 characters next to the cursor. TRIMASEL refreshes the context after each commit and from every `commit_ack` that carries `updated_text`.
 4. **Password fields.** TRIMASEL creates no conversion session for a `password` field. `initial_text` and the typed keys never reach the conversion engine, nothing is learned, and no `composition_update` is sent. Printable ASCII keys are committed one by one; other characters are not committed. A password field never keeps a draft, and opening a field as `password` discards any draft it had before.
    **`ascii_only` and `url` fields** (Issue #8) are typed directly in the same way: no conversion session, nothing sent to the engine, nothing learned, no `composition_update`. `ascii_only` commits printable ASCII only; `url` commits any printable character. These fields are not secret, so their preceding text is shown and refused commits are kept as drafts.
 5. **Keys outside a composition.** `Enter` submits (`commit` with `submit_field: true`), or inserts `\n` in a `multiline` field. `Backspace` and `Delete` edit TRIMASEL's model of the field and send a `replace_all` commit with the new text and `cursor_pos`. When a commit was refused without `updated_text`, the model may be wrong, so these keys are not sent until a later `commit_ack` brings `updated_text`. Arrow keys, `Home`, `End`, and `Tab` are not sent to the client in `v1`.
@@ -103,7 +103,9 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 
 Issue #10 (2026-11-29) is newer than Section 4.5 (last changed 2026-11-28) and lists different fields for some messages. Where they conflict, this package follows Issue #10. Where the issue adds nothing, it keeps the Section 4.5 field.
 
-| Item | Design Section 4.5 | Implemented `v1` | Source of the choice |
+Design Section 4.5 was updated to match this package on 2026-12-02. The table keeps the earlier values of Section 4.5 as a record of what changed.
+
+| Item | Design Section 4.5 before 2026-12-02 | Implemented `v1` | Source of the choice |
 |---|---|---|---|
 | Session id | TRIMASEL assigns `session_id` in `keyboard_opened`; client sends `request_id` | Client chooses `session_id` in `open_keyboard`; `request_id` stays optional and is echoed | Issue #10 |
 | Placement | `placement_hint` | `anchor_pose` (optional pose) | Issue #10 |
@@ -223,7 +225,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 |---|---|---|
 | `welcome` | `protocol_version`（1）、`server_version`、`engine_status`（`ready`、`starting`、`degraded`）、`capabilities` | `hello` への応答。`capabilities` には `composition_update`、`edit_mode`、`submit_field` と、日本語変換が動いている間は `kana_kanji` と `zenz_rescoring` が入る。`degraded` は ASCII の直接入力で打てる状態を表す。 |
 | `keyboard_opened` | `session_id`、`request_id?` | キーボードが入力欄に結び付いた。 |
-| `composition_update` | `session_id`、`preedit`、`segments`（`[{"text", "style": "plain"\|"underline"\|"highlight"}]`）、`active_segment`（番号か `null`）、`cursor` | 未確定の文字列の表示用の情報。変化したときだけ送り、`preedit` が空なら表示を消す。確定だけを扱うクライアントは無視してよい。パスワード欄では送らない。 |
+| `composition_update` | `session_id`、`preedit`、`segments`（`[{"text", "style": "plain"\|"underline"\|"highlight"}]`）、`active_segment`（番号か `null`）、`cursor` | 未確定の文字列の表示用の情報。変化したときだけ送り、`preedit` が空なら表示を消す。確定だけを扱うクライアントは無視してよい。`password`、`ascii_only`、`url` の欄では送らない。 |
 | `commit` | `session_id`、`commit_id`（セッションごとに 1, 2, …）、`text`、`edit_mode`（`insert_at_cursor`、`replace_selection`、`replace_all`）、`submit_field`、`cursor_pos?` | `text` を入力欄に反映し、`commit_ack` を返す。`replace_all` は入力欄全体を置き換えてカーソルを `cursor_pos` に移す。`submit_field: true`（`text` は空）は利用者が最後の送信キーを押したことを表す。 |
 | `keyboard_closed` | `session_id`、`reason`（`submitted`、`user_dismissed`、`cancelled`、`client_closed`、`superseded`）、`has_draft` | セッションが終わった。`has_draft` が `true` のとき、TRIMASEL はこの入力欄の未確定の文字を保持している。 |
 | `ping` / `pong` | `ts_ms` | TRIMASEL は10秒間何も送ってこないクライアントに `ping` を送る。 |
@@ -263,7 +265,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 
 1. **同時に1セッション。** どの接続から `open_keyboard` が来ても、今のセッションは終わります。前のクライアントに `keyboard_closed`（`superseded`）を送ってから、新しいクライアントに `keyboard_opened` を送ります。
 2. **切断。** クライアントが切断したとき、または30秒間何も送ってこないとき（TRIMASEL の `ping` への `pong` がない場合を含む）、TRIMASEL はそのセッションを終えて（`client_closed`）、ほかの接続への提供を続けます。切断したクライアントには何も送りません。TRIMASEL の側から接続を閉じるときは、クライアントが最後のフレームを読むために2秒待ってから通信路を閉じます。読むのをやめたクライアントが接続を開いたままにすることはできません。
-3. **入力欄の文脈。** `password` 以外の入力欄では、カーソル（または選択範囲）より前の文字を `preceding_text`、後ろの文字を `following_text` として `ConversionEngine::set_context` に渡します。どちらもカーソルに近い側の256文字までに切り詰めます。確定のたびと、`updated_text` 付きの `commit_ack` を受けるたびに文脈を更新します。
+3. **入力欄の文脈。** `password`、`ascii_only`、`url` 以外の入力欄（変換セッションを作る入力欄）では、カーソル（または選択範囲）より前の文字を `preceding_text`、後ろの文字を `following_text` として `ConversionEngine::set_context` に渡します。どちらもカーソルに近い側の256文字までに切り詰めます。確定のたびと、`updated_text` 付きの `commit_ack` を受けるたびに文脈を更新します。
 4. **パスワード欄。** `password` の入力欄には変換セッションを作りません。`initial_text` も打ったキーも変換エンジンには届かず、何も学習せず、`composition_update` も送りません。印字可能な ASCII のキーを1文字ずつ確定し、それ以外の文字は確定しません。パスワード欄は下書きを持たず、`password` として開いた入力欄に以前の下書きがあれば捨てます。
    **`ascii_only` と `url` の入力欄**（Issue #8）も同じようにキーをそのまま確定します。変換セッションを作らず、エンジンには何も送らず、何も学習せず、`composition_update` も送りません。`ascii_only` は印字可能な ASCII だけを、`url` は印字可能な文字すべてを確定します。秘密の欄ではないため、カーソルより前の文字を表示し、拒否された確定は下書きとして残します。
 5. **未確定の文字がないときのキー。** `Enter` は送信（`submit_field: true` の `commit`）になり、`multiline` の入力欄では `\n` を挿入します。`Backspace` と `Delete` は TRIMASEL の入力欄モデルを編集し、新しい文字列と `cursor_pos` を `replace_all` の確定で送ります。`updated_text` なしで確定が拒否された後はモデルがずれている可能性があるため、後の `commit_ack` で `updated_text` が届くまでこれらのキーは送りません。矢印キー、`Home`、`End`、`Tab` は `v1` ではクライアントへ送りません。
@@ -275,7 +277,9 @@ Release dates come from crates.io; licenses come from the `license` field and th
 
 Issue #10（2026-11-29）は 4.5節（最終変更 2026-11-28）より新しく、一部のメッセージで異なる項目を挙げています。食い違う箇所は Issue #10 に従い、Issue に記載がない箇所は 4.5節の項目を残しました。
 
-| 項目 | 設計書 4.5節 | 実装した `v1` | 根拠 |
+設計書 4.5節は 2026-12-02 にこの作業単位に合わせて更新しました。下の表には、変更の記録として以前の 4.5節の値を残しています。
+
+| 項目 | 2026-12-02 より前の設計書 4.5節 | 実装した `v1` | 根拠 |
 |---|---|---|---|
 | セッション id | TRIMASEL が `keyboard_opened` で `session_id` を割り当て、クライアントは `request_id` を送る | クライアントが `open_keyboard` で `session_id` を決める。`request_id` は任意で、そのまま返す | Issue #10 |
 | 配置 | `placement_hint` | `anchor_pose`（任意の姿勢） | Issue #10 |

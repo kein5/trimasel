@@ -41,7 +41,7 @@ The display name is `TRIMASEL` and the repository name is `trimasel`. The name c
 
 TRIMASEL is licensed under the MIT License. See [LICENSE](LICENSE).
 
-Third-party components planned for bundling or runtime use (such as Mozc/Mozkey, the Zenz model, llama.cpp, and OpenVR) keep their own licenses. Their terms are tracked in the license ledger in [docs/design.md](docs/design.md) and will be verified and recorded in `NOTICE.md` before adoption.
+Third-party components that TRIMASEL bundles or uses at run time (such as Mozc/Mozkey, the Zenz model, llama.cpp, and OpenVR) keep their own licenses. [NOTICE.md](NOTICE.md) reproduces the notices for the Windows package; items marked `[PENDING]` there are not confirmed yet. The license ledger in [docs/design.md](docs/design.md) records how each component was checked, and a new component is checked and recorded before it is adopted.
 
 ---
 
@@ -86,4 +86,4 @@ TRIMASELは[kein5/trimasel](https://github.com/kein5/trimasel)で管理する独
 
 TRIMASELはMITライセンスの下で公開しています。詳細は[LICENSE](LICENSE)を参照してください。
 
-同梱または実行時に利用する予定のサードパーティ製コンポーネント（Mozc/Mozkey、Zenzモデル、llama.cpp、OpenVRなど）は、それぞれのライセンスに従います。条件は[docs/design.md](docs/design.md)のライセンス台帳で管理し、採用前に確認して`NOTICE.md`へ記録します。
+TRIMASELが同梱または実行時に利用するサードパーティ製コンポーネント（Mozc/Mozkey、Zenzモデル、llama.cpp、OpenVRなど）は、それぞれのライセンスに従います。Windows向けパッケージに必要な表記は[NOTICE.md](NOTICE.md)に載せており、`[PENDING]`の付いた項目はまだ確認中です。各コンポーネントの確認内容は[docs/design.md](docs/design.md)のライセンス台帳に記録しており、新しいコンポーネントは採用する前に確認して記録します。

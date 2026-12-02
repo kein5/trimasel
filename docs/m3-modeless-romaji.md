@@ -119,7 +119,7 @@ Limits of these figures: the cases were written for this package by the same wor
 
 `data/english.txt` was written for TRIMASEL by topic (function words, chat, everyday words, social VR, games, technology, services) and is distributed under TRIMASEL's MIT License. It is not copied or derived from any third-party word list, so it needs no separate notice (`NOTICE.md` Section 7 says so) and adds no dependency subject to the 14-day rule. A test (`builtin_lexicon_is_consistent`) checks that every word is lowercase ASCII, appears once, and carries a `+` (English in practice) or `?` (ambiguous) marker exactly when its letters read as natural romaji.
 
-If a larger third-party word list is adopted later, verify its license from the upstream text, apply the 14-day rule, and record it in the license ledger (design Section 6) before adding it.
+By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written list and adds words topic by topic as needed; no external word list is adopted (design Section 5.2).
 
 ## 9. Known limits
 
@@ -133,7 +133,7 @@ If a larger third-party word list is adopted later, verify its license from the 
 ## 10. Not verified
 
 - The composer has not run against a real Mozc or Mozkey server; all composer tests use a fake engine. Windows and a conversion bundle were not available in this work. Behavior to confirm on Windows: Mozc's handling of the mirrored lowercase keys, the revert-and-retype path (latency of `Backspace` and of the in-typing split), `CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION` on the isolated profile, and Zenz callbacks during a mixed token.
-- No keyboard UI exists yet (M2), so the candidate strip order and the `英 / あ` label have not been checked in a headset.
+- The M2 keyboard overlay (`trimasel.exe`) does not use this layer yet (checked 2026-12-02; design Section 4.1), so the candidate strip order and the `英 / あ` label have not been checked in a headset.
 
 ---
 
@@ -246,7 +246,7 @@ If a larger third-party word list is adopted later, verify its license from the 
 
 `data/english.txt` は TRIMASEL のために話題ごと（機能語、チャット、日常語、ソーシャル VR、ゲーム、技術、サービス名）に書いたもので、TRIMASEL の MIT ライセンスで配布します。サードパーティの単語リストを複製も改変もしていないため、個別の表記は不要で（`NOTICE.md` の7節に記載）、14日ルールの対象となる依存も増えません。試験（`builtin_lexicon_is_consistent`）で、すべての語が小文字の ASCII であること、重複がないこと、自然なローマ字として読める語にだけ `+`（実際には英語）または `?`（曖昧）の印があることを確かめます。
 
-将来、より大きなサードパーティの単語リストを採用する場合は、追加する前に上流の原文でライセンスを確かめ、14日ルールを適用し、ライセンス台帳（設計書 6節）に記録します。
+保守担当者の判断（Issue #8、2026-12-02）により、この自作のリストを維持し、必要に応じて話題ごとに語を足します。外部の単語リストは採用しません（設計書 5.2節）。
 
 ## 9. 既知の限界
 
@@ -260,4 +260,4 @@ If a larger third-party word list is adopted later, verify its license from the 
 ## 10. 未検証の事項
 
 - コンポーザーは実際の Mozc／Mozkey サーバーとは組み合わせて動かしていません。コンポーザーの試験はすべて模擬エンジンを使っています。この作業では Windows と変換バンドルを使えませんでした。Windows で確かめる事項: 小文字で送るキーに対する Mozc の扱い、取り消してから打ち直す処理（`Backspace` と入力中の切り分けの遅延）、隔離したプロファイルでの `CLEAR_USER_HISTORY` と `CLEAR_USER_PREDICTION`、混在トークンの入力中に届く Zenz のコールバック。
-- キーボードの UI（M2）がまだないため、候補バーの並びと `英 / あ` の表示はヘッドセットで確かめていません。
+- M2 のキーボードオーバーレイ（`trimasel.exe`）はまだこの層を使っていないため（2026-12-02 確認。設計書 4.1節）、候補バーの並びと `英 / あ` の表示はヘッドセットで確かめていません。
