@@ -13,7 +13,7 @@ Status: first M4 work package (Issue #9), 2026-12-01. Authoritative language: En
 
 This package does not contain:
 
-- The keyboard controller that sends an editing key to the `ConversionEngine` while a composition exists and to the `TextEmitter` otherwise. That controller does not exist on `develop` yet (M2 and M3).
+- The connection from the keyboard to the `TextEmitter`. The M2 `KeyboardController` sends keys to the `ConversionEngine` and passes committed text and keys the engine did not use to an `OutputSink`, but `trimasel.exe` does not connect an `OutputSink` to the `TextEmitter` yet (checked 2026-12-02; design Section 4.1).
 - The overlay notice for failed delivery and the "Typing to focused window" badge (Section 3.7). They need the M2 overlay.
 - The non-focus-stealing check with the SteamVR overlay and the real-app compatibility matrix (Section 6). They need a Windows PC with SteamVR.
 
@@ -113,7 +113,7 @@ No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinn
 
 この作業単位に含まれないもの:
 
-- 変換中の編集キーは `ConversionEngine` へ、変換中でなければ `TextEmitter` へ振り分けるキーボードの制御部。`develop` にはまだありません（M2、M3）。
+- キーボードから `TextEmitter` への接続。M2 の `KeyboardController` はキーを `ConversionEngine` へ送り、確定した文字とエンジンが使わなかったキーを `OutputSink` へ渡しますが、`trimasel.exe` はまだ `OutputSink` を `TextEmitter` につないでいません（2026-12-02 確認。設計書 4.1節）。
 - 送出に失敗したときのオーバーレイ上の通知と、「フォーカス中のウィンドウに入力」の表示（3.7節）。M2 のオーバーレイが必要です。
 - SteamVR オーバーレイを使ったフォーカス非奪取の確認と、実アプリでの互換性検証表（6節）。SteamVR が動く Windows の PC が必要です。
 
