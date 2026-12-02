@@ -11,7 +11,8 @@
       LICENSE                  TRIMASEL's MIT license
       NOTICE.md                third-party notices
       MANIFEST.txt             SHA-256, size, and path of every other file
-      conversion\              made by scripts/assemble-mozc-bundle.ps1
+      mozc\                    made by scripts/assemble-mozc-bundle.ps1; trimasel.exe
+                               looks for the conversion bundle in this folder
         mozc_server.exe, mozc_zenz_scorer.exe, trimasel_mozc_launcher.exe,
         llama-server.exe, and (when the C++ runtime is not linked
         statically) msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
@@ -135,7 +136,9 @@ foreach ($p in $pkg, $zip, "$zip.sha256") {
     if (Test-Path -LiteralPath $p) { throw "$p already exists; remove it first." }
 }
 New-Item -ItemType Directory -Path $pkg | Out-Null
-$conv = Join-Path $pkg 'conversion'
+# trimasel.exe looks for the conversion bundle in the 'mozc' folder next to
+# it (crates/trimasel-app), so the package uses that name.
+$conv = Join-Path $pkg 'mozc'
 New-Item -ItemType Directory -Path $conv | Out-Null
 
 Copy-Item -LiteralPath $TrimaselExe -Destination (Join-Path $pkg 'trimasel.exe')

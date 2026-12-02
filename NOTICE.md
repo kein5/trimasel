@@ -14,11 +14,11 @@ The license texts below were taken on 2026-12-01 from the upstream sources named
 |---|---|---|---|
 | `trimasel.exe` | TRIMASEL | this repository | MIT (`LICENSE`) |
 | `trimasel.exe` | Rust crates compiled into TRIMASEL | Section 2 | Apache-2.0, MIT, BSD-3-Clause, BSD-2-Clause, ISC, Zlib |
-| `conversion\mozc_server.exe` | Mozc conversion server with the Mozc open-source dictionary, built from TRIMASEL's Mozkey fork | Section 3 | BSD-3-Clause; dictionary under the IPAdic and ICOT terms and public domain |
-| `conversion\mozc_zenz_scorer.exe` | Mozkey's Zenz scorer | Section 3 | BSD-3-Clause |
-| `conversion\trimasel_mozc_launcher.exe` | Launcher that starts the conversion server | Section 3 | BSD-3-Clause |
-| `conversion\llama-server.exe` | llama.cpp inference server, built from source | Section 4 | MIT, BSD-2-Clause, and public-domain parts |
-| `conversion\msvcp140.dll`, `conversion\vcruntime140.dll`, `conversion\vcruntime140_1.dll` | Microsoft Visual C++ runtime | Section 5 | Microsoft redistributable files |
+| `mozc\mozc_server.exe` | Mozc conversion server with the Mozc open-source dictionary, built from TRIMASEL's Mozkey fork | Section 3 | BSD-3-Clause; dictionary under the IPAdic and ICOT terms and public domain |
+| `mozc\mozc_zenz_scorer.exe` | Mozkey's Zenz scorer | Section 3 | BSD-3-Clause |
+| `mozc\trimasel_mozc_launcher.exe` | Launcher that starts the conversion server | Section 3 | BSD-3-Clause |
+| `mozc\llama-server.exe` | llama.cpp inference server, built from source | Section 4 | MIT, BSD-2-Clause, and public-domain parts |
+| `mozc\msvcp140.dll`, `mozc\vcruntime140.dll`, `mozc\vcruntime140_1.dll` | Microsoft Visual C++ runtime | Section 5 | Microsoft redistributable files |
 | `LICENSE`, `NOTICE.md` | License files | this repository | — |
 
 Not in the package:
@@ -1296,7 +1296,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 3. Conversion server (`conversion\`)
+## 3. Conversion server (`mozc\`)
 
 `mozc_server.exe`, `mozc_zenz_scorer.exe`, and `trimasel_mozc_launcher.exe` are built from source from branch `trimasel/v1.1.0` of https://github.com/kein5/mozkey. That branch starts at Mozkey `v1.1.0` (https://github.com/koyasi777/mozkey, commit `7f8af6b`), which is based on Mozc (https://github.com/google/mozc). TRIMASEL's changes on the branch (open-source dictionary only, separate pipe and profile names, and the launcher) are public there.
 
@@ -1540,7 +1540,7 @@ Version `1.0.230629.1` (https://github.com/microsoft/wil).
     SOFTWARE
 ```
 
-## 4. Inference server (`conversion\llama-server.exe`)
+## 4. Inference server (`mozc\llama-server.exe`)
 
 Built from source from llama.cpp `v0.7.0` (https://github.com/ggml-org/llama.cpp, commit `620d222`) with Mozkey's two patches, which fall under Section 3. `llama-server.exe` links the llama.cpp libraries and the vendored code below (from `tools/server`, `common`, `tools/mtmd`, and `vendor/` at that commit).
 
@@ -2027,11 +2027,11 @@ TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布していま�
 |---|---|---|---|
 | `trimasel.exe` | TRIMASEL 本体 | このリポジトリ | MIT（`LICENSE`） |
 | `trimasel.exe` | TRIMASEL に組み込まれる Rust クレート | 2節 | Apache-2.0、MIT、BSD-3-Clause、BSD-2-Clause、ISC、Zlib |
-| `conversion\mozc_server.exe` | Mozc の変換サーバーと Mozc のオープンソース辞書（TRIMASEL の Mozkey フォークからビルド） | 3節 | BSD-3-Clause。辞書は IPAdic と ICOT の条件、およびパブリックドメイン |
-| `conversion\mozc_zenz_scorer.exe` | Mozkey の Zenz スコアラー | 3節 | BSD-3-Clause |
-| `conversion\trimasel_mozc_launcher.exe` | 変換サーバーを起動する補助プログラム | 3節 | BSD-3-Clause |
-| `conversion\llama-server.exe` | llama.cpp の推論サーバー（ソースからビルド） | 4節 | MIT、BSD-2-Clause、パブリックドメインの部品 |
-| `conversion\msvcp140.dll`、`conversion\vcruntime140.dll`、`conversion\vcruntime140_1.dll` | Microsoft Visual C++ ランタイム | 5節 | Microsoft の再頒布可能ファイル |
+| `mozc\mozc_server.exe` | Mozc の変換サーバーと Mozc のオープンソース辞書（TRIMASEL の Mozkey フォークからビルド） | 3節 | BSD-3-Clause。辞書は IPAdic と ICOT の条件、およびパブリックドメイン |
+| `mozc\mozc_zenz_scorer.exe` | Mozkey の Zenz スコアラー | 3節 | BSD-3-Clause |
+| `mozc\trimasel_mozc_launcher.exe` | 変換サーバーを起動する補助プログラム | 3節 | BSD-3-Clause |
+| `mozc\llama-server.exe` | llama.cpp の推論サーバー（ソースからビルド） | 4節 | MIT、BSD-2-Clause、パブリックドメインの部品 |
+| `mozc\msvcp140.dll`、`mozc\vcruntime140.dll`、`mozc\vcruntime140_1.dll` | Microsoft Visual C++ ランタイム | 5節 | Microsoft の再頒布可能ファイル |
 | `LICENSE`、`NOTICE.md` | ライセンスの文書 | このリポジトリ | — |
 
 配布物に含まれないもの:
@@ -2046,13 +2046,13 @@ TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布していま�
 
 一覧とライセンスは英語版2節の表のとおりです。「build only」と記したクレートはビルド時にだけ動き、`trimasel.exe` には含まれません。`Cargo.lock` と一致させるために載せています。`Cargo.lock` にあるクレートがこの表に無いと、`crates/trimasel-models` の単体試験が失敗します。`Cargo.lock` にあるサードパーティのクレートは、すべて表記とともに載せています（M1〜M6 を取り込んだ後の 2026-12-01 に確認）。クレートを追加したのは M1、M2、M5 で、M3、M4、M6 は追加していません。版、公開日、14日ルールの確認は `docs/m1-conversion-core.md` 5節（M1）、`docs/m2-overlay.md` 6節（M2）、`docs/m5-local-protocol.md` 7節（M5）に記録しています。
 
-## 3. 変換サーバー（`conversion\`）
+## 3. 変換サーバー（`mozc\`）
 
 `mozc_server.exe`、`mozc_zenz_scorer.exe`、`trimasel_mozc_launcher.exe` は、https://github.com/kein5/mozkey のブランチ `trimasel/v1.1.0` からソースでビルドします。このブランチは Mozkey `v1.1.0`（https://github.com/koyasi777/mozkey、コミット `7f8af6b`）から始まり、Mozkey は Mozc（https://github.com/google/mozc）を土台にしています。TRIMASEL の変更（オープンソース辞書のみ、パイプとプロファイルの名前の分離、起動補助プログラム）はこのブランチで公開しています。Mozkey 由来のコードは Mozc と同じ BSD-3-Clause の条件で配布されます。
 
 Mozc の著作権表示と条件、辞書（NAIST の IPAdic、ICOT、沖縄辞書）の表記、Mozc のクレジットに載っている部品（Abseil、Protocol Buffers、Japanese Usage Dictionary、Tamachi Phonetic Kanji Alphabet、Windows Implementation Library）の表記は、英語版3節に原文で載せています。これら3つの実行ファイルに実際にリンクされる部品の一覧は、フォークのビルド構成で確認する必要があります（確認待ち）。
 
-## 4. 推論サーバー（`conversion\llama-server.exe`）
+## 4. 推論サーバー（`mozc\llama-server.exe`）
 
 llama.cpp `v0.7.0`（https://github.com/ggml-org/llama.cpp、コミット `620d222`）に Mozkey の2つのパッチを当て、ソースからビルドします。llama.cpp、cpp-httplib、JSON for Modern C++、xxHash、rotate-bits の表記は英語版4節に原文で載せています。SHA-1、SHA-256、stb_image、miniaudio、subprocess.h はパブリックドメインとして利用します。Web UI の資産や TLS ライブラリが組み込まれているかどうかは、配布する `llama-server.exe` のビルド設定で確認する必要があります（確認待ち）。
 
