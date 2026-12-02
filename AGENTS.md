@@ -10,7 +10,7 @@ This document defines the working rules for AI agents and contributors in `kein5
 - Do not add a dependency on ASTAROT's repository or code. Shared needs (such as OpenVR overlay rendering or laser input) are implemented inside TRIMASEL.
 - Do not design or add a microphone or voice-input pipeline. Voice input stays ASTAROT's job.
 - Do not register TRIMASEL as a Windows OS IME. Conversion runs inside TRIMASEL's own local conversion boundary.
-- Treat [docs/design.md](docs/design.md) as the baseline design document until implementation begins and architecture decision records (`docs/adr/`) are introduced.
+- Treat [docs/design.md](docs/design.md) as the baseline design document and keep it up to date. Architecture decision records in [docs/adr/](docs/adr/README.md) (introduced on 2026-12-02) complement it with the context and options behind individual decisions; they do not replace it. When an ADR changes something that design.md states, update design.md in the same pull request.
 
 ## Working posture
 
@@ -70,7 +70,7 @@ Every completion report must state these four items clearly:
 - ASTAROTのリポジトリやコードへの依存を追加しません。OpenVRオーバーレイ描画やレーザー入力など共通して必要になる仕組みはTRIMASEL自身のコードとして実装します。
 - マイクや音声入力の処理経路は設計・実装しません。音声入力はASTAROTの担当です。
 - TRIMASELをWindowsのOS IMEとして登録しません。かな漢字変換はTRIMASEL自身のローカル変換境界の中で処理します。
-- 実装が始まり設計判断記録（`docs/adr/`）を導入するまでは、[docs/design.md](docs/design.md)を基準の設計文書として扱います。
+- [docs/design.md](docs/design.md)を基準の設計文書として扱い、最新の状態に保ちます。[docs/adr/](docs/adr/README.md)の設計判断記録（ADR、2026-12-02導入）は、個々の判断の背景と選択肢を記録して設計文書を補うもので、設計文書に代わるものではありません。ADRによってdesign.mdの記述が変わる場合は、同じPRでdesign.mdを更新します。
 
 ## 作業の基本姿勢
 
