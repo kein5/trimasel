@@ -96,9 +96,9 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     if (-not $result.Releasable) { throw 'expected a releasable package' }
     $pkg = $result.Package
     $expected = @('LICENSE', 'MANIFEST.txt', 'NOTICE.md', 'trimasel.exe',
-        'conversion/llama-server.exe', 'conversion/mozc_server.exe', 'conversion/mozc_zenz_scorer.exe',
-        'conversion/msvcp140.dll', 'conversion/trimasel_mozc_launcher.exe',
-        'conversion/vcruntime140.dll', 'conversion/vcruntime140_1.dll') | Sort-Object
+        'mozc/llama-server.exe', 'mozc/mozc_server.exe', 'mozc/mozc_zenz_scorer.exe',
+        'mozc/msvcp140.dll', 'mozc/trimasel_mozc_launcher.exe',
+        'mozc/vcruntime140.dll', 'mozc/vcruntime140_1.dll') | Sort-Object
     $root = (Resolve-Path -LiteralPath $pkg).Path
     $actual = @(Get-ChildItem -LiteralPath $root -Recurse -File |
             ForEach-Object { $_.FullName.Substring($root.Length + 1) -replace '\\', '/' }) | Sort-Object
@@ -106,8 +106,8 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     $manifest = Get-Content -LiteralPath (Join-Path $pkg 'MANIFEST.txt')
     $listed = @($manifest | Where-Object { $_ -match '^[0-9a-f]{64}  ' })
     if ($listed.Count -ne 10) { throw "manifest lists $($listed.Count) files" }
-    $line = $listed | Where-Object { $_ -match 'conversion\\mozc_server\.exe$' }
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg 'conversion/mozc_server.exe')).Hash.ToLowerInvariant()
+    $line = $listed | Where-Object { $_ -match 'mozc\\mozc_server\.exe$' }
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg 'mozc/mozc_server.exe')).Hash.ToLowerInvariant()
     if (-not $line -or -not $line.StartsWith($hash)) { throw 'manifest hash of mozc_server.exe is wrong' }
     if ($manifest -match 'NOT FOR RELEASE') { throw 'releasable package marked not for release' }
     $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $result.Zip).Hash.ToLowerInvariant()
@@ -122,7 +122,7 @@ Invoke-Case 'accepts a bundle without the Visual C++ runtime (static runtime)' {
     $bundle = New-Bundle 'bundle-static' -NoRuntime
     $a = Base-Args 'out-static' $bundle
     $result = & $script @a -NoZip
-    if (Test-Path -LiteralPath (Join-Path $result.Package 'conversion/msvcp140.dll')) { throw 'unexpected runtime DLL' }
+    if (Test-Path -LiteralPath (Join-Path $result.Package 'mozc/msvcp140.dll')) { throw 'unexpected runtime DLL' }
 }
 
 Invoke-Case 'refuses while NOTICE.md has pending items' {
