@@ -942,3 +942,56 @@ fn ascii_only_and_url_fields_are_typed_directly_but_keep_drafts() {
         h.server.cancel();
     }
 }
+
+#[test]
+fn the_field_kind_reaches_the_conversion_boundary_for_converted_fields_only() {
+    use trimasel_conversion::FieldHint as Engine;
+    let engine = EchoEngine::new();
+    let hints = engine.hints();
+    let now = Instant::now();
+    let mut server = ProtocolServer::new(engine, ServerConfig::default(), now);
+    let frame = |m: ClientMessage| m.encode();
+    assert!(server.connect(1, now).messages.is_empty());
+    server.receive(
+        1,
+        Ok(&frame(ClientMessage::Hello(Hello {
+            client_name: "astarot".into(),
+            client_version: None,
+            capabilities: vec![],
+        }))),
+        now,
+    );
+    for (i, hint) in [
+        FieldHint::Chat,
+        FieldHint::Search,
+        FieldHint::Multiline,
+        FieldHint::AsciiPreferred,
+        FieldHint::AsciiOnly,
+        FieldHint::Url,
+        FieldHint::Password,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut open = open_msg(&format!("s{i}"), &format!("f{i}"));
+        open.field_hint = hint;
+        let out = server.receive(1, Ok(&frame(ClientMessage::OpenKeyboard(open))), now);
+        // Each open supersedes the field before it.
+        assert!(
+            out.events.iter().any(|e| matches!(e, HostEvent::Opened(_))),
+            "{hint:?}"
+        );
+    }
+    // Direct and private fields have no conversion session, so nothing
+    // about them is passed on.
+    let seen: Vec<Engine> = hints.lock().unwrap().iter().map(|(_, h)| *h).collect();
+    assert_eq!(
+        seen,
+        [
+            Engine::Chat,
+            Engine::Search,
+            Engine::Multiline,
+            Engine::AsciiPreferred
+        ]
+    );
+}

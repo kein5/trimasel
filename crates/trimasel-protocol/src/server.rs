@@ -664,7 +664,9 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         let n = self.config.context_chars;
         if let Some(h) = engine {
             // Only fields with conversion (never password, ascii_only, or
-            // url) reach this point.
+            // url) reach this point. The field kind goes to the layer above
+            // the conversion backend (`ascii_preferred` prefers English).
+            let _ = self.engine.set_field_hint(h, open.field_hint.into());
             let _ = self
                 .engine
                 .set_context(h, &field.preceding(n), &field.following(n));
@@ -1179,13 +1181,10 @@ impl<E: ConversionEngine> ProtocolServer<E> {
     }
 }
 
-/// Fields whose keys are typed as they are, without conversion (Issue #8,
-/// the same set as `trimasel-modeless`'s direct and private fields).
+/// Fields whose keys are typed as they are, without conversion (Issue #8).
+/// The set is defined once, on the conversion boundary's field kind.
 fn is_direct(hint: FieldHint) -> bool {
-    matches!(
-        hint,
-        FieldHint::Password | FieldHint::AsciiOnly | FieldHint::Url
-    )
+    trimasel_conversion::FieldHint::from(hint).is_direct()
 }
 
 fn empty_composition(session_id: &str) -> CompositionUpdate {
