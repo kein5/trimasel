@@ -96,6 +96,70 @@ pub enum SegmentDirection {
     Right,
 }
 
+/// Kind of text field a session types into, as an application reports it
+/// over the local protocol (`field_hint`).
+///
+/// This is the one typed vocabulary below the protocol boundary: the
+/// protocol decoder rejects a name it does not know, so no layer ever
+/// guesses a field kind from a string. Conversion backends ignore the
+/// hint; the no-mode-switch layer uses it to decide between Japanese and
+/// English and to keep private fields away from conversion and learning.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FieldHint {
+    #[default]
+    Chat,
+    Search,
+    Multiline,
+    /// Prefer English; Japanese stays one press away.
+    AsciiPreferred,
+    /// Only ASCII is accepted: keys are typed directly.
+    AsciiOnly,
+    /// A URL field: keys are typed directly.
+    Url,
+    /// A password field: private mode (keys are typed directly, nothing is
+    /// sent to conversion or learned).
+    Password,
+}
+
+impl FieldHint {
+    /// Every field kind.
+    pub const ALL: [FieldHint; 7] = [
+        FieldHint::Chat,
+        FieldHint::Search,
+        FieldHint::Multiline,
+        FieldHint::AsciiPreferred,
+        FieldHint::AsciiOnly,
+        FieldHint::Url,
+        FieldHint::Password,
+    ];
+
+    /// The name of this kind in the local protocol.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Search => "search",
+            Self::Multiline => "multiline",
+            Self::AsciiPreferred => "ascii_preferred",
+            Self::AsciiOnly => "ascii_only",
+            Self::Url => "url",
+            Self::Password => "password",
+        }
+    }
+
+    /// Reads a local protocol `field_hint` name. An unknown name gives
+    /// `None`; the caller refuses it instead of treating the field as a
+    /// chat field, so a field kind TRIMASEL does not know (which may be a
+    /// private one) never reaches conversion or learning.
+    pub fn from_wire_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|h| h.wire_name() == name)
+    }
+
+    /// `true` when keys bypass composition and are typed directly.
+    pub fn is_direct(self) -> bool {
+        matches!(self, Self::AsciiOnly | Self::Url | Self::Password)
+    }
+}
+
 /// Explicit commands beyond plain key strokes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineAction {
