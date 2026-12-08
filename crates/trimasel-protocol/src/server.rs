@@ -102,7 +102,13 @@ pub enum HostEvent {
     /// The composition or the candidate list changed.
     State(ConversionState),
     /// Text was sent to the client field.
-    Committed { text: String, submit_field: bool },
+    Committed {
+        text: String,
+        submit_field: bool,
+        /// Field text before the cursor after this commit, for the muted
+        /// preview. Empty for password fields.
+        preceding_text: String,
+    },
     /// The client refused a commit; its text is kept as undelivered.
     CommitRefused { text: String },
     /// Hide the keyboard.
@@ -929,6 +935,16 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         out
     }
 
+    /// Discards the undelivered texts of the open field. The composition
+    /// and the session stay.
+    pub fn discard_undelivered(&mut self) -> Output {
+        if let Some(a) = self.active.as_mut() {
+            a.undelivered.clear();
+            a.sync_undelivered();
+        }
+        Output::default()
+    }
+
     /// A key in a direct field (`password`, `ascii_only`, `url`): typed as
     /// it is, without the conversion engine. Password and `ascii_only`
     /// fields take printable ASCII only.
@@ -1065,7 +1081,16 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 cursor_pos,
             }),
         );
-        out.events.push(HostEvent::Committed { text, submit_field });
+        let preceding_text = if a.is_password() {
+            String::new()
+        } else {
+            a.field.preceding(n)
+        };
+        out.events.push(HostEvent::Committed {
+            text,
+            submit_field,
+            preceding_text,
+        });
         if let Some(h) = a.engine {
             let _ = self
                 .engine

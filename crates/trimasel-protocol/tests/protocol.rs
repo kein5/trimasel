@@ -749,6 +749,53 @@ fn refused_commits_are_kept_and_can_be_sent_again() {
 }
 
 #[test]
+fn undelivered_texts_can_be_discarded_without_the_composition() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("long");
+    h.key(Key::Enter);
+    h.ack(1, "s1", 1, false);
+    h.type_text("ab");
+    let out = h.server.discard_undelivered();
+    assert!(out.messages.is_empty() && out.events.is_empty());
+    assert!(h.server.active_session().unwrap().undelivered.is_empty());
+    assert_eq!(h.server.active_state().unwrap().preedit.text(), "ab");
+    // Nothing is open: nothing happens.
+    h.close(1, "s1");
+    assert!(h.server.discard_undelivered().events.is_empty());
+}
+
+#[test]
+fn commit_events_carry_the_field_text_before_the_cursor() {
+    let preceding = |out: &Output| -> Vec<String> {
+        out.events
+            .iter()
+            .filter_map(|e| match e {
+                HostEvent::Committed { preceding_text, .. } => Some(preceding_text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "abc".into();
+    h.open_with(1, open);
+    h.type_text("de");
+    assert_eq!(preceding(&h.key(Key::Enter)), ["abcde"]);
+    // A deletion replaces the whole field; the event still reports only
+    // what is before the cursor.
+    assert_eq!(preceding(&h.key(Key::Backspace)), ["abcd"]);
+
+    // Password text never reaches the overlay's preview.
+    let mut open = open_msg("s2", "password");
+    open.field_hint = FieldHint::Password;
+    h.open_with(1, open);
+    assert_eq!(preceding(&h.key('x')), [""]);
+}
+
+#[test]
 fn late_acknowledgements_resolve_kept_commits() {
     let mut h = Harness::new();
     h.client(1, "astarot");
