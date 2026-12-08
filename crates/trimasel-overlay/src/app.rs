@@ -43,7 +43,8 @@ const POINTER_LIFT_M: f32 = 0.003;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TickOutcome {
     Continue,
-    /// The runtime asked TRIMASEL to exit.
+    /// The runtime asked TRIMASEL to exit, or the user chose "erase saved
+    /// data and quit" in the menu.
     Exit,
 }
 
@@ -116,6 +117,11 @@ pub struct OverlayApp<B: VrBackend> {
     prev_grip: [bool; 2],
     prev_trigger: [bool; 2],
     last_frame: FrameInput,
+    /// The keyboard was hidden and is on screen only because an
+    /// application opened a field; it hides again when that field closes.
+    shown_for_remote: bool,
+    /// The menu asked TRIMASEL to quit.
+    exit_requested: bool,
     /// Last settings save error, for logs.
     pub settings_error: Option<String>,
 }
@@ -134,7 +140,7 @@ impl<B: VrBackend> OverlayApp<B> {
     /// Creates the overlays and shows the keyboard.
     pub fn new(
         mut backend: B,
-        controller: KeyboardController,
+        mut controller: KeyboardController,
         renderer: Renderer,
         settings: Settings,
         settings_path: Option<PathBuf>,
@@ -146,6 +152,7 @@ impl<B: VrBackend> OverlayApp<B> {
         };
         let theme = Theme::default();
         let layout = Layout::standard();
+        controller.configure(settings.language, &layout);
         let placement = Placement::new(&settings.placement);
 
         let keyboard = backend.create_overlay(&OverlaySpec {
@@ -217,6 +224,8 @@ impl<B: VrBackend> OverlayApp<B> {
             prev_grip: [false; 2],
             prev_trigger: [false; 2],
             last_frame: FrameInput::default(),
+            shown_for_remote: false,
+            exit_requested: false,
             settings_error: None,
         };
         let launcher_image = app.launcher_image();
@@ -270,6 +279,10 @@ impl<B: VrBackend> OverlayApp<B> {
 
     pub fn controller(&self) -> &KeyboardController {
         &self.controller
+    }
+
+    pub fn controller_mut(&mut self) -> &mut KeyboardController {
+        &mut self.controller
     }
 
     pub fn layout(&self) -> &Layout {
@@ -333,6 +346,7 @@ impl<B: VrBackend> OverlayApp<B> {
             return Ok(());
         }
         self.visible = false;
+        self.shown_for_remote = false;
         self.controller.on_close();
         self.placement.cancel_drag();
         for l in &mut self.lasers {
@@ -393,6 +407,19 @@ impl<B: VrBackend> OverlayApp<B> {
                 self.settings.placement.mode = next;
                 self.save_settings();
             }
+            AppCommand::Show => {
+                if !self.visible {
+                    self.open()?;
+                    self.shown_for_remote = true;
+                }
+            }
+            AppCommand::Hide => {
+                if self.shown_for_remote {
+                    self.close()?;
+                    self.tick_launcher(input)?;
+                }
+            }
+            AppCommand::Exit => self.exit_requested = true,
         }
         Ok(())
     }
@@ -486,6 +513,13 @@ impl<B: VrBackend> OverlayApp<B> {
             self.tick_launcher(&input)?;
         }
         self.controller.poll(now, self.candidates_hovered());
+        // An application opened or closed a field.
+        for cmd in self.controller.take_commands() {
+            self.run_command(cmd, &input)?;
+        }
+        if self.exit_requested {
+            return Ok(TickOutcome::Exit);
+        }
         if self.visible {
             self.render_if_changed()?;
         }
@@ -536,12 +570,15 @@ impl<B: VrBackend> OverlayApp<B> {
             };
             if !self.suspended && !dragging {
                 let layout = &self.layout;
+                let controller = &self.controller;
                 let events =
                     self.lasers[i].update(now, point, sample.trigger, layout, &ctx, |t| match t {
                         Target::Key(k) => layout
                             .keys
                             .get(k)
                             .is_some_and(|s| s.kind(trimasel_ui::Layer::Letters).repeats()),
+                        // Page buttons of a long text.
+                        Target::PanelButton(_) => controller.repeats(t),
                         _ => false,
                     });
                 for e in events {

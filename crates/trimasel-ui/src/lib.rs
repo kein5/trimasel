@@ -3,7 +3,9 @@
 //!
 //! - [`Layout`]: key geometry, the permanent number row, and hit-testing.
 //! - [`KeyboardView`]: what to show (composition, candidates, hover and
-//!   press state), independent of the conversion engine and VR runtime.
+//!   press state, and an optional [`PanelView`] for the menu, questions,
+//!   notices, and long texts), independent of the conversion engine and VR
+//!   runtime.
 //! - [`build_scene`]: a font-independent display list with a deterministic
 //!   text snapshot.
 //! - [`Renderer`]: a thin rasterizer over `tiny-skia` and `cosmic-text`
@@ -29,6 +31,7 @@ pub use render::{Renderer, RgbaImage, beam_image, pointer_image, to_straight_rgb
 pub use scene::{Align, Item, Scene, Span, TextStyle, Underline, build_scene};
 pub use theme::{Strings, Theme};
 pub use view::{
-    CandidateView, DeliveryMode, EngineStatus, KeyboardView, PlacementView, PreviewView, Reticle,
-    SegmentLook, SegmentView, ShiftState,
+    ButtonLook, CandidateView, DeliveryMode, EngineStatus, KeyboardView, PanelButton, PanelText,
+    PanelView, PlacementView, PreviewView, Reticle, SegmentLook, SegmentView, ShiftState, WordSide,
+    wrap_text,
 };

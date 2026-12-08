@@ -7,10 +7,13 @@
 use std::fmt::Write as _;
 
 use crate::geom::{Color, Point, Rect};
-use crate::layout::{GRID_CELLS, KeyKind, Layer, Layout, STRIP_SLOTS, Target};
+use crate::layout::{
+    GRID_CELLS, KeyKind, Layer, Layout, MENU_ITEMS, PANEL_BUTTONS, STRIP_SLOTS, Target,
+};
 use crate::theme::{Strings, Theme};
 use crate::view::{
-    DeliveryMode, EngineStatus, KeyboardView, PlacementView, SegmentLook, ShiftState,
+    ButtonLook, DeliveryMode, EngineStatus, KeyboardView, PanelButton, PanelView, PlacementView,
+    SegmentLook, ShiftState, WordSide, text_columns,
 };
 
 /// Horizontal text alignment inside its box (text is centered vertically).
@@ -296,6 +299,8 @@ impl Builder<'_> {
             true,
         );
         let (dot, label) = match view.engine {
+            // Private typing never uses conversion, whatever its state is.
+            _ if view.private => (theme.status_private, &strings.private_status),
             EngineStatus::Starting => (theme.status_starting, &strings.engine_starting),
             EngineStatus::Ready => (theme.status_ready, &strings.engine_ready),
             EngineStatus::Direct => (theme.status_direct, &strings.engine_direct),
@@ -334,6 +339,42 @@ impl Builder<'_> {
             Align::Center,
             true,
         );
+        if view.panel.as_ref().is_some_and(|p| p.modal) {
+            // A notice waits for its answer; the menu is not available.
+            let cap = l.cap_rect(Target::Menu);
+            self.fill(cap, 12.0, theme.key_disabled);
+            self.text(
+                cap,
+                &strings.menu,
+                theme.small_size,
+                theme.legend_dim,
+                Align::Center,
+                true,
+            );
+        } else {
+            let menu_open = view.panel.is_some();
+            let c = self.button(
+                Target::Menu,
+                if menu_open {
+                    theme.key_active
+                } else {
+                    theme.key_action
+                },
+                12.0,
+            );
+            self.text(
+                l.cap_rect(Target::Menu),
+                if menu_open {
+                    &strings.menu_close
+                } else {
+                    &strings.menu
+                },
+                theme.small_size,
+                c,
+                Align::Center,
+                true,
+            );
+        }
         let placement = match view.placement {
             PlacementView::Playspace => &strings.placement_playspace,
             PlacementView::Head => &strings.placement_head,
@@ -379,7 +420,11 @@ impl Builder<'_> {
         if p.is_empty() {
             self.text(
                 text_rect,
-                &strings.empty_hint,
+                if view.private {
+                    &strings.private_hint
+                } else {
+                    &strings.empty_hint
+                },
                 32.0,
                 theme.legend_dim,
                 Align::Left,
@@ -553,8 +598,148 @@ impl Builder<'_> {
                 let mark = Rect::new(cap.right() - 22.0, cap.y + 8.0, 12.0, 12.0);
                 self.fill(mark, 6.0, theme.focus);
             }
+            if kind == KeyKind::WordOverride
+                && color == theme.legend
+                && let Some(side) = view.word
+            {
+                self.word_sides(cap, side);
+                continue;
+            }
             let (label, size) = self.key_label(kind);
             self.text(cap, &label, size, color, Align::Center, true);
+        }
+    }
+
+    /// The `英 / あ` key while a word is being typed: the side the word is
+    /// on is bright and underlined, so the key shows what the word is now
+    /// and that pressing it switches to the other side.
+    fn word_sides(&mut self, cap: Rect, side: WordSide) {
+        let (theme, strings) = (self.theme, self.strings);
+        let half = cap.w / 2.0;
+        let sides = [
+            (WordSide::Latin, &strings.word_latin, cap.x),
+            (WordSide::Japanese, &strings.word_japanese, cap.x + half),
+        ];
+        for (which, label, x) in sides {
+            let active = which == side;
+            let rect = Rect::new(x, cap.y, half, cap.h);
+            self.text(
+                rect,
+                label,
+                theme.action_size,
+                if active {
+                    theme.legend
+                } else {
+                    theme.legend_dim
+                },
+                Align::Center,
+                true,
+            );
+            if active {
+                let bar = Rect::new(x + half / 2.0 - 18.0, cap.bottom() - 16.0, 36.0, 5.0);
+                self.fill(bar, 2.0, theme.focus);
+            }
+        }
+        self.text(
+            cap,
+            "/",
+            theme.action_size,
+            theme.legend_dim,
+            Align::Center,
+            false,
+        );
+    }
+
+    fn panel_button(&mut self, t: Target, button: &PanelButton, large: bool) {
+        let theme = self.theme;
+        let cap = self.layout.cap_rect(t);
+        let size = if large { 34.0 } else { theme.action_size };
+        if !button.enabled {
+            self.fill(cap, 12.0, theme.key_disabled);
+            self.text(
+                cap,
+                &button.label,
+                size,
+                theme.legend_dim,
+                Align::Center,
+                true,
+            );
+            return;
+        }
+        let base = match button.look {
+            ButtonLook::Normal => theme.key_action,
+            ButtonLook::Primary => theme.key_accent,
+            ButtonLook::Danger => theme.key_danger,
+            ButtonLook::On => theme.key_active,
+        };
+        let color = self.button(t, base, 12.0);
+        let inner = cap.inflate(-16.0, 0.0);
+        if large && !button.detail.is_empty() {
+            let label = Rect::new(inner.x, cap.y + cap.h * 0.18, inner.w, cap.h * 0.34);
+            let detail = Rect::new(inner.x, cap.y + cap.h * 0.54, inner.w, cap.h * 0.26);
+            self.text(label, &button.label, size, color, Align::Center, true);
+            let dim = if color == theme.legend {
+                theme.legend_soft
+            } else {
+                color
+            };
+            self.text(detail, &button.detail, 26.0, dim, Align::Center, true);
+        } else {
+            self.text(inner, &button.label, size, color, Align::Center, true);
+        }
+    }
+
+    fn panel(&mut self, panel: &PanelView) {
+        let (l, theme) = (self.layout, self.theme);
+        self.fill(l.panel, 14.0, theme.panel);
+        // The note takes the width its text needs, up to a little over half
+        // of the row, so a page number stays small and a longer hint stays
+        // readable.
+        let note_w = if panel.note.is_empty() {
+            0.0
+        } else {
+            let needed = text_columns(&panel.note) as f32 * theme.small_size * 0.5 + 24.0;
+            needed.min(l.panel_title.w * 0.55)
+        };
+        let title = Rect::new(
+            l.panel_title.x,
+            l.panel_title.y,
+            l.panel_title.w - note_w,
+            l.panel_title.h,
+        );
+        self.text(title, &panel.title, 36.0, theme.legend, Align::Left, true);
+        if !panel.note.is_empty() {
+            let note = Rect::new(title.right(), title.y, note_w, title.h);
+            self.text(
+                note,
+                &panel.note,
+                theme.small_size,
+                theme.legend_soft,
+                Align::Right,
+                true,
+            );
+        }
+        if panel.items.is_empty() {
+            let body = l.panel_body;
+            let (size, height) = (panel.text.size(), panel.text.line_height());
+            for (i, line) in panel
+                .lines
+                .iter()
+                .take(panel.text.lines(body.h))
+                .enumerate()
+            {
+                let rect = Rect::new(body.x, body.y + i as f32 * height, body.w, height);
+                self.text(rect, line, size, theme.legend, Align::Left, true);
+            }
+        } else {
+            for (i, item) in panel.items.iter().take(MENU_ITEMS).enumerate() {
+                self.panel_button(Target::MenuItem(i), item, true);
+            }
+        }
+        for (i, button) in panel.buttons.iter().take(PANEL_BUTTONS).enumerate() {
+            if !button.label.is_empty() {
+                self.panel_button(Target::PanelButton(i), button, false);
+            }
         }
     }
 
@@ -593,12 +778,16 @@ pub fn build_scene(
         items: Vec::new(),
     };
     b.top_bar();
-    b.preview();
-    b.candidates();
-    if view.grid_open {
-        b.grid();
+    if let Some(panel) = &view.panel {
+        b.panel(panel);
     } else {
-        b.keys();
+        b.preview();
+        b.candidates();
+        if view.grid_open {
+            b.grid();
+        } else {
+            b.keys();
+        }
     }
     b.reticles();
     Scene {

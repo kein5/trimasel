@@ -1,0 +1,839 @@
+//! The keyboard wired the way `trimasel.exe` wires it, without VR hardware,
+//! a conversion server, or another application's window:
+//!
+//! - keys go through the no-mode-switch layer (`ModelessEngine`) over one
+//!   shared conversion engine;
+//! - committed text goes to the focused window through an `OutputSink`
+//!   that can refuse it, like a window that runs as administrator;
+//! - the menu switches private typing, erases learning, and quits after
+//!   erasing saved data;
+//! - an application opens a field over the real local endpoint
+//!   (`ServerRuntime` and a protocol client), and the same keyboard types
+//!   into it.
+//!
+//! The conversion engine is the small Mozc-like fake of the
+//! `trimasel-modeless` tests.
+
+mod common;
+#[path = "../../trimasel-modeless/tests/fake/mod.rs"]
+mod mozc_like;
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use common::Rig;
+use mozc_like::FakeEngine;
+use trimasel_conversion::{ConversionEngine, SharedEngine};
+use trimasel_modeless::{Language, ModelessControl, ModelessEngine, OverrideStore};
+use trimasel_overlay::{
+    ConsentText, EngineHost, KeyboardController, LicenseText, MenuServices, ModelStatus,
+    RecordingSink, Settings, SinkEvent, SinkMode, TickOutcome,
+};
+use trimasel_protocol::local::{self, LocalStream};
+use trimasel_protocol::message::*;
+use trimasel_protocol::{ProtocolClient, ProtocolServer, ServerConfig, ServerRuntime};
+use trimasel_ui::{DeliveryMode, KeyKind, PanelView, Target, WordSide};
+use trimasel_vr::Hand;
+
+const WAIT: Duration = Duration::from_secs(5);
+
+/// The keyboard with the same parts `trimasel.exe` connects.
+struct Wired {
+    rig: Rig,
+    engine: FakeEngine,
+    store: OverrideStore,
+    control: ModelessControl,
+    mode: Arc<Mutex<SinkMode>>,
+    removed: Rc<Cell<u32>>,
+    runtime: Option<ServerRuntime>,
+}
+
+/// Menu services that only count "erase saved data".
+struct Services {
+    removed: Rc<Cell<u32>>,
+}
+
+impl MenuServices for Services {
+    fn model_status(&self) -> ModelStatus {
+        ModelStatus::Unavailable
+    }
+    fn model_consent(&self, _: trimasel_overlay::UiLanguage) -> ConsentText {
+        ConsentText::default()
+    }
+    fn accept_model_download(&self) {}
+    fn cancel_model_download(&self) {}
+    fn check_model_file(&self) {}
+    fn model_folder(&self) -> String {
+        String::new()
+    }
+    fn licenses(&self, _: trimasel_overlay::UiLanguage) -> Vec<LicenseText> {
+        vec![LicenseText {
+            title: "TRIMASEL (MIT License)".into(),
+            body: "MIT License".into(),
+        }]
+    }
+    fn data_folder(&self) -> String {
+        "C:/Users/you/AppData/Local/trimasel".into()
+    }
+    fn remove_user_data(&self) -> Result<(), String> {
+        self.removed.set(self.removed.get() + 1);
+        Ok(())
+    }
+}
+
+fn endpoint() -> String {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    #[cfg(windows)]
+    {
+        format!(r"\\.\pipe\trimasel-overlay-test-{}-{n}", std::process::id())
+    }
+    #[cfg(unix)]
+    {
+        format!(
+            "{}/overlay-{}-{n}.sock",
+            env!("CARGO_TARGET_TMPDIR"),
+            std::process::id()
+        )
+    }
+}
+
+impl Wired {
+    /// Generic mode only.
+    fn new() -> Self {
+        Self::build(false)
+    }
+
+    /// With the local protocol server on a real endpoint.
+    fn with_server() -> Self {
+        Self::build(true)
+    }
+
+    fn build(server: bool) -> Self {
+        let engine = FakeEngine::default();
+        let mut shared = SharedEngine::new(Box::new(engine.clone()));
+        shared.start().unwrap();
+        let store = OverrideStore::in_memory();
+        let control = ModelessControl::new();
+        let layer = || ModelessEngine::with_control(shared.clone(), store.clone(), control.clone());
+
+        let sink = RecordingSink::new();
+        let (events, mode) = (sink.handle(), sink.mode());
+        let mut controller =
+            KeyboardController::new(EngineHost::ready(Box::new(layer())), Box::new(sink));
+        controller.set_modeless_control(control.clone());
+        let removed = Rc::new(Cell::new(0));
+        controller.set_services(Box::new(Services {
+            removed: removed.clone(),
+        }));
+        let runtime = server.then(|| {
+            let listener = local::bind(&endpoint()).unwrap();
+            let server = ProtocolServer::new(layer(), ServerConfig::default(), Instant::now());
+            let (runtime, host_events) = ServerRuntime::start(listener, server);
+            controller.attach_host(runtime.host(), host_events);
+            runtime
+        });
+        let rig = Rig::with_controller(
+            Settings::default(),
+            None,
+            controller,
+            events,
+            Arc::default(),
+        );
+        Self {
+            rig,
+            engine,
+            store,
+            control,
+            mode,
+            removed,
+            runtime,
+        }
+    }
+
+    fn type_keys(&mut self, text: &str) {
+        for c in text.chars() {
+            let t = match c {
+                ' ' => self.rig.kind(KeyKind::Space),
+                '\n' => self.rig.kind(KeyKind::Enter),
+                c => self.rig.key(c),
+            };
+            self.rig.click(Hand::Right, t);
+        }
+    }
+
+    fn click(&mut self, t: Target) {
+        self.rig.click(Hand::Right, t);
+    }
+
+    fn view(&self) -> trimasel_ui::KeyboardView {
+        self.rig.app.shown_view().expect("rendered").clone()
+    }
+
+    fn panel(&self) -> PanelView {
+        self.view().panel.expect("a panel is open")
+    }
+
+    fn preedit(&self) -> String {
+        self.view()
+            .preview
+            .segments
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect()
+    }
+
+    fn candidates(&self) -> Vec<String> {
+        self.view().candidates.into_iter().map(|c| c.text).collect()
+    }
+
+    fn sent(&self) -> String {
+        self.rig
+            .sink()
+            .into_iter()
+            .map(|e| match e {
+                SinkEvent::Text(t) => t,
+                SinkEvent::Key(k) => format!("<{:?}>", k.key),
+            })
+            .collect()
+    }
+
+    fn engine_calls(&self) -> usize {
+        self.engine.log.lock().unwrap().text_calls()
+    }
+
+    /// Ticks until `done`, waiting for the server's threads.
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            self.rig.tick();
+            if done(self) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn connect(&self, name: &str) -> ProtocolClient<LocalStream> {
+        let runtime = self.runtime.as_ref().expect("server is running");
+        let stream = local::connect(runtime.endpoint(), WAIT).unwrap();
+        let client = ProtocolClient::new(stream, true).unwrap();
+        client
+            .send(&ClientMessage::Hello(Hello {
+                client_name: name.into(),
+                client_version: None,
+                capabilities: vec![],
+            }))
+            .unwrap();
+        assert!(matches!(
+            client.recv(WAIT).unwrap(),
+            ServerMessage::Welcome(_)
+        ));
+        client
+    }
+}
+
+fn open(
+    client: &ProtocolClient<LocalStream>,
+    session: &str,
+    field: &str,
+    hint: FieldHint,
+    text: &str,
+) {
+    client
+        .send(&ClientMessage::OpenKeyboard(OpenKeyboard {
+            session_id: session.into(),
+            request_id: None,
+            field_id: field.into(),
+            initial_text: text.into(),
+            cursor_pos: None,
+            selection_end: None,
+            field_hint: hint,
+            purpose: None,
+            max_length: None,
+            anchor_pose: None,
+        }))
+        .unwrap();
+    match client.recv_skipping_pings(WAIT).unwrap() {
+        ServerMessage::KeyboardOpened(k) => assert_eq!(k.session_id, session),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The next message that is not a composition update or a ping.
+fn next_event(client: &ProtocolClient<LocalStream>) -> ServerMessage {
+    loop {
+        match client.recv_skipping_pings(WAIT).unwrap() {
+            ServerMessage::CompositionUpdate(_) => {}
+            other => return other,
+        }
+    }
+}
+
+fn next_commit(client: &ProtocolClient<LocalStream>) -> Commit {
+    match next_event(client) {
+        ServerMessage::Commit(c) => c,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn ack(client: &ProtocolClient<LocalStream>, commit: &Commit, accepted: bool) {
+    client
+        .send(&ClientMessage::CommitAck(CommitAck {
+            session_id: commit.session_id.clone(),
+            commit_id: commit.commit_id,
+            accepted,
+            updated_text: None,
+            updated_cursor_pos: None,
+        }))
+        .unwrap();
+}
+
+#[test]
+fn keys_convert_without_a_mode_and_reach_the_focused_window() {
+    let mut w = Wired::new();
+    w.type_keys("kyouha");
+    assert_eq!(w.preedit(), "きょうは");
+    assert_eq!(w.view().word, Some(WordSide::Japanese));
+    w.type_keys(" ");
+    assert_eq!(w.preedit(), "今日は");
+    assert!(w.candidates().contains(&"京は".to_owned()));
+    assert_eq!(w.sent(), "", "nothing is typed before the commit");
+    w.type_keys("\n");
+    assert_eq!(w.sent(), "今日は");
+    assert_eq!(w.view().preview.context, "今日は");
+    assert_eq!(w.view().word, None, "no word is being typed");
+
+    // An English word stays as typed; no mode key was pressed.
+    w.type_keys("hello");
+    assert_eq!(w.preedit(), "hello");
+    assert_eq!(w.view().word, Some(WordSide::Latin));
+    w.type_keys(" ");
+    assert_eq!(w.sent(), "今日はhello ");
+
+    // A candidate picked with the laser is committed and typed.
+    w.type_keys("ame ");
+    let i = w.candidates().iter().position(|c| c == "飴").unwrap();
+    w.click(Target::Candidate(i));
+    assert_eq!(w.sent(), "今日はhello 飴");
+
+    // Enter with nothing composed belongs to the focused window.
+    w.type_keys("\n");
+    assert_eq!(w.sent(), "今日はhello 飴<Enter>");
+    assert_eq!(w.view().preview.context, "", "the line was sent");
+}
+
+#[test]
+fn the_word_key_switches_both_ways_and_the_choice_is_learned() {
+    let mut w = Wired::new();
+    let word_key = w.rig.kind(KeyKind::WordOverride);
+    w.type_keys("make");
+    assert_eq!(w.preedit(), "まけ");
+    assert_eq!(w.view().word, Some(WordSide::Japanese));
+    w.click(word_key);
+    assert_eq!(w.preedit(), "make");
+    assert_eq!(w.view().word, Some(WordSide::Latin));
+    w.click(word_key);
+    assert_eq!(w.preedit(), "まけ");
+    w.click(word_key);
+    w.type_keys(" ");
+    assert_eq!(w.sent(), "make ");
+    assert_eq!(
+        w.store.get("make").map(|o| o.prefer),
+        Some(Language::English)
+    );
+
+    // The next time the word starts on the side that was chosen, even
+    // after a Japanese word.
+    w.type_keys("ame \n");
+    w.type_keys("make");
+    assert_eq!(w.preedit(), "make");
+    assert_eq!(w.view().word, Some(WordSide::Latin));
+}
+
+#[test]
+fn text_the_window_refuses_is_kept_and_can_be_sent_again() {
+    let mut w = Wired::new();
+    *w.mode.lock().unwrap() = SinkMode::Block;
+    w.type_keys("kyouha \n");
+    assert_eq!(w.sent(), "");
+    let p = w.panel();
+    assert_eq!(p.title, "文字を送れませんでした");
+    assert!(p.modal);
+    assert_eq!(p.lines.last().unwrap(), "まだ送れていない文字：今日は");
+    assert_eq!(p.buttons[0].label, "もう一度送る");
+    assert_eq!(p.buttons[1].label, "この文字を捨てる");
+    assert_eq!(w.rig.app.controller().undelivered(), "今日は");
+    assert_eq!(w.view().preview.context, "", "not shown as typed");
+
+    // The notice covers the keys, and the menu button is locked.
+    let calls = w.engine_calls();
+    let a = w.rig.key('a');
+    w.click(a);
+    w.click(Target::Menu);
+    assert_eq!(w.engine_calls(), calls);
+    assert_eq!(w.panel().title, "文字を送れませんでした");
+
+    // Still refused: the notice stays and nothing is lost.
+    w.click(Target::PanelButton(0));
+    assert_eq!(w.rig.app.controller().undelivered(), "今日は");
+    assert_eq!(w.panel().title, "文字を送れませんでした");
+
+    *w.mode.lock().unwrap() = SinkMode::Deliver;
+    w.click(Target::PanelButton(0));
+    assert_eq!(w.sent(), "今日は");
+    assert!(w.view().panel.is_none());
+    assert_eq!(w.view().preview.context, "今日は");
+
+    // Part of a commit arrived: only the rest waits, and it can be
+    // discarded.
+    *w.mode.lock().unwrap() = SinkMode::BlockAfter(2);
+    w.type_keys("hello ");
+    assert_eq!(w.sent(), "今日はhe");
+    assert_eq!(w.rig.app.controller().undelivered(), "llo ");
+    assert_eq!(w.view().preview.context, "今日はhe");
+    w.click(Target::PanelButton(1));
+    assert!(w.view().panel.is_none());
+    assert_eq!(w.rig.app.controller().undelivered(), "");
+
+    // A refused key has nothing to send again.
+    w.type_keys("\n");
+    let p = w.panel();
+    assert_eq!(p.title, "キーを送れませんでした");
+    assert_eq!(p.buttons.len(), 1);
+    w.click(Target::PanelButton(0));
+    assert!(w.view().panel.is_none());
+    *w.mode.lock().unwrap() = SinkMode::Deliver;
+    w.type_keys("\n");
+    assert_eq!(w.sent(), "今日はhe<Enter>");
+}
+
+#[test]
+fn a_refused_commit_survives_closing_the_keyboard() {
+    let mut w = Wired::new();
+    *w.mode.lock().unwrap() = SinkMode::Block;
+    w.type_keys("hello ");
+    w.click(Target::Close);
+    assert!(!w.rig.app.is_visible());
+    w.rig.app.open().unwrap();
+    w.rig.tick();
+    assert_eq!(
+        w.panel().lines.last().unwrap(),
+        "まだ送れていない文字：hello"
+    );
+    *w.mode.lock().unwrap() = SinkMode::Deliver;
+    w.click(Target::PanelButton(0));
+    assert_eq!(w.sent(), "hello ");
+}
+
+#[test]
+fn the_menu_switch_types_secrets_directly_and_remembers_nothing() {
+    let mut w = Wired::new();
+    w.type_keys("ame \n");
+    assert_eq!(w.view().preview.context, "雨");
+    assert!(!w.view().private);
+
+    w.click(Target::Menu);
+    let p = w.panel();
+    assert_eq!(p.title, "メニュー");
+    assert_eq!(p.items[0].label, "パスワードなどを入力する");
+    assert_eq!(p.items[0].detail, "オフ");
+    w.click(Target::MenuItem(0));
+    assert_eq!(w.panel().items[0].detail, "オン：変換せず、覚えません");
+    assert!(w.control.is_private());
+    // The menu button closes the menu.
+    w.click(Target::Menu);
+    let v = w.view();
+    assert!(v.panel.is_none() && v.private);
+    assert_eq!(
+        v.preview.context, "",
+        "earlier text is not shown next to a secret"
+    );
+
+    let calls = w.engine_calls();
+    w.type_keys("kyouha");
+    assert_eq!(w.sent(), "雨kyouha", "every key is typed as it is");
+    assert_eq!(w.engine_calls(), calls, "nothing reached the engine");
+    let v = w.view();
+    assert_eq!(v.preview.context, "", "a secret is never shown again");
+    assert!(v.preview.segments.is_empty() && v.candidates.is_empty());
+    assert_eq!(v.word, None);
+    assert!(w.store.is_empty());
+
+    // A refused secret is counted, not shown.
+    *w.mode.lock().unwrap() = SinkMode::Block;
+    w.type_keys("x");
+    let p = w.panel();
+    assert_eq!(p.lines.last().unwrap(), "まだ送れていない文字：1文字");
+    w.click(Target::PanelButton(1));
+    *w.mode.lock().unwrap() = SinkMode::Deliver;
+
+    // Off again: conversion is back.
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::MenuItem(5));
+    assert!(!w.view().private && w.view().panel.is_none());
+    w.type_keys("ame");
+    assert_eq!(w.preedit(), "あめ");
+}
+
+#[test]
+fn switching_to_private_typing_drops_the_open_composition() {
+    let mut w = Wired::new();
+    w.type_keys("kyouha");
+    assert_eq!(w.preedit(), "きょうは");
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+    let v = w.view();
+    assert!(v.private && v.preview.segments.is_empty());
+    assert_eq!(w.sent(), "", "the composition was not typed");
+    w.type_keys("a");
+    assert_eq!(w.sent(), "a");
+}
+
+#[test]
+fn learning_is_erased_from_the_menu_after_a_question() {
+    let mut w = Wired::new();
+    let word_key = w.rig.kind(KeyKind::WordOverride);
+    w.type_keys("make");
+    w.click(word_key);
+    w.type_keys(" ");
+    assert!(!w.store.is_empty());
+
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(1));
+    assert_eq!(w.panel().title, "変換の学習を消しますか？");
+    // "Cancel" keeps everything.
+    w.click(Target::PanelButton(1));
+    assert!(!w.store.is_empty());
+    assert_eq!(w.engine.log.lock().unwrap().clears, 0);
+
+    w.click(Target::MenuItem(1));
+    w.click(Target::PanelButton(0));
+    assert_eq!(w.panel().title, "変換の学習を消しました");
+    assert!(w.store.is_empty(), "the 英 / あ choices are gone");
+    assert_eq!(w.engine.log.lock().unwrap().clears, 1, "the engine's too");
+    w.click(Target::PanelButton(0));
+    w.click(Target::MenuItem(5));
+    // After a Japanese word, "make" reads as Japanese again.
+    w.type_keys("ame \n");
+    w.type_keys("make");
+    assert_eq!(w.preedit(), "まけ", "back to the default");
+}
+
+#[test]
+fn erasing_learning_reports_a_stopped_conversion_server() {
+    let mut w = Wired::new();
+    w.engine.up.store(false, Ordering::SeqCst);
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(1));
+    w.click(Target::PanelButton(0));
+    assert_eq!(w.panel().title, "消せなかったものがあります");
+}
+
+#[test]
+fn licenses_open_from_the_menu() {
+    let mut w = Wired::new();
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(3));
+    let p = w.panel();
+    assert_eq!(p.title, "TRIMASEL (MIT License)");
+    assert_eq!(p.lines, ["MIT License"]);
+    w.click(Target::PanelButton(4));
+    assert_eq!(w.panel().title, "メニュー");
+    // Without the conversion bundle that runs Zenz, the menu says so.
+    assert_eq!(w.panel().items[2].detail, "この構成では使えません");
+    w.click(Target::MenuItem(2));
+    assert_eq!(w.panel().title, "この構成ではZenzを使えません");
+}
+
+#[test]
+fn erasing_saved_data_asks_first_and_then_quits() {
+    let mut w = Wired::new();
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(4));
+    let p = w.panel();
+    assert_eq!(p.title, "保存データをすべて消して終了しますか？");
+    assert!(
+        p.lines
+            .iter()
+            .any(|l| l == "場所：C:/Users/you/AppData/Local/trimasel")
+    );
+    w.click(Target::PanelButton(1));
+    assert_eq!(w.removed.get(), 0);
+    assert_eq!(w.panel().title, "メニュー");
+
+    w.click(Target::MenuItem(4));
+    w.rig.aim(Hand::Right, Target::PanelButton(0));
+    w.rig.trigger(Hand::Right, 1.0);
+    w.rig.backend().set_trigger(Hand::Right, 0.0);
+    assert_eq!(w.rig.tick(), TickOutcome::Exit);
+    assert_eq!(w.removed.get(), 1);
+}
+
+#[test]
+fn an_application_field_gets_the_keys_over_the_local_endpoint() {
+    let mut w = Wired::with_server();
+    w.type_keys("ame \n");
+    assert_eq!(w.sent(), "雨");
+
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "こんにちは。");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    let v = w.view();
+    assert_eq!(v.delivery, DeliveryMode::Astarot);
+    assert_eq!(v.preview.context, "こんにちは。", "the field's text");
+    assert!(w.rig.app.is_visible());
+
+    w.type_keys("kyouha");
+    w.until("the composition", |w| w.preedit() == "きょうは");
+    assert_eq!(w.view().word, Some(WordSide::Japanese));
+    w.type_keys(" ");
+    w.until("the conversion", |w| w.preedit() == "今日は");
+    w.type_keys("\n");
+    let commit = next_commit(&client);
+    assert_eq!(commit.text, "今日は");
+    assert!(!commit.submit_field);
+    ack(&client, &commit, true);
+    w.until("the commit", |w| {
+        w.view().preview.context == "こんにちは。今日は"
+    });
+    assert_eq!(w.sent(), "雨", "nothing went to the focused window");
+
+    // Enter with nothing composed submits the field and ends the session.
+    w.type_keys("\n");
+    let submit = next_commit(&client);
+    assert!(submit.submit_field && submit.text.is_empty());
+    match next_event(&client) {
+        ServerMessage::KeyboardClosed(c) => assert_eq!(c.reason, CloseReason::Submitted),
+        other => panic!("{other:?}"),
+    }
+    w.until("Generic mode", |w| {
+        w.rig.app.controller().remote_field().is_none()
+    });
+    let v = w.view();
+    assert_eq!(v.delivery, DeliveryMode::Generic);
+    assert_eq!(v.preview.context, "雨", "the Generic mode view is back");
+    assert!(w.rig.app.is_visible(), "it was open before the field");
+    w.type_keys("ame \n");
+    assert_eq!(w.sent(), "雨雨");
+}
+
+#[test]
+fn the_word_choice_learned_in_a_field_applies_everywhere() {
+    let mut w = Wired::with_server();
+    let word_key = w.rig.kind(KeyKind::WordOverride);
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    w.type_keys("make");
+    w.until("the composition", |w| w.preedit() == "まけ");
+    w.click(word_key);
+    w.until("the switch", |w| w.preedit() == "make");
+    w.type_keys(" ");
+    assert_eq!(next_commit(&client).text, "make ");
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s1".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    w.until("Generic mode", |w| {
+        w.rig.app.controller().remote_field().is_none()
+    });
+    // One store and one conversion engine serve both ways.
+    w.type_keys("make");
+    assert_eq!(w.preedit(), "make");
+}
+
+#[test]
+fn a_hidden_keyboard_appears_for_a_field_and_hides_after_it() {
+    let mut w = Wired::with_server();
+    w.type_keys("kyouha");
+    w.click(Target::Close);
+    assert!(!w.rig.app.is_visible());
+
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "");
+    w.until("the keyboard to show", |w| w.rig.app.is_visible());
+    assert_eq!(w.preedit(), "", "the field has its own composition");
+    assert!(!w.view().draft_kept);
+
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s1".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    w.until("the keyboard to hide", |w| !w.rig.app.is_visible());
+    // The Generic mode draft from before is still there (D6).
+    w.rig.app.open().unwrap();
+    w.rig.tick();
+    assert_eq!(w.preedit(), "きょうは");
+    assert!(w.view().draft_kept);
+}
+
+#[test]
+fn closing_the_keyboard_tells_the_application_and_keeps_its_draft() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    w.type_keys("ame");
+    w.until("the composition", |w| w.preedit() == "あめ");
+    w.click(Target::Close);
+    match next_event(&client) {
+        ServerMessage::KeyboardClosed(c) => {
+            assert_eq!(c.reason, CloseReason::UserDismissed);
+            assert!(c.has_draft);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!w.rig.app.is_visible());
+    w.until("Generic mode", |w| {
+        w.rig.app.controller().remote_field().is_none()
+    });
+
+    // The same field opens again with its draft.
+    open(&client, "s2", "chat", FieldHint::Chat, "");
+    w.until("the draft", |w| w.preedit() == "あめ");
+    assert!(w.rig.app.is_visible());
+}
+
+#[test]
+fn a_password_field_is_typed_directly_and_never_shown() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(&client, "s1", "login", FieldHint::Password, "secret");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    let v = w.view();
+    assert!(v.private);
+    assert_eq!(v.preview.context, "", "the field's text is not shown");
+    let calls = w.engine_calls();
+    w.type_keys("ka");
+    let first = next_commit(&client);
+    let second = next_commit(&client);
+    assert_eq!((first.text.as_str(), second.text.as_str()), ("k", "a"));
+    w.rig.ticks(3);
+    let v = w.view();
+    assert_eq!(v.preview.context, "");
+    assert!(v.preview.segments.is_empty() && v.candidates.is_empty());
+    assert_eq!(w.engine_calls(), calls, "nothing reached the engine");
+    assert_eq!(w.sent(), "");
+}
+
+#[test]
+fn text_the_application_refuses_is_offered_again() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    w.type_keys("hello ");
+    let commit = next_commit(&client);
+    assert_eq!(commit.text, "hello ");
+    ack(&client, &commit, false);
+    w.until("the notice", |w| w.view().panel.is_some());
+    let p = w.panel();
+    assert_eq!(p.title, "入力先が文字を受け取りませんでした");
+    assert_eq!(p.lines.last().unwrap(), "まだ送れていない文字：hello");
+
+    w.click(Target::PanelButton(0));
+    assert!(w.view().panel.is_none());
+    let again = next_commit(&client);
+    assert_eq!(again.text, "hello ");
+    assert_ne!(again.commit_id, commit.commit_id);
+
+    // Refused again, then discarded: the next open has nothing waiting.
+    ack(&client, &again, false);
+    w.until("the notice", |w| w.view().panel.is_some());
+    w.click(Target::PanelButton(1));
+    assert!(w.view().panel.is_none());
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s1".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    match next_event(&client) {
+        ServerMessage::KeyboardClosed(c) => assert!(!c.has_draft),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_stopped_server_returns_the_keyboard_to_generic_mode() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    w.runtime.take().unwrap().stop();
+    w.until("Generic mode", |w| {
+        w.rig.app.controller().remote_field().is_none()
+    });
+    assert_eq!(w.view().delivery, DeliveryMode::Generic);
+    w.type_keys("ame \n");
+    assert_eq!(w.sent(), "雨");
+}
+
+#[test]
+fn keys_typed_while_conversion_starts_are_not_lost() {
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let engine = FakeEngine::default();
+    let started = engine.clone();
+    let shared = SharedEngine::start_in_background(move || {
+        let _ = wait.recv();
+        Box::new(started)
+    });
+    let store = OverrideStore::in_memory();
+    let control = ModelessControl::new();
+    let layer = ModelessEngine::with_control(shared.clone(), store, control.clone());
+    let sink = RecordingSink::new();
+    let events = sink.handle();
+    let mut controller =
+        KeyboardController::new(EngineHost::ready(Box::new(layer)), Box::new(sink));
+    controller.set_modeless_control(control);
+    let rig = Rig::with_controller(
+        Settings::default(),
+        None,
+        controller,
+        events,
+        Arc::default(),
+    );
+    let mut w = Wired {
+        rig,
+        engine,
+        store: OverrideStore::in_memory(),
+        control: ModelessControl::new(),
+        mode: Arc::default(),
+        removed: Rc::default(),
+        runtime: None,
+    };
+    assert_eq!(w.view().engine, trimasel_ui::EngineStatus::Starting);
+    w.type_keys("ok");
+    assert_eq!(w.sent(), "ok", "typed directly during warm-up");
+
+    release.send(()).unwrap();
+    w.until("conversion to start", |w| {
+        w.view().engine == trimasel_ui::EngineStatus::Ready
+    });
+    assert!(!shared.is_starting());
+    w.type_keys("ame \n");
+    assert_eq!(w.sent(), "ok雨");
+}

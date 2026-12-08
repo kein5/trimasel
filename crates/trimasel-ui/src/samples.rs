@@ -4,8 +4,9 @@
 use crate::geom::Point;
 use crate::layout::{KeyKind, Layer, Layout, Target};
 use crate::view::{
-    CandidateView, DeliveryMode, EngineStatus, KeyboardView, PlacementView, PreviewView, Reticle,
-    SegmentLook, SegmentView, ShiftState,
+    ButtonLook, CandidateView, DeliveryMode, EngineStatus, KeyboardView, PanelButton, PanelText,
+    PanelView, PlacementView, PreviewView, Reticle, SegmentLook, SegmentView, ShiftState, WordSide,
+    wrap_text,
 };
 
 fn key(layout: &Layout, c: char) -> Target {
@@ -165,6 +166,82 @@ pub fn sample_views(layout: &Layout) -> Vec<(&'static str, KeyboardView)> {
     };
     starting.preview.context = "チャット欄の入力済みテキスト、".into();
 
+    // The word being typed stays as typed: the `英` side of the key is lit.
+    let mut word_latin = ready.clone();
+    word_latin.word = Some(WordSide::Latin);
+    word_latin.preview.context = "今日は".into();
+    word_latin.preview.segments = vec![SegmentView {
+        text: "make".into(),
+        look: SegmentLook::Composing,
+    }];
+    word_latin.preview.caret = Some(4);
+    word_latin.candidates = candidates(&["make", "まけ", "負け"], Some(0));
+
+    // Keys are typed as they are; nothing typed is shown.
+    let mut private_typing = ready.clone();
+    private_typing.private = true;
+
+    let mut menu = ready.clone();
+    menu.hover[1] = Some(Target::MenuItem(1));
+    menu.panel = Some(PanelView {
+        title: "メニュー".into(),
+        items: vec![
+            PanelButton::new("パスワードなどを入力する")
+                .detail("オン：変換せず、覚えません")
+                .look(ButtonLook::On),
+            PanelButton::new("変換の学習を消す").detail("よく使う変換と「英／あ」の選び方"),
+            PanelButton::new("文脈から漢字を選ぶ（Zenz）")
+                .detail("確認中…")
+                .enabled(false),
+            PanelButton::new("ライセンス").detail("TRIMASELと同梱物の表記"),
+            PanelButton::new("保存データを消して終了").detail("TRIMASELを削除する前に使います"),
+            PanelButton::new("キーボードに戻る"),
+        ],
+        ..PanelView::default()
+    });
+
+    // A long text read page by page; the first choice unlocks on the last
+    // page.
+    let mut text_panel = ready.clone();
+    text_panel.panel = Some(PanelView {
+        title: "Zenzモデルをダウンロードしますか？".into(),
+        note: "ページ 1 / 3".into(),
+        lines: wrap_text(
+            "Zenzは、入力中の語の前後にある文章から、より適した漢字を選ぶ機能です。\n\n\
+             ダウンロードサイズ：73,871,936バイト（73.9 MB）\n\
+             SHA-256：29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673",
+            PanelText::Small.columns(),
+        ),
+        text: PanelText::Small,
+        buttons: vec![
+            PanelButton::new("ダウンロード（73.9 MB）")
+                .look(ButtonLook::Primary)
+                .enabled(false),
+            PanelButton::new("ファイルから追加…"),
+            PanelButton::new("今はしない"),
+            PanelButton::new("前のページ").enabled(false),
+            PanelButton::new("次のページ"),
+        ],
+        ..PanelView::default()
+    });
+
+    // A notice that waits for its answer: the menu button is locked.
+    let mut notice = ready.clone();
+    notice.pressed[0] = Some(Target::PanelButton(0));
+    notice.panel = Some(PanelView {
+        title: "文字を送れませんでした".into(),
+        lines: vec![
+            "入力先のウィンドウが受け取りませんでした。".into(),
+            "まだ送れていない文字：今日は".into(),
+        ],
+        buttons: vec![
+            PanelButton::new("もう一度送る").look(ButtonLook::Primary),
+            PanelButton::new("この文字を捨てる").look(ButtonLook::Danger),
+        ],
+        modal: true,
+        ..PanelView::default()
+    });
+
     vec![
         ("idle", idle),
         ("hovered", hovered),
@@ -175,5 +252,10 @@ pub fn sample_views(layout: &Layout) -> Vec<(&'static str, KeyboardView)> {
         ("caps_lock", caps),
         ("draft_direct", draft_direct),
         ("starting_context", starting),
+        ("word_latin", word_latin),
+        ("private_typing", private_typing),
+        ("menu", menu),
+        ("text_panel", text_panel),
+        ("notice", notice),
     ]
 }

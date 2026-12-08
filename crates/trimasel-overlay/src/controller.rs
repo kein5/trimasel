@@ -3,28 +3,59 @@
 //!
 //! No conversion logic lives here. Keys become [`KeyStroke`]s or
 //! [`EngineAction`]s, and the engine's [`ConversionState`] is mapped to the
-//! view model. Keys the engine does not use (for example `Enter` with no
-//! composition) go to the [`OutputSink`] unchanged.
+//! view model.
+//!
+//! Text goes one of two ways:
+//!
+//! - **Generic mode**: the controller owns a conversion session. Committed
+//!   text and keys the engine does not use (for example `Enter` with no
+//!   composition) go to the [`OutputSink`], which types them into the
+//!   focused window. Text the window refuses is kept and a notice offers to
+//!   send it again.
+//! - **ASTAROT mode**: while an application has a field open over the local
+//!   protocol, keys go to the protocol server ([`HostHandle`]), which owns
+//!   that field's conversion session and sends the text to the
+//!   application. The controller shows what the server reports
+//!   ([`HostEvent`]).
+//!
+//! The menu and its screens ([`crate::menu`]) are also handled here.
 
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use trimasel_conversion::{
     AsciiFallbackEngine, CandidateList, ConversionEngine, ConversionState, EngineAction,
     EngineHealth, EngineResult, Key, KeyStroke, SegmentStyle, SessionHandle,
 };
+use trimasel_modeless::{ModelessControl, TokenLanguage};
+use trimasel_protocol::message::FieldHint;
+use trimasel_protocol::{HostEvent, HostHandle, SessionInfo};
 use trimasel_ui::{
     CandidateView, DeliveryMode, EngineStatus, KeyKind, KeyboardView, Layer, Layout, PreviewView,
-    SegmentLook, SegmentView, ShiftState, Target,
+    SegmentLook, SegmentView, ShiftState, Target, WordSide,
 };
 
-/// Where committed text and unused keys go. Generic mode (`SendInput`,
-/// M4) and ASTAROT mode (local protocol, M5) implement it.
+use crate::menu::{DeliveryProblem, Menu, MenuRequest, MenuServices, delivery_panel};
+use crate::settings::UiLanguage;
+
+/// Why committed text or a key did not reach the focused window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeliveryError {
+    /// The window did not take the input (on Windows: an application that
+    /// runs as administrator, a secure desktop, or blocked input).
+    /// `undelivered` is the part of the text that was not typed; it is
+    /// empty for a key.
+    Blocked { undelivered: String },
+}
+
+/// Where committed text and unused keys go in Generic mode.
+/// [`crate::EmitterSink`] types them into the focused window.
 pub trait OutputSink {
     /// Text committed by the engine.
-    fn commit_text(&mut self, text: &str);
+    fn commit_text(&mut self, text: &str) -> Result<(), DeliveryError>;
     /// A key the engine did not use, such as `Enter` with no composition.
-    fn forward_key(&mut self, key: KeyStroke);
+    fn forward_key(&mut self, key: KeyStroke) -> Result<(), DeliveryError>;
 }
 
 /// One recorded sink call.
@@ -34,11 +65,25 @@ pub enum SinkEvent {
     Key(KeyStroke),
 }
 
-/// Records sink calls (tests and the M2 application, which has no text
-/// delivery yet).
+/// How a [`RecordingSink`] answers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SinkMode {
+    /// Everything arrives.
+    #[default]
+    Deliver,
+    /// Nothing arrives.
+    Block,
+    /// Of the next text only this many characters arrive; after that
+    /// nothing does.
+    BlockAfter(usize),
+}
+
+/// Records what arrived and can stand in for a window that refuses input
+/// (tests).
 #[derive(Debug, Default)]
 pub struct RecordingSink {
-    pub events: std::sync::Arc<std::sync::Mutex<Vec<SinkEvent>>>,
+    pub events: Arc<Mutex<Vec<SinkEvent>>>,
+    mode: Arc<Mutex<SinkMode>>,
 }
 
 impl RecordingSink {
@@ -47,22 +92,54 @@ impl RecordingSink {
     }
 
     /// A handle to read the events after the sink moved into a controller.
-    pub fn handle(&self) -> std::sync::Arc<std::sync::Mutex<Vec<SinkEvent>>> {
+    pub fn handle(&self) -> Arc<Mutex<Vec<SinkEvent>>> {
         self.events.clone()
+    }
+
+    /// A handle to change how the sink answers.
+    pub fn mode(&self) -> Arc<Mutex<SinkMode>> {
+        self.mode.clone()
+    }
+
+    fn record(&self, event: SinkEvent) {
+        if let Ok(mut e) = self.events.lock() {
+            e.push(event);
+        }
     }
 }
 
 impl OutputSink for RecordingSink {
-    fn commit_text(&mut self, text: &str) {
-        if let Ok(mut e) = self.events.lock() {
-            e.push(SinkEvent::Text(text.to_owned()));
+    fn commit_text(&mut self, text: &str) -> Result<(), DeliveryError> {
+        let mut mode = self.mode.lock().unwrap_or_else(|e| e.into_inner());
+        let arrived = match *mode {
+            SinkMode::Deliver => text.len(),
+            SinkMode::Block => 0,
+            SinkMode::BlockAfter(n) => {
+                *mode = SinkMode::Block;
+                text.char_indices().nth(n).map_or(text.len(), |(i, _)| i)
+            }
+        };
+        drop(mode);
+        if arrived > 0 {
+            self.record(SinkEvent::Text(text[..arrived].to_owned()));
         }
+        if arrived < text.len() {
+            return Err(DeliveryError::Blocked {
+                undelivered: text[arrived..].to_owned(),
+            });
+        }
+        Ok(())
     }
 
-    fn forward_key(&mut self, key: KeyStroke) {
-        if let Ok(mut e) = self.events.lock() {
-            e.push(SinkEvent::Key(key));
+    fn forward_key(&mut self, key: KeyStroke) -> Result<(), DeliveryError> {
+        let mode = *self.mode.lock().unwrap_or_else(|e| e.into_inner());
+        if mode != SinkMode::Deliver {
+            return Err(DeliveryError::Blocked {
+                undelivered: String::new(),
+            });
         }
+        self.record(SinkEvent::Key(key));
+        Ok(())
     }
 }
 
@@ -72,6 +149,12 @@ pub enum AppCommand {
     Close,
     Recenter,
     CyclePlacement,
+    /// An application opened a field: show the keyboard.
+    Show,
+    /// That field was closed: hide the keyboard if it was shown for it.
+    Hide,
+    /// Quit TRIMASEL (saved data was erased).
+    Exit,
 }
 
 /// The conversion engine, possibly still starting on a background thread
@@ -172,8 +255,48 @@ impl EngineHost {
 pub const HOVER_LOCK_MAX: Duration = Duration::from_millis(1500);
 /// Window for a double press of Shift (caps lock).
 const SHIFT_DOUBLE_PRESS: Duration = Duration::from_millis(450);
-/// Characters of committed text kept as dimmed context in Generic mode.
+/// Characters of text before the cursor kept as dimmed context.
 const CONTEXT_CHARS: usize = 24;
+/// A state report that arrives this soon after a key sent to the protocol
+/// server counts as the answer to that key and is shown at once. Later
+/// reports (asynchronous rescoring) respect the hover-lock.
+const REMOTE_ANSWER: Duration = Duration::from_millis(1000);
+
+/// The last `CONTEXT_CHARS` characters of `text`.
+fn context_tail(text: &str) -> String {
+    let n = text.chars().count();
+    text.chars().skip(n.saturating_sub(CONTEXT_CHARS)).collect()
+}
+
+/// What the keyboard showed in Generic mode, set aside while an
+/// application's field is open.
+#[derive(Debug, Default)]
+struct LocalView {
+    state: ConversionState,
+    shown: Option<CandidateList>,
+    context: String,
+    draft_kept: bool,
+    problem: Option<DeliveryProblem>,
+}
+
+/// The field an application has open over the local protocol.
+#[derive(Debug)]
+struct RemoteSession {
+    info: SessionInfo,
+    local: LocalView,
+    /// Texts the application refused, kept by the server for this field.
+    undelivered: Vec<String>,
+    /// A key was sent; its answer is expected until this time.
+    answer_due: Option<Instant>,
+}
+
+/// The connection to the local protocol server.
+#[derive(Debug)]
+struct Remote {
+    handle: HostHandle,
+    events: Receiver<HostEvent>,
+    session: Option<RemoteSession>,
+}
 
 /// Keyboard state and the bridge to the conversion engine.
 #[derive(Debug)]
@@ -194,6 +317,16 @@ pub struct KeyboardController {
     draft_kept: bool,
     delivery: DeliveryMode,
     last_error: Option<String>,
+    /// Committed text the focused window did not take (Generic mode).
+    undelivered: String,
+    /// The delivery notice on screen.
+    problem: Option<DeliveryProblem>,
+    menu: Menu,
+    /// Switches of the no-mode-switch layer, when the engine has one.
+    control: Option<ModelessControl>,
+    remote: Option<Remote>,
+    /// Requests raised outside [`KeyboardController::activate`].
+    commands: Vec<AppCommand>,
 }
 
 struct SinkBox(Box<dyn OutputSink>);
@@ -228,12 +361,94 @@ impl KeyboardController {
             draft_kept: false,
             delivery: DeliveryMode::Generic,
             last_error: None,
+            undelivered: String::new(),
+            problem: None,
+            menu: Menu::new(UiLanguage::default(), Layout::standard().panel_body.h),
+            control: None,
+            remote: None,
+            commands: Vec::new(),
         }
+    }
+
+    /// Connects the switches of the no-mode-switch layer the engine runs
+    /// behind (`trimasel_modeless::ModelessEngine::control`). Without them
+    /// the menu's "type a password or secret" switch is disabled and the
+    /// `英 / あ` key shows no state.
+    pub fn set_modeless_control(&mut self, control: ModelessControl) {
+        self.control = Some(control);
+    }
+
+    /// Connects the menu to the application (model folder, licenses, saved
+    /// data).
+    pub fn set_services(&mut self, services: Box<dyn MenuServices>) {
+        self.menu.set_services(services);
+    }
+
+    /// Connects the local protocol server: `handle` takes the keyboard's
+    /// keys while an application's field is open, and `events` reports
+    /// what the server did (`trimasel_protocol::ServerRuntime`).
+    pub fn attach_host(&mut self, handle: HostHandle, events: Receiver<HostEvent>) {
+        self.remote = Some(Remote {
+            handle,
+            events,
+            session: None,
+        });
+    }
+
+    /// Sets the on-screen language and the size of a panel's text area.
+    pub fn configure(&mut self, language: UiLanguage, layout: &Layout) {
+        self.menu.configure(language, layout.panel_body.h);
     }
 
     /// The last engine state.
     pub fn state(&self) -> &ConversionState {
         &self.state
+    }
+
+    /// Requests raised since the last call (a field was opened or closed
+    /// by an application).
+    pub fn take_commands(&mut self) -> Vec<AppCommand> {
+        std::mem::take(&mut self.commands)
+    }
+
+    /// `true` while a menu screen or a notice covers the keys.
+    pub fn panel_open(&self) -> bool {
+        self.problem.is_some() || self.menu.is_open()
+    }
+
+    /// `true` for panel buttons that repeat while the trigger is held.
+    pub fn repeats(&self, target: Target) -> bool {
+        self.problem.is_none() && self.menu.repeats(target)
+    }
+
+    /// Committed text that has not reached the focused window yet.
+    pub fn undelivered(&self) -> &str {
+        &self.undelivered
+    }
+
+    fn remote_session(&self) -> Option<&RemoteSession> {
+        self.remote.as_ref()?.session.as_ref()
+    }
+
+    /// The field an application has open, if any.
+    pub fn remote_field(&self) -> Option<&SessionInfo> {
+        self.remote_session().map(|s| &s.info)
+    }
+
+    /// The menu's "type a password or secret" switch.
+    fn switch_on(&self) -> bool {
+        self.control
+            .as_ref()
+            .is_some_and(ModelessControl::is_private)
+    }
+
+    /// `true` while keys are typed as they are and nothing is remembered:
+    /// the switch is on, or the application's field is a password field.
+    pub fn is_private(&self) -> bool {
+        self.switch_on()
+            || self
+                .remote_session()
+                .is_some_and(|s| s.info.field_hint == FieldHint::Password)
     }
 
     /// The last error reported by the engine, for logs.
@@ -250,8 +465,7 @@ impl KeyboardController {
         !self.state.preedit.segments.is_empty()
     }
 
-    /// Sets the dimmed context text before the cursor (ASTAROT mode
-    /// provides it in M5).
+    /// Sets the dimmed context text before the cursor.
     pub fn set_context(&mut self, text: &str) {
         self.context = text.to_owned();
     }
@@ -265,8 +479,16 @@ impl KeyboardController {
         Ok(s)
     }
 
-    /// Call when the keyboard closes: the draft stays in memory (D6).
+    /// Call when the keyboard closes: the draft stays in memory (D6). An
+    /// application's field is told that the user closed the keyboard; the
+    /// server keeps that field's draft.
     pub fn on_close(&mut self) {
+        if let Some(remote) = &self.remote
+            && remote.session.is_some()
+        {
+            remote.handle.dismiss();
+        }
+        self.menu.close();
         self.draft_kept = self.has_draft();
         self.grid_open = false;
         self.frozen_since = None;
@@ -297,21 +519,12 @@ impl KeyboardController {
         match result {
             Ok(state) => {
                 if let Some(text) = &state.committed {
-                    self.sink.0.commit_text(text);
-                    self.context.push_str(text);
-                    let n = self.context.chars().count();
-                    if n > CONTEXT_CHARS {
-                        self.context = self.context.chars().skip(n - CONTEXT_CHARS).collect();
-                    }
+                    self.deliver(text);
                 }
                 if !state.consumed
                     && let Some(k) = key
                 {
-                    self.sink.0.forward_key(k);
-                    if k.key == Key::Enter {
-                        // The field was submitted; its context is gone.
-                        self.context.clear();
-                    }
+                    self.forward(k);
                 }
                 self.state = state;
                 // A user action always shows the fresh candidates.
@@ -328,11 +541,122 @@ impl KeyboardController {
             Err(e) => {
                 // A stale session (for example after an engine swap) is
                 // recreated on the next key.
-                self.session = None;
+                self.drop_session();
                 self.last_error = Some(e.to_string());
             }
         }
         self.schedule_async(now);
+    }
+
+    /// Forgets the session after an error. The engine is told, so a layer
+    /// that keeps per-session state does not collect dead sessions.
+    fn drop_session(&mut self) {
+        if let Some(s) = self.session.take() {
+            let _ = self.host.engine().delete_session(s);
+        }
+    }
+
+    /// Adds delivered text to the dimmed context. Private typing is never
+    /// shown again.
+    fn remember(&mut self, text: &str) {
+        if self.is_private() {
+            return;
+        }
+        self.context.push_str(text);
+        self.context = context_tail(&self.context);
+    }
+
+    /// Types committed text into the focused window. What the window does
+    /// not take is kept, in order, and a notice is shown.
+    fn deliver(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if !self.undelivered.is_empty() {
+            // Earlier text still waits; typing this first would swap the
+            // order.
+            self.undelivered.push_str(text);
+            self.problem = Some(DeliveryProblem::Blocked);
+            return;
+        }
+        match self.sink.0.commit_text(text) {
+            Ok(()) => self.remember(text),
+            Err(DeliveryError::Blocked { undelivered }) => {
+                let sent = text.strip_suffix(undelivered.as_str()).unwrap_or("");
+                self.remember(sent);
+                self.undelivered = undelivered;
+                self.problem = Some(DeliveryProblem::Blocked);
+            }
+        }
+    }
+
+    /// Presses a key the engine did not use in the focused window.
+    fn forward(&mut self, key: KeyStroke) {
+        match self.sink.0.forward_key(key) {
+            Ok(()) => {
+                if key.key == Key::Enter {
+                    // The field was submitted; its context is gone.
+                    self.context.clear();
+                }
+            }
+            Err(DeliveryError::Blocked { .. }) => self.problem = Some(DeliveryProblem::Blocked),
+        }
+    }
+
+    /// A button of the delivery notice: 0 sends the waiting text again (or
+    /// closes a notice about a key), 1 discards it.
+    fn answer_notice(&mut self, button: usize) {
+        let Some(problem) = self.problem else {
+            return;
+        };
+        match (problem, button) {
+            (DeliveryProblem::Blocked, 0) => {
+                self.problem = None;
+                let text = std::mem::take(&mut self.undelivered);
+                // A second failure shows the notice again with what is left.
+                self.deliver(&text);
+            }
+            (DeliveryProblem::Blocked, 1) if !self.undelivered.is_empty() => {
+                self.undelivered.clear();
+                self.problem = None;
+            }
+            (DeliveryProblem::Refused, 0 | 1) => {
+                let Some(remote) = self.remote.as_mut() else {
+                    return;
+                };
+                if let Some(session) = remote.session.as_mut() {
+                    session.undelivered.clear();
+                }
+                if button == 0 {
+                    // A second refusal comes back as a new event.
+                    remote.handle.resend_undelivered();
+                } else {
+                    remote.handle.discard_undelivered();
+                }
+                self.problem = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// The text the delivery notice is about.
+    fn waiting_text(&self) -> String {
+        match self.problem {
+            Some(DeliveryProblem::Refused) => self
+                .remote_session()
+                .map(|s| s.undelivered.concat())
+                .unwrap_or_default(),
+            _ => self.undelivered.clone(),
+        }
+    }
+
+    /// The handle of the protocol server while an application's field is
+    /// open. Keys then go there instead of the local session.
+    fn remote_input(&mut self, now: Instant) -> Option<HostHandle> {
+        let remote = self.remote.as_mut()?;
+        let session = remote.session.as_mut()?;
+        session.answer_due = Some(now + REMOTE_ANSWER);
+        Some(remote.handle.clone())
     }
 
     fn schedule_async(&mut self, now: Instant) {
@@ -343,6 +667,10 @@ impl KeyboardController {
     }
 
     fn send_key(&mut self, key: KeyStroke, now: Instant) {
+        if let Some(handle) = self.remote_input(now) {
+            handle.key(key);
+            return;
+        }
         let result = self
             .session()
             .and_then(|s| self.host.engine().send_key(s, key));
@@ -350,6 +678,10 @@ impl KeyboardController {
     }
 
     fn send_action(&mut self, action: EngineAction, now: Instant) {
+        if let Some(handle) = self.remote_input(now) {
+            handle.action(action);
+            return;
+        }
         let result = self
             .session()
             .and_then(|s| self.host.engine().send_action(s, action));
@@ -417,6 +749,53 @@ impl KeyboardController {
         self.shift_pressed_at = Some(now);
     }
 
+    /// Turns the "type a password or secret" switch on or off.
+    fn set_private(&mut self, on: bool, now: Instant) {
+        let Some(control) = self.control.clone() else {
+            return;
+        };
+        if control.is_private() == on {
+            return;
+        }
+        let had_draft = self.has_draft();
+        control.set_private(on);
+        if on {
+            // What was typed before stays in its window, but the keyboard
+            // stops showing it next to a secret.
+            self.context.clear();
+        }
+        if had_draft {
+            // The layer applies the switch with its next call and drops a
+            // composition that was made with conversion. Make that call
+            // now so the keyboard never shows a composition the layer no
+            // longer has.
+            self.send_action(EngineAction::Revert, now);
+            self.draft_kept = false;
+        }
+    }
+
+    /// A press on a menu item or a button of a menu screen.
+    fn menu_click(&mut self, target: Target, now: Instant) -> Option<AppCommand> {
+        match self.menu.click(target) {
+            MenuRequest::None => None,
+            MenuRequest::TogglePrivate => {
+                self.set_private(!self.switch_on(), now);
+                None
+            }
+            MenuRequest::ClearLearning => {
+                // The layer above the engine deletes its own record of
+                // `英 / あ` choices and the engine's learning data.
+                let result = self.host.engine().clear_user_history();
+                if let Err(e) = &result {
+                    self.last_error = Some(e.to_string());
+                }
+                self.menu.learning_cleared(result.is_ok());
+                None
+            }
+            MenuRequest::Exit => Some(AppCommand::Exit),
+        }
+    }
+
     /// Runs the element the laser activated.
     pub fn activate(
         &mut self,
@@ -424,6 +803,32 @@ impl KeyboardController {
         target: Target,
         now: Instant,
     ) -> Option<AppCommand> {
+        match target {
+            Target::Menu => {
+                // A delivery notice waits for its own buttons.
+                if self.problem.is_none() {
+                    self.menu.toggle();
+                }
+                return None;
+            }
+            Target::MenuItem(_) | Target::PanelButton(_) => {
+                if self.problem.is_some() {
+                    if let Target::PanelButton(i) = target {
+                        self.answer_notice(i);
+                    }
+                    return None;
+                }
+                return self.menu_click(target, now);
+            }
+            // A panel covers these; a press that was locked before the
+            // panel opened must not type under it.
+            Target::Key(_) | Target::Candidate(_) | Target::GridCell(_) | Target::More
+                if self.panel_open() =>
+            {
+                return None;
+            }
+            _ => {}
+        }
         match target {
             Target::Key(i) => {
                 let kind = layout.keys.get(i)?.kind(self.layer);
@@ -456,15 +861,23 @@ impl KeyboardController {
                         };
                     }
                     KeyKind::WordOverride => {
-                        // M2 shows the composition as half-width Latin; the
-                        // two-way override with local learning is M3's
-                        // decision layer above the engine boundary.
+                        // The no-mode-switch layer above the engine turns
+                        // this action into the two-way `英 / あ` switch of
+                        // the word being typed and learns the choice. A
+                        // plain engine shows half-width Latin instead.
                         if self.has_draft() {
                             self.send_action(EngineAction::TransliterateHalfAscii, now);
                         }
                     }
                     KeyKind::Clear => {
-                        if self.has_draft() {
+                        if let Some(handle) = self.remote_input(now) {
+                            // Discards the composition and the texts the
+                            // application refused; the field stays open.
+                            handle.clear();
+                            if let Some(s) = self.remote.as_mut().and_then(|r| r.session.as_mut()) {
+                                s.undelivered.clear();
+                            }
+                        } else if self.has_draft() {
                             self.send_action(EngineAction::Revert, now);
                         }
                         self.draft_kept = false;
@@ -480,10 +893,139 @@ impl KeyboardController {
                 self.grid_open = !self.grid_open && self.shown.is_some();
                 None
             }
-            Target::DragBar => None,
+            Target::DragBar | Target::Menu | Target::MenuItem(_) | Target::PanelButton(_) => None,
             Target::Placement => Some(AppCommand::CyclePlacement),
             Target::Recenter => Some(AppCommand::Recenter),
             Target::Close => Some(AppCommand::Close),
+        }
+    }
+
+    /// Puts the Generic mode view back after an application's field closed.
+    fn end_remote_session(&mut self, now: Instant) {
+        let Some(session) = self.remote.as_mut().and_then(|r| r.session.take()) else {
+            return;
+        };
+        let local = session.local;
+        self.state = local.state;
+        self.shown = local.shown;
+        self.context = local.context;
+        self.draft_kept = local.draft_kept;
+        self.problem = local.problem;
+        self.delivery = DeliveryMode::Generic;
+        self.frozen_since = None;
+        self.grid_open = false;
+        self.schedule_async(now);
+    }
+
+    fn on_host_event(&mut self, event: HostEvent, now: Instant) {
+        match event {
+            HostEvent::Opened(info) => {
+                // The server closes one field before it opens the next;
+                // this only guards against a lost event.
+                self.end_remote_session(now);
+                let local = LocalView {
+                    state: std::mem::take(&mut self.state),
+                    shown: self.shown.take(),
+                    context: std::mem::take(&mut self.context),
+                    draft_kept: self.draft_kept,
+                    problem: self.problem.take(),
+                };
+                self.draft_kept = false;
+                self.frozen_since = None;
+                self.grid_open = false;
+                self.async_due = None;
+                self.delivery = DeliveryMode::Astarot;
+                self.menu.close();
+                if !info.undelivered.is_empty() {
+                    self.problem = Some(DeliveryProblem::Refused);
+                }
+                let session = RemoteSession {
+                    undelivered: info.undelivered.clone(),
+                    info,
+                    local,
+                    answer_due: None,
+                };
+                let preceding = context_tail(&session.info.preceding_text);
+                if let Some(remote) = self.remote.as_mut() {
+                    remote.session = Some(session);
+                }
+                if !self.is_private() {
+                    self.context = preceding;
+                }
+                self.commands.push(AppCommand::Show);
+            }
+            HostEvent::State(state) => {
+                let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) else {
+                    return;
+                };
+                let answered = session.answer_due.take().is_some_and(|due| now <= due);
+                // The committed text arrives as its own event.
+                self.state = ConversionState {
+                    committed: None,
+                    ..state
+                };
+                if answered {
+                    // A user action always shows the fresh candidates.
+                    self.shown = self.state.candidates.clone();
+                    self.frozen_since = None;
+                    if self.shown.is_none() {
+                        self.grid_open = false;
+                    }
+                }
+                if !self.has_draft() {
+                    self.draft_kept = false;
+                }
+            }
+            HostEvent::Committed {
+                submit_field,
+                preceding_text,
+                ..
+            } => {
+                if self.remote_session().is_none() {
+                    return;
+                }
+                if submit_field || self.is_private() {
+                    self.context.clear();
+                } else {
+                    self.context = context_tail(&preceding_text);
+                }
+            }
+            HostEvent::CommitRefused { text } => {
+                let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) else {
+                    return;
+                };
+                session.undelivered.push(text);
+                self.problem = Some(DeliveryProblem::Refused);
+            }
+            HostEvent::Closed { .. } => {
+                if self.remote_session().is_some() {
+                    self.end_remote_session(now);
+                    self.commands.push(AppCommand::Hide);
+                }
+            }
+            // The key had no meaning for the field; nothing to show.
+            HostEvent::KeyUnhandled(_) => {}
+        }
+    }
+
+    fn poll_remote(&mut self, now: Instant) {
+        loop {
+            let Some(remote) = self.remote.as_ref() else {
+                return;
+            };
+            match remote.events.try_recv() {
+                Ok(event) => self.on_host_event(event, now),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    // The server stopped: back to Generic mode.
+                    if self.remote_session().is_some() {
+                        self.end_remote_session(now);
+                        self.commands.push(AppCommand::Hide);
+                    }
+                    self.remote = None;
+                    return;
+                }
+            }
         }
     }
 
@@ -492,27 +1034,41 @@ impl KeyboardController {
     /// `candidates_hovered` is `true`, a changed candidate list is held
     /// back (hover-lock) for up to [`HOVER_LOCK_MAX`].
     pub fn poll(&mut self, now: Instant, candidates_hovered: bool) {
+        self.menu.poll();
+        self.poll_remote(now);
         if self.host.poll_start() {
             // Direct input during warm-up never leaves a composition, so
             // nothing is lost by starting a fresh session.
             self.session = None;
-            self.state = ConversionState::default();
-            self.shown = None;
             self.async_due = None;
+            match self.remote.as_mut().and_then(|r| r.session.as_mut()) {
+                // An application's field is on screen; the Generic mode
+                // view waits behind it.
+                Some(session) => {
+                    session.local.state = ConversionState::default();
+                    session.local.shown = None;
+                }
+                None => {
+                    self.state = ConversionState::default();
+                    self.shown = None;
+                }
+            }
         }
-        if self.async_due.is_some_and(|due| now >= due)
+        // The protocol server runs its own asynchronous updates.
+        if self.remote_session().is_none()
+            && self.async_due.is_some_and(|due| now >= due)
             && let Some(s) = self.session
         {
             match self.host.engine().poll_async(s) {
                 Ok(Some(state)) => {
                     if let Some(text) = &state.committed {
-                        self.sink.0.commit_text(text);
+                        self.deliver(text);
                     }
                     self.state = state;
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    self.session = None;
+                    self.drop_session();
                     self.last_error = Some(e.to_string());
                 }
             }
@@ -573,6 +1129,28 @@ impl KeyboardController {
                     .collect()
             })
             .unwrap_or_default();
+        let private = self.is_private();
+        // Which side of `英 / あ` the word being typed is on.
+        let word = if private || segments.is_empty() {
+            None
+        } else {
+            self.control
+                .as_ref()
+                .and_then(ModelessControl::word_language)
+                .map(|language| match language {
+                    TokenLanguage::English => WordSide::Latin,
+                    TokenLanguage::Japanese | TokenLanguage::Mixed => WordSide::Japanese,
+                })
+        };
+        let panel = match self.problem {
+            Some(problem) => Some(delivery_panel(
+                self.menu.text(),
+                problem,
+                &self.waiting_text(),
+                private,
+            )),
+            None => self.menu.panel(self.switch_on(), self.control.is_some()),
+        };
         KeyboardView {
             layer: self.layer,
             shift: self.shift,
@@ -587,6 +1165,9 @@ impl KeyboardController {
             draft_kept: self.draft_kept,
             engine: self.host.status(),
             delivery: self.delivery,
+            private,
+            word,
+            panel,
             ..KeyboardView::default()
         }
     }
