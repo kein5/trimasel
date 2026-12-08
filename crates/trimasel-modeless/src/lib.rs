@@ -12,6 +12,9 @@
 //! - [`store`]: the local override store (`overrides.json`).
 //! - [`composer`]: [`ModelessComposer`], the input controller that drives a
 //!   conversion engine.
+//! - [`engine`]: [`ModelessEngine`], the same layer behind the
+//!   `ConversionEngine` trait, so the keyboard overlay and the local
+//!   protocol server use it without depending on this crate's types.
 //!
 //! The crate is OS-independent and depends only on `trimasel-conversion`.
 //! Nothing typed leaves your PC: the store is a local file, and private
@@ -19,6 +22,7 @@
 
 pub mod classify;
 pub mod composer;
+pub mod engine;
 mod json;
 pub mod lexicon;
 pub mod romaji;
@@ -31,6 +35,9 @@ pub use classify::{
 };
 pub use composer::{
     ClearReport, ComposerConfig, ComposerState, ModelessComposer, ViewCandidate, ViewCandidateId,
+};
+pub use engine::{
+    COMPOSITION_CANDIDATE, MIXED_CANDIDATE, ModelessControl, ModelessEngine, RAW_ASCII_CANDIDATE,
 };
 pub use lexicon::{LexClass, Lexicon};
 pub use store::OverrideStore;

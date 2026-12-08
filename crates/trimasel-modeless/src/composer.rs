@@ -359,6 +359,19 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         ClearReport { overrides, engine }
     }
 
+    /// The `取消` (Clear) key: discards the composition without committing
+    /// anything. Learning is not touched.
+    pub fn revert(&mut self) -> EngineResult<ComposerState> {
+        self.discard()?;
+        Ok(self.view(Step::used()))
+    }
+
+    /// `true` when the manual private mode is on (not counting password
+    /// fields).
+    pub fn private_toggle(&self) -> bool {
+        self.private_toggle
+    }
+
     /// Ends the engine session.
     pub fn close(&mut self) -> EngineResult<()> {
         self.token = None;
