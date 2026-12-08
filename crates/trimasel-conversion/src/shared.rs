@@ -300,7 +300,16 @@ impl ConversionEngine for SharedEngine {
     }
 
     fn clear_user_history(&mut self) -> EngineResult<()> {
-        self.lock().engine.clear_user_history()
+        let mut inner = self.lock();
+        if inner.starting {
+            // Direct input stands in for the engine that owns the learning
+            // data; reporting its `Ok` would claim a deletion that did not
+            // happen.
+            return Err(EngineError::Unavailable(
+                "conversion is still starting".into(),
+            ));
+        }
+        inner.engine.clear_user_history()
     }
 
     // The provided methods below take the lock once, so the two requests of
@@ -525,6 +534,11 @@ mod tests {
         let s = shared.create_session().unwrap();
         let state = shared.send_key(s, 'a'.into()).unwrap();
         assert_eq!(state.committed.as_deref(), Some("a"), "typed directly");
+        // The engine that owns the learning data is not there yet.
+        assert!(matches!(
+            shared.clear_user_history(),
+            Err(EngineError::Unavailable(_))
+        ));
 
         release.send(()).unwrap();
         for _ in 0..500 {
