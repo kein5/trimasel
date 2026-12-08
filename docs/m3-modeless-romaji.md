@@ -90,7 +90,7 @@ The field hints accepted are the design's `chat`, `search`, `multiline`, `ascii_
 
 ## 6. Changes outside the new crate
 
-- `ConversionEngine::clear_user_history()` (new trait method with a default that returns `Unsupported`): implemented by `MozcIpcBackend` (sends `CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION`), `ResilientEngine` (forwards to the primary engine; `Unavailable` while it is down), and `AsciiFallbackEngine` (`Ok`, nothing stored). Existing implementations compile unchanged because the method has a default. It is a trait method rather than an `EngineAction` because Mozc handles these commands outside any session.
+- `ConversionEngine::clear_user_history()` (new trait method with a default that returns `Unsupported`): implemented by `MozcIpcBackend` (sends `CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION`), `ResilientEngine` (forwards to the primary engine; `Unavailable` while it is down), and `AsciiFallbackEngine` (`Ok`, nothing stored). Since 2026-12-09 `SharedEngine` implements it too: it forwards the call to the engine it holds, and returns `Unavailable` while the conversion server is still starting. Existing implementations compile unchanged because the method has a default. It is a trait method rather than an `EngineAction` because Mozc handles these commands outside any session.
 - `StoragePaths::overrides_file` (new field): `<root>/profile/overrides.json`.
 - Added on 2026-12-09 to connect this layer to `trimasel.exe`: `ModelessEngine` (`src/engine.rs`), which wraps a `ConversionEngine` and is one itself, so the keyboard and the local protocol server use the composer through the engine boundary. `TransliterateHalfAscii` calls `toggle_language`, `set_field_hint` sets the field kind, and `clear_user_history` deletes the override store and then the engine's learning data. `ModelessControl` is the handle of the private-typing switch and reports which language the word being typed has. `OverrideStore` became a handle that several engines share. `tests/engine.rs` covers this.
 
@@ -220,7 +220,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 
 ## 6. 新しいクレート以外の変更
 
-- `ConversionEngine::clear_user_history()`（新しいトレイトメソッド。既定の実装は `Unsupported` を返します）: `MozcIpcBackend`（`CLEAR_USER_HISTORY` と `CLEAR_USER_PREDICTION` を送信）、`ResilientEngine`（主エンジンへ転送。主エンジンが止まっている間は `Unavailable`）、`AsciiFallbackEngine`（保存するものがないので `Ok`）で実装しました。既定の実装があるため、既存の実装は変更なしでコンパイルできます。Mozc はこれらのコマンドをセッションの外で扱うため、`EngineAction` ではなくトレイトメソッドにしました。
+- `ConversionEngine::clear_user_history()`（新しいトレイトメソッド。既定の実装は `Unsupported` を返します）: `MozcIpcBackend`（`CLEAR_USER_HISTORY` と `CLEAR_USER_PREDICTION` を送信）、`ResilientEngine`（主エンジンへ転送。主エンジンが止まっている間は `Unavailable`）、`AsciiFallbackEngine`（保存するものがないので `Ok`）で実装しました。2026-12-09 以降は `SharedEngine` も実装しており、持っているエンジンへ呼び出しを転送し、変換サーバーの起動中は `Unavailable` を返します。既定の実装があるため、既存の実装は変更なしでコンパイルできます。Mozc はこれらのコマンドをセッションの外で扱うため、`EngineAction` ではなくトレイトメソッドにしました。
 - `StoragePaths::overrides_file`（新しいフィールド）: `<root>/profile/overrides.json`。
 - この層を `trimasel.exe` につなぐために 2026-12-09 に追加したもの: `ModelessEngine`（`src/engine.rs`）。`ConversionEngine` を包み、自身も `ConversionEngine` として振る舞うため、キーボードとローカルプロトコルのサーバーはエンジン境界越しにコンポーザーを使えます。`TransliterateHalfAscii` は `toggle_language` を呼び、`set_field_hint` は入力欄の種類を設定し、`clear_user_history` は切替学習ストアを消去してからエンジンの学習データを消去します。`ModelessControl` はプライベート入力のスイッチを操作するハンドルで、入力中の語の言語も返します。`OverrideStore` は、複数のエンジンが共有できるハンドルになりました。試験は `tests/engine.rs` です。
 
