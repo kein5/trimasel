@@ -67,7 +67,7 @@ Authoritative language: English; the Japanese edition follows ([日本語](#日�
 
 | ADR | Title | Status | Date |
 |---|---|---|---|
-| [0001](0001-reject-unknown-field-hint.md) | Reject unknown `field_hint` values at the protocol boundary | Proposed | 2026-12-09 |
+| [0001](0001-reject-unknown-field-hint.md) | Reject unknown `field_hint` values at the protocol boundary | Accepted | 2026-12-09 |
 
 ---
 
@@ -140,4 +140,4 @@ Authoritative language: English; the Japanese edition follows ([日本語](#日�
 
 | ADR | 題名 | 状態 | 日付 |
 |---|---|---|---|
-| [0001](0001-reject-unknown-field-hint.md) | プロトコルの境界で未知の`field_hint`の値を拒否する | Proposed | 2026-12-09 |
+| [0001](0001-reject-unknown-field-hint.md) | プロトコルの境界で未知の`field_hint`の値を拒否する | Accepted | 2026-12-09 |
