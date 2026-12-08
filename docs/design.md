@@ -1,6 +1,6 @@
 # TRIMASEL Design Specification
 
-Status: Design with decisions D1–D16 recorded (updated 2026-12-02). Code from the first work packages of milestones M1 to M6 ([Section 9](#9-milestone-sketch)) is in `crates/` and `scripts/`. The notes of each package ([m1-conversion-core.md](m1-conversion-core.md) to [m6-beta-packaging.md](m6-beta-packaging.md)) record what was built and how it was checked.
+Status: Design with decisions D1–D16 recorded (updated 2026-12-09). Code from the first work packages of milestones M1 to M6 ([Section 9](#9-milestone-sketch)) is in `crates/` and `scripts/`, and `trimasel.exe` connects these packages since 2026-12-09 ([Section 4.1](#41-process-topology), "Current wiring"). The notes of each package ([m1-conversion-core.md](m1-conversion-core.md) to [m6-beta-packaging.md](m6-beta-packaging.md)) record what was built and how it was checked.
 Authoritative language: English. The Japanese edition follows in the same file ([日本語版](#日本語版)).
 
 ## 1. Purpose, target users, and problem statement
@@ -159,6 +159,19 @@ To bridge this gap without coupling to a specific conversion engine, TRIMASEL pl
 - **Visual comfort**: dark neutral surfaces with high-contrast key legends minimize VR lens glare (god-rays). Canvas resolution (for example 1280×640 to 1600×800 px, tuned on real headsets) keeps complex kanji candidates legible without shimmer.
 - **Hover-lock and forgiving hit boxes**: generous key padding and trigger hysteresis reduce the precision strain of holding a laser still in mid-air.
 
+### 3.9 Menu, private typing, and delivery notices
+
+These screens were added on 2026-12-09, when the M3 to M6 crates were connected to `trimasel.exe` ([Section 4.1](#41-process-topology)). Their words say what happens, so no screen needs a manual. Japanese labels are quoted with their meaning.
+
+- **Menu button**: the top bar has a `メニュー` (Menu) button. It opens a panel that covers the keyboard below the top bar, and the same button (then labelled `戻る`, Back) closes it. The panel has six large buttons; a second line on each shows its current state or what it does.
+- **`英 / あ` key**: while a word is being typed, the key shows which side the word is on: that side is bright and underlined, the other is dim. Pressing the key switches the word to the other side, and the choice is learned ([Section 3.6](#36-the-no-mode-switch-romaji-flow)).
+- **`パスワードなどを入力する` (private typing)**: a switch. While it is on, keys are typed as they are, without conversion and without Zenz, and nothing is learned. The status chip reads `変換せず・覚えずに入力中` and the preview bar says the same in a sentence. Turning the switch on discards the draft being composed and stops showing the text typed before. The switch is off at every start. An ASTAROT `password` field has the same effect without the switch.
+- **`変換の学習を消す` (clear learning)**: asks once, then deletes TRIMASEL's override store and Mozc's learning data ([Section 5.4](#54-learning-data-location-and-privacy)) and reports the result. If a part could not be deleted, for example because conversion is stopped, the result screen says so.
+- **`文脈から漢字を選ぶ（Zenz）` (Zenz model)**: the second line shows the state (off, downloading, on, added and used from the next start, failed). While no model is installed, the button opens the consent screen of [D2](#d2-zenz-model-distribution-strategy): what Zenz does, the model name, author, size in bytes, SHA-256, source URL, license, and attribution text, over several pages. `ダウンロード` stays disabled until the last page has been shown, and it is the only control that starts a network request. `ファイルから追加…` verifies a file the user copied into the model folder, without the network; the overlay has no file picker. A model added while TRIMASEL runs is used from the next start.
+- **`ライセンス` (licenses)**: shows TRIMASEL's license, the attribution of an installed model, and `NOTICE.md`. `NOTICE.md` is split at its headings so `次の項目` jumps to the next part, and its Japanese half comes first when the display language is Japanese.
+- **`保存データを消して終了` (erase saved data and quit)**: asks once and names the folder. It stops conversion, deletes the settings, learning data, user dictionary, and downloaded models, and quits. It is for use before deleting TRIMASEL's own folder. If deleting fails, TRIMASEL stays open and shows the folder to delete by hand.
+- **Delivery notice**: in Generic mode, when the focused window does not accept committed text or a key (`EmitError::Blocked`, [Section 4.6](#46-generic-mode-unicode-key-input)), a notice covers the keyboard: `文字を送れませんでした`, the reason in plain words, and the text that was not sent. `もう一度送る` sends the rest again and `この文字を捨てる` drops it. The notice waits for one of these answers, so nothing typed later overtakes the kept text; closing the keyboard keeps the text too. In private typing the notice shows only the number of characters. In ASTAROT mode a notice with the same two answers appears when the application answers a `commit` with `accepted: false`.
+
 ## 4. Architecture
 
 ### 4.1 Process topology
@@ -195,7 +208,7 @@ To bridge this gap without coupling to a specific conversion engine, TRIMASEL pl
 - **Lifecycle ownership**: `trimasel.exe` launches `mozc_server.exe` directly and attaches child processes to a Windows Job Object configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. If `trimasel.exe` exits or crashes, Windows terminates the entire conversion process tree automatically so no orphaned server or `llama-server.exe` processes linger.
 - **Scorer sub-process detail**: according to [koyasi777/mozkey](https://github.com/koyasi777/mozkey) documentation (`docs/security/offline_guarantee.md`), `mozc_server.exe`'s session layer (`src/session/zenz_*`) invokes `mozc_zenz_scorer.exe`, which manages a local `llama-server.exe` bound strictly to `127.0.0.1` on an ephemeral high port. Exact invocation flags and whether `mozc_zenz_scorer.exe` embeds or spawns `llama-server.exe` in the target commit are confirmed in Verification Item V2.
 - **Profile and IPC isolation**: Mozc's Windows IPC (`IPCPathManager`) derives its Named Pipe endpoint and lock files from the product identifier (`kProductNameInEnglish`) and user profile directory. To guarantee zero collision with an existing desktop installation of Google Japanese Input, Mozc, or Mozkey on the user's PC, TRIMASEL's bundled `mozc_server.exe` must run with an isolated user profile directory and a TRIMASEL-private pipe namespace (verified in V2/V3).
-- **Current wiring (checked 2026-12-02)**: the diagram shows the target structure. The `trimasel.exe` built from `crates/trimasel-app` (M2) runs the overlay, laser input, and the `ConversionEngine` (the bundled conversion server through `ResilientEngine`, or direct ASCII input when no bundle is found), with the process supervisor on Windows. Committed text stays on the keyboard. The no-mode-switch layer and local override store (`crates/trimasel-modeless`, M3), Generic mode delivery (`TextEmitter` in `crates/trimasel-platform`, M4), the ASTAROT local protocol server (`crates/trimasel-protocol`, M5), and the Zenz consent and download flow (`crates/trimasel-models`, M6) are built and tested as separate crates but are not connected to `trimasel.exe` yet.
+- **Current wiring (checked 2026-12-09)**: `trimasel.exe` (`crates/trimasel-app`) connects every box of the diagram. One conversion engine serves the keyboard and the ASTAROT local protocol server: a `SharedEngine` around `ResilientEngine` with the bundled conversion server, or direct ASCII input when no bundle is found. The no-mode-switch layer and the local override store (`crates/trimasel-modeless`) sit in front of it as `ModelessEngine`. In Generic mode, committed text and editing keys go to `Win32SendInputEmitter` (`crates/trimasel-platform`); a build for another OS has no Generic delivery adapter and shows committed text on the keyboard only. The local protocol server (`crates/trimasel-protocol`) starts with the application and drives the same keyboard while an application's field is open; if its endpoint cannot be opened, TRIMASEL runs in Generic mode only. At startup, `ModelStore::check` (`crates/trimasel-models`) looks for a verified Zenz model without using the network, and Zenz is turned on only when one is found. The consent, license, and data removal screens are in the keyboard's menu ([Section 3.9](#39-menu-private-typing-and-delivery-notices)). Not connected: `anchor_pose` of `open_keyboard` (the keyboard opens at its saved placement), a button that restarts the conversion server by hand, and removing a downloaded model without erasing all saved data. This wiring is checked with mock engines, a mock OpenVR runtime, and a real local protocol connection on Linux; it is not verified on Windows with SteamVR, because that needs a Windows PC with a headset.
 
 ### 4.2 Overlay rendering approach
 
@@ -242,6 +255,7 @@ ConversionEngine (internal interface, crates/trimasel-conversion)
 ├── create_session() -> SessionHandle
 ├── delete_session(session)
 ├── set_context(session, preceding_text, following_text)
+├── set_field_hint(session, FieldHint)
 ├── send_key(session, KeyStroke) -> ConversionState
 ├── send_action(session, EngineAction) -> ConversionState
 │     (Convert, SelectCandidate(id), HighlightCandidate(id), Submit, Revert,
@@ -260,6 +274,8 @@ Fallible calls return `EngineResult<T>`; the diagram leaves that out.
 - **Settings at construction**: `start()` takes no arguments. Each backend receives its settings when it is created; for example `MozcIpcBackend::new(MozcBackendConfig, supervisor, transport)` takes the server folder, the isolated profile, the pipe prefix, time limits, and Zenz settings. Zenz settings can be changed later through `ZenzExtension`.
 - **Asynchronous updates by polling**: there is no subscription. When a step leaves an update pending (`ConversionState::async_pending`, for example Zenz rescoring that Mozc requests as a delayed callback), the caller asks `next_async_delay` how long to wait and then calls `poll_async`, which returns the new state when something the UI shows has changed. The UI loop polls from its own timer; `settle_async` polls until nothing is pending, for headless use and tests.
 - **Session reset and learning history**: `EngineAction::ResetContext` makes the engine forget the conversion history and surrounding context of one session (Mozc `RESET_CONTEXT`), and `reset()` also clears the text set by `set_context`. Neither deletes learning data. Deleting learning data is the separate trait method `clear_user_history()`, added in M3 because Mozc handles `CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION` outside any session. "Clear learning history" ([Section 5.4](#54-learning-data-location-and-privacy), `ModelessComposer::clear_learning_history`) deletes TRIMASEL's override store, then calls it, and reports each part separately. `MozcIpcBackend` sends both commands, `ResilientEngine` forwards the call to the primary engine (`Unavailable` while that engine is down), `AsciiFallbackEngine` returns `Ok` because it stores nothing, and the default implementation returns `Unsupported`.
+- **Field kind**: `set_field_hint` tells the engine which kind of field a session types into. `FieldHint` is one typed enum in `crates/trimasel-conversion`. Conversion backends ignore the call (the default implementation returns `Ok`); the no-mode-switch layer uses it to prefer English in `ascii_preferred` fields and to keep direct and private fields away from conversion and learning. The local protocol turns its own `field_hint` value into this enum with an exhaustive `match`, so no layer reads the name a second time ([Section 4.5](#45-astarot-protocol-local-ipc)).
+- **One engine for two callers**: `SharedEngine` is a handle that the keyboard (UI thread) and the local protocol server (its own thread) both hold; each call takes a lock for its duration. `SharedEngine::start_in_background` starts the conversion server on a worker thread, and until it is ready the handle answers like `AsciiFallbackEngine`, so the overlay opens at once ([Section 3.7](#37-error-and-empty-states)). `ModelessEngine` wraps such a handle and is itself a `ConversionEngine`: `TransliterateHalfAscii` flips the current word between English and Japanese, and `clear_user_history()` deletes the override store and then Mozc's learning data.
 - **Shared IPC adapter**: `MozcIpcBackend` (`crates/trimasel-mozc`) implements the `commands.proto` Named Pipe client and maps Mozc's `Output` into TRIMASEL's normalized `ConversionState`.
 - **Mozkey vs upstream Mozc difference**: both servers speak the same core `commands.proto` session protocol. Mozkey-specific knobs (Zenz scorer launch, Zenz config fields, scorer health monitoring) live behind an optional `ZenzExtension` capability in the Mozc adapter. Falling back to upstream `google/mozc` requires only replacing the bundled `mozc_server.exe` binary and disabling `ZenzExtension`; the UI, no-mode-switch layer, ASTAROT protocol, and generic delivery remain unchanged.
 
@@ -290,7 +306,7 @@ Fields marked `?` are optional.
 | `ping` / `pong` | Bidirectional | `ts_ms` | Detect dead peers cleanly (TRIMASEL pings a client that has been silent for 10 s). |
 | `error` | Bidirectional | `code`, `message`, `session_id?`, `request_id?`, `recoverable` | Structured error reporting (`unsupported_version`, `busy`, `invalid_field`, `engine_unavailable`, `invalid_message`, `handshake_required`, `unknown_session`, `unknown_commit`, `frame_too_large`). |
 
-**`field_hint` values.** `chat` (the default), `search`, and `multiline` use normal composition. `ascii_preferred` makes English the default for every word while Japanese stays one press away. `ascii_only` and `url` type keys directly without conversion (`ascii_only` accepts printable ASCII only). `password` turns on private mode ([Section 5.4](#54-learning-data-location-and-privacy)). `ascii_only` and `url` come from [Issue #8](https://github.com/kein5/trimasel/issues/8); the M3 and M5 code (2026-12-01) accepts them together with the other five values. The local protocol rejects any other value with `invalid_message`.
+**`field_hint` values.** `chat` (the default), `search`, and `multiline` use normal composition. `ascii_preferred` makes English the default for every word while Japanese stays one press away. `ascii_only` and `url` type keys directly without conversion (`ascii_only` accepts printable ASCII only). `password` turns on private mode ([Section 5.4](#54-learning-data-location-and-privacy)). `ascii_only` and `url` come from [Issue #8](https://github.com/kein5/trimasel/issues/8); the M3 and M5 code (2026-12-01) accepts them together with the other five values. The local protocol rejects any other value with `invalid_message` (`recoverable: true`): the connection stays open and the client can send `open_keyboard` again with a known value. Since 2026-12-09 this is the only rule. The no-mode-switch layer used to read an unknown name as `chat`; that reading was removed, and the layer now receives the typed `FieldHint` from the protocol ([Section 4.4](#44-engine-boundary-keeping-upstream-mozc-swappable)). An unknown value is rejected rather than treated as `chat` because a field kind this version does not know may be one that must not be converted or learned, such as a new kind of secret field. [ADR 0001](adr/0001-reject-unknown-field-hint.md) records the options.
 
 #### Session lifecycle and what ASTAROT must provide
 
@@ -689,7 +705,7 @@ Decisions D1–D9 were resolved by the maintainer on 2026-11-28, adopting Option
 
 # 日本語版
 
-状態: 判断項目D1〜D16を決定済みの設計（2026-12-02更新）。マイルストーンM1〜M6（[9章](#9-マイルストーン案)）の最初の作業パッケージのコードが`crates/`と`scripts/`にあります。各パッケージで作ったものと確認の方法は、[m1-conversion-core.md](m1-conversion-core.md)〜[m6-beta-packaging.md](m6-beta-packaging.md)に記録しています。
+状態: 判断項目D1〜D16を決定済みの設計（2026-12-09更新）。マイルストーンM1〜M6（[9章](#9-マイルストーン案)）の最初の作業パッケージのコードが`crates/`と`scripts/`にあり、2026-12-09から`trimasel.exe`がこれらをつないでいます（[4.1節](#41-プロセス構成)の「現在の接続状況」）。各パッケージで作ったものと確認の方法は、[m1-conversion-core.md](m1-conversion-core.md)〜[m6-beta-packaging.md](m6-beta-packaging.md)に記録しています。
 正本: 上記の英語版です。本節は英語版と同じ構成・内容の日本語版です。
 
 ## 1. 目的、対象利用者、解決する課題
@@ -848,6 +864,19 @@ Mozc標準機能だけでは、Meltypeのような自然な日英自動判別は
 - **視認性と目の負担軽減**: VRレンズのグレア（ゴッドレイ）を抑えるため低輝度ダーク背景に高コントラストの文字を配します。複雑な漢字の潰れやちらつきを避けるため、十分なキャンバス解像度（例: 1280×640〜1600×800 px。実機ヘッドセットで調整）と太めのゴシック系フォントを用います。
 - **ホバーロックと余裕のある判定**: 十分なキー余白と押下ヒステリシスにより、空中でレーザーを静止させ続ける負担を減らします。
 
+### 3.9 メニュー、プライベート入力、送出の通知
+
+ここに挙げる画面は、M3〜M6のクレートを`trimasel.exe`につないだ2026-12-09に追加しました（[4.1節](#41-プロセス構成)）。説明を読まなくてもその場で意味が分かる言葉で書いています。
+
+- **メニューボタン**: 上部バーに`メニュー`ボタンがあります。押すと上部バーより下をパネルが覆い、同じボタン（表示は`戻る`に変わります）で閉じます。パネルには大きなボタンが6つあり、それぞれの2行目に現在の状態か、押したときに起こることを表示します。
+- **`英 / あ`キー**: 語を入力している間、その語が英語側と日本語側のどちらにあるかをキーに表示します。今の側を明るい文字と下線で、反対側を薄い文字で示します。キーを押すと語が反対側に切り替わり、その選択を学習します（[3.6節](#36-モード切替なしローマ字入力の設計mozcの到達範囲と追加実装の境界)）。
+- **`パスワードなどを入力する`（プライベート入力）**: オンとオフを切り替えるスイッチです。オンの間は、変換もZenzも通さずに打ったキーをそのまま入力し、何も学習しません。状態表示は`変換せず・覚えずに入力中`になり、プレビュー欄にも同じ内容を文で表示します。オンにすると、変換中の下書きを破棄し、それまでに入力した文字の表示を消します。起動時は常にオフです。ASTAROTの`password`欄では、スイッチを使わなくても同じ動作になります。
+- **`変換の学習を消す`**: 1回確認してから、TRIMASELの切替学習ストアとMozcの学習データ（[5.4節](#54-学習データの保存場所とプライバシー)）を消去し、結果を表示します。変換が止まっている場合など、消せなかったものがあるときは、結果の画面でそのことを伝えます。
+- **`文脈から漢字を選ぶ（Zenz）`**: 2行目に状態（オフ、ダウンロード中、オン、導入済みで次の起動から使用、失敗）を表示します。モデルが入っていないときに押すと、[D2](#d2-zenzモデルの配布方式)の同意画面を開きます。同意画面は、Zenzの働き、モデル名、作者、バイト単位のサイズ、SHA-256、入手元のURL、ライセンス、帰属表示を複数のページで示します。`ダウンロード`は最後のページを表示するまで押せず、通信を始めるのはこのボタンだけです。`ファイルから追加…`は、利用者がモデルのフォルダーにコピーしたファイルを、通信せずに検証します。オーバーレイにはファイルを選ぶ画面がないためです。TRIMASELの実行中に入れたモデルは、次の起動から使います。
+- **`ライセンス`**: TRIMASELのライセンス、導入済みモデルの帰属表示、`NOTICE.md`を表示します。`NOTICE.md`は見出しごとに分け、`次の項目`で次の部分へ移れます。表示言語が日本語のときは、日本語の部分を先に並べます。
+- **`保存データを消して終了`**: 1回確認し、消すフォルダーを示します。変換を止め、設定、変換の学習、ユーザー辞書、ダウンロードしたモデルを削除して終了します。TRIMASEL本体のフォルダーを削除する前に使う操作です。削除に失敗したときは終了せず、手で削除するフォルダーを表示します。
+- **送出の通知**: 汎用モードで、フォーカス中のウィンドウが確定した文字やキーを受け取らなかったとき（`EmitError::Blocked`、[4.6節](#46-汎用モードunicodeキー入力)）は、キーボードを覆う通知を出します。通知には`文字を送れませんでした`の見出し、理由、まだ送れていない文字を表示します。`もう一度送る`は残りを送り直し、`この文字を捨てる`は残りを捨てます。どちらかを選ぶまで通知は閉じないため、後から打った文字が残りの文字を追い越すことはありません。キーボードを閉じても残りの文字は保持します。プライベート入力中は、文字そのものではなく文字数だけを表示します。ASTAROTモードでは、アプリが`commit`に`accepted: false`を返したときに、同じ2つの選択肢を持つ通知を出します。
+
 ## 4. アーキテクチャ
 
 ### 4.1 プロセス構成
@@ -884,7 +913,7 @@ Mozc標準機能だけでは、Meltypeのような自然な日英自動判別は
 - **プロセス寿命管理**: `trimasel.exe`が`mozc_server.exe`を直接起動し、`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`を設定したWindows Job Objectへ紐付けます。`trimasel.exe`が終了または異常終了した場合、OSが変換サーバーや`llama-server.exe`を含む子プロセス群を確実に終了させ、孤立プロセスを残しません。
 - **スコアラー補助プロセスの詳細**: [koyasi777/mozkey](https://github.com/koyasi777/mozkey)の文書（`docs/security/offline_guarantee.md`）によると、`mozc_server.exe`のセッション層（`src/session/zenz_*`）が`mozc_zenz_scorer.exe`を呼び出し、スコアラーが`127.0.0.1`の空き高位ポートで動作するローカル`llama-server.exe`を管理します。対象コミットでの正確な起動引数とプロセス構造は検証項目V2で確認します。
 - **プロファイルとIPCの隔離**: MozcのWindows IPC（`IPCPathManager`）は製品識別子（`kProductNameInEnglish`）とユーザープロファイルディレクトリから名前付きパイプとロックファイルを決めます。お使いのPCにGoogle日本語入力、Mozc、MozkeyのOS IMEが入っていても干渉しないよう、同梱`mozc_server.exe`はTRIMASEL専用の隔離プロファイルと専用パイプ名で起動します（具体的な分離手段はV2・V3で確認）。
-- **現在の接続状況（2026-12-02確認）**: 上の図は目標の構成です。`crates/trimasel-app`から作る`trimasel.exe`（M2）は、オーバーレイ、レーザー入力、`ConversionEngine`（`ResilientEngine`経由の同梱変換サーバー、またはバンドルが見つからない場合の直接ASCII入力）を動かし、Windowsでは子プロセス監視も行います。確定した文字はキーボード上に残るだけです。モード切替なしの判定層とローカル切替学習ストア（`crates/trimasel-modeless`、M3）、汎用モードの文字送出（`crates/trimasel-platform`の`TextEmitter`、M4）、ASTAROTローカルプロトコルのサーバー（`crates/trimasel-protocol`、M5）、Zenzの同意とダウンロードの流れ（`crates/trimasel-models`、M6）は、別々のクレートとして作って試験していますが、まだ`trimasel.exe`にはつながっていません。
+- **現在の接続状況（2026-12-09確認）**: `trimasel.exe`（`crates/trimasel-app`）は、上の図のすべての要素をつないでいます。変換エンジンは1つで、キーボードとASTAROTローカルプロトコルのサーバーが共有します。実体は、同梱の変換サーバーを`ResilientEngine`経由で動かす`SharedEngine`です（バンドルが見つからない場合は直接ASCII入力）。その手前に、モード切替なしの判定層とローカル切替学習ストア（`crates/trimasel-modeless`）が`ModelessEngine`として入ります。汎用モードでは、確定した文字と編集キーを`Win32SendInputEmitter`（`crates/trimasel-platform`）へ送ります。Windows以外のビルドには汎用モードの送出部がないため、確定した文字はキーボード上に表示するだけです。ローカルプロトコルのサーバー（`crates/trimasel-protocol`）はアプリと同時に起動し、アプリの入力欄が開いている間は同じキーボードを使います。待ち受けを開けなかった場合は、汎用モードだけで動きます。起動時に`ModelStore::check`（`crates/trimasel-models`）が通信せずに検証済みのZenzモデルを探し、見つかったときだけZenzをオンにします。同意、ライセンス、データ削除の画面はキーボードのメニューにあります（[3.9節](#39-メニュープライベート入力送出の通知)）。つないでいないものは、`open_keyboard`の`anchor_pose`（キーボードは保存済みの配置で開きます）、変換サーバーを手動で再起動するボタン、保存データをすべて消さずにダウンロード済みモデルだけを削除する操作です。この接続は、Linux上で模擬の変換エンジン、模擬のOpenVRランタイム、実際のローカルプロトコル接続を使って確認しました。SteamVRが動くWindowsでは未検証です（ヘッドセットをつないだWindowsのPCが必要なため）。
 
 ### 4.2 オーバーレイ描画方式
 
@@ -931,6 +960,7 @@ ConversionEngine（内部インターフェース、crates/trimasel-conversion�
 ├── create_session() -> SessionHandle
 ├── delete_session(session)
 ├── set_context(session, preceding_text, following_text)
+├── set_field_hint(session, FieldHint)
 ├── send_key(session, KeyStroke) -> ConversionState
 ├── send_action(session, EngineAction) -> ConversionState
 │     (Convert, SelectCandidate(id), HighlightCandidate(id), Submit, Revert,
@@ -949,6 +979,8 @@ ConversionEngine（内部インターフェース、crates/trimasel-conversion�
 - **設定は生成時に渡す**: `start()`は引数を取りません。各バックエンドは生成時に設定を受け取ります。たとえば`MozcIpcBackend::new(MozcBackendConfig, supervisor, transport)`は、サーバーのフォルダー、隔離プロファイル、パイプ名の接頭辞、時間制限、Zenz設定を受け取ります。Zenz設定は後から`ZenzExtension`で変更できます。
 - **非同期の更新はポーリングで受け取る**: 購読の仕組みはありません。ある操作の後に更新が保留されている場合（`ConversionState::async_pending`。Mozcが遅延コールバックで求めるZenz補正など）、呼び出し側は`next_async_delay`で待ち時間を確かめてから`poll_async`を呼びます。`poll_async`は、UIに表示する内容が変わったときに新しい状態を返します。UIのループは自分のタイマーでポーリングし、`settle_async`は保留がなくなるまでポーリングします（画面なしの利用と試験向け）。
 - **セッションのリセットと学習履歴**: `EngineAction::ResetContext`は、1つのセッションの変換履歴と周辺文脈をエンジンに忘れさせます（Mozcの`RESET_CONTEXT`）。`reset()`は`set_context`で設定した文字列も消します。どちらも学習データは消しません。学習データの消去は独立したトレイトのメソッド`clear_user_history()`が担います。Mozcは`CLEAR_USER_HISTORY`と`CLEAR_USER_PREDICTION`をセッションの外で処理するため、M3でこの形で追加しました。「学習履歴を消去」（[5.4節](#54-学習データの保存場所とプライバシー)、`ModelessComposer::clear_learning_history`）は、TRIMASELの切替学習ストアを消去してからこのメソッドを呼び、それぞれの結果を分けて報告します。`MozcIpcBackend`は両方のコマンドを送り、`ResilientEngine`は主エンジンへ転送し（主エンジンが停止中は`Unavailable`）、`AsciiFallbackEngine`は何も保存しないため`Ok`を返します。既定の実装は`Unsupported`を返します。
+- **入力欄の種類**: `set_field_hint`は、セッションの入力先がどの種類の欄かをエンジンに伝えます。`FieldHint`は`crates/trimasel-conversion`にある型付きの列挙型で、定義は1つだけです。変換バックエンドはこの呼び出しを無視します（既定の実装は`Ok`を返します）。モード切替なしの判定層はこれを使い、`ascii_preferred`の欄では英語を優先し、直接入力の欄とプライベートな欄は変換と学習に渡しません。ローカルプロトコルは自分の`field_hint`の値を網羅的な`match`でこの列挙型に変換するため、名前を読み直す層はありません（[4.5節](#45-astarotプロトコルローカルipc)）。
+- **2つの呼び出し元が1つのエンジンを使う**: `SharedEngine`は、キーボード（UIスレッド）とローカルプロトコルのサーバー（専用スレッド）が両方とも持つハンドルです。呼び出しのたびに、その間だけロックを取ります。`SharedEngine::start_in_background`は変換サーバーを別スレッドで起動し、準備が整うまでは`AsciiFallbackEngine`と同じ応答を返すため、オーバーレイはすぐに開きます（[3.7節](#37-エラー状態と空状態)）。`ModelessEngine`はこのハンドルを包み、自身も`ConversionEngine`として振る舞います。`TransliterateHalfAscii`は入力中の語を英語と日本語の間で切り替え、`clear_user_history()`は切替学習ストアを消去してからMozcの学習データを消去します。
 - **共通IPCアダプター**: `MozcIpcBackend`（`crates/trimasel-mozc`）が`commands.proto`の名前付きパイプ通信を担い、Mozcの`Output`をTRIMASEL内部の`ConversionState`へ変換します。
 - **Mozkeyと上流Mozcの差分隔離**: 両者とも中核の`commands.proto`セッションプロトコルを共有します。Mozkey固有の機能（Zenzスコアラー管理、Zenz設定項目、スコアラー監視）はアダプター内の任意拡張（`ZenzExtension`）に閉じ込めます。上流`google/mozc`へ切り替える際は、同梱する`mozc_server.exe`を差し替えて`ZenzExtension`をオフにするだけで済みます。
 
@@ -979,7 +1011,7 @@ ASTAROT（および将来対応する他VRアプリ）が薄い受信側だけ�
 | `ping` / `pong` | 双方向 | `ts_ms` | 相手プロセスの死活監視（10秒間何も送ってこないクライアントにはTRIMASELから`ping`を送る）。 |
 | `error` | 双方向 | `code`, `message`, `session_id?`, `request_id?`, `recoverable` | 構造化エラー通知（`unsupported_version`、`busy`、`invalid_field`、`engine_unavailable`、`invalid_message`、`handshake_required`、`unknown_session`、`unknown_commit`、`frame_too_large`）。 |
 
-**`field_hint`の値**: `chat`（既定）、`search`、`multiline`は通常の変換入力です。`ascii_preferred`はすべての語を英語優先にし、日本語は1回の操作で選べる状態に保ちます。`ascii_only`と`url`は変換せずにキーをそのまま入力します（`ascii_only`は印字可能なASCIIだけを受け付けます）。`password`はプライベートモードにします（[5.4節](#54-学習データの保存場所とプライバシー)）。`ascii_only`と`url`は[Issue #8](https://github.com/kein5/trimasel/issues/8)で定めた値で、M3とM5のコード（2026-12-01）はほかの5つの値とあわせて受け付けます。ローカルプロトコルはこれ以外の値を`invalid_message`で拒否します。
+**`field_hint`の値**: `chat`（既定）、`search`、`multiline`は通常の変換入力です。`ascii_preferred`はすべての語を英語優先にし、日本語は1回の操作で選べる状態に保ちます。`ascii_only`と`url`は変換せずにキーをそのまま入力します（`ascii_only`は印字可能なASCIIだけを受け付けます）。`password`はプライベートモードにします（[5.4節](#54-学習データの保存場所とプライバシー)）。`ascii_only`と`url`は[Issue #8](https://github.com/kein5/trimasel/issues/8)で定めた値で、M3とM5のコード（2026-12-01）はほかの5つの値とあわせて受け付けます。ローカルプロトコルはこれ以外の値を`invalid_message`（`recoverable: true`）で拒否します。接続は保たれ、クライアントは既知の値で`open_keyboard`を送り直せます。2026-12-09以降、規則はこれ1つです。モード切替なしの判定層は、以前は未知の名前を`chat`として読んでいました。この読み方を削除し、判定層はプロトコルから型付きの`FieldHint`を受け取ります（[4.4節](#44-エンジン境界上流mozcへの差し替え可能性の確保)）。未知の値を`chat`として扱わずに拒否するのは、この版が知らない種類の欄が、新しい種類の秘密の欄のように、変換や学習をしてはいけない欄かもしれないためです。検討した選択肢は[ADR 0001](adr/0001-reject-unknown-field-hint.md)に記録しています。
 
 #### ライフサイクルとASTAROT側が用意すべき範囲
 

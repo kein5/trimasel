@@ -98,6 +98,7 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 6. **Submit.** After `submit_field: true`, TRIMASEL ends the session with `keyboard_closed` (`submitted`). `ServerConfig::close_on_submit` turns this off.
 7. **Drafts (D6).** When a session ends by anything other than `cancelled`, TRIMASEL keeps, in memory and per client name and `field_id`, a non-empty composition (with its conversion session) and the texts of commits that the client refused or had not acknowledged. Opening the same field again restores the composition, and the overlay can send the kept texts again. A late `commit_ack` (`accepted: true`) for a session that already ended removes its text from the draft. At most 16 fields keep a draft; the least recently used is dropped. Drafts never leave memory.
 8. **Late messages.** `close_keyboard` and `commit_ack` for one of the last 16 sessions a connection had are accepted silently, so a client and TRIMASEL closing at the same moment cause no error.
+9. **What the overlay needs from the server (added 2026-12-09; the wire format is unchanged).** `ProtocolServer::on_open` passes the field kind to the engine with `ConversionEngine::set_field_hint`. `HostEvent::Committed` carries `preceding_text`, the field text before the cursor after the commit (empty for a `password` field), so the keyboard can show what was typed. `HostHandle::discard_undelivered` drops the kept texts of refused commits and keeps the composition and the session; the overlay calls it when the user chooses to drop them. `{discard}` in a `trimasel-protocol-host` script does the same.
 
 ## 5. Differences from design Section 4.5
 
@@ -115,7 +116,7 @@ Design Section 4.5 was updated to match this package on 2026-12-02. The table ke
 | `commit` | no cursor field | optional `cursor_pos` for `replace_all` | added so deletions keep the cursor |
 | Error codes | `unsupported_version`, `busy`, `invalid_field`, `engine_unavailable` | adds `invalid_message`, `handshake_required`, `unknown_session`, `unknown_commit`, `frame_too_large` | added for malformed-frame handling |
 | Supersede | "from the same client" | from any client | Issue #10 |
-| `field_hint` values | `chat`, `search`, `multiline`, `ascii_preferred`, `password` | adds `ascii_only` and `url`; other unknown values are rejected (`invalid_message`) | Issue #8 and the M3 code (`trimasel-modeless`, which maps unknown values to `chat`) |
+| `field_hint` values | `chat`, `search`, `multiline`, `ascii_preferred`, `password` | adds `ascii_only` and `url`; other unknown values are rejected (`invalid_message`) | Issue #8. Until 2026-12-09 the M3 code (`trimasel-modeless`) read unknown values as `chat`; that reading was removed, and rejecting is the only rule (design Section 4.5) |
 | Framing | length prefix or NDJSON | NDJSON | choice within Section 4.5 (scripts can use it, a bad frame does not break the stream) |
 | Text positions | not specified | Unicode scalar values | matches `Preedit::cursor` in the conversion boundary |
 
@@ -167,7 +168,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 
   Run them once under a local account and once under an Entra ID account, whose SIDs start with `S-1-12-1-`.
 - **Pipe name hardening.** If creating the next pipe instance fails after a client connects, the name can become free once that connection closes. A later instance is then created without `FILE_FLAG_FIRST_PIPE_INSTANCE`. Checking the owner of every later instance would close this gap; it is left until it can be tested on Windows.
-- **ASTAROT thin receiver.** No end-to-end check with ASTAROT's receiver has been run, and no versions can be recorded yet. It needs ASTAROT's receiver built against Section 3 of this document, and the M2 overlay for real VR text entry; until then the headless host stands in for the overlay.
+- **ASTAROT thin receiver.** No end-to-end check with ASTAROT's receiver has been run, and no versions can be recorded yet. It needs ASTAROT's receiver built against Section 3 of this document. Since 2026-12-09 `trimasel.exe` starts `ServerRuntime` and drives the keyboard overlay from its events (design Section 4.1); that path is checked on Linux with `ProtocolClient` over a Unix socket and is not verified on Windows or with ASTAROT. The headless host remains for tests without VR.
 - **Mozkey through the host.** `--engine mozkey` has not been run; the M1 bundle tests cover the context path into Mozc (`set_context`).
 
 ---
@@ -272,6 +273,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 6. **送信。** `submit_field: true` を送った後、TRIMASEL は `keyboard_closed`（`submitted`）でセッションを終えます。`ServerConfig::close_on_submit` で無効にできます。
 7. **下書き（D6）。** `cancelled` 以外の理由でセッションが終わると、TRIMASEL はクライアント名と `field_id` ごとに、空でない未確定の文字（その変換セッションごと）と、クライアントが拒否した確定や確認応答のなかった確定の文字をメモリーに保持します。同じ入力欄をもう一度開くと未確定の文字が戻り、オーバーレイは保持した文字を送り直せます。終わったセッションに対して遅れて届いた `commit_ack`（`accepted: true`）は、その文字を下書きから消します。下書きを持てる入力欄は16個までで、最も長く使われていないものから捨てます。下書きはメモリーの外に出ません。
 8. **遅れて届くメッセージ。** 接続ごとに直近16個のセッションについては、終了後に届いた `close_keyboard` と `commit_ack` を黙って受け付けます。クライアントと TRIMASEL が同時に閉じてもエラーになりません。
+9. **オーバーレイがサーバーから受け取るもの（2026-12-09 追加。通信の形式は変わりません）。** `ProtocolServer::on_open` は、入力欄の種類を `ConversionEngine::set_field_hint` でエンジンに渡します。`HostEvent::Committed` は `preceding_text`（確定後の、カーソルより前の入力欄の文字列。`password` 欄では空）を持ち、キーボードは入力済みの文字を表示できます。`HostHandle::discard_undelivered` は、拒否された確定の保持分だけを捨て、変換中文字列とセッションは保ちます。利用者が捨てることを選んだときに、オーバーレイが呼びます。`trimasel-protocol-host` のスクリプトでは `{discard}` が同じ動作です。
 
 ## 5. 設計書 4.5節との違い
 
@@ -289,7 +291,7 @@ Issue #10（2026-11-29）は 4.5節（最終変更 2026-11-28）より新しく�
 | `commit` | カーソルの項目なし | `replace_all` 用に任意の `cursor_pos` | 削除後もカーソル位置を保つために追加 |
 | エラーコード | `unsupported_version`、`busy`、`invalid_field`、`engine_unavailable` | `invalid_message`、`handshake_required`、`unknown_session`、`unknown_commit`、`frame_too_large` を追加 | 不正フレームの扱いのために追加 |
 | 引き継ぎ | 「同じクライアントから」 | どのクライアントからでも | Issue #10 |
-| `field_hint` の値 | `chat`、`search`、`multiline`、`ascii_preferred`、`password` | `ascii_only` と `url` を追加。それ以外の知らない値は拒否（`invalid_message`） | Issue #8 と M3 のコード（`trimasel-modeless`。知らない値は `chat` として扱う） |
+| `field_hint` の値 | `chat`、`search`、`multiline`、`ascii_preferred`、`password` | `ascii_only` と `url` を追加。それ以外の知らない値は拒否（`invalid_message`） | Issue #8。2026-12-09 までは M3 のコード（`trimasel-modeless`）が知らない値を `chat` として読んでいました。この読み方を削除し、規則は拒否だけになりました（設計書 4.5節） |
 | フレーミング | 長さ接頭辞か NDJSON | NDJSON | 4.5節の選択肢から選択（スクリプトから扱いやすく、不正なフレームで通信路が壊れない） |
 | 文字位置 | 定めなし | Unicode のスカラー値 | 変換境界の `Preedit::cursor` と同じ単位 |
 
@@ -341,5 +343,5 @@ cargo test --workspace
 
   ローカルアカウントと、SID が `S-1-12-1-` で始まる Entra ID のアカウントの両方で実行してください。
 - **パイプ名の保護の強化。** クライアントの接続後に次のパイプのインスタンスを作れなかった場合、その接続が閉じた時点で名前が空く可能性があります。その後のインスタンスは `FILE_FLAG_FIRST_PIPE_INSTANCE` なしで作られます。後から作るインスタンスごとに所有者を確かめればこの隙間はなくなりますが、Windows で試験できるようになるまで見送りました。
-- **ASTAROT の薄い受信側。** ASTAROT の受信側との結合試験はまだ行っておらず、記録できる版もありません。この文書の3章に沿って作った ASTAROT 側の受信部と、実際の VR 入力欄での入力には M2 のオーバーレイが必要です。それまでは画面なしのホストがオーバーレイの代わりを務めます。
+- **ASTAROT の薄い受信側。** ASTAROT の受信側との結合試験はまだ行っておらず、記録できる版もありません。この文書の3章に沿って作った ASTAROT 側の受信部が必要です。2026-12-09 以降、`trimasel.exe` は `ServerRuntime` を起動し、そのイベントでキーボードオーバーレイを動かします（設計書 4.1節）。この経路は Linux で `ProtocolClient` と Unix ソケットを使って確認しましたが、Windows と ASTAROT では未検証です。画面なしのホストは、VR を使わない試験のために残しています。
 - **ホスト経由の Mozkey。** `--engine mozkey` はまだ動かしていません。Mozc への文脈の受け渡し（`set_context`）は M1 のバンドル試験で確認しています。

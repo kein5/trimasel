@@ -13,8 +13,9 @@ Status: first M4 work package (Issue #9), 2026-12-01. Authoritative language: En
 
 This package does not contain:
 
-- The connection from the keyboard to the `TextEmitter`. The M2 `KeyboardController` sends keys to the `ConversionEngine` and passes committed text and keys the engine did not use to an `OutputSink`, but `trimasel.exe` does not connect an `OutputSink` to the `TextEmitter` yet (checked 2026-12-02; design Section 4.1).
-- The overlay notice for failed delivery and the "Typing to focused window" badge (Section 3.7). They need the M2 overlay.
+- The connection from the keyboard to the `TextEmitter`. It was added on 2026-12-09 outside this package: `EmitterSink` in `crates/trimasel-overlay` is the `OutputSink` that types into a `TextEmitter`, and `trimasel.exe` gives it a `Win32SendInputEmitter` (design Section 4.1).
+- The overlay notice for failed delivery. It was added on 2026-12-09 as well (Section 3).
+- The "Typing to focused window" badge (design Section 3.7). The top bar shows the mode badge (`汎用`) only.
 - The non-focus-stealing check with the SteamVR overlay and the real-app compatibility matrix (Section 6). They need a Windows PC with SteamVR.
 
 ## 2. How text reaches the focused window
@@ -48,7 +49,7 @@ This package does not contain:
 - `delivered_bytes` is the length of the start of the text whose events were all inserted (0 for a control key), so the keyboard can keep the rest instead of losing it.
 - If the insert stopped right after a key-down, the emitter sends the matching key-up once more on its own, so no key stays pressed in the target application.
 - `os_code` is `GetLastError` after the short count. Microsoft Learn states that `SendInput` fails when UIPI blocks it, but that neither the return value nor `GetLastError` identifies UIPI as the cause. How Windows reports a window that runs as administrator is not verified yet; the compatibility matrix records it (Section 6).
-- The overlay notice for a `Blocked` result belongs to the M2 overlay and is not implemented in this package.
+- The overlay shows a notice for a `Blocked` result since 2026-12-09 (design Section 3.9). `EmitterSink` keeps the text after `delivered_bytes`, and the notice offers to send it again or to drop it. A blocked control key is not kept: the notice says the key was not sent, and the user presses it again. Not verified on Windows: the notice has run only against a scripted `TextEmitter`, because a Windows PC with SteamVR was not available.
 
 ## 4. What the emitter never does
 
@@ -113,8 +114,9 @@ No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinn
 
 この作業単位に含まれないもの:
 
-- キーボードから `TextEmitter` への接続。M2 の `KeyboardController` はキーを `ConversionEngine` へ送り、確定した文字とエンジンが使わなかったキーを `OutputSink` へ渡しますが、`trimasel.exe` はまだ `OutputSink` を `TextEmitter` につないでいません（2026-12-02 確認。設計書 4.1節）。
-- 送出に失敗したときのオーバーレイ上の通知と、「フォーカス中のウィンドウに入力」の表示（3.7節）。M2 のオーバーレイが必要です。
+- キーボードから `TextEmitter` への接続。この作業単位の外で 2026-12-09 に追加しました。`crates/trimasel-overlay` の `EmitterSink` が `TextEmitter` へ入力する `OutputSink` で、`trimasel.exe` はこれに `Win32SendInputEmitter` を渡します（設計書 4.1節）。
+- 送出に失敗したときのオーバーレイ上の通知。これも 2026-12-09 に追加しました（3節）。
+- 「フォーカス中のウィンドウに入力」の表示（設計書 3.7節）。上部バーに出るのはモードの表示（`汎用`）だけです。
 - SteamVR オーバーレイを使ったフォーカス非奪取の確認と、実アプリでの互換性検証表（6節）。SteamVR が動く Windows の PC が必要です。
 
 ## 2. 確定文字がフォーカス中のウィンドウへ届くまで
@@ -148,7 +150,7 @@ No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinn
 - `delivered_bytes` は、イベントがすべて挿入された先頭部分の長さ（バイト数。制御キーでは 0）です。キーボードは残りを捨てずに保持できます。
 - 押下の直後で挿入が止まった場合は、対応する解放だけをもう一度送り、相手のアプリでキーが押されたままにならないようにします。
 - `os_code` は件数が足りなかった直後の `GetLastError` です。Microsoft Learn には、UIPI に遮断されると `SendInput` は失敗するが、戻り値でも `GetLastError` でも原因が UIPI だとは分からない、とあります。管理者として動くウィンドウに対して Windows が実際にどう報告するかは未検証で、互換性検証表（6節）で記録します。
-- `Blocked` のときのオーバーレイ上の通知は M2 のオーバーレイの役割で、この作業単位では実装していません。
+- 2026-12-09 以降、オーバーレイは `Blocked` のときに通知を表示します（設計書 3.9節）。`EmitterSink` が `delivered_bytes` より後ろの文字を保持し、通知で送り直すか捨てるかを選べます。遮断された制御キーは保持しません。通知はキーを送れなかったことを伝え、利用者がもう一度押します。Windows では未検証です。SteamVR が動く Windows の PC がなかったため、通知は台本どおりに動く `TextEmitter` でしか動かしていません。
 
 ## 4. 送出部が行わないこと
 

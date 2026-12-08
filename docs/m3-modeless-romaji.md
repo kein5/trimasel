@@ -86,12 +86,13 @@ File format (version 1):
 - **`ascii_preferred`**: composition stays on with English as the default for every token.
 - Entering private mode or a direct field discards any composition without committing it, so text from a previous field cannot leak into a password field.
 
-The field hints accepted are the design's `chat`, `search`, `multiline`, `ascii_preferred`, `password` (Section 4.5) and Issue #8's `ascii_only` and `url` (`FieldHint::from_protocol`).
+The field hints accepted are the design's `chat`, `search`, `multiline`, `ascii_preferred`, `password` (Section 4.5) and Issue #8's `ascii_only` and `url`. Since 2026-12-09 `FieldHint` is the typed enum of `trimasel-conversion`, re-exported by this crate. `FieldHint::from_protocol`, which read an unknown name as `chat`, was removed: the local protocol rejects an unknown name before it reaches this layer (design Section 4.5).
 
 ## 6. Changes outside the new crate
 
 - `ConversionEngine::clear_user_history()` (new trait method with a default that returns `Unsupported`): implemented by `MozcIpcBackend` (sends `CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION`), `ResilientEngine` (forwards to the primary engine; `Unavailable` while it is down), and `AsciiFallbackEngine` (`Ok`, nothing stored). Existing implementations compile unchanged because the method has a default. It is a trait method rather than an `EngineAction` because Mozc handles these commands outside any session.
 - `StoragePaths::overrides_file` (new field): `<root>/profile/overrides.json`.
+- Added on 2026-12-09 to connect this layer to `trimasel.exe`: `ModelessEngine` (`src/engine.rs`), which wraps a `ConversionEngine` and is one itself, so the keyboard and the local protocol server use the composer through the engine boundary. `TransliterateHalfAscii` calls `toggle_language`, `set_field_hint` sets the field kind, and `clear_user_history` deletes the override store and then the engine's learning data. `ModelessControl` is the handle of the private-typing switch and reports which language the word being typed has. `OverrideStore` became a handle that several engines share. `tests/engine.rs` covers this.
 
 ## 7. Evaluation suite
 
@@ -133,7 +134,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 ## 10. Not verified
 
 - The composer has not run against a real Mozc or Mozkey server; all composer tests use a fake engine. Windows and a conversion bundle were not available in this work. Behavior to confirm on Windows: Mozc's handling of the mirrored lowercase keys, the revert-and-retype path (latency of `Backspace` and of the in-typing split), `CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION` on the isolated profile, and Zenz callbacks during a mixed token.
-- The M2 keyboard overlay (`trimasel.exe`) does not use this layer yet (checked 2026-12-02; design Section 4.1), so the candidate strip order and the `英 / あ` label have not been checked in a headset.
+- The keyboard overlay (`trimasel.exe`) uses this layer since 2026-12-09 (design Section 4.1). The candidate strip order and the `英 / あ` key have been checked in headless tests and preview images only, not in a headset.
 
 ---
 
@@ -215,12 +216,13 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 - **`ascii_preferred`**: 入力中の表示は保ったまま、どのトークンも英語を既定にします。
 - プライベートモードまたは直接入力の入力欄に切り替えると、入力中の文字列は確定せずに破棄します。前の入力欄の文字列がパスワード欄に入ることはありません。
 
-受け付ける入力欄の種類は、設計書の `chat`、`search`、`multiline`、`ascii_preferred`、`password`（4.5節）と、Issue #8 の `ascii_only`、`url` です（`FieldHint::from_protocol`）。
+受け付ける入力欄の種類は、設計書の `chat`、`search`、`multiline`、`ascii_preferred`、`password`（4.5節）と、Issue #8 の `ascii_only`、`url` です。2026-12-09 以降、`FieldHint` は `trimasel-conversion` にある型付きの列挙型で、このクレートはそれを再エクスポートしています。知らない名前を `chat` として読んでいた `FieldHint::from_protocol` は削除しました。知らない名前は、この層に届く前にローカルプロトコルが拒否します（設計書 4.5節）。
 
 ## 6. 新しいクレート以外の変更
 
 - `ConversionEngine::clear_user_history()`（新しいトレイトメソッド。既定の実装は `Unsupported` を返します）: `MozcIpcBackend`（`CLEAR_USER_HISTORY` と `CLEAR_USER_PREDICTION` を送信）、`ResilientEngine`（主エンジンへ転送。主エンジンが止まっている間は `Unavailable`）、`AsciiFallbackEngine`（保存するものがないので `Ok`）で実装しました。既定の実装があるため、既存の実装は変更なしでコンパイルできます。Mozc はこれらのコマンドをセッションの外で扱うため、`EngineAction` ではなくトレイトメソッドにしました。
 - `StoragePaths::overrides_file`（新しいフィールド）: `<root>/profile/overrides.json`。
+- この層を `trimasel.exe` につなぐために 2026-12-09 に追加したもの: `ModelessEngine`（`src/engine.rs`）。`ConversionEngine` を包み、自身も `ConversionEngine` として振る舞うため、キーボードとローカルプロトコルのサーバーはエンジン境界越しにコンポーザーを使えます。`TransliterateHalfAscii` は `toggle_language` を呼び、`set_field_hint` は入力欄の種類を設定し、`clear_user_history` は切替学習ストアを消去してからエンジンの学習データを消去します。`ModelessControl` はプライベート入力のスイッチを操作するハンドルで、入力中の語の言語も返します。`OverrideStore` は、複数のエンジンが共有できるハンドルになりました。試験は `tests/engine.rs` です。
 
 ## 7. 評価スイート
 
@@ -260,4 +262,4 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 ## 10. 未検証の事項
 
 - コンポーザーは実際の Mozc／Mozkey サーバーとは組み合わせて動かしていません。コンポーザーの試験はすべて模擬エンジンを使っています。この作業では Windows と変換バンドルを使えませんでした。Windows で確かめる事項: 小文字で送るキーに対する Mozc の扱い、取り消してから打ち直す処理（`Backspace` と入力中の切り分けの遅延）、隔離したプロファイルでの `CLEAR_USER_HISTORY` と `CLEAR_USER_PREDICTION`、混在トークンの入力中に届く Zenz のコールバック。
-- M2 のキーボードオーバーレイ（`trimasel.exe`）はまだこの層を使っていないため（2026-12-02 確認。設計書 4.1節）、候補バーの並びと `英 / あ` の表示はヘッドセットで確かめていません。
+- キーボードオーバーレイ（`trimasel.exe`）は 2026-12-09 からこの層を使っています（設計書 4.1節）。候補バーの並びと `英 / あ` キーの表示は、画面なしの試験とプレビュー画像で確かめただけで、ヘッドセットでは確かめていません。
