@@ -69,3 +69,53 @@ fn clear_deletes_the_file() {
     assert!(s.is_empty());
     s.clear().unwrap(); // clearing twice is fine
 }
+
+#[test]
+fn clear_deletes_a_file_that_could_not_be_read() {
+    let dir = fake::temp_dir("store-clear-damaged");
+    let path = dir.join("overrides.json");
+    let tmp = dir.join("overrides.json.tmp");
+    std::fs::write(&path, "not json").unwrap();
+    std::fs::write(&tmp, "left by an interrupted save").unwrap();
+    let err = OverrideStore::open(&path).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+
+    // The run goes on in memory and leaves the file as it is.
+    let mut s = OverrideStore::in_memory_instead_of(&path);
+    assert!(s.path().is_none());
+    s.record("discord", Language::English).unwrap();
+    assert_eq!(s.writes(), 0);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+
+    s.clear().unwrap();
+    assert!(s.is_empty());
+    assert!(!path.exists());
+    assert!(!tmp.exists());
+    s.clear().unwrap(); // clearing twice is fine
+
+    // Later choices of this run stay in memory, as before clearing.
+    s.record("discord", Language::English).unwrap();
+    assert_eq!(s.writes(), 0);
+    assert!(!path.exists());
+    // The next start finds no file, so it opens an empty store.
+    assert!(OverrideStore::open(&path).unwrap().is_empty());
+}
+
+#[test]
+fn clear_reports_an_unread_file_it_cannot_delete() {
+    // A folder in the file's place can be neither read nor deleted as a
+    // file.
+    let dir = fake::temp_dir("store-clear-refused");
+    let path = dir.join("overrides.json");
+    std::fs::create_dir(&path).unwrap();
+    assert!(OverrideStore::open(&path).is_err());
+
+    let mut s = OverrideStore::in_memory_instead_of(&path);
+    s.record("discord", Language::English).unwrap();
+    assert!(s.clear().is_err());
+    assert!(
+        s.is_empty(),
+        "the choices in memory are deleted all the same"
+    );
+    assert!(path.is_dir());
+}

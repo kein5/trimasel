@@ -78,6 +78,16 @@ impl OverrideStore {
         State::open(path.into()).map(Self::from_state)
     }
 
+    /// A store for a run in which the file at `path` could not be read.
+    /// Choices stay in memory and the file is left as it is, until `clear`
+    /// deletes it: clearing must not leave earlier choices on your PC.
+    pub fn in_memory_instead_of(path: impl Into<PathBuf>) -> Self {
+        Self::from_state(State {
+            unread: Some(path.into()),
+            ..State::in_memory()
+        })
+    }
+
     /// File backing this store, if any.
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
@@ -116,7 +126,8 @@ impl OverrideStore {
         self.lock().forget(token)
     }
 
-    /// Deletes every entry and the file itself.
+    /// Deletes every entry and the file itself. A file that could not be
+    /// read ([`OverrideStore::in_memory_instead_of`]) is deleted too.
     pub fn clear(&mut self) -> io::Result<()> {
         self.lock().clear()
     }
@@ -145,6 +156,9 @@ impl Preferences for OverrideStore {
 /// The entries and the file behind every handle.
 struct State {
     path: Option<PathBuf>,
+    /// A file that could not be read. It is never written; `clear` deletes
+    /// it.
+    unread: Option<PathBuf>,
     entries: HashMap<String, Entry>,
     /// Lowercase letter-only tokens the user taught as English.
     english_words: HashSet<String>,
@@ -168,6 +182,7 @@ impl State {
     fn in_memory() -> Self {
         Self {
             path: None,
+            unread: None,
             entries: HashMap::new(),
             english_words: HashSet::new(),
             next_seq: 1,
@@ -288,7 +303,8 @@ impl State {
         self.entries.clear();
         self.english_words.clear();
         self.next_seq = 1;
-        if let Some(path) = &self.path {
+        // The file of this store, or the one that could not be read.
+        if let Some(path) = self.path.as_ref().or(self.unread.as_ref()) {
             for p in [path.clone(), temp_path(path)] {
                 match fs::remove_file(&p) {
                     Ok(()) => {}

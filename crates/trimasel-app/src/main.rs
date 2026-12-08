@@ -258,11 +258,12 @@ fn run_vr() -> Result<(), String> {
         backend.library_path().display()
     );
 
-    // The `英 / あ` choices. A damaged file is left as it is; this run then
-    // keeps its choices in memory only.
+    // The `英 / あ` choices. A file that cannot be read is left as it is and
+    // this run keeps its choices in memory only; `変換の学習を消す` deletes
+    // that file too.
     let store = OverrideStore::open(&paths.overrides_file).unwrap_or_else(|e| {
         eprintln!("trimasel: your word choices could not be read ({e}); starting without them");
-        OverrideStore::in_memory()
+        OverrideStore::in_memory_instead_of(&paths.overrides_file)
     });
     let control = ModelessControl::new();
     let layer = || ModelessEngine::with_control(shared.clone(), store.clone(), control.clone());
