@@ -1,10 +1,14 @@
 //! Keyboard geometry and hit-testing (design Sections 3.4 and 3.8, D5).
 //!
 //! The canvas is 1600 x 800 pixels. From top to bottom: the top bar (status,
-//! drag bar, placement, recenter, close), the preview bar, the candidate
-//! strip, and the key grid with a permanent number row. Hit cells cover the
-//! whole grid cell including the gutter, so the laser never falls into a
-//! dead zone between neighboring keys; only the drawn key cap is inset.
+//! drag bar, menu, placement, recenter, close), the preview bar, the
+//! candidate strip, and the key grid with a permanent number row. Hit cells
+//! cover the whole grid cell including the gutter, so the laser never falls
+//! into a dead zone between neighboring keys; only the drawn key cap is
+//! inset.
+//!
+//! A panel (the menu, a question, a notice, or a text to read) covers
+//! everything below the top bar while it is open.
 
 use crate::geom::{Point, Rect};
 
@@ -16,6 +20,12 @@ pub const GRID_COLUMNS: usize = 5;
 pub const GRID_ROWS: usize = 3;
 /// Cells in the expanded candidate grid.
 pub const GRID_CELLS: usize = GRID_COLUMNS * GRID_ROWS;
+pub const MENU_COLUMNS: usize = 3;
+pub const MENU_ROWS: usize = 2;
+/// Large choices of a menu panel.
+pub const MENU_ITEMS: usize = MENU_COLUMNS * MENU_ROWS;
+/// Buttons in the bottom row of a panel.
+pub const PANEL_BUTTONS: usize = 5;
 
 /// Which characters the character keys type.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -95,6 +105,12 @@ pub enum Target {
     Recenter,
     /// Hides the keyboard and keeps the draft.
     Close,
+    /// Opens or closes the menu.
+    Menu,
+    /// Large choice of a menu panel.
+    MenuItem(usize),
+    /// Button in the bottom row of a panel.
+    PanelButton(usize),
 }
 
 /// What is interactive right now.
@@ -108,6 +124,14 @@ pub struct HitContext {
     pub grid_open: bool,
     /// Filled grid cells.
     pub grid_candidates: usize,
+    /// A panel covers everything below the top bar.
+    pub panel_open: bool,
+    /// Bit `i` is set when menu item `i` reacts.
+    pub menu_items: u8,
+    /// Bit `i` is set when panel button `i` reacts.
+    pub panel_buttons: u8,
+    /// The menu button does not react (a notice waits for its answer).
+    pub menu_locked: bool,
 }
 
 /// Positions of every element on the canvas.
@@ -117,6 +141,7 @@ pub struct Layout {
     pub height: u32,
     pub status: Rect,
     pub drag_bar: Rect,
+    pub menu: Rect,
     pub placement: Rect,
     pub recenter: Rect,
     pub close: Rect,
@@ -127,6 +152,13 @@ pub struct Layout {
     pub keys_area: Rect,
     pub keys: Vec<KeySlot>,
     pub grid: [Rect; GRID_CELLS],
+    /// Everything below the top bar; a panel covers it.
+    pub panel: Rect,
+    pub panel_title: Rect,
+    /// Text lines of a panel.
+    pub panel_body: Rect,
+    pub menu_items: [Rect; MENU_ITEMS],
+    pub panel_buttons: [Rect; PANEL_BUTTONS],
     /// Inset from a hit cell to its drawn cap.
     pub gutter: f32,
 }
@@ -196,7 +228,8 @@ impl Layout {
 
         let top = Rect::new(MARGIN, 12.0, inner, 56.0);
         let status = Rect::new(top.x, top.y, 420.0, top.h);
-        let drag_bar = Rect::new(448.0, top.y, 560.0, top.h);
+        let drag_bar = Rect::new(448.0, top.y, 380.0, top.h);
+        let menu = Rect::new(840.0, top.y, 168.0, top.h);
         let placement = Rect::new(1020.0, top.y, 200.0, top.h);
         let recenter = Rect::new(1232.0, top.y, 200.0, top.h);
         let close = Rect::new(1444.0, top.y, top.right() - 1444.0, top.h);
@@ -243,11 +276,43 @@ impl Layout {
             )
         });
 
+        let panel = Rect::new(MARGIN, preview.y, inner, keys_area.bottom() - preview.y);
+        let panel_title = Rect::new(panel.x + 32.0, panel.y + 12.0, panel.w - 64.0, 64.0);
+        let button_h = 108.0;
+        let buttons_y = panel.bottom() - button_h - 8.0;
+        let panel_body = Rect::new(
+            panel.x + 32.0,
+            panel_title.bottom() + 8.0,
+            panel.w - 64.0,
+            buttons_y - panel_title.bottom() - 16.0,
+        );
+        let item_w = (panel.w - 16.0) / MENU_COLUMNS as f32;
+        let item_h = panel_body.h / MENU_ROWS as f32;
+        let menu_items = std::array::from_fn(|i| {
+            let (row, col) = (i / MENU_COLUMNS, i % MENU_COLUMNS);
+            Rect::new(
+                panel.x + 8.0 + col as f32 * item_w,
+                panel_body.y + row as f32 * item_h,
+                item_w,
+                item_h,
+            )
+        });
+        let button_w = (panel.w - 16.0) / PANEL_BUTTONS as f32;
+        let panel_buttons = std::array::from_fn(|i| {
+            Rect::new(
+                panel.x + 8.0 + i as f32 * button_w,
+                buttons_y,
+                button_w,
+                button_h,
+            )
+        });
+
         Self {
             width: CANVAS_WIDTH,
             height: CANVAS_HEIGHT,
             status,
             drag_bar,
+            menu,
             placement,
             recenter,
             close,
@@ -258,6 +323,11 @@ impl Layout {
             keys_area,
             keys,
             grid,
+            panel,
+            panel_title,
+            panel_body,
+            menu_items,
+            panel_buttons,
             gutter: 5.0,
         }
     }
@@ -266,12 +336,25 @@ impl Layout {
     pub fn hit(&self, p: Point, ctx: &HitContext) -> Option<Target> {
         let fixed = [
             (self.drag_bar, Target::DragBar),
+            (self.menu, Target::Menu),
             (self.placement, Target::Placement),
             (self.recenter, Target::Recenter),
             (self.close, Target::Close),
         ];
         if let Some((_, t)) = fixed.iter().find(|(r, _)| r.contains(p)) {
-            return Some(*t);
+            return (*t != Target::Menu || !ctx.menu_locked).then_some(*t);
+        }
+        if ctx.panel_open {
+            // The panel covers the preview, the candidates, and the keys.
+            let enabled = |mask: u8, i: usize| mask & (1 << i) != 0;
+            if let Some(i) = (0..MENU_ITEMS)
+                .find(|&i| enabled(ctx.menu_items, i) && self.menu_items[i].contains(p))
+            {
+                return Some(Target::MenuItem(i));
+            }
+            return (0..PANEL_BUTTONS)
+                .find(|&i| enabled(ctx.panel_buttons, i) && self.panel_buttons[i].contains(p))
+                .map(Target::PanelButton);
         }
         if ctx.more_enabled && self.more.contains(p) {
             return Some(Target::More);
@@ -305,6 +388,9 @@ impl Layout {
             Target::Placement => self.placement,
             Target::Recenter => self.recenter,
             Target::Close => self.close,
+            Target::Menu => self.menu,
+            Target::MenuItem(i) => self.menu_items[i],
+            Target::PanelButton(i) => self.panel_buttons[i],
         }
     }
 
@@ -418,6 +504,58 @@ mod tests {
         };
         assert_eq!(l.hit(slot, &three), Some(Target::Candidate(2)));
         assert_eq!(l.hit(l.close.center(), &closed), Some(Target::Close));
+    }
+
+    #[test]
+    fn an_open_panel_takes_every_hit_below_the_top_bar() {
+        let l = Layout::standard();
+        let q = l.keys[l.find_char(Layer::Letters, 'q').unwrap()]
+            .rect
+            .center();
+        let ctx = HitContext {
+            panel_open: true,
+            menu_items: 0b00_0101,
+            panel_buttons: 0b1_0000,
+            strip_candidates: 3,
+            ..HitContext::default()
+        };
+        assert_eq!(l.hit(l.menu.center(), &ctx), Some(Target::Menu));
+        assert_eq!(l.hit(l.close.center(), &ctx), Some(Target::Close));
+        // A notice that waits for its answer locks the menu button only.
+        let locked = HitContext {
+            menu_locked: true,
+            ..ctx
+        };
+        assert_eq!(l.hit(l.menu.center(), &locked), None);
+        assert_eq!(l.hit(l.close.center(), &locked), Some(Target::Close));
+        assert_eq!(
+            l.hit(l.menu_items[0].center(), &ctx),
+            Some(Target::MenuItem(0))
+        );
+        assert_eq!(l.hit(l.menu_items[1].center(), &ctx), None, "disabled");
+        assert_eq!(
+            l.hit(l.panel_buttons[4].center(), &ctx),
+            Some(Target::PanelButton(4))
+        );
+        assert_eq!(l.hit(l.panel_buttons[0].center(), &ctx), None);
+        // Nothing behind the panel reacts: neither candidates nor keys.
+        assert!(l.panel.contains(q) && l.panel.contains(l.slots[1].center()));
+        for p in [q, l.slots[1].center(), l.more.center()] {
+            assert!(
+                !matches!(
+                    l.hit(p, &ctx),
+                    Some(Target::Key(_) | Target::Candidate(_) | Target::More)
+                ),
+                "{p:?}"
+            );
+        }
+        // The panel's parts stay inside it and do not overlap.
+        for r in l.menu_items.iter().chain(&l.panel_buttons) {
+            assert!(r.x >= l.panel.x && r.right() <= l.panel.right() + 0.01);
+            assert!(r.y >= l.panel.y && r.bottom() <= l.panel.bottom() + 0.01);
+        }
+        assert!(l.menu_items[MENU_ITEMS - 1].bottom() <= l.panel_buttons[0].y + 0.01);
+        assert!(l.drag_bar.right() <= l.menu.x && l.menu.right() <= l.placement.x);
     }
 
     #[test]

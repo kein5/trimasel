@@ -21,6 +21,12 @@
 //! A token whose letters all read as natural romaji is never split; it is
 //! Japanese unless the whole token is a lexicon word that prefers English.
 
+/// Kind of text field. The type lives in `trimasel-conversion` so the
+/// local protocol and this layer share one typed vocabulary; an unknown
+/// protocol name is refused at the protocol boundary and never reaches
+/// this crate.
+pub use trimasel_conversion::FieldHint;
+
 use crate::lexicon::{LexClass, Lexicon};
 use crate::romaji::{self, Completion};
 use crate::syntax::{self, Syntax};
@@ -58,45 +64,6 @@ impl From<Language> for TokenLanguage {
             Language::Japanese => Self::Japanese,
             Language::English => Self::English,
         }
-    }
-}
-
-/// Kind of text field, as reported by ASTAROT (`field_hint`) or chosen by
-/// the user.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum FieldHint {
-    #[default]
-    Chat,
-    Search,
-    Multiline,
-    /// Prefer English; Japanese stays one press away.
-    AsciiPreferred,
-    /// Only ASCII is accepted: keys are typed directly.
-    AsciiOnly,
-    /// A URL field: keys are typed directly.
-    Url,
-    /// A password field: private mode (keys are typed directly, nothing is
-    /// sent to conversion or learned).
-    Password,
-}
-
-impl FieldHint {
-    /// Reads an ASTAROT `field_hint` value. Unknown values mean `Chat`.
-    pub fn from_protocol(value: &str) -> Self {
-        match value {
-            "search" => Self::Search,
-            "multiline" => Self::Multiline,
-            "ascii_preferred" => Self::AsciiPreferred,
-            "ascii_only" => Self::AsciiOnly,
-            "url" => Self::Url,
-            "password" => Self::Password,
-            _ => Self::Chat,
-        }
-    }
-
-    /// `true` when keys bypass composition and are typed directly.
-    pub fn is_direct(self) -> bool {
-        matches!(self, Self::AsciiOnly | Self::Url | Self::Password)
     }
 }
 

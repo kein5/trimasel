@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::classify::{Language, Preferences};
 use crate::json::{self, Value};
@@ -34,7 +35,115 @@ pub struct Entry {
 }
 
 /// The user's per-token language choices.
+///
+/// A clone is another handle to the same store, so the keyboard and the
+/// local protocol server (which type on different threads) learn into one
+/// file and see each other's changes at once.
+#[derive(Clone)]
 pub struct OverrideStore {
+    path: Option<PathBuf>,
+    state: Arc<Mutex<State>>,
+}
+
+impl std::fmt::Debug for OverrideStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.lock().fmt(f)
+    }
+}
+
+impl OverrideStore {
+    fn from_state(state: State) -> Self {
+        Self {
+            path: state.path.clone(),
+            state: Arc::new(Mutex::new(state)),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // A panic elsewhere must not stop typing or learning.
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A store that is never written to disk (tests and private sessions).
+    pub fn in_memory() -> Self {
+        Self::from_state(State::in_memory())
+    }
+
+    /// Opens the store at `path`. A missing file means an empty store; the
+    /// file is created on the first change. A damaged file is reported as
+    /// `InvalidData` and left untouched.
+    pub fn open(path: impl Into<PathBuf>) -> io::Result<Self> {
+        State::open(path.into()).map(Self::from_state)
+    }
+
+    /// File backing this store, if any.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// Sets how many entries are kept.
+    pub fn set_capacity(&mut self, capacity: usize) {
+        self.lock().set_capacity(capacity);
+    }
+
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+
+    pub fn get(&self, token: &str) -> Option<Entry> {
+        self.lock().get(token)
+    }
+
+    /// Number of times the file has been written since the store was
+    /// opened (for diagnostics and tests).
+    pub fn writes(&self) -> u64 {
+        self.lock().writes()
+    }
+
+    /// Remembers that the user wants `token` in `prefer`, then saves.
+    pub fn record(&mut self, token: &str, prefer: Language) -> io::Result<()> {
+        self.lock().record(token, prefer)
+    }
+
+    /// Forgets `token`; saves when something was removed.
+    pub fn forget(&mut self, token: &str) -> io::Result<bool> {
+        self.lock().forget(token)
+    }
+
+    /// Deletes every entry and the file itself.
+    pub fn clear(&mut self) -> io::Result<()> {
+        self.lock().clear()
+    }
+
+    /// The file contents for the current entries (sorted for stable
+    /// output).
+    pub fn to_json(&self) -> String {
+        self.lock().to_json()
+    }
+}
+
+impl Preferences for OverrideStore {
+    fn preference(&self, token: &str) -> Option<Language> {
+        self.lock().preference(token)
+    }
+
+    fn is_english_word(&self, word: &str) -> bool {
+        self.lock().is_english_word(word)
+    }
+
+    fn is_english_prefix(&self, prefix: &str) -> bool {
+        self.lock().is_english_prefix(prefix)
+    }
+}
+
+/// The entries and the file behind every handle.
+struct State {
     path: Option<PathBuf>,
     entries: HashMap<String, Entry>,
     /// Lowercase letter-only tokens the user taught as English.
@@ -44,7 +153,7 @@ pub struct OverrideStore {
     writes: u64,
 }
 
-impl std::fmt::Debug for OverrideStore {
+impl std::fmt::Debug for State {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Stored tokens are typed text; keep them out of debug output.
         f.debug_struct("OverrideStore")
@@ -55,9 +164,8 @@ impl std::fmt::Debug for OverrideStore {
     }
 }
 
-impl OverrideStore {
-    /// A store that is never written to disk (tests and private sessions).
-    pub fn in_memory() -> Self {
+impl State {
+    fn in_memory() -> Self {
         Self {
             path: None,
             entries: HashMap::new(),
@@ -68,11 +176,7 @@ impl OverrideStore {
         }
     }
 
-    /// Opens the store at `path`. A missing file means an empty store; the
-    /// file is created on the first change. A damaged file is reported as
-    /// `InvalidData` and left untouched.
-    pub fn open(path: impl Into<PathBuf>) -> io::Result<Self> {
-        let path = path.into();
+    fn open(path: PathBuf) -> io::Result<Self> {
         let mut store = Self {
             path: Some(path.clone()),
             ..Self::in_memory()
@@ -128,36 +232,27 @@ impl OverrideStore {
         Ok(store)
     }
 
-    /// File backing this store, if any.
-    pub fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
-    }
-
-    /// Sets how many entries are kept.
-    pub fn set_capacity(&mut self, capacity: usize) {
+    fn set_capacity(&mut self, capacity: usize) {
         self.capacity = capacity.max(1);
     }
 
-    pub fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    pub fn get(&self, token: &str) -> Option<Entry> {
+    fn get(&self, token: &str) -> Option<Entry> {
         self.entries.get(token).copied()
     }
 
-    /// Number of times the file has been written since the store was
-    /// opened (for diagnostics and tests).
-    pub fn writes(&self) -> u64 {
+    fn writes(&self) -> u64 {
         self.writes
     }
 
-    /// Remembers that the user wants `token` in `prefer`, then saves.
-    pub fn record(&mut self, token: &str, prefer: Language) -> io::Result<()> {
+    fn record(&mut self, token: &str, prefer: Language) -> io::Result<()> {
         if !valid_token(token) {
             return Ok(());
         }
@@ -179,8 +274,7 @@ impl OverrideStore {
         self.save()
     }
 
-    /// Forgets `token`; saves when something was removed.
-    pub fn forget(&mut self, token: &str) -> io::Result<bool> {
+    fn forget(&mut self, token: &str) -> io::Result<bool> {
         if self.entries.remove(token).is_some() {
             self.reindex();
             self.save()?;
@@ -190,8 +284,7 @@ impl OverrideStore {
         }
     }
 
-    /// Deletes every entry and the file itself.
-    pub fn clear(&mut self) -> io::Result<()> {
+    fn clear(&mut self) -> io::Result<()> {
         self.entries.clear();
         self.english_words.clear();
         self.next_seq = 1;
@@ -234,9 +327,7 @@ impl OverrideStore {
         }
     }
 
-    /// The file contents for the current entries (sorted for stable
-    /// output).
-    pub fn to_json(&self) -> String {
+    fn to_json(&self) -> String {
         let mut items: Vec<(&String, &Entry)> = self.entries.iter().collect();
         items.sort_by(|a, b| a.1.seq.cmp(&b.1.seq).then_with(|| a.0.cmp(b.0)));
         let mut out = String::new();
@@ -300,7 +391,7 @@ fn valid_token(token: &str) -> bool {
         && !token.chars().any(char::is_control)
 }
 
-impl Preferences for OverrideStore {
+impl Preferences for State {
     fn preference(&self, token: &str) -> Option<Language> {
         self.entries.get(token).map(|e| e.prefer)
     }
@@ -364,5 +455,16 @@ mod tests {
         s.record("Kein", Language::English).unwrap();
         assert!(s.is_english_word("kein"));
         assert!(!s.is_english_word("kei"));
+    }
+
+    #[test]
+    fn a_clone_is_another_handle_to_the_same_store() {
+        let mut a = OverrideStore::in_memory();
+        let mut b = a.clone();
+        a.record("discord", Language::English).unwrap();
+        assert_eq!(b.get("discord").unwrap().prefer, Language::English);
+        assert!(b.is_english_word("discord"));
+        b.clear().unwrap();
+        assert!(a.is_empty());
     }
 }

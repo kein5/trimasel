@@ -1,0 +1,34 @@
+scene 1600x800 bg #0e1014
+fill 16.0,20.0 112.0x40.0 r20 #1f2a3a
+text 16.0,20.0 112.0x40.0 s22 w600 #f4f6fa Center fit "汎用"
+circle 150.0,40.0 r9.0 fill #4cd17a
+text 168.0,12.0 268.0x56.0 s22 w600 #f4f6fa Left fit "日本語変換オン"
+fill 453.0,17.0 370.0x46.0 r24 #171a21
+text 453.0,17.0 370.0x46.0 s22 w600 #8a93a3 Center fit "≡  グリップでつかんで移動  ≡"
+fill 845.0,17.0 158.0x46.0 r12 #3b4a6b
+text 845.0,17.0 158.0x46.0 s22 w600 #f4f6fa Center fit "戻る"
+fill 1025.0,17.0 190.0x46.0 r12 #1f2a3a
+text 1025.0,17.0 190.0x46.0 s22 w600 #f4f6fa Center fit "配置: 固定"
+fill 1237.0,17.0 190.0x46.0 r12 #1f2a3a
+text 1237.0,17.0 190.0x46.0 s22 w600 #f4f6fa Center fit "正面に戻す"
+fill 1449.0,17.0 130.0x46.0 r12 #1f2a3a
+text 1449.0,17.0 130.0x46.0 s22 w600 #f4f6fa Center fit "閉じる ×"
+fill 16.0,76.0 1568.0x714.0 r14 #171a21
+text 48.0,88.0 1504.0x64.0 s36 w600 #f4f6fa Left fit "メニュー"
+fill 29.0,165.0 507.3x243.0 r12 #3b4a6b
+text 45.0,208.7 475.3x82.6 s34 w600 #f4f6fa Center fit "パスワードなどを入力する"
+text 45.0,296.2 475.3x63.2 s26 w600 #c3cad6 Center fit "オン：変換せず、覚えません"
+fill 546.3,165.0 507.3x243.0 r12 #363d4b
+stroke 548.3,167.0 503.3x239.0 r12 #f5a62b w4
+text 562.3,208.7 475.3x82.6 s34 w600 #f4f6fa Center fit "変換の学習を消す"
+text 562.3,296.2 475.3x63.2 s26 w600 #c3cad6 Center fit "よく使う変換と「英／あ」の選び方"
+fill 1063.7,165.0 507.3x243.0 r12 #1b1e25
+text 1063.7,165.0 507.3x243.0 s34 w600 #8a93a3 Center fit "文脈から漢字を選ぶ（Zenz）"
+fill 29.0,418.0 507.3x243.0 r12 #1f2a3a
+text 45.0,461.7 475.3x82.6 s34 w600 #f4f6fa Center fit "ライセンス"
+text 45.0,549.2 475.3x63.2 s26 w600 #c3cad6 Center fit "TRIMASELと同梱物の表記"
+fill 546.3,418.0 507.3x243.0 r12 #1f2a3a
+text 562.3,461.7 475.3x82.6 s34 w600 #f4f6fa Center fit "保存データを消して終了"
+text 562.3,549.2 475.3x63.2 s26 w600 #c3cad6 Center fit "TRIMASELを削除する前に使います"
+fill 1063.7,418.0 507.3x243.0 r12 #1f2a3a
+text 1079.7,418.0 475.3x243.0 s34 w600 #f4f6fa Center fit "キーボードに戻る"

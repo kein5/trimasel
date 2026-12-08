@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use trimasel_conversion::{
     AsyncDelay, ConversionEngine, ConversionState, EngineAction, EngineCapabilities, EngineError,
-    EngineFlavor, EngineHealth, EngineResult, Key, KeyStroke, Preedit, PreeditSegment,
+    EngineFlavor, EngineHealth, EngineResult, FieldHint, Key, KeyStroke, Preedit, PreeditSegment,
     SegmentStyle, SessionHandle,
 };
 
@@ -32,6 +32,10 @@ pub enum EngineCall {
 /// Shared record of engine calls.
 pub type EngineLog = Arc<Mutex<Vec<EngineCall>>>;
 
+/// Shared record of the field kinds the server passed with
+/// `set_field_hint`, kept apart from [`EngineLog`].
+pub type HintLog = Arc<Mutex<Vec<(SessionHandle, FieldHint)>>>;
+
 #[derive(Debug, Default)]
 struct Composition {
     text: String,
@@ -42,6 +46,7 @@ struct Composition {
 #[derive(Debug, Default)]
 pub struct EchoEngine {
     log: EngineLog,
+    hints: HintLog,
     sessions: HashMap<u64, Composition>,
     next: u64,
 }
@@ -54,6 +59,11 @@ impl EchoEngine {
     /// The shared call log.
     pub fn log(&self) -> EngineLog {
         Arc::clone(&self.log)
+    }
+
+    /// The field kinds received so far.
+    pub fn hints(&self) -> HintLog {
+        Arc::clone(&self.hints)
     }
 
     fn record(&self, call: EngineCall) {
@@ -136,6 +146,15 @@ impl ConversionEngine for EchoEngine {
             .remove(&session.0)
             .map(|_| ())
             .ok_or(EngineError::UnknownSession(session))
+    }
+
+    fn set_field_hint(&mut self, session: SessionHandle, hint: FieldHint) -> EngineResult<()> {
+        self.comp(session)?;
+        self.hints
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((session, hint));
+        Ok(())
     }
 
     fn set_context(

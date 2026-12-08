@@ -268,6 +268,17 @@ impl Rig {
         let events = sink.handle();
         let controller =
             KeyboardController::new(EngineHost::ready(Box::new(engine)), Box::new(sink));
+        Self::with_controller(settings, settings_path, controller, events, calls)
+    }
+
+    /// An app over the mock backend around a prepared controller.
+    pub fn with_controller(
+        settings: Settings,
+        settings_path: Option<std::path::PathBuf>,
+        controller: KeyboardController,
+        events: Arc<Mutex<Vec<SinkEvent>>>,
+        calls: Arc<Mutex<Vec<EngineCall>>>,
+    ) -> Self {
         let app = OverlayApp::new(
             MockVrBackend::new(),
             controller,

@@ -1,0 +1,789 @@
+//! What the keyboard's menu needs from the application: the optional Zenz
+//! model (its state, the download consent text, the download itself), the
+//! license texts, and erasing saved data before an uninstall.
+//!
+//! Nothing here uses the network except [`ModelStore::download`], and that
+//! call is reached only from the accept button of the consent screen
+//! (design Section 5.3, D2).
+
+use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use trimasel_models::{
+    Consent, InstallError, Lang, ModelSpec, ModelState, ModelStore, Progress, VerifiedModel,
+    license_screen,
+};
+use trimasel_overlay::{ConsentText, LicenseText, MenuServices, ModelStatus, UiLanguage};
+use trimasel_platform::{Downloader, StoragePaths};
+
+/// How long "erase saved data" waits for a running download to stop.
+const WORKER_STOP_WAIT: Duration = Duration::from_secs(3);
+/// Attempts to delete the data folders. Windows releases the files of the
+/// stopped conversion server a moment after its process ends.
+const REMOVE_TRIES: u32 = 20;
+const REMOVE_RETRY: Duration = Duration::from_millis(100);
+
+/// Heading that starts the Japanese half of a bilingual text in this
+/// repository.
+const JAPANESE_HEADING: &str = "# 日本語";
+
+/// Splits a long text at its `# ` and `## ` headings, so the license screen
+/// can jump from one part to the next instead of turning every page. Every
+/// line stays in exactly one part, heading lines included. With
+/// `japanese_first`, the parts from [`JAPANESE_HEADING`] on come first.
+///
+/// The first part shown keeps `title`; the others are named after their
+/// heading. Lines inside a fenced block are never read as headings: license
+/// texts are quoted in such blocks.
+fn notice_parts(title: &str, body: &str, japanese_first: bool) -> Vec<LicenseText> {
+    // (heading text, start of the part, starts the Japanese half)
+    let mut starts: Vec<(&str, usize, bool)> = Vec::new();
+    let (mut offset, mut fenced) = (0, false);
+    for line in body.split_inclusive('\n') {
+        let text = line.trim_end();
+        let heading = if text.starts_with("```") {
+            fenced = !fenced;
+            None
+        } else if fenced {
+            None
+        } else {
+            text.strip_prefix("## ").or_else(|| text.strip_prefix("# "))
+        };
+        match heading {
+            Some(heading) => starts.push((heading, offset, text == JAPANESE_HEADING)),
+            // Text before the first heading is a part of its own.
+            None if offset == 0 => starts.push(("", 0, false)),
+            None => {}
+        }
+        offset += line.len();
+    }
+    let japanese = starts.iter().position(|(_, _, japanese)| *japanese);
+    let mut parts: Vec<LicenseText> = starts
+        .iter()
+        .enumerate()
+        .map(|(i, (heading, start, _))| {
+            let end = starts.get(i + 1).map_or(body.len(), |(_, next, _)| *next);
+            LicenseText {
+                title: heading.replace('`', ""),
+                body: body[*start..end].trim_end().to_owned(),
+            }
+        })
+        .collect();
+    if let Some(japanese) = japanese
+        && japanese_first
+    {
+        parts.rotate_left(japanese);
+    }
+    parts.retain(|part| !part.body.is_empty());
+    if let Some(first) = parts.first_mut() {
+        first.title = title.to_owned();
+    }
+    parts
+}
+
+/// Stops conversion for good so its files can be deleted. An error says
+/// why that is not possible right now.
+pub type StopConversion = Box<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+struct Inner {
+    spec: &'static ModelSpec,
+    store: ModelStore,
+    paths: StoragePaths,
+    downloader: Box<dyn Downloader + Send + Sync>,
+    status: Mutex<ModelStatus>,
+    /// A download or file check runs on a worker thread.
+    busy: AtomicBool,
+    /// Asks the running download to stop.
+    cancel: AtomicBool,
+    stop_conversion: StopConversion,
+}
+
+impl Inner {
+    fn status(&self) -> MutexGuard<'_, ModelStatus> {
+        // A panicked worker must not take the menu down with it.
+        self.status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn set_status(&self, status: ModelStatus) {
+        *self.status() = status;
+    }
+
+    /// What is in the model folder right now, without the network. A model
+    /// found here is used from the next start.
+    fn local_status(&self) -> ModelStatus {
+        match self.store.check(self.spec) {
+            Ok(ModelState::Ready(_)) => ModelStatus::Ready { active: false },
+            Ok(ModelState::Missing) => ModelStatus::Missing,
+            Ok(ModelState::Invalid { mismatch, .. }) => ModelStatus::Invalid(mismatch.to_string()),
+            Err(e) => ModelStatus::Failed(format!("file error: {e}")),
+        }
+    }
+}
+
+/// The application's side of the menu. A clone is another handle to the
+/// same state.
+#[derive(Clone)]
+pub struct AppServices {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for AppServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppServices")
+            .field("model", &*self.inner.status())
+            .finish_non_exhaustive()
+    }
+}
+
+fn lang(language: UiLanguage) -> Lang {
+    match language {
+        UiLanguage::Japanese => Lang::Ja,
+        UiLanguage::English => Lang::En,
+    }
+}
+
+impl AppServices {
+    /// `zenz_capable` is `true` when the installed conversion bundle can
+    /// run Zenz (Mozkey). Then the model is `Checking` until
+    /// [`AppServices::check_at_startup`] ran; otherwise it is `Unavailable`.
+    pub fn new(
+        spec: &'static ModelSpec,
+        paths: StoragePaths,
+        downloader: Box<dyn Downloader + Send + Sync>,
+        zenz_capable: bool,
+        stop_conversion: StopConversion,
+    ) -> Self {
+        let status = if zenz_capable {
+            ModelStatus::Checking
+        } else {
+            ModelStatus::Unavailable
+        };
+        Self {
+            inner: Arc::new(Inner {
+                spec,
+                store: ModelStore::new(&paths.models),
+                paths,
+                downloader,
+                status: Mutex::new(status),
+                busy: AtomicBool::new(false),
+                cancel: AtomicBool::new(false),
+                stop_conversion,
+            }),
+        }
+    }
+
+    /// Checks the model folder before the conversion server starts and
+    /// returns the verified model for it. Reading the file for its SHA-256
+    /// takes a moment, so call this off the UI thread. No network use.
+    pub fn check_at_startup(&self) -> Option<VerifiedModel> {
+        let inner = &self.inner;
+        let (status, model) = match inner.store.check(inner.spec) {
+            Ok(ModelState::Ready(model)) => (ModelStatus::Ready { active: true }, Some(model)),
+            Ok(ModelState::Missing) => (ModelStatus::Missing, None),
+            Ok(ModelState::Invalid { mismatch, .. }) => {
+                (ModelStatus::Invalid(mismatch.to_string()), None)
+            }
+            Err(e) => {
+                eprintln!("trimasel: the model folder could not be checked: {e}");
+                (ModelStatus::Missing, None)
+            }
+        };
+        inner.set_status(status);
+        model
+    }
+
+    /// Marks a worker as running and shows `status`. `false` when a check
+    /// or a download is already running.
+    fn begin(&self, status: ModelStatus) -> bool {
+        let inner = &self.inner;
+        let mut current = inner.status();
+        if matches!(
+            *current,
+            ModelStatus::Checking | ModelStatus::Downloading { .. }
+        ) || inner.busy.swap(true, Ordering::SeqCst)
+        {
+            return false;
+        }
+        inner.cancel.store(false, Ordering::SeqCst);
+        *current = status;
+        true
+    }
+
+    /// Runs `work` on a worker thread and shows the status it returns.
+    /// Call [`AppServices::begin`] first.
+    fn spawn(&self, name: &str, work: impl FnOnce(&Inner) -> ModelStatus + Send + 'static) {
+        let inner = self.inner.clone();
+        let spawned = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                let status = work(&inner);
+                inner.set_status(status);
+                inner.busy.store(false, Ordering::SeqCst);
+            });
+        if let Err(e) = spawned {
+            self.inner
+                .set_status(ModelStatus::Failed(format!("no worker thread: {e}")));
+            self.inner.busy.store(false, Ordering::SeqCst);
+        }
+    }
+
+    #[cfg(test)]
+    fn wait_idle(&self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.inner.busy.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "the worker did not finish");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// The consent screen's text: everything D2 requires before a download, in
+/// reading order.
+fn consent_body(dialog: &trimasel_models::ConsentDialog, language: UiLanguage) -> String {
+    let (separator, where_to_copy) = match language {
+        UiLanguage::Japanese => ("：", "コピー先は、上の「保存先」のフォルダーです。"),
+        UiLanguage::English => (
+            ": ",
+            "Copy it into the folder shown above under \"Saved in\".",
+        ),
+    };
+    let mut body = String::new();
+    for paragraph in &dialog.paragraphs {
+        body.push_str(paragraph);
+        body.push_str("\n\n");
+    }
+    for field in &dialog.fields {
+        // A value may have several lines (the license and its URL).
+        let mut lines = field.value.lines();
+        body.push_str(field.label);
+        body.push_str(separator);
+        body.push_str(lines.next().unwrap_or_default());
+        body.push('\n');
+        for line in lines {
+            body.push_str("    ");
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    body.push('\n');
+    body.push_str(dialog.attribution_heading);
+    body.push('\n');
+    body.push_str(dialog.attribution);
+    body.push_str("\n\n");
+    body.push_str(dialog.offline_hint);
+    body.push('\n');
+    body.push_str(where_to_copy);
+    body
+}
+
+impl MenuServices for AppServices {
+    fn model_status(&self) -> ModelStatus {
+        self.inner.status().clone()
+    }
+
+    fn model_consent(&self, language: UiLanguage) -> ConsentText {
+        let inner = &self.inner;
+        let dialog = inner
+            .store
+            .consent_request(inner.spec)
+            .dialog(lang(language));
+        ConsentText {
+            body: consent_body(&dialog, language),
+            title: dialog.title.to_owned(),
+            accept: dialog.accept_label,
+            decline: dialog.decline_label.to_owned(),
+            check_file: dialog.add_file_label.to_owned(),
+        }
+    }
+
+    fn accept_model_download(&self) {
+        let inner = &self.inner;
+        // The consent token is created here and nowhere else: this method
+        // is called only by the accept button of the consent screen.
+        let consent: Consent<'static> = inner.store.consent_request(inner.spec).accept();
+        if !self.begin(ModelStatus::Downloading {
+            received: 0,
+            total: inner.spec.size,
+        }) {
+            return;
+        }
+        self.spawn("trimasel-model-download", move |inner| {
+            let mut on_progress = |p: Progress| {
+                if inner.cancel.load(Ordering::SeqCst) {
+                    return ControlFlow::Break(());
+                }
+                inner.set_status(ModelStatus::Downloading {
+                    received: p.received,
+                    total: p.total,
+                });
+                ControlFlow::Continue(())
+            };
+            match inner
+                .store
+                .download(consent, inner.downloader.as_ref(), &mut on_progress)
+            {
+                // The running conversion server started without the model.
+                Ok(_) => ModelStatus::Ready { active: false },
+                // Back to what the folder holds (nothing, or a file that
+                // does not match).
+                Err(InstallError::Cancelled) => inner.local_status(),
+                Err(e) => ModelStatus::Failed(e.to_string()),
+            }
+        });
+    }
+
+    fn cancel_model_download(&self) {
+        self.inner.cancel.store(true, Ordering::SeqCst);
+    }
+
+    fn check_model_file(&self) {
+        if self.begin(ModelStatus::Checking) {
+            self.spawn("trimasel-model-check", Inner::local_status);
+        }
+    }
+
+    fn model_folder(&self) -> String {
+        self.inner.store.folder().display().to_string()
+    }
+
+    fn licenses(&self, language: UiLanguage) -> Vec<LicenseText> {
+        let inner = &self.inner;
+        let installed: &[&ModelSpec] = if matches!(*inner.status(), ModelStatus::Ready { .. }) {
+            &[inner.spec]
+        } else {
+            &[]
+        };
+        let japanese_first = language == UiLanguage::Japanese;
+        license_screen(lang(language), installed)
+            .sections
+            .into_iter()
+            .flat_map(|section| notice_parts(&section.title, section.body, japanese_first))
+            .collect()
+    }
+
+    fn data_folder(&self) -> String {
+        let paths = &self.inner.paths;
+        let mut folders = paths.root.display().to_string();
+        // The settings live elsewhere on systems with a separate config
+        // folder.
+        if let Some(config) = paths.config_file.parent()
+            && !config.starts_with(&paths.root)
+        {
+            folders.push_str(" / ");
+            folders.push_str(&config.display().to_string());
+        }
+        folders
+    }
+
+    fn remove_user_data(&self) -> Result<(), String> {
+        let inner = &self.inner;
+        // A download writes into the model folder; stop it first.
+        inner.cancel.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + WORKER_STOP_WAIT;
+        while inner.busy.load(Ordering::SeqCst) {
+            if Instant::now() >= deadline {
+                return Err("the model download has not stopped yet".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (inner.stop_conversion)()?;
+        let mut last = String::new();
+        for attempt in 0..REMOVE_TRIES {
+            match inner.paths.remove_user_data() {
+                Ok(_) => return Ok(()),
+                // A folder that must not be deleted stays refused.
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
+                    return Err(e.to_string());
+                }
+                Err(e) => last = e.to_string(),
+            }
+            if attempt + 1 < REMOVE_TRIES {
+                std::thread::sleep(REMOVE_RETRY);
+            }
+        }
+        Err(last)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicU32;
+    use trimasel_models::sha256_hex;
+    use trimasel_platform::{DownloadError, DownloadRequest, DownloadSink, UnsupportedDownloader};
+
+    const BODY: &[u8] = b"a small stand-in for a model file";
+
+    /// A catalog entry whose size and SHA-256 match [`BODY`].
+    fn spec() -> &'static ModelSpec {
+        Box::leak(Box::new(ModelSpec {
+            id: "test-model",
+            name_en: "Test model",
+            name_ja: "試験用モデル",
+            author: "nobody",
+            page_url: "https://example.invalid/model",
+            revision: "0",
+            download_url: "https://example.invalid/model/file.gguf",
+            upstream_file_name: "file.gguf",
+            local_file_name: "test-model.gguf",
+            attribution_file_name: "test-model.ATTRIBUTION.txt",
+            size: BODY.len() as u64,
+            sha256: Box::leak(sha256_hex(BODY).into_boxed_str()),
+            license_en: "Test License",
+            license_ja: "試験用ライセンス",
+            license_url_en: "https://example.invalid/license",
+            license_url_ja: "https://example.invalid/license.ja",
+            attribution_en: "Test model by nobody.\nShared under the Test License.",
+            attribution_ja: "nobody による試験用モデル。\n試験用ライセンスで提供されています。",
+        }))
+    }
+
+    /// Serves `body` in two chunks and counts the requests.
+    struct FakeDownloader {
+        body: Vec<u8>,
+        requests: Arc<AtomicU32>,
+        /// Asks for a cancel after the first chunk.
+        cancel: Option<AppServicesHandle>,
+        fail: Option<DownloadError>,
+    }
+
+    type AppServicesHandle = Arc<Mutex<Option<AppServices>>>;
+
+    impl Downloader for FakeDownloader {
+        fn download(
+            &self,
+            request: &DownloadRequest<'_>,
+            sink: &mut dyn DownloadSink,
+        ) -> Result<(), DownloadError> {
+            self.requests.fetch_add(1, Ordering::SeqCst);
+            assert!(request.url.starts_with("https://"));
+            if let Some(e) = &self.fail {
+                return Err(e.clone());
+            }
+            if sink.on_response(Some(self.body.len() as u64)).is_break() {
+                return Err(DownloadError::Stopped);
+            }
+            let (first, second) = self.body.split_at(self.body.len() / 2);
+            for chunk in [first, second] {
+                if sink.on_data(chunk).is_break() {
+                    return Err(DownloadError::Stopped);
+                }
+                if let Some(handle) = &self.cancel
+                    && let Some(services) = handle.lock().unwrap().as_ref()
+                {
+                    services.cancel_model_download();
+                }
+            }
+            Ok(())
+        }
+    }
+
+    struct Setup {
+        services: AppServices,
+        paths: StoragePaths,
+        requests: Arc<AtomicU32>,
+        stops: Arc<AtomicU32>,
+        handle: AppServicesHandle,
+    }
+
+    impl Drop for Setup {
+        fn drop(&mut self) {
+            if let Some(parent) = self.paths.root.parent() {
+                let _ = std::fs::remove_dir_all(parent);
+            }
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        static N: AtomicU32 = AtomicU32::new(0);
+        // `remove_user_data` deletes only folders named `trimasel`.
+        std::env::temp_dir()
+            .join(format!(
+                "trimasel-app-test-{}-{}-{name}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::SeqCst)
+            ))
+            .join("trimasel")
+    }
+
+    fn setup(name: &str, body: &[u8], cancel: bool, fail: Option<DownloadError>) -> Setup {
+        let paths = StoragePaths::under(scratch(name));
+        let requests = Arc::new(AtomicU32::new(0));
+        let stops = Arc::new(AtomicU32::new(0));
+        let handle: AppServicesHandle = Arc::default();
+        let stop_count = stops.clone();
+        let services = AppServices::new(
+            spec(),
+            paths.clone(),
+            Box::new(FakeDownloader {
+                body: body.to_vec(),
+                requests: requests.clone(),
+                cancel: cancel.then(|| handle.clone()),
+                fail,
+            }),
+            true,
+            Box::new(move || {
+                stop_count.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+        );
+        *handle.lock().unwrap() = Some(services.clone());
+        Setup {
+            services,
+            paths,
+            requests,
+            stops,
+            handle,
+        }
+    }
+
+    #[test]
+    fn startup_finds_no_model_and_uses_no_network() {
+        let s = setup("startup", BODY, false, None);
+        assert_eq!(s.services.model_status(), ModelStatus::Checking);
+        assert!(s.services.check_at_startup().is_none());
+        assert_eq!(s.services.model_status(), ModelStatus::Missing);
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        // Reading the consent text and the licenses downloads nothing.
+        let consent = s.services.model_consent(UiLanguage::Japanese);
+        let _ = s.services.licenses(UiLanguage::Japanese);
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        assert_eq!(consent.title, "Zenzモデルをダウンロードしますか？");
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn a_setup_without_mozkey_offers_no_model() {
+        let paths = StoragePaths::under(scratch("unavailable"));
+        let services = AppServices::new(
+            spec(),
+            paths,
+            Box::new(UnsupportedDownloader),
+            false,
+            Box::new(|| Ok(())),
+        );
+        assert_eq!(services.model_status(), ModelStatus::Unavailable);
+    }
+
+    #[test]
+    fn the_consent_text_shows_what_d2_requires() {
+        let s = setup("consent", BODY, false, None);
+        for language in [UiLanguage::Japanese, UiLanguage::English] {
+            let consent = s.services.model_consent(language);
+            let spec = spec();
+            for needed in [
+                spec.sha256,
+                spec.download_url,
+                &s.services.model_folder(),
+                &BODY.len().to_string(),
+                spec.attribution(lang(language)).lines().next().unwrap(),
+                spec.license(lang(language)),
+            ] {
+                assert!(
+                    consent.body.contains(needed),
+                    "{needed} in {}",
+                    consent.body
+                );
+            }
+            assert!(!consent.accept.is_empty() && !consent.decline.is_empty());
+            assert!(!consent.check_file.is_empty());
+        }
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn accepting_downloads_verifies_and_reports_use_from_the_next_start() {
+        let s = setup("download", BODY, false, None);
+        s.services.check_at_startup();
+        s.services.accept_model_download();
+        s.services.wait_idle();
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Ready { active: false }
+        );
+        assert_eq!(s.requests.load(Ordering::SeqCst), 1);
+        let model = s.paths.models.join("test-model.gguf");
+        assert_eq!(std::fs::read(&model).unwrap(), BODY);
+        // Place 3 of the attribution: the file next to the model.
+        assert!(s.paths.models.join("test-model.ATTRIBUTION.txt").is_file());
+        // Place 2: the license screen lists the installed model.
+        let licenses = s.services.licenses(UiLanguage::English);
+        assert!(licenses[1].title.contains("Test model"));
+        assert!(licenses[1].body.contains("Test License"));
+        assert!(licenses[0].body.contains("MIT License"));
+        // The next start finds the verified model and turns Zenz on.
+        assert!(s.services.check_at_startup().is_some());
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Ready { active: true }
+        );
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn a_file_that_does_not_match_is_deleted_and_reported() {
+        let s = setup(
+            "mismatch",
+            b"something else entirely, same idea",
+            false,
+            None,
+        );
+        s.services.check_at_startup();
+        s.services.accept_model_download();
+        s.services.wait_idle();
+        assert!(matches!(s.services.model_status(), ModelStatus::Failed(_)));
+        assert!(!s.paths.models.join("test-model.gguf").exists());
+        assert!(!s.paths.models.join("test-model.gguf.part").exists());
+        // The licenses do not list a model that is not installed.
+        let licenses = s.services.licenses(UiLanguage::Japanese);
+        assert!(licenses.iter().all(|l| !l.title.contains("試験用モデル")));
+        drop(s.handle.lock().unwrap().take());
+
+        let s = setup("offline", BODY, false, Some(DownloadError::Timeout));
+        s.services.check_at_startup();
+        s.services.accept_model_download();
+        s.services.wait_idle();
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Failed("download failed: download timed out".into())
+        );
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn stopping_a_download_leaves_nothing_behind() {
+        let s = setup("cancel", BODY, true, None);
+        s.services.check_at_startup();
+        s.services.accept_model_download();
+        s.services.wait_idle();
+        assert_eq!(s.services.model_status(), ModelStatus::Missing);
+        assert!(!s.paths.models.join("test-model.gguf").exists());
+        assert!(!s.paths.models.join("test-model.gguf.part").exists());
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn a_file_copied_into_the_folder_is_found_without_the_network() {
+        let s = setup("placed", BODY, false, None);
+        s.services.check_at_startup();
+        s.services.check_model_file();
+        s.services.wait_idle();
+        assert_eq!(s.services.model_status(), ModelStatus::Missing);
+
+        std::fs::create_dir_all(&s.paths.models).unwrap();
+        // Under the name it has at its source.
+        std::fs::write(s.paths.models.join("file.gguf"), b"wrong").unwrap();
+        s.services.check_model_file();
+        s.services.wait_idle();
+        assert!(matches!(s.services.model_status(), ModelStatus::Invalid(_)));
+
+        std::fs::write(s.paths.models.join("file.gguf"), BODY).unwrap();
+        s.services.check_model_file();
+        s.services.wait_idle();
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Ready { active: false }
+        );
+        assert!(s.paths.models.join("test-model.gguf").is_file());
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn long_notices_are_split_at_their_headings() {
+        let body = "# Notices\n\nIntro.\n\n## 1. `a.exe`\n\nOne.\n\n```\n# not a heading\n## nor this\n```\n\n## 2. Texts\n\nTwo.\n\n---\n\n# 日本語\n\n前書き。\n\n## 1. `a.exe`\n\n一。\n";
+        let titles = |parts: &[LicenseText]| -> Vec<String> {
+            parts.iter().map(|p| p.title.clone()).collect()
+        };
+
+        let english = notice_parts("Third-party notices", body, false);
+        assert_eq!(
+            titles(&english),
+            [
+                "Third-party notices",
+                "1. a.exe",
+                "2. Texts",
+                "日本語",
+                "1. a.exe"
+            ]
+        );
+        assert_eq!(english[0].body, "# Notices\n\nIntro.");
+        assert!(english[1].body.contains("# not a heading\n## nor this"));
+        // Nothing is lost: the parts hold every line of the text.
+        let lines =
+            |parts: &[LicenseText]| -> usize { parts.iter().map(|p| p.body.lines().count()).sum() };
+        let blank_between = english.len() - 1;
+        assert_eq!(
+            lines(&english) + blank_between,
+            body.trim_end().lines().count()
+        );
+
+        let japanese = notice_parts("表記", body, true);
+        assert_eq!(
+            titles(&japanese),
+            ["表記", "1. a.exe", "Notices", "1. a.exe", "2. Texts"]
+        );
+        assert!(japanese[0].body.starts_with("# 日本語"));
+        assert_eq!(lines(&japanese), lines(&english));
+
+        // A text without headings stays one part.
+        let plain = notice_parts("TRIMASEL", "MIT License\n\nPermission…\n", true);
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].title, "TRIMASEL");
+        assert_eq!(plain[0].body, "MIT License\n\nPermission…");
+    }
+
+    #[test]
+    fn the_license_screen_starts_in_the_chosen_language() {
+        let s = setup("licenses", BODY, false, None);
+        let japanese = s.services.licenses(UiLanguage::Japanese);
+        let english = s.services.licenses(UiLanguage::English);
+        assert_eq!(japanese.len(), english.len());
+        assert!(japanese.len() > 10, "{}", japanese.len());
+        assert_eq!(japanese[0].title, "TRIMASEL（MITライセンス）");
+        assert_eq!(japanese[1].title, "サードパーティ製コンポーネントの表記");
+        assert!(japanese[1].body.starts_with("# 日本語"));
+        assert_eq!(english[1].title, "Third-party notices");
+        assert!(english[1].body.starts_with("# Third-party notices"));
+        // Both orders show the same text.
+        let size = |parts: &[LicenseText]| -> usize { parts.iter().map(|p| p.body.len()).sum() };
+        assert_eq!(size(&japanese), size(&english));
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn erasing_saved_data_stops_conversion_first_and_deletes_the_folders() {
+        let s = setup("remove", BODY, false, None);
+        std::fs::create_dir_all(&s.paths.mozc_profile).unwrap();
+        std::fs::create_dir_all(&s.paths.models).unwrap();
+        std::fs::write(&s.paths.overrides_file, "{}").unwrap();
+        std::fs::write(&s.paths.config_file, "{}").unwrap();
+        assert_eq!(s.services.data_folder(), s.paths.root.display().to_string());
+        s.services.remove_user_data().unwrap();
+        assert_eq!(s.stops.load(Ordering::SeqCst), 1);
+        assert!(!s.paths.root.exists());
+        drop(s.handle.lock().unwrap().take());
+
+        // Conversion cannot stop yet: nothing is deleted.
+        let paths = StoragePaths::under(scratch("remove-refused"));
+        std::fs::create_dir_all(&paths.models).unwrap();
+        let services = AppServices::new(
+            spec(),
+            paths.clone(),
+            Box::new(UnsupportedDownloader),
+            false,
+            Box::new(|| Err("conversion is still starting".into())),
+        );
+        assert_eq!(
+            services.remove_user_data(),
+            Err("conversion is still starting".into())
+        );
+        assert!(paths.models.is_dir());
+        let _ = std::fs::remove_dir_all(paths.root.parent().unwrap());
+    }
+}

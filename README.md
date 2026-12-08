@@ -4,7 +4,7 @@ A standalone SteamVR overlay keyboard for Japanese text input on Windows.
 
 [日本語](#日本語)
 
-> Status: in development (2026-12-02). This repository contains the design documents and the code from the first work packages of milestones M1 to M6: the conversion core, the SteamVR keyboard overlay, the no-mode-switch romaji layer, Generic mode delivery, the ASTAROT local protocol, and Windows beta packaging. No release has been published yet. The notes for each milestone list what has been checked and what has not.
+> Status: in development (2026-12-09). This repository contains the design documents and the code from the first work packages of milestones M1 to M6: the conversion core, the SteamVR keyboard overlay, the no-mode-switch romaji layer, Generic mode delivery, the ASTAROT local protocol, and Windows beta packaging. Since 2026-12-09 `trimasel.exe` connects these parts; this connection has not been checked on Windows with SteamVR yet. No release has been published yet. The notes for each milestone list what has been checked and what has not.
 
 ## What TRIMASEL does
 
@@ -49,7 +49,7 @@ Third-party components that TRIMASEL bundles or uses at run time (such as Mozc/M
 
 Windows上のSteamVRで日本語を入力するための、独立したオーバーレイキーボードです。
 
-> 状態: 開発中（2026-12-02時点）。このリポジトリには、設計文書と、マイルストーンM1〜M6の最初の作業パッケージのコード（変換の中核、SteamVRのキーボードオーバーレイ、モード切替なしのローマ字入力、汎用モードの文字送出、ASTAROTローカルプロトコル、Windows向けベータ版のパッケージ作成）があります。リリースはまだ公開していません。確認した事項と確認していない事項は、各マイルストーンの記録に書いています。
+> 状態: 開発中（2026-12-09時点）。このリポジトリには、設計文書と、マイルストーンM1〜M6の最初の作業パッケージのコード（変換の中核、SteamVRのキーボードオーバーレイ、モード切替なしのローマ字入力、汎用モードの文字送出、ASTAROTローカルプロトコル、Windows向けベータ版のパッケージ作成）があります。2026-12-09から`trimasel.exe`がこれらをつないでいますが、SteamVRが動くWindowsではこの接続をまだ確認していません。リリースはまだ公開していません。確認した事項と確認していない事項は、各マイルストーンの記録に書いています。
 
 ## TRIMASELでできること
 

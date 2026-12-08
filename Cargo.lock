@@ -460,10 +460,13 @@ name = "trimasel-app"
 version = "0.1.0"
 dependencies = [
  "trimasel-conversion",
+ "trimasel-modeless",
+ "trimasel-models",
  "trimasel-mozc",
  "trimasel-openvr",
  "trimasel-overlay",
  "trimasel-platform",
+ "trimasel-protocol",
  "trimasel-ui",
  "trimasel-vr",
 ]
@@ -512,6 +515,9 @@ dependencies = [
  "serde",
  "serde_json",
  "trimasel-conversion",
+ "trimasel-modeless",
+ "trimasel-platform",
+ "trimasel-protocol",
  "trimasel-ui",
  "trimasel-vr",
 ]

@@ -110,6 +110,24 @@ pub enum FieldHint {
     Password,
 }
 
+/// The typed field kind handed to the conversion boundary. The match is
+/// exhaustive, so a kind added to the protocol cannot be forgotten here.
+/// A name this version does not know never gets this far: decoding the
+/// message fails and the client receives `invalid_message`.
+impl From<FieldHint> for trimasel_conversion::FieldHint {
+    fn from(hint: FieldHint) -> Self {
+        match hint {
+            FieldHint::Chat => Self::Chat,
+            FieldHint::Search => Self::Search,
+            FieldHint::Multiline => Self::Multiline,
+            FieldHint::AsciiPreferred => Self::AsciiPreferred,
+            FieldHint::AsciiOnly => Self::AsciiOnly,
+            FieldHint::Url => Self::Url,
+            FieldHint::Password => Self::Password,
+        }
+    }
+}
+
 /// Where the client would like the keyboard to appear: a pose in SteamVR's
 /// standing tracking space (meters; orientation is a unit quaternion
 /// `x, y, z, w`).
@@ -554,6 +572,31 @@ mod tests {
             };
             assert_eq!(o.field_hint, hint);
         }
+    }
+
+    #[test]
+    fn field_hints_use_the_same_names_as_the_conversion_boundary() {
+        use trimasel_conversion::FieldHint as Engine;
+        for hint in Engine::ALL {
+            let frame = format!(
+                r#"{{"v":1,"type":"open_keyboard","session_id":"s","field_id":"f","field_hint":"{}"}}"#,
+                hint.wire_name()
+            );
+            let ClientMessage::OpenKeyboard(o) = ClientMessage::decode(&frame).unwrap() else {
+                panic!()
+            };
+            assert_eq!(Engine::from(o.field_hint), hint, "{}", hint.wire_name());
+            // Both sides agree on which fields are typed directly.
+            assert_eq!(
+                matches!(
+                    o.field_hint,
+                    FieldHint::Password | FieldHint::AsciiOnly | FieldHint::Url
+                ),
+                hint.is_direct()
+            );
+        }
+        // A name neither side knows is refused by both, never read as chat.
+        assert_eq!(Engine::from_wire_name("secret"), None);
     }
 
     #[test]

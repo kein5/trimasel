@@ -2,7 +2,7 @@
 
 [日本語](#日本語)
 
-This folder holds TRIMASEL's architecture decision records (ADRs): one file per design decision, with the context, the options, and the consequences. The folder was created on 2026-12-02, after milestones M1 to M6 added code. It holds no ADR yet.
+This folder holds TRIMASEL's architecture decision records (ADRs): one file per design decision, with the context, the options, and the consequences. The folder was created on 2026-12-02, after milestones M1 to M6 added code. The first ADR was added on 2026-12-09.
 
 [design.md](../design.md) stays the baseline design document and is kept up to date ([AGENTS.md](../../AGENTS.md), "Project identity and scope"). ADRs complement it with the context and options behind individual decisions; they do not replace it.
 
@@ -67,13 +67,13 @@ Authoritative language: English; the Japanese edition follows ([日本語](#日�
 
 | ADR | Title | Status | Date |
 |---|---|---|---|
-| — | No ADR yet. | — | — |
+| [0001](0001-reject-unknown-field-hint.md) | Reject unknown `field_hint` values at the protocol boundary | Proposed | 2026-12-09 |
 
 ---
 
 # 日本語
 
-このフォルダーには、TRIMASELの設計判断記録（ADR）を置きます。1つの設計判断を1つのファイルにし、背景、選択肢、影響を記録します。マイルストーンM1〜M6でコードが追加された後の2026-12-02に、このフォルダーを作りました。ADRはまだありません。
+このフォルダーには、TRIMASELの設計判断記録（ADR）を置きます。1つの設計判断を1つのファイルにし、背景、選択肢、影響を記録します。マイルストーンM1〜M6でコードが追加された後の2026-12-02に、このフォルダーを作りました。最初のADRは2026-12-09に追加しました。
 
 [design.md](../design.md)は引き続き基準の設計文書であり、最新の状態に保ちます（[AGENTS.md](../../AGENTS.md)の「プロジェクトの位置づけと範囲」）。ADRは個々の判断の背景と選択肢を記録して設計文書を補うもので、設計文書に代わるものではありません。
 
@@ -140,4 +140,4 @@ Authoritative language: English; the Japanese edition follows ([日本語](#日�
 
 | ADR | 題名 | 状態 | 日付 |
 |---|---|---|---|
-| — | ADRはまだありません。 | — | — |
+| [0001](0001-reject-unknown-field-hint.md) | プロトコルの境界で未知の`field_hint`の値を拒否する | Proposed | 2026-12-09 |

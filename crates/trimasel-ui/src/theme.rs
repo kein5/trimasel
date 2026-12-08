@@ -15,8 +15,14 @@ pub struct Theme {
     pub key_action: Color,
     pub key_accent: Color,
     pub key_active: Color,
+    /// A button that deletes something.
+    pub key_danger: Color,
+    /// A button that does not react.
+    pub key_disabled: Color,
     pub legend: Color,
     pub legend_dim: Color,
+    /// Secondary text that must stay easy to read.
+    pub legend_soft: Color,
     pub legend_on_hand: Color,
     /// Hover and press colors per hand (index 0 left, 1 right).
     pub hand: [Color; 2],
@@ -30,6 +36,7 @@ pub struct Theme {
     pub status_ready: Color,
     pub status_starting: Color,
     pub status_direct: Color,
+    pub status_private: Color,
     /// Weight of key legends and candidates (bold-leaning for VR).
     pub legend_weight: u16,
     pub key_size: f32,
@@ -48,8 +55,11 @@ impl Default for Theme {
             key_action: Color::rgb(0x1f, 0x2a, 0x3a),
             key_accent: Color::rgb(0x1d, 0x4d, 0x3a),
             key_active: Color::rgb(0x3b, 0x4a, 0x6b),
+            key_danger: Color::rgb(0x7a, 0x26, 0x2b),
+            key_disabled: Color::rgb(0x1b, 0x1e, 0x25),
             legend: Color::rgb(0xf4, 0xf6, 0xfa),
             legend_dim: Color::rgb(0x8a, 0x93, 0xa3),
+            legend_soft: Color::rgb(0xc3, 0xca, 0xd6),
             legend_on_hand: Color::rgb(0x0b, 0x0d, 0x10),
             hand: [Color::rgb(0x3c, 0xc8, 0xe0), Color::rgb(0xf5, 0xa6, 0x2b)],
             hover_fill: Color::rgb(0x36, 0x3d, 0x4b),
@@ -62,6 +72,7 @@ impl Default for Theme {
             status_ready: Color::rgb(0x4c, 0xd1, 0x7a),
             status_starting: Color::rgb(0xf2, 0xc9, 0x4c),
             status_direct: Color::rgb(0xf0, 0x7a, 0x4a),
+            status_private: Color::rgb(0xb7, 0x94, 0xf6),
             legend_weight: 600,
             key_size: 42.0,
             action_size: 28.0,
@@ -80,7 +91,15 @@ pub struct Strings {
     pub engine_starting: String,
     pub engine_ready: String,
     pub engine_direct: String,
+    /// Shown instead of the conversion status while keys are typed as they
+    /// are and nothing is remembered.
+    pub private_status: String,
+    /// Preview bar text in the same state.
+    pub private_hint: String,
     pub drag_bar: String,
+    pub menu: String,
+    /// Label of the menu button while a panel is open.
+    pub menu_close: String,
     pub placement_playspace: String,
     pub placement_head: String,
     pub placement_hand: String,
@@ -97,6 +116,10 @@ pub struct Strings {
     pub symbols: String,
     pub letters: String,
     pub word_override: String,
+    /// The two sides of the `英 / あ` key, drawn separately while a word is
+    /// being typed.
+    pub word_latin: String,
+    pub word_japanese: String,
     pub clear: String,
     pub launcher: String,
 }
@@ -110,7 +133,11 @@ impl Strings {
             engine_starting: "日本語変換を起動中…".into(),
             engine_ready: "日本語変換オン".into(),
             engine_direct: "変換停止中・英字で入力".into(),
+            private_status: "変換せず・覚えずに入力中".into(),
+            private_hint: "打ったキーをそのまま入力します（変換も記憶もしません）".into(),
             drag_bar: "≡  グリップでつかんで移動  ≡".into(),
+            menu: "メニュー".into(),
+            menu_close: "戻る".into(),
             placement_playspace: "配置: 固定".into(),
             placement_head: "配置: 視線".into(),
             placement_hand: "配置: 手元".into(),
@@ -127,6 +154,8 @@ impl Strings {
             symbols: "記号".into(),
             letters: "ABC".into(),
             word_override: "英 / あ".into(),
+            word_latin: "英".into(),
+            word_japanese: "あ".into(),
             clear: "取消".into(),
             launcher: "あ".into(),
         }
@@ -140,7 +169,11 @@ impl Strings {
             engine_starting: "Starting Japanese conversion...".into(),
             engine_ready: "Japanese conversion on".into(),
             engine_direct: "Conversion stopped: typing in English".into(),
+            private_status: "Typed as is, not remembered".into(),
+            private_hint: "Keys are typed as they are (no conversion, nothing remembered)".into(),
             drag_bar: "≡  Grip here to move  ≡".into(),
+            menu: "Menu".into(),
+            menu_close: "Back".into(),
             placement_playspace: "Place: fixed".into(),
             placement_head: "Place: view".into(),
             placement_hand: "Place: hand".into(),
@@ -157,6 +190,8 @@ impl Strings {
             symbols: "Symbols".into(),
             letters: "ABC".into(),
             word_override: "英 / あ".into(),
+            word_latin: "英".into(),
+            word_japanese: "あ".into(),
             clear: "Clear".into(),
             launcher: "あ".into(),
         }

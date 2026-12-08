@@ -102,7 +102,13 @@ pub enum HostEvent {
     /// The composition or the candidate list changed.
     State(ConversionState),
     /// Text was sent to the client field.
-    Committed { text: String, submit_field: bool },
+    Committed {
+        text: String,
+        submit_field: bool,
+        /// Field text before the cursor after this commit, for the muted
+        /// preview. Empty for password fields.
+        preceding_text: String,
+    },
     /// The client refused a commit; its text is kept as undelivered.
     CommitRefused { text: String },
     /// Hide the keyboard.
@@ -664,7 +670,9 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         let n = self.config.context_chars;
         if let Some(h) = engine {
             // Only fields with conversion (never password, ascii_only, or
-            // url) reach this point.
+            // url) reach this point. The field kind goes to the layer above
+            // the conversion backend (`ascii_preferred` prefers English).
+            let _ = self.engine.set_field_hint(h, open.field_hint.into());
             let _ = self
                 .engine
                 .set_context(h, &field.preceding(n), &field.following(n));
@@ -927,6 +935,16 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         out
     }
 
+    /// Discards the undelivered texts of the open field. The composition
+    /// and the session stay.
+    pub fn discard_undelivered(&mut self) -> Output {
+        if let Some(a) = self.active.as_mut() {
+            a.undelivered.clear();
+            a.sync_undelivered();
+        }
+        Output::default()
+    }
+
     /// A key in a direct field (`password`, `ascii_only`, `url`): typed as
     /// it is, without the conversion engine. Password and `ascii_only`
     /// fields take printable ASCII only.
@@ -1063,7 +1081,16 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 cursor_pos,
             }),
         );
-        out.events.push(HostEvent::Committed { text, submit_field });
+        let preceding_text = if a.is_password() {
+            String::new()
+        } else {
+            a.field.preceding(n)
+        };
+        out.events.push(HostEvent::Committed {
+            text,
+            submit_field,
+            preceding_text,
+        });
         if let Some(h) = a.engine {
             let _ = self
                 .engine
@@ -1179,13 +1206,10 @@ impl<E: ConversionEngine> ProtocolServer<E> {
     }
 }
 
-/// Fields whose keys are typed as they are, without conversion (Issue #8,
-/// the same set as `trimasel-modeless`'s direct and private fields).
+/// Fields whose keys are typed as they are, without conversion (Issue #8).
+/// The set is defined once, on the conversion boundary's field kind.
 fn is_direct(hint: FieldHint) -> bool {
-    matches!(
-        hint,
-        FieldHint::Password | FieldHint::AsciiOnly | FieldHint::Url
-    )
+    trimasel_conversion::FieldHint::from(hint).is_direct()
 }
 
 fn empty_composition(session_id: &str) -> CompositionUpdate {

@@ -749,6 +749,53 @@ fn refused_commits_are_kept_and_can_be_sent_again() {
 }
 
 #[test]
+fn undelivered_texts_can_be_discarded_without_the_composition() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("long");
+    h.key(Key::Enter);
+    h.ack(1, "s1", 1, false);
+    h.type_text("ab");
+    let out = h.server.discard_undelivered();
+    assert!(out.messages.is_empty() && out.events.is_empty());
+    assert!(h.server.active_session().unwrap().undelivered.is_empty());
+    assert_eq!(h.server.active_state().unwrap().preedit.text(), "ab");
+    // Nothing is open: nothing happens.
+    h.close(1, "s1");
+    assert!(h.server.discard_undelivered().events.is_empty());
+}
+
+#[test]
+fn commit_events_carry_the_field_text_before_the_cursor() {
+    let preceding = |out: &Output| -> Vec<String> {
+        out.events
+            .iter()
+            .filter_map(|e| match e {
+                HostEvent::Committed { preceding_text, .. } => Some(preceding_text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "abc".into();
+    h.open_with(1, open);
+    h.type_text("de");
+    assert_eq!(preceding(&h.key(Key::Enter)), ["abcde"]);
+    // A deletion replaces the whole field; the event still reports only
+    // what is before the cursor.
+    assert_eq!(preceding(&h.key(Key::Backspace)), ["abcd"]);
+
+    // Password text never reaches the overlay's preview.
+    let mut open = open_msg("s2", "password");
+    open.field_hint = FieldHint::Password;
+    h.open_with(1, open);
+    assert_eq!(preceding(&h.key('x')), [""]);
+}
+
+#[test]
 fn late_acknowledgements_resolve_kept_commits() {
     let mut h = Harness::new();
     h.client(1, "astarot");
@@ -941,4 +988,57 @@ fn ascii_only_and_url_fields_are_typed_directly_but_keep_drafts() {
         assert_eq!(info.undelivered, expected);
         h.server.cancel();
     }
+}
+
+#[test]
+fn the_field_kind_reaches_the_conversion_boundary_for_converted_fields_only() {
+    use trimasel_conversion::FieldHint as Engine;
+    let engine = EchoEngine::new();
+    let hints = engine.hints();
+    let now = Instant::now();
+    let mut server = ProtocolServer::new(engine, ServerConfig::default(), now);
+    let frame = |m: ClientMessage| m.encode();
+    assert!(server.connect(1, now).messages.is_empty());
+    server.receive(
+        1,
+        Ok(&frame(ClientMessage::Hello(Hello {
+            client_name: "astarot".into(),
+            client_version: None,
+            capabilities: vec![],
+        }))),
+        now,
+    );
+    for (i, hint) in [
+        FieldHint::Chat,
+        FieldHint::Search,
+        FieldHint::Multiline,
+        FieldHint::AsciiPreferred,
+        FieldHint::AsciiOnly,
+        FieldHint::Url,
+        FieldHint::Password,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut open = open_msg(&format!("s{i}"), &format!("f{i}"));
+        open.field_hint = hint;
+        let out = server.receive(1, Ok(&frame(ClientMessage::OpenKeyboard(open))), now);
+        // Each open supersedes the field before it.
+        assert!(
+            out.events.iter().any(|e| matches!(e, HostEvent::Opened(_))),
+            "{hint:?}"
+        );
+    }
+    // Direct and private fields have no conversion session, so nothing
+    // about them is passed on.
+    let seen: Vec<Engine> = hints.lock().unwrap().iter().map(|(_, h)| *h).collect();
+    assert_eq!(
+        seen,
+        [
+            Engine::Chat,
+            Engine::Search,
+            Engine::Multiline,
+            Engine::AsciiPreferred
+        ]
+    );
 }

@@ -1,0 +1,1357 @@
+//! The menu and the screens behind it: typing a password or secret,
+//! erasing conversion learning, the optional Zenz model with its download
+//! consent, the licenses, and erasing saved data before an uninstall.
+//!
+//! Every screen is a [`PanelView`]: a title, lines of text or large
+//! choices, and a row of buttons. What the screens need from the
+//! application (the model folder, the licenses, the data folder) comes
+//! through [`MenuServices`], so this module has no file or network access
+//! of its own.
+
+use trimasel_ui::{ButtonLook, PanelButton, PanelText, PanelView, Target, wrap_text};
+
+use crate::settings::UiLanguage;
+
+/// State of the optional Zenz model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelStatus {
+    /// This setup cannot use the model (no Mozkey conversion bundle).
+    Unavailable,
+    /// The local files are being checked.
+    Checking,
+    /// No verified model file is present.
+    Missing,
+    Downloading {
+        received: u64,
+        total: u64,
+    },
+    /// A verified model is present. `active` is `false` when it was added
+    /// while TRIMASEL was running; it is used from the next start.
+    Ready {
+        active: bool,
+    },
+    /// A file is in the model folder, but its size or SHA-256 does not
+    /// match, so it is not used. The message is a technical detail.
+    Invalid(String),
+    /// The last download failed. The message is a technical detail shown
+    /// below the explanation.
+    Failed(String),
+}
+
+/// What the download consent screen shows, in one language.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConsentText {
+    pub title: String,
+    /// Everything the user must be able to read before choosing: what is
+    /// downloaded, its exact size, its SHA-256, its source, its license,
+    /// where it is saved, and the attribution.
+    pub body: String,
+    pub accept: String,
+    pub decline: String,
+    /// Button that looks for a file the user copied into the model folder.
+    pub check_file: String,
+}
+
+/// One block of the license screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LicenseText {
+    pub title: String,
+    pub body: String,
+}
+
+/// What the menu needs from the application.
+pub trait MenuServices {
+    /// Current state of the optional model.
+    fn model_status(&self) -> ModelStatus;
+    /// Contents of the download consent screen.
+    fn model_consent(&self, language: UiLanguage) -> ConsentText;
+    /// The user chose the accept button of the consent screen. Nothing
+    /// else may start a download.
+    fn accept_model_download(&self);
+    fn cancel_model_download(&self);
+    /// Looks for a model file the user copied into the model folder.
+    fn check_model_file(&self);
+    /// The folder a model file is saved in, where a file the user copied
+    /// is looked for.
+    fn model_folder(&self) -> String;
+    /// The licenses to show, in display order.
+    fn licenses(&self, language: UiLanguage) -> Vec<LicenseText>;
+    /// The folder that "erase saved data" deletes, for the question.
+    fn data_folder(&self) -> String;
+    /// Stops conversion and deletes TRIMASEL's saved data. TRIMASEL quits
+    /// after `Ok`.
+    fn remove_user_data(&self) -> Result<(), String>;
+}
+
+/// Services of a setup without a model folder, licenses, or data folder
+/// (tests of other parts).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoServices;
+
+impl MenuServices for NoServices {
+    fn model_status(&self) -> ModelStatus {
+        ModelStatus::Unavailable
+    }
+    fn model_consent(&self, _: UiLanguage) -> ConsentText {
+        ConsentText::default()
+    }
+    fn accept_model_download(&self) {}
+    fn cancel_model_download(&self) {}
+    fn check_model_file(&self) {}
+    fn model_folder(&self) -> String {
+        String::new()
+    }
+    fn licenses(&self, _: UiLanguage) -> Vec<LicenseText> {
+        Vec::new()
+    }
+    fn data_folder(&self) -> String {
+        String::new()
+    }
+    fn remove_user_data(&self) -> Result<(), String> {
+        Err("no data folder".into())
+    }
+}
+
+/// Words of the menu and its screens. They say what happens in plain
+/// words, so no screen needs a manual.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuText {
+    pub menu_title: &'static str,
+    pub private_label: &'static str,
+    pub private_off: &'static str,
+    pub private_on: &'static str,
+    pub clear_label: &'static str,
+    pub clear_detail: &'static str,
+    pub model_label: &'static str,
+    pub model_unavailable: &'static str,
+    pub model_checking: &'static str,
+    pub model_missing: &'static str,
+    pub model_downloading: &'static str,
+    pub model_ready: &'static str,
+    pub model_ready_next: &'static str,
+    pub model_failed: &'static str,
+    pub model_invalid: &'static str,
+    pub license_label: &'static str,
+    pub license_detail: &'static str,
+    pub remove_label: &'static str,
+    pub remove_detail: &'static str,
+    pub back_to_keyboard: &'static str,
+    pub back_to_menu: &'static str,
+    pub cancel: &'static str,
+    pub previous_page: &'static str,
+    pub next_page: &'static str,
+    pub previous_section: &'static str,
+    pub next_section: &'static str,
+    pub page: &'static str,
+    pub section: &'static str,
+    pub read_to_the_end: &'static str,
+
+    pub clear_question: &'static str,
+    pub clear_explanation: &'static [&'static str],
+    pub clear_confirm: &'static str,
+    pub clear_done: &'static str,
+    pub clear_done_lines: &'static [&'static str],
+    pub clear_failed: &'static str,
+    pub clear_failed_lines: &'static [&'static str],
+
+    pub remove_question: &'static str,
+    pub remove_explanation: &'static [&'static str],
+    pub remove_location: &'static str,
+    pub remove_confirm: &'static str,
+    pub remove_failed: &'static str,
+    pub remove_failed_lines: &'static [&'static str],
+
+    pub model_unavailable_title: &'static str,
+    pub model_unavailable_lines: &'static [&'static str],
+    pub model_ready_title: &'static str,
+    pub model_ready_lines: &'static [&'static str],
+    pub model_ready_next_lines: &'static [&'static str],
+    pub model_progress_title: &'static str,
+    pub model_progress_lines: &'static [&'static str],
+    pub model_stop: &'static str,
+    pub model_added_title: &'static str,
+    pub model_failed_title: &'static str,
+    pub model_failed_lines: &'static [&'static str],
+    pub model_not_found_title: &'static str,
+    pub model_not_found_lines: &'static [&'static str],
+    pub model_invalid_title: &'static str,
+    pub model_invalid_lines: &'static [&'static str],
+    pub model_location: &'static str,
+    pub detail: &'static str,
+
+    pub blocked_title: &'static str,
+    pub blocked_key_title: &'static str,
+    pub blocked_lines: &'static [&'static str],
+    pub refused_title: &'static str,
+    pub refused_lines: &'static [&'static str],
+    pub not_sent: &'static str,
+    pub characters: &'static str,
+    pub send_again: &'static str,
+    pub discard_text: &'static str,
+    pub close_notice: &'static str,
+}
+
+impl MenuText {
+    pub fn for_language(language: UiLanguage) -> Self {
+        match language {
+            UiLanguage::Japanese => Self::japanese(),
+            UiLanguage::English => Self::english(),
+        }
+    }
+
+    pub fn japanese() -> Self {
+        Self {
+            menu_title: "メニュー",
+            private_label: "パスワードなどを入力する",
+            private_off: "オフ",
+            private_on: "オン：変換せず、覚えません",
+            clear_label: "変換の学習を消す",
+            clear_detail: "よく使う変換と「英／あ」の選び方",
+            model_label: "文脈から漢字を選ぶ（Zenz）",
+            model_unavailable: "この構成では使えません",
+            model_checking: "確認中…",
+            model_missing: "オフ：モデルを入れると使えます",
+            model_downloading: "ダウンロード中",
+            model_ready: "オン",
+            model_ready_next: "入りました：次の起動から使います",
+            model_failed: "入れられませんでした：もう一度試せます",
+            model_invalid: "ファイルが合いません：入れ直せます",
+            license_label: "ライセンス",
+            license_detail: "TRIMASELと同梱物の表記",
+            remove_label: "保存データを消して終了",
+            remove_detail: "TRIMASELを削除する前に使います",
+            back_to_keyboard: "キーボードに戻る",
+            back_to_menu: "メニューに戻る",
+            cancel: "やめる",
+            previous_page: "前のページ",
+            next_page: "次のページ",
+            previous_section: "前の項目",
+            next_section: "次の項目",
+            page: "ページ",
+            section: "項目",
+            read_to_the_end: "最後のページまで読むとダウンロードを選べます",
+
+            clear_question: "変換の学習を消しますか？",
+            clear_explanation: &[
+                "これまでに覚えた、よく使う変換の順番と、単語ごとの「英／あ」の選び方を消します。",
+                "設定は消しません。",
+                "消したあとは元に戻せません。",
+            ],
+            clear_confirm: "消す",
+            clear_done: "変換の学習を消しました",
+            clear_done_lines: &["変換の順番は最初の状態に戻りました。"],
+            clear_failed: "消せなかったものがあります",
+            clear_failed_lines: &[
+                "変換の学習の一部を消せませんでした。",
+                "日本語変換が止まっているときは消せません。動いているときに、もう一度試してください。",
+            ],
+
+            remove_question: "保存データをすべて消して終了しますか？",
+            remove_explanation: &[
+                "消すもの：設定、変換の学習、ユーザー辞書、ダウンロードしたモデル",
+                "TRIMASELを削除する前に使う操作です。消したあとは元に戻せません。",
+                "TRIMASEL本体のフォルダーは消えません。終了したあとで、そのフォルダーを削除してください。",
+            ],
+            remove_location: "場所：",
+            remove_confirm: "消して終了",
+            remove_failed: "保存データを消せませんでした",
+            remove_failed_lines: &["TRIMASELを終了してから、下のフォルダーを削除してください。"],
+
+            model_unavailable_title: "この構成ではZenzを使えません",
+            model_unavailable_lines: &[
+                "Zenzは、同梱の日本語変換（Mozkey）と一緒に動きます。",
+                "この構成にはMozkeyが入っていないため、使えません。日本語入力はそのまま使えます。",
+            ],
+            model_ready_title: "Zenzモデルは入っています",
+            model_ready_lines: &["文脈から漢字を選ぶ機能はオンです。"],
+            model_ready_next_lines: &["次にTRIMASELを起動したときから使います。"],
+            model_progress_title: "Zenzモデルをダウンロードしています",
+            model_progress_lines: &["終わるまで、キーボードに戻って入力を続けられます。"],
+            model_stop: "中止する",
+            model_added_title: "Zenzモデルを入れました",
+            model_failed_title: "Zenzモデルを入れられませんでした",
+            model_failed_lines: &[
+                "途中まで取得したファイルは削除しました。日本語入力はそのまま使えます。",
+                "ネットワークを確かめてから、もう一度試してください。",
+            ],
+            model_not_found_title: "ファイルが見つかりませんでした",
+            model_not_found_lines: &[
+                "保存先のフォルダーに、サイズとSHA-256が合うファイルがありませんでした。",
+                "ファイルを保存先のフォルダーに置いてから、もう一度選んでください。",
+            ],
+            model_invalid_title: "ファイルが合いませんでした",
+            model_invalid_lines: &[
+                "保存先のフォルダーにあるファイルは、サイズかSHA-256が合わないため使いません。",
+                "正しいファイルに置き換えるか、ダウンロードを選んでください。日本語入力はそのまま使えます。",
+            ],
+            model_location: "保存先：",
+            detail: "詳細：",
+
+            blocked_title: "文字を送れませんでした",
+            blocked_key_title: "キーを送れませんでした",
+            blocked_lines: &[
+                "入力先のウィンドウが受け取りませんでした。",
+                "管理者として動いているアプリや、Windowsの確認画面には送れません。",
+                "入力したいウィンドウをクリックして選んでから、もう一度試してください。",
+            ],
+            refused_title: "入力先が文字を受け取りませんでした",
+            refused_lines: &["入力先のアプリが、送った文字を受け取りませんでした。"],
+            not_sent: "まだ送れていない文字：",
+            characters: "文字",
+            send_again: "もう一度送る",
+            discard_text: "この文字を捨てる",
+            close_notice: "閉じる",
+        }
+    }
+
+    pub fn english() -> Self {
+        Self {
+            menu_title: "Menu",
+            private_label: "Type a password or secret",
+            private_off: "Off",
+            private_on: "On: typed as is, not remembered",
+            clear_label: "Erase conversion learning",
+            clear_detail: "Favorite conversions and 英 / あ choices",
+            model_label: "Pick kanji from context (Zenz)",
+            model_unavailable: "Not available in this setup",
+            model_checking: "Checking...",
+            model_missing: "Off: add the model to use it",
+            model_downloading: "Downloading",
+            model_ready: "On",
+            model_ready_next: "Added: used from the next start",
+            model_failed: "Could not be added: try again",
+            model_invalid: "The file does not match: add it again",
+            license_label: "Licenses",
+            license_detail: "TRIMASEL and bundled components",
+            remove_label: "Erase saved data and quit",
+            remove_detail: "Use before you delete TRIMASEL",
+            back_to_keyboard: "Back to the keyboard",
+            back_to_menu: "Back to the menu",
+            cancel: "Cancel",
+            previous_page: "Previous page",
+            next_page: "Next page",
+            previous_section: "Previous part",
+            next_section: "Next part",
+            page: "Page",
+            section: "Part",
+            read_to_the_end: "Read to the last page to choose Download",
+
+            clear_question: "Erase conversion learning?",
+            clear_explanation: &[
+                "This erases the order of the conversions you use often and your 英 / あ choice \
+                 for each word.",
+                "Your settings are kept.",
+                "This cannot be undone.",
+            ],
+            clear_confirm: "Erase",
+            clear_done: "Conversion learning was erased",
+            clear_done_lines: &["Conversions are back in their original order."],
+            clear_failed: "Some of it could not be erased",
+            clear_failed_lines: &[
+                "Part of the conversion learning could not be erased.",
+                "It cannot be erased while Japanese conversion is stopped. Try again while it \
+                 is running.",
+            ],
+
+            remove_question: "Erase all saved data and quit?",
+            remove_explanation: &[
+                "Erased: settings, conversion learning, the user dictionary, and downloaded models",
+                "Use this before you delete TRIMASEL. It cannot be undone.",
+                "The TRIMASEL folder itself stays. Delete it after TRIMASEL has quit.",
+            ],
+            remove_location: "Location: ",
+            remove_confirm: "Erase and quit",
+            remove_failed: "The saved data could not be erased",
+            remove_failed_lines: &["Quit TRIMASEL, then delete the folder below."],
+
+            model_unavailable_title: "Zenz is not available in this setup",
+            model_unavailable_lines: &[
+                "Zenz works together with the bundled Japanese conversion (Mozkey).",
+                "This setup has no Mozkey, so Zenz cannot be used. Japanese input works without it.",
+            ],
+            model_ready_title: "The Zenz model is on your PC",
+            model_ready_lines: &["Picking kanji from context is on."],
+            model_ready_next_lines: &["It is used from the next time you start TRIMASEL."],
+            model_progress_title: "Downloading the Zenz model",
+            model_progress_lines: &["You can go back to the keyboard and keep typing meanwhile."],
+            model_stop: "Stop",
+            model_added_title: "The Zenz model was added",
+            model_failed_title: "The Zenz model could not be added",
+            model_failed_lines: &[
+                "The partly downloaded file was deleted. Japanese input works without it.",
+                "Check your network, then try again.",
+            ],
+            model_not_found_title: "The file was not found",
+            model_not_found_lines: &[
+                "The folder below has no file whose size and SHA-256 match.",
+                "Put the file into that folder, then choose this again.",
+            ],
+            model_invalid_title: "The file does not match",
+            model_invalid_lines: &[
+                "The file in the folder below is not used: its size or SHA-256 does not match.",
+                "Replace it with the right file, or choose Download. Japanese input works \
+                 without it.",
+            ],
+            model_location: "Saved in: ",
+            detail: "Detail: ",
+
+            blocked_title: "The text was not sent",
+            blocked_key_title: "The key was not sent",
+            blocked_lines: &[
+                "The window you are typing into did not take it.",
+                "Apps that run as administrator and Windows confirmation screens cannot \
+                 receive it.",
+                "Click the window you want to type into, then try again.",
+            ],
+            refused_title: "The app did not take the text",
+            refused_lines: &["The app you are typing into did not accept the text."],
+            not_sent: "Not sent yet: ",
+            characters: " characters",
+            send_again: "Send again",
+            discard_text: "Discard this text",
+            close_notice: "Close",
+        }
+    }
+}
+
+/// What the keyboard should do after a press on a menu screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuRequest {
+    None,
+    /// Flip the "type a password or secret" switch.
+    TogglePrivate,
+    /// Erase conversion learning, then call [`Menu::learning_cleared`].
+    ClearLearning,
+    /// Saved data was erased: quit.
+    Exit,
+}
+
+/// A long text cut into pages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Pages {
+    lines: Vec<String>,
+    per_page: usize,
+    page: usize,
+}
+
+impl Pages {
+    fn new(text: &str, per_page: usize) -> Self {
+        Self {
+            lines: wrap_text(text, PanelText::Small.columns()),
+            per_page: per_page.max(1),
+            page: 0,
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.lines.len().div_ceil(self.per_page).max(1)
+    }
+
+    fn is_last(&self) -> bool {
+        self.page + 1 >= self.count()
+    }
+
+    fn visible(&self) -> Vec<String> {
+        self.lines
+            .iter()
+            .skip(self.page * self.per_page)
+            .take(self.per_page)
+            .cloned()
+            .collect()
+    }
+
+    fn turn(&mut self, forward: bool) {
+        if forward && !self.is_last() {
+            self.page += 1;
+        } else if !forward && self.page > 0 {
+            self.page -= 1;
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Screen {
+    Menu,
+    ConfirmClear,
+    ConfirmRemove,
+    Notice {
+        title: String,
+        lines: Vec<String>,
+    },
+    Consent {
+        text: ConsentText,
+        pages: Pages,
+        /// The last page was shown, so everything was readable.
+        read: bool,
+    },
+    /// Download or file check in progress.
+    ModelProgress {
+        /// A file check, not a download.
+        file_check: bool,
+    },
+    License {
+        sections: Vec<(String, Pages)>,
+        section: usize,
+    },
+}
+
+// Menu items, in display order.
+const ITEM_PRIVATE: usize = 0;
+const ITEM_CLEAR: usize = 1;
+const ITEM_MODEL: usize = 2;
+const ITEM_LICENSE: usize = 3;
+const ITEM_REMOVE: usize = 4;
+const ITEM_BACK: usize = 5;
+
+/// The menu and its screens.
+pub struct Menu {
+    services: Box<dyn MenuServices>,
+    language: UiLanguage,
+    text: MenuText,
+    screen: Option<Screen>,
+    /// Height of the panel's text area, which sets the lines per page.
+    body_height: f32,
+}
+
+impl std::fmt::Debug for Menu {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Menu")
+            .field("open", &self.screen.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+fn megabytes(bytes: u64) -> String {
+    let tenths = (bytes + 50_000) / 100_000;
+    format!("{}.{} MB", tenths / 10, tenths % 10)
+}
+
+impl Menu {
+    /// A closed menu. `body_height` is the height of a panel's text area
+    /// in canvas pixels (`Layout::panel_body`).
+    pub fn new(language: UiLanguage, body_height: f32) -> Self {
+        Self {
+            services: Box::new(NoServices),
+            language,
+            text: MenuText::for_language(language),
+            screen: None,
+            body_height,
+        }
+    }
+
+    /// Connects the menu to the application.
+    pub fn set_services(&mut self, services: Box<dyn MenuServices>) {
+        self.services = services;
+    }
+
+    /// Changes the language and the size of the text area. Closes the open
+    /// screen, whose text was laid out for the old values.
+    pub fn configure(&mut self, language: UiLanguage, body_height: f32) {
+        self.language = language;
+        self.text = MenuText::for_language(language);
+        self.body_height = body_height;
+        self.screen = None;
+    }
+
+    pub fn text(&self) -> &MenuText {
+        &self.text
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.screen.is_some()
+    }
+
+    /// The menu button: opens the menu, or closes whatever screen is open.
+    pub fn toggle(&mut self) {
+        self.screen = match self.screen {
+            Some(_) => None,
+            None => Some(Screen::Menu),
+        };
+    }
+
+    pub fn close(&mut self) {
+        self.screen = None;
+    }
+
+    fn small_lines(&self) -> usize {
+        PanelText::Small.lines(self.body_height)
+    }
+
+    fn notice(&mut self, title: &str, lines: &[&str], extra: &[String]) {
+        let mut all: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
+        all.extend(extra.iter().cloned());
+        self.screen = Some(Screen::Notice {
+            title: title.to_owned(),
+            lines: all,
+        });
+    }
+
+    /// Call after erasing conversion learning; shows the result.
+    pub fn learning_cleared(&mut self, complete: bool) {
+        let t = self.text.clone();
+        if complete {
+            self.notice(t.clear_done, t.clear_done_lines, &[]);
+        } else {
+            self.notice(t.clear_failed, t.clear_failed_lines, &[]);
+        }
+    }
+
+    /// Follows a download or file check to its end. Call once per frame.
+    pub fn poll(&mut self) {
+        let Some(Screen::ModelProgress { file_check }) = self.screen else {
+            return;
+        };
+        let t = self.text.clone();
+        match self.services.model_status() {
+            ModelStatus::Checking | ModelStatus::Downloading { .. } => {}
+            ModelStatus::Ready { active } => {
+                let lines = if active {
+                    t.model_ready_lines
+                } else {
+                    t.model_ready_next_lines
+                };
+                self.notice(t.model_added_title, lines, &[]);
+            }
+            ModelStatus::Missing if file_check => {
+                let folder = format!("{}{}", t.model_location, self.services.model_folder());
+                self.notice(t.model_not_found_title, t.model_not_found_lines, &[folder]);
+            }
+            ModelStatus::Invalid(detail) => {
+                let extra = [
+                    format!("{}{}", t.model_location, self.services.model_folder()),
+                    format!("{}{detail}", t.detail),
+                ];
+                self.notice(t.model_invalid_title, t.model_invalid_lines, &extra);
+            }
+            ModelStatus::Failed(detail) => {
+                let detail = format!("{}{detail}", t.detail);
+                self.notice(t.model_failed_title, t.model_failed_lines, &[detail]);
+            }
+            // Stopped by the user, or nothing to follow any more.
+            ModelStatus::Missing | ModelStatus::Unavailable => self.screen = Some(Screen::Menu),
+        }
+    }
+
+    fn model_detail(&self, status: &ModelStatus) -> String {
+        let t = &self.text;
+        match status {
+            ModelStatus::Unavailable => t.model_unavailable.to_owned(),
+            ModelStatus::Checking => t.model_checking.to_owned(),
+            ModelStatus::Missing => t.model_missing.to_owned(),
+            ModelStatus::Downloading { received, total } => {
+                let percent = if *total == 0 {
+                    0
+                } else {
+                    received.saturating_mul(100) / total
+                };
+                format!("{} {percent}%", t.model_downloading)
+            }
+            ModelStatus::Ready { active: true } => t.model_ready.to_owned(),
+            ModelStatus::Ready { active: false } => t.model_ready_next.to_owned(),
+            ModelStatus::Invalid(_) => t.model_invalid.to_owned(),
+            ModelStatus::Failed(_) => t.model_failed.to_owned(),
+        }
+    }
+
+    /// The open screen. `private` is the state of the "type a password or
+    /// secret" switch; `can_switch_private` is `false` when the input layer
+    /// has no such switch.
+    pub fn panel(&self, private: bool, can_switch_private: bool) -> Option<PanelView> {
+        let t = &self.text;
+        let back_to_menu = PanelButton::new(t.back_to_menu);
+        Some(match self.screen.as_ref()? {
+            Screen::Menu => {
+                let status = self.services.model_status();
+                let model_on = matches!(status, ModelStatus::Ready { active: true });
+                let mut items = vec![PanelButton::default(); 6];
+                items[ITEM_PRIVATE] = PanelButton::new(t.private_label)
+                    .detail(if private { t.private_on } else { t.private_off })
+                    .look(if private {
+                        ButtonLook::On
+                    } else {
+                        ButtonLook::Normal
+                    })
+                    .enabled(can_switch_private);
+                items[ITEM_CLEAR] = PanelButton::new(t.clear_label).detail(t.clear_detail);
+                items[ITEM_MODEL] = PanelButton::new(t.model_label)
+                    .detail(self.model_detail(&status))
+                    .look(if model_on {
+                        ButtonLook::On
+                    } else {
+                        ButtonLook::Normal
+                    })
+                    .enabled(status != ModelStatus::Checking);
+                items[ITEM_LICENSE] = PanelButton::new(t.license_label).detail(t.license_detail);
+                items[ITEM_REMOVE] = PanelButton::new(t.remove_label).detail(t.remove_detail);
+                items[ITEM_BACK] = PanelButton::new(t.back_to_keyboard);
+                PanelView {
+                    title: t.menu_title.to_owned(),
+                    items,
+                    ..PanelView::default()
+                }
+            }
+            Screen::ConfirmClear => PanelView {
+                title: t.clear_question.to_owned(),
+                lines: wrap_lines(t.clear_explanation, &[]),
+                buttons: vec![
+                    PanelButton::new(t.clear_confirm).look(ButtonLook::Danger),
+                    PanelButton::new(t.cancel),
+                ],
+                ..PanelView::default()
+            },
+            Screen::ConfirmRemove => PanelView {
+                title: t.remove_question.to_owned(),
+                lines: wrap_lines(
+                    t.remove_explanation,
+                    &[format!(
+                        "{}{}",
+                        t.remove_location,
+                        self.services.data_folder()
+                    )],
+                ),
+                buttons: vec![
+                    PanelButton::new(t.remove_confirm).look(ButtonLook::Danger),
+                    PanelButton::new(t.cancel),
+                ],
+                ..PanelView::default()
+            },
+            Screen::Notice { title, lines } => PanelView {
+                title: title.clone(),
+                lines: lines
+                    .iter()
+                    .flat_map(|l| wrap_text(l, PanelText::Large.columns()))
+                    .collect(),
+                buttons: vec![back_to_menu],
+                ..PanelView::default()
+            },
+            Screen::Consent { text, pages, read } => PanelView {
+                title: text.title.clone(),
+                note: if *read {
+                    format!("{} {} / {}", t.page, pages.page + 1, pages.count())
+                } else {
+                    format!(
+                        "{} {} / {}   {}",
+                        t.page,
+                        pages.page + 1,
+                        pages.count(),
+                        t.read_to_the_end
+                    )
+                },
+                lines: pages.visible(),
+                text: PanelText::Small,
+                buttons: vec![
+                    PanelButton::new(text.accept.as_str())
+                        .look(ButtonLook::Primary)
+                        .enabled(*read),
+                    PanelButton::new(text.check_file.as_str()),
+                    PanelButton::new(text.decline.as_str()),
+                    PanelButton::new(t.previous_page).enabled(pages.page > 0),
+                    PanelButton::new(t.next_page).enabled(!pages.is_last()),
+                ],
+                ..PanelView::default()
+            },
+            Screen::ModelProgress { .. } => {
+                let mut lines = Vec::new();
+                match self.services.model_status() {
+                    ModelStatus::Downloading { received, total } => {
+                        lines.push(format!("{} / {}", megabytes(received), megabytes(total)))
+                    }
+                    _ => lines.push(t.model_checking.to_owned()),
+                }
+                lines.extend(t.model_progress_lines.iter().map(|l| (*l).to_owned()));
+                PanelView {
+                    title: t.model_progress_title.to_owned(),
+                    lines,
+                    buttons: vec![
+                        PanelButton::new(t.back_to_keyboard),
+                        PanelButton::new(t.model_stop),
+                    ],
+                    ..PanelView::default()
+                }
+            }
+            Screen::License { sections, section } => {
+                let (title, pages) = &sections[*section];
+                PanelView {
+                    title: title.clone(),
+                    note: format!(
+                        "{} {} / {}   {} {} / {}",
+                        t.section,
+                        section + 1,
+                        sections.len(),
+                        t.page,
+                        pages.page + 1,
+                        pages.count()
+                    ),
+                    lines: pages.visible(),
+                    text: PanelText::Small,
+                    buttons: vec![
+                        PanelButton::new(t.previous_section).enabled(*section > 0),
+                        PanelButton::new(t.previous_page).enabled(pages.page > 0),
+                        PanelButton::new(t.next_page).enabled(!pages.is_last()),
+                        PanelButton::new(t.next_section).enabled(section + 1 < sections.len()),
+                        back_to_menu,
+                    ],
+                    ..PanelView::default()
+                }
+            }
+        })
+    }
+
+    /// `true` for buttons that repeat while the trigger is held (turning
+    /// pages).
+    pub fn repeats(&self, target: Target) -> bool {
+        matches!(
+            (&self.screen, target),
+            (Some(Screen::Consent { .. }), Target::PanelButton(3 | 4))
+                | (Some(Screen::License { .. }), Target::PanelButton(1 | 2))
+        )
+    }
+
+    fn open_model(&mut self) {
+        let t = self.text.clone();
+        match self.services.model_status() {
+            ModelStatus::Unavailable => {
+                self.notice(t.model_unavailable_title, t.model_unavailable_lines, &[]);
+            }
+            ModelStatus::Checking => {}
+            ModelStatus::Downloading { .. } => {
+                self.screen = Some(Screen::ModelProgress { file_check: false });
+            }
+            ModelStatus::Ready { active } => {
+                let lines = if active {
+                    t.model_ready_lines
+                } else {
+                    t.model_ready_next_lines
+                };
+                self.notice(t.model_ready_title, lines, &[]);
+            }
+            ModelStatus::Missing | ModelStatus::Invalid(_) | ModelStatus::Failed(_) => {
+                let text = self.services.model_consent(self.language);
+                let pages = Pages::new(&text.body, self.small_lines());
+                let read = pages.is_last();
+                self.screen = Some(Screen::Consent { text, pages, read });
+            }
+        }
+    }
+
+    fn open_licenses(&mut self) {
+        let per_page = self.small_lines();
+        let sections: Vec<(String, Pages)> = self
+            .services
+            .licenses(self.language)
+            .into_iter()
+            .map(|l| (l.title, Pages::new(&l.body, per_page)))
+            .collect();
+        if !sections.is_empty() {
+            self.screen = Some(Screen::License {
+                sections,
+                section: 0,
+            });
+        }
+    }
+
+    /// A press on a menu item or a panel button.
+    pub fn click(&mut self, target: Target) -> MenuRequest {
+        let Some(screen) = self.screen.as_mut() else {
+            return MenuRequest::None;
+        };
+        match (screen, target) {
+            (Screen::Menu, Target::MenuItem(i)) => match i {
+                ITEM_PRIVATE => return MenuRequest::TogglePrivate,
+                ITEM_CLEAR => self.screen = Some(Screen::ConfirmClear),
+                ITEM_MODEL => self.open_model(),
+                ITEM_LICENSE => self.open_licenses(),
+                ITEM_REMOVE => self.screen = Some(Screen::ConfirmRemove),
+                ITEM_BACK => self.screen = None,
+                _ => {}
+            },
+            (Screen::ConfirmClear, Target::PanelButton(0)) => return MenuRequest::ClearLearning,
+            (Screen::ConfirmRemove, Target::PanelButton(0)) => {
+                match self.services.remove_user_data() {
+                    Ok(()) => {
+                        self.screen = None;
+                        return MenuRequest::Exit;
+                    }
+                    Err(detail) => {
+                        let t = self.text.clone();
+                        let extra = [
+                            format!("{}{}", t.remove_location, self.services.data_folder()),
+                            format!("{}{detail}", t.detail),
+                        ];
+                        self.notice(t.remove_failed, t.remove_failed_lines, &extra);
+                    }
+                }
+            }
+            (Screen::ConfirmClear | Screen::ConfirmRemove, Target::PanelButton(1))
+            | (Screen::Notice { .. }, Target::PanelButton(0)) => self.screen = Some(Screen::Menu),
+            (Screen::Consent { pages, read, .. }, Target::PanelButton(i)) => match i {
+                // Only this button, and only after every page was shown,
+                // starts the download.
+                0 if *read => {
+                    self.services.accept_model_download();
+                    self.screen = Some(Screen::ModelProgress { file_check: false });
+                }
+                1 => {
+                    self.services.check_model_file();
+                    self.screen = Some(Screen::ModelProgress { file_check: true });
+                }
+                2 => self.screen = Some(Screen::Menu),
+                3 => pages.turn(false),
+                4 => {
+                    pages.turn(true);
+                    *read |= pages.is_last();
+                }
+                _ => {}
+            },
+            (Screen::ModelProgress { .. }, Target::PanelButton(0)) => self.screen = None,
+            (Screen::ModelProgress { .. }, Target::PanelButton(1)) => {
+                self.services.cancel_model_download();
+                self.screen = Some(Screen::Menu);
+            }
+            (Screen::License { sections, section }, Target::PanelButton(i)) => match i {
+                0 if *section > 0 => *section -= 1,
+                1 => sections[*section].1.turn(false),
+                2 => sections[*section].1.turn(true),
+                3 if *section + 1 < sections.len() => *section += 1,
+                4 => self.screen = Some(Screen::Menu),
+                _ => {}
+            },
+            _ => {}
+        }
+        MenuRequest::None
+    }
+}
+
+fn wrap_lines(lines: &[&str], extra: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|l| (*l).to_owned())
+        .chain(extra.iter().cloned())
+        .flat_map(|l| wrap_text(&l, PanelText::Large.columns()))
+        .collect()
+}
+
+/// Why committed text or a key did not arrive, for [`delivery_panel`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeliveryProblem {
+    /// The focused window refused the input.
+    Blocked,
+    /// The application on the local protocol refused the text.
+    Refused,
+}
+
+/// The notice shown when text or a key did not reach its target.
+/// `waiting` is the text that was not sent; it is shown only as a number of
+/// characters while `private` is on, so a password never appears on the
+/// keyboard. Button 0 sends the text again (or closes the notice when
+/// nothing waits); button 1 discards the text.
+pub(crate) fn delivery_panel(
+    t: &MenuText,
+    problem: DeliveryProblem,
+    waiting: &str,
+    private: bool,
+) -> PanelView {
+    let (title, lines) = match problem {
+        DeliveryProblem::Blocked if waiting.is_empty() => (t.blocked_key_title, t.blocked_lines),
+        DeliveryProblem::Blocked => (t.blocked_title, t.blocked_lines),
+        DeliveryProblem::Refused => (t.refused_title, t.refused_lines),
+    };
+    let mut extra = Vec::new();
+    if !waiting.is_empty() {
+        let count = waiting.chars().count();
+        // The end of the text, short enough for one line of full-width
+        // characters.
+        const SHOWN: usize = 32;
+        let shown = if private {
+            format!("{count}{}", t.characters)
+        } else if count > SHOWN {
+            let tail: String = waiting.chars().skip(count - SHOWN).collect();
+            format!("…{tail}")
+        } else {
+            waiting.to_owned()
+        };
+        extra.push(format!("{}{shown}", t.not_sent));
+    }
+    let buttons = if waiting.is_empty() {
+        vec![PanelButton::new(t.close_notice)]
+    } else {
+        vec![
+            PanelButton::new(t.send_again).look(ButtonLook::Primary),
+            PanelButton::new(t.discard_text),
+        ]
+    };
+    PanelView {
+        title: title.to_owned(),
+        lines: wrap_lines(lines, &extra),
+        buttons,
+        // The text waits for an answer: send it again or discard it.
+        modal: true,
+        ..PanelView::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    #[derive(Default)]
+    struct State {
+        status: RefCell<Option<ModelStatus>>,
+        accepted: Cell<u32>,
+        cancelled: Cell<u32>,
+        file_checks: Cell<u32>,
+        removed: Cell<u32>,
+        remove_fails: Cell<bool>,
+    }
+
+    #[derive(Clone, Default)]
+    struct Fake(Rc<State>);
+
+    impl MenuServices for Fake {
+        fn model_status(&self) -> ModelStatus {
+            self.0
+                .status
+                .borrow()
+                .clone()
+                .unwrap_or(ModelStatus::Missing)
+        }
+        fn model_consent(&self, _: UiLanguage) -> ConsentText {
+            ConsentText {
+                title: "Download the model?".into(),
+                body: (1..=40)
+                    .map(|i| format!("line {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                accept: "Download (73.9 MB)".into(),
+                decline: "Not now".into(),
+                check_file: "Add from file".into(),
+            }
+        }
+        fn accept_model_download(&self) {
+            self.0.accepted.set(self.0.accepted.get() + 1);
+            *self.0.status.borrow_mut() = Some(ModelStatus::Downloading {
+                received: 0,
+                total: 100,
+            });
+        }
+        fn cancel_model_download(&self) {
+            self.0.cancelled.set(self.0.cancelled.get() + 1);
+            *self.0.status.borrow_mut() = Some(ModelStatus::Missing);
+        }
+        fn check_model_file(&self) {
+            self.0.file_checks.set(self.0.file_checks.get() + 1);
+            *self.0.status.borrow_mut() = Some(ModelStatus::Checking);
+        }
+        fn model_folder(&self) -> String {
+            "C:/Users/you/AppData/Local/trimasel/models".into()
+        }
+        fn licenses(&self, _: UiLanguage) -> Vec<LicenseText> {
+            vec![
+                LicenseText {
+                    title: "TRIMASEL (MIT License)".into(),
+                    body: "MIT License\n\nPermission is hereby granted".into(),
+                },
+                LicenseText {
+                    title: "Third-party notices".into(),
+                    body: (1..=50)
+                        .map(|i| format!("notice {i}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                },
+            ]
+        }
+        fn data_folder(&self) -> String {
+            "C:/Users/you/AppData/Local/trimasel".into()
+        }
+        fn remove_user_data(&self) -> Result<(), String> {
+            if self.0.remove_fails.get() {
+                return Err("a file is in use".into());
+            }
+            self.0.removed.set(self.0.removed.get() + 1);
+            Ok(())
+        }
+    }
+
+    fn menu() -> (Menu, Fake) {
+        let fake = Fake::default();
+        let mut menu = Menu::new(UiLanguage::Japanese, 510.0);
+        menu.set_services(Box::new(fake.clone()));
+        (menu, fake)
+    }
+
+    fn panel(menu: &Menu) -> PanelView {
+        menu.panel(false, true).expect("a screen is open")
+    }
+
+    #[test]
+    fn the_menu_lists_every_action_with_its_state() {
+        let (mut m, fake) = menu();
+        assert!(m.panel(false, true).is_none());
+        m.toggle();
+        let p = panel(&m);
+        assert_eq!(p.title, "メニュー");
+        let labels: Vec<&str> = p.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "パスワードなどを入力する",
+                "変換の学習を消す",
+                "文脈から漢字を選ぶ（Zenz）",
+                "ライセンス",
+                "保存データを消して終了",
+                "キーボードに戻る"
+            ]
+        );
+        assert_eq!(p.items[ITEM_PRIVATE].detail, "オフ");
+        assert_eq!(p.items[ITEM_MODEL].detail, "オフ：モデルを入れると使えます");
+        let p = m.panel(true, true).unwrap();
+        assert_eq!(p.items[ITEM_PRIVATE].detail, "オン：変換せず、覚えません");
+        assert_eq!(p.items[ITEM_PRIVATE].look, ButtonLook::On);
+        // Without a switch in the input layer the item does not react.
+        assert!(!m.panel(false, false).unwrap().items[ITEM_PRIVATE].enabled);
+
+        *fake.0.status.borrow_mut() = Some(ModelStatus::Downloading {
+            received: 42,
+            total: 100,
+        });
+        assert_eq!(panel(&m).items[ITEM_MODEL].detail, "ダウンロード中 42%");
+        *fake.0.status.borrow_mut() = Some(ModelStatus::Checking);
+        assert!(!panel(&m).items[ITEM_MODEL].enabled);
+
+        assert_eq!(
+            m.click(Target::MenuItem(ITEM_PRIVATE)),
+            MenuRequest::TogglePrivate
+        );
+        assert!(m.is_open(), "the switch keeps the menu open");
+        m.click(Target::MenuItem(ITEM_BACK));
+        assert!(!m.is_open());
+    }
+
+    #[test]
+    fn erasing_learning_asks_first_and_reports_the_result() {
+        let (mut m, _) = menu();
+        m.toggle();
+        m.click(Target::MenuItem(ITEM_CLEAR));
+        let p = panel(&m);
+        assert_eq!(p.title, "変換の学習を消しますか？");
+        assert_eq!(p.buttons[0].look, ButtonLook::Danger);
+        // "Cancel" changes nothing.
+        assert_eq!(m.click(Target::PanelButton(1)), MenuRequest::None);
+        assert_eq!(panel(&m).title, "メニュー");
+
+        m.click(Target::MenuItem(ITEM_CLEAR));
+        assert_eq!(m.click(Target::PanelButton(0)), MenuRequest::ClearLearning);
+        m.learning_cleared(true);
+        assert_eq!(panel(&m).title, "変換の学習を消しました");
+        m.click(Target::PanelButton(0));
+        assert_eq!(panel(&m).title, "メニュー");
+        m.learning_cleared(false);
+        assert_eq!(panel(&m).title, "消せなかったものがあります");
+    }
+
+    #[test]
+    fn a_download_starts_only_from_the_accept_button_after_the_last_page() {
+        let (mut m, fake) = menu();
+        m.toggle();
+        m.click(Target::MenuItem(ITEM_MODEL));
+        let p = panel(&m);
+        assert_eq!(p.title, "Download the model?");
+        assert_eq!(p.text, PanelText::Small);
+        assert_eq!(p.lines.len(), 17);
+        assert!(!p.buttons[0].enabled, "not everything was shown yet");
+        assert!(p.note.contains("1 / 3"), "{}", p.note);
+        assert!(p.note.contains("最後のページまで読むと"));
+        // Pressing the disabled button does nothing.
+        m.click(Target::PanelButton(0));
+        assert_eq!(fake.0.accepted.get(), 0);
+        assert!(m.repeats(Target::PanelButton(4)));
+        m.click(Target::PanelButton(4));
+        assert!(!panel(&m).buttons[0].enabled);
+        m.click(Target::PanelButton(4));
+        let p = panel(&m);
+        assert_eq!(p.lines.last().unwrap(), "line 40");
+        assert!(p.buttons[0].enabled);
+        assert!(!p.buttons[4].enabled, "no page after the last one");
+        // Going back keeps the choice available.
+        m.click(Target::PanelButton(3));
+        assert!(panel(&m).buttons[0].enabled);
+
+        // "Not now" downloads nothing.
+        m.click(Target::PanelButton(2));
+        assert_eq!(fake.0.accepted.get(), 0);
+        assert_eq!(panel(&m).title, "メニュー");
+
+        m.click(Target::MenuItem(ITEM_MODEL));
+        m.click(Target::PanelButton(4));
+        m.click(Target::PanelButton(4));
+        m.click(Target::PanelButton(0));
+        assert_eq!(fake.0.accepted.get(), 1);
+        let p = panel(&m);
+        assert_eq!(p.title, "Zenzモデルをダウンロードしています");
+        assert_eq!(p.lines[0], "0.0 MB / 0.0 MB");
+        // The download goes on while the user types.
+        m.click(Target::PanelButton(0));
+        assert!(!m.is_open());
+        m.toggle();
+        m.click(Target::MenuItem(ITEM_MODEL));
+        assert_eq!(panel(&m).title, "Zenzモデルをダウンロードしています");
+        *fake.0.status.borrow_mut() = Some(ModelStatus::Ready { active: false });
+        m.poll();
+        let p = panel(&m);
+        assert_eq!(p.title, "Zenzモデルを入れました");
+        assert_eq!(p.lines, ["次にTRIMASELを起動したときから使います。"]);
+    }
+
+    #[test]
+    fn a_failed_or_stopped_download_is_explained() {
+        let (mut m, fake) = menu();
+        m.toggle();
+        m.click(Target::MenuItem(ITEM_MODEL));
+        m.click(Target::PanelButton(4));
+        m.click(Target::PanelButton(4));
+        m.click(Target::PanelButton(0));
+        *fake.0.status.borrow_mut() = Some(ModelStatus::Failed("timed out".into()));
+        m.poll();
+        let p = panel(&m);
+        assert_eq!(p.title, "Zenzモデルを入れられませんでした");
+        assert_eq!(p.lines.last().unwrap(), "詳細：timed out");
+        m.click(Target::PanelButton(0));
+        assert_eq!(
+            panel(&m).items[ITEM_MODEL].detail,
+            "入れられませんでした：もう一度試せます"
+        );
+
+        // Stop: back to the menu, and the application is told.
+        m.click(Target::MenuItem(ITEM_MODEL));
+        m.click(Target::PanelButton(4));
+        m.click(Target::PanelButton(4));
+        m.click(Target::PanelButton(0));
+        m.click(Target::PanelButton(1));
+        assert_eq!(fake.0.cancelled.get(), 1);
+        assert_eq!(panel(&m).title, "メニュー");
+
+        // A file check that finds nothing says where to put the file.
+        m.click(Target::MenuItem(ITEM_MODEL));
+        m.click(Target::PanelButton(1));
+        assert_eq!(fake.0.file_checks.get(), 1);
+        *fake.0.status.borrow_mut() = Some(ModelStatus::Missing);
+        m.poll();
+        let p = panel(&m);
+        assert_eq!(p.title, "ファイルが見つかりませんでした");
+        assert_eq!(
+            p.lines.last().unwrap(),
+            "保存先：C:/Users/you/AppData/Local/trimasel/models"
+        );
+
+        // A file that does not match is named as such, with where it is.
+        m.click(Target::PanelButton(0));
+        m.click(Target::MenuItem(ITEM_MODEL));
+        m.click(Target::PanelButton(1));
+        *fake.0.status.borrow_mut() = Some(ModelStatus::Invalid("size 5, expected 9".into()));
+        m.poll();
+        let p = panel(&m);
+        assert_eq!(p.title, "ファイルが合いませんでした");
+        assert_eq!(p.lines.last().unwrap(), "詳細：size 5, expected 9");
+        m.click(Target::PanelButton(0));
+        assert_eq!(
+            panel(&m).items[ITEM_MODEL].detail,
+            "ファイルが合いません：入れ直せます"
+        );
+    }
+
+    #[test]
+    fn licenses_can_be_read_page_by_page() {
+        let (mut m, _) = menu();
+        m.toggle();
+        m.click(Target::MenuItem(ITEM_LICENSE));
+        let p = panel(&m);
+        assert_eq!(p.title, "TRIMASEL (MIT License)");
+        assert_eq!(p.lines[0], "MIT License");
+        assert_eq!(p.note, "項目 1 / 2   ページ 1 / 1");
+        assert!(!p.buttons[0].enabled && !p.buttons[1].enabled && !p.buttons[2].enabled);
+        m.click(Target::PanelButton(3));
+        let p = panel(&m);
+        assert_eq!(p.title, "Third-party notices");
+        assert_eq!(p.note, "項目 2 / 2   ページ 1 / 3");
+        assert!(!p.buttons[3].enabled);
+        m.click(Target::PanelButton(2));
+        assert_eq!(panel(&m).lines[0], "notice 18");
+        assert!(m.repeats(Target::PanelButton(2)));
+        assert!(!m.repeats(Target::PanelButton(3)));
+        m.click(Target::PanelButton(4));
+        assert_eq!(panel(&m).title, "メニュー");
+    }
+
+    #[test]
+    fn erasing_saved_data_asks_first_and_quits_only_on_success() {
+        let (mut m, fake) = menu();
+        m.toggle();
+        m.click(Target::MenuItem(ITEM_REMOVE));
+        let p = panel(&m);
+        assert_eq!(p.title, "保存データをすべて消して終了しますか？");
+        assert!(
+            p.lines
+                .iter()
+                .any(|l| l == "場所：C:/Users/you/AppData/Local/trimasel")
+        );
+        assert_eq!(p.buttons[0].label, "消して終了");
+        m.click(Target::PanelButton(1));
+        assert_eq!(fake.0.removed.get(), 0);
+
+        fake.0.remove_fails.set(true);
+        m.click(Target::MenuItem(ITEM_REMOVE));
+        assert_eq!(m.click(Target::PanelButton(0)), MenuRequest::None);
+        let p = panel(&m);
+        assert_eq!(p.title, "保存データを消せませんでした");
+        assert_eq!(p.lines.last().unwrap(), "詳細：a file is in use");
+
+        fake.0.remove_fails.set(false);
+        m.click(Target::PanelButton(0));
+        m.click(Target::MenuItem(ITEM_REMOVE));
+        assert_eq!(m.click(Target::PanelButton(0)), MenuRequest::Exit);
+        assert_eq!(fake.0.removed.get(), 1);
+    }
+
+    #[test]
+    fn delivery_notices_never_show_private_text() {
+        let t = MenuText::japanese();
+        let p = delivery_panel(&t, DeliveryProblem::Blocked, "こんにちは", false);
+        assert_eq!(p.title, "文字を送れませんでした");
+        assert_eq!(p.lines.last().unwrap(), "まだ送れていない文字：こんにちは");
+        assert_eq!(p.buttons.len(), 2);
+        assert!(p.modal, "the notice waits for an answer");
+        let p = delivery_panel(&t, DeliveryProblem::Blocked, "hunter2", true);
+        assert_eq!(p.lines.last().unwrap(), "まだ送れていない文字：7文字");
+        assert!(p.lines.iter().all(|l| !l.contains("hunter2")));
+        let long = "あ".repeat(60);
+        let p = delivery_panel(&t, DeliveryProblem::Refused, &long, false);
+        assert_eq!(
+            p.lines.last().unwrap(),
+            &format!("まだ送れていない文字：…{}", "あ".repeat(32))
+        );
+        // A key has nothing to send again.
+        let p = delivery_panel(&t, DeliveryProblem::Blocked, "", false);
+        assert_eq!(p.title, "キーを送れませんでした");
+        assert_eq!(p.buttons.len(), 1);
+        let p = delivery_panel(&MenuText::english(), DeliveryProblem::Refused, "abc", false);
+        assert_eq!(p.title, "The app did not take the text");
+        assert_eq!(p.buttons[1].label, "Discard this text");
+    }
+
+    #[test]
+    fn both_languages_fill_every_screen() {
+        for t in [MenuText::japanese(), MenuText::english()] {
+            for lines in [
+                t.clear_explanation,
+                t.remove_explanation,
+                t.blocked_lines,
+                t.model_failed_lines,
+            ] {
+                assert!(!lines.is_empty());
+            }
+            assert!(!t.menu_title.is_empty() && !t.read_to_the_end.is_empty());
+        }
+    }
+}

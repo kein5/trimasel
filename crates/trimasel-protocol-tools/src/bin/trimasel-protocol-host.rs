@@ -122,7 +122,9 @@ fn run() -> Result<(), String> {
                     state.preedit.text()
                 );
             }
-            HostEvent::Committed { text, submit_field } => {
+            HostEvent::Committed {
+                text, submit_field, ..
+            } => {
                 println!("commit {text:?} submit={submit_field}");
             }
             HostEvent::CommitRefused { text } => println!("refused {text:?} (kept as draft)"),

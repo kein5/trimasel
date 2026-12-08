@@ -80,20 +80,15 @@ Install, upgrade, and uninstall follow from the layout:
 
 The scorer of fork branch `trimasel/v1.1.0` loads the model only from `models\zenz-v3.2-small-Q5_K_M.gguf` next to `mozc_zenz_scorer.exe` (`zenz_scorer/main.cc`, `LoadOptions`; the `MOZC_ZENZ_MODEL` override exists only in debug builds). The design (Section 5.4) and `StoragePaths::models` put models in `%LOCALAPPDATA%\trimasel\models\` instead, so that an upgrade keeps them. TRIMASEL now passes the verified path as `TRIMASEL_MOZC_ZENZ_MODEL` (`MozcBackendConfig::zenz_model`, Mozkey only); the M1 rule that strips inherited `TRIMASEL_MOZC_*` variables still applies first. The fork does not read this variable yet; see Section 6, decision 2.
 
-### 3.5 Wiring for M2
+### 3.5 Wiring in `trimasel.exe`
 
-```rust
-let paths = StoragePaths::for_current_user()?;
-let store = ModelStore::new(&paths.models);
-let verified = match store.check(&ZENZ_V3_2_SMALL)? {
-    ModelState::Ready(model) => Some(model),
-    ModelState::Missing | ModelState::Invalid { .. } => None,
-};
-let mut config = MozcBackendConfig::new(EngineFlavor::Mozkey, conversion_dir, paths.mozc_profile.clone());
-config.zenz.enabled = verified.is_some();
-config.zenz_model = verified.as_ref().map(|m| m.path().to_path_buf());
-// License screen: license_screen(lang, if verified.is_some() { &[&ZENZ_V3_2_SMALL] } else { &[] })
-```
+Connected on 2026-12-09 in `crates/trimasel-app` (design Section 4.1):
+
+- `make_engine` in `src/main.rs` runs on the thread that starts the conversion server. For a Mozkey bundle it calls `AppServices::check_at_startup`, which calls `ModelStore::check(&ZENZ_V3_2_SMALL)`, and sets `config.zenz.enabled` and `config.zenz_model` from the verified model. Other bundles and a missing model leave Zenz off.
+- `AppServices` in `src/services.rs` implements the menu's `MenuServices`: the model state, the consent text from `ConsentRequest::dialog`, the download on a worker thread, the file check, the license sections, and erasing saved data. `ConsentRequest::accept` is called in one place, the handler of the consent screen's `ダウンロード` button.
+- A model added while TRIMASEL runs is used from the next start: the running conversion server is not restarted.
+- `ファイルから追加…` calls `ModelStore::check`, which finds a file you copied into the model folder (Section 3.2). `ModelStore::install_from_file` is not reachable from the keyboard, because the overlay has no file picker.
+- `保存データを消して終了` stops the conversion server before `StoragePaths::remove_user_data` and tries the deletion again for up to 2 s, because Windows releases the files of a stopped process a moment after it ends. How long Windows needs is not verified (a Windows PC was not available). The menu has no action that removes only the model.
 
 Stop the conversion server before `ModelStore::remove` or before replacing a model it has open; Windows cannot delete an open file.
 
@@ -101,8 +96,8 @@ Stop the conversion server before `ModelStore::remove` or before replacing a mod
 
 | Place | Implementation | State |
 |---|---|---|
-| 1. Download consent dialog | `ConsentRequest::dialog` (`ConsentDialog::attribution`) | Contents done; rendering in M2 |
-| 2. About / License screen while the model is installed | `license_screen(lang, installed)` | Contents done; rendering in M2 |
+| 1. Download consent dialog | `ConsentRequest::dialog` (`ConsentDialog::attribution`) | Done: the consent screen of the keyboard's menu (2026-12-09, design Section 3.9) |
+| 2. About / License screen while the model is installed | `license_screen(lang, installed)` | Done: `ライセンス` in the keyboard's menu (2026-12-09) |
 | 3. File next to the model | `ModelStore` writes `zenz-v3.2-small-gguf.ATTRIBUTION.txt` | Done |
 | 4. `NOTICE.md` | Section 6 "Optional components downloaded on request" | Done |
 
@@ -138,7 +133,7 @@ Decisions for the maintainer:
 2. **Model location for the scorer.** (a) Add a fork patch so the release scorer reads `TRIMASEL_MOZC_ZENZ_MODEL` (one small change in `zenz_scorer/main.cc`; keeps models in `%LOCALAPPDATA%\trimasel\models\` across upgrades). (b) Store the model in `conversion\models\` inside the package folder (works with the current fork, but an upgrade by replacing the folder loses the model, and the folder must be writable). Recommendation: (a).
 3. **Visual C++ runtime.** (a) Confirm the redistribution terms of portable MSVC 14.44 and keep the three DLLs. (b) Link the C++ runtime statically in the fork and the llama.cpp build. Recommendation: (b), because it removes non-open-source files from the package.
 
-Not done in this package because it needs M2–M5: rendering the dialog and the license screen, the "remove my data" choice in the UI, the user guide (English and Japanese), and the Windows install, upgrade, and uninstall test of a real package.
+Not done in this package because it needs M2–M5: rendering the dialog and the license screen, the "remove my data" choice in the UI, the user guide (English and Japanese), and the Windows install, upgrade, and uninstall test of a real package. The two screens and the data removal choice were added to the keyboard's menu on 2026-12-09 (Section 3.5); the user guide and the Windows test remain.
 
 ---
 
@@ -224,9 +219,15 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 フォークのブランチ `trimasel/v1.1.0` のスコアラーは、`mozc_zenz_scorer.exe` の隣の `models\zenz-v3.2-small-Q5_K_M.gguf` からしかモデルを読みません（`zenz_scorer/main.cc` の `LoadOptions`。`MOZC_ZENZ_MODEL` による上書きはデバッグビルドだけです）。一方、設計書（5.4節）と `StoragePaths::models` は、更新してもモデルが残るように `%LOCALAPPDATA%\trimasel\models\` に置きます。TRIMASEL は照合済みの場所を `TRIMASEL_MOZC_ZENZ_MODEL` として渡すようにしました（`MozcBackendConfig::zenz_model`、Mozkey のときだけ）。引き継いだ `TRIMASEL_MOZC_*` 変数を取り除く M1 の規則は、その前に適用されます。フォークはまだこの変数を読みません。6節の判断2を参照してください。
 
-### 3.5 M2 での組み込み方
+### 3.5 `trimasel.exe` での組み込み方
 
-英語版3.5節のコード例のとおりです。モデルを導入しているときだけ `config.zenz.enabled` を有効にし、`config.zenz_model` に照合済みの場所を渡し、ライセンス画面には導入中のモデルだけを渡します。
+2026-12-09 に `crates/trimasel-app` でつなぎました（設計書 4.1節）。
+
+- `src/main.rs` の `make_engine` は、変換サーバーを起動するスレッドで動きます。Mozkey のバンドルでは `AppServices::check_at_startup` を呼び、その中で `ModelStore::check(&ZENZ_V3_2_SMALL)` を実行して、照合済みのモデルから `config.zenz.enabled` と `config.zenz_model` を設定します。ほかのバンドルのときと、モデルがないときは、Zenz を無効のままにします。
+- `src/services.rs` の `AppServices` は、メニューが使う `MenuServices` を実装します。モデルの状態、`ConsentRequest::dialog` から作る同意文、別スレッドでのダウンロード、ファイルの確認、ライセンスの項目、保存データの削除です。`ConsentRequest::accept` を呼ぶのは、同意画面の `ダウンロード` ボタンの処理の1か所だけです。
+- TRIMASEL の実行中に入れたモデルは、次の起動から使います。動いている変換サーバーは再起動しません。
+- `ファイルから追加…` は `ModelStore::check` を呼び、利用者がモデルフォルダーにコピーしたファイルを見つけます（3.2節）。オーバーレイにはファイルを選ぶ画面がないため、キーボードから `ModelStore::install_from_file` を呼ぶ経路はありません。
+- `保存データを消して終了` は、`StoragePaths::remove_user_data` の前に変換サーバーを止め、削除を最大2秒間やり直します。Windows は、止めたプロセスのファイルを終了の少し後に解放するためです。Windows で実際にかかる時間は未検証です（Windows の PC を使えなかったため）。メニューには、モデルだけを削除する操作はありません。
 
 `ModelStore::remove` を呼ぶ前や、変換サーバーが開いているモデルを置き換える前には、変換サーバーを止めてください。Windows は開いているファイルを削除できません。
 
@@ -234,8 +235,8 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 | 場所 | 実装 | 状態 |
 |---|---|---|
-| 1. ダウンロード同意画面 | `ConsentRequest::dialog`（`ConsentDialog::attribution`） | 内容は完成。描画は M2 |
-| 2. モデル導入中の「このアプリについて／ライセンス」画面 | `license_screen(lang, installed)` | 内容は完成。描画は M2 |
+| 1. ダウンロード同意画面 | `ConsentRequest::dialog`（`ConsentDialog::attribution`） | 完成: キーボードのメニューの同意画面（2026-12-09、設計書 3.9節） |
+| 2. モデル導入中の「このアプリについて／ライセンス」画面 | `license_screen(lang, installed)` | 完成: キーボードのメニューの `ライセンス`（2026-12-09） |
 | 3. モデルの隣のファイル | `ModelStore` が `zenz-v3.2-small-gguf.ATTRIBUTION.txt` を書く | 完成 |
 | 4. `NOTICE.md` | 6節「Optional components downloaded on request」 | 完成 |
 
@@ -271,4 +272,4 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダ�
 2. **スコアラーが読むモデルの場所**: (a) リリースビルドのスコアラーが `TRIMASEL_MOZC_ZENZ_MODEL` を読むパッチをフォークに加える（`zenz_scorer/main.cc` の小さな変更。モデルは `%LOCALAPPDATA%\trimasel\models\` に置かれ、更新しても残ります）。(b) モデルを配布物フォルダー内の `conversion\models\` に置く（今のフォークのままで動きますが、フォルダーを置き換える更新でモデルが消え、フォルダーに書き込める必要があります）。推奨は (a) です。
 3. **Visual C++ ランタイム**: (a) ポータブル MSVC 14.44 の再頒布条件を確認し、3つの DLL を同梱し続ける。(b) フォークと llama.cpp のビルドで C++ ランタイムを静的リンクする。推奨は (b) です。オープンソースでないファイルを配布物からなくせるためです。
 
-M2〜M5 が必要なため、この作業単位では行っていないこと: ダイアログとライセンス画面の描画、UI での「データも削除する」の選択、利用者ガイド（英語と日本語）、実際の配布物を使った Windows でのインストール・更新・アンインストールの試験。
+M2〜M5 が必要なため、この作業単位では行っていないこと: ダイアログとライセンス画面の描画、UI での「データも削除する」の選択、利用者ガイド（英語と日本語）、実際の配布物を使った Windows でのインストール・更新・アンインストールの試験。このうち2つの画面とデータ削除の選択は、2026-12-09 にキーボードのメニューへ追加しました（3.5節）。利用者ガイドと Windows での試験は残っています。

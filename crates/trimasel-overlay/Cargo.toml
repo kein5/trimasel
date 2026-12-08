@@ -12,6 +12,9 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 trimasel-conversion.workspace = true
+trimasel-modeless.workspace = true
+trimasel-platform.workspace = true
+trimasel-protocol.workspace = true
 trimasel-ui.workspace = true
 trimasel-vr.workspace = true
 

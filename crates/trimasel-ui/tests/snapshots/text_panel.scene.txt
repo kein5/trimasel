@@ -1,0 +1,31 @@
+scene 1600x800 bg #0e1014
+fill 16.0,20.0 112.0x40.0 r20 #1f2a3a
+text 16.0,20.0 112.0x40.0 s22 w600 #f4f6fa Center fit "汎用"
+circle 150.0,40.0 r9.0 fill #4cd17a
+text 168.0,12.0 268.0x56.0 s22 w600 #f4f6fa Left fit "日本語変換オン"
+fill 453.0,17.0 370.0x46.0 r24 #171a21
+text 453.0,17.0 370.0x46.0 s22 w600 #8a93a3 Center fit "≡  グリップでつかんで移動  ≡"
+fill 845.0,17.0 158.0x46.0 r12 #3b4a6b
+text 845.0,17.0 158.0x46.0 s22 w600 #f4f6fa Center fit "戻る"
+fill 1025.0,17.0 190.0x46.0 r12 #1f2a3a
+text 1025.0,17.0 190.0x46.0 s22 w600 #f4f6fa Center fit "配置: 固定"
+fill 1237.0,17.0 190.0x46.0 r12 #1f2a3a
+text 1237.0,17.0 190.0x46.0 s22 w600 #f4f6fa Center fit "正面に戻す"
+fill 1449.0,17.0 130.0x46.0 r12 #1f2a3a
+text 1449.0,17.0 130.0x46.0 s22 w600 #f4f6fa Center fit "閉じる ×"
+fill 16.0,76.0 1568.0x714.0 r14 #171a21
+text 48.0,88.0 1348.0x64.0 s36 w600 #f4f6fa Left fit "Zenzモデルをダウンロードしますか？"
+text 1396.0,88.0 156.0x64.0 s22 w600 #c3cad6 Right fit "ページ 1 / 3"
+text 48.0,160.0 1504.0x30.0 s22 w600 #f4f6fa Left fit "Zenzは、入力中の語の前後にある文章から、より適した漢字を選ぶ機能です。"
+text 48.0,220.0 1504.0x30.0 s22 w600 #f4f6fa Left fit "ダウンロードサイズ：73,871,936バイト（73.9 MB）"
+text 48.0,250.0 1504.0x30.0 s22 w600 #f4f6fa Left fit "SHA-256：29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673"
+fill 29.0,679.0 300.4x98.0 r12 #1b1e25
+text 29.0,679.0 300.4x98.0 s28 w600 #8a93a3 Center fit "ダウンロード（73.9 MB）"
+fill 339.4,679.0 300.4x98.0 r12 #1f2a3a
+text 355.4,679.0 268.4x98.0 s28 w600 #f4f6fa Center fit "ファイルから追加…"
+fill 649.8,679.0 300.4x98.0 r12 #1f2a3a
+text 665.8,679.0 268.4x98.0 s28 w600 #f4f6fa Center fit "今はしない"
+fill 960.2,679.0 300.4x98.0 r12 #1b1e25
+text 960.2,679.0 300.4x98.0 s28 w600 #8a93a3 Center fit "前のページ"
+fill 1270.6,679.0 300.4x98.0 r12 #1f2a3a
+text 1286.6,679.0 268.4x98.0 s28 w600 #f4f6fa Center fit "次のページ"

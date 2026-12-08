@@ -14,9 +14,12 @@ path = "src/main.rs"
 
 [dependencies]
 trimasel-conversion.workspace = true
+trimasel-modeless.workspace = true
+trimasel-models.workspace = true
 trimasel-openvr.workspace = true
 trimasel-overlay.workspace = true
 trimasel-platform.workspace = true
+trimasel-protocol.workspace = true
 trimasel-ui.workspace = true
 trimasel-vr.workspace = true
 

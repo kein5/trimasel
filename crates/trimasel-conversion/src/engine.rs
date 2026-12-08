@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::types::{
     AsyncDelay, CandidateId, ConversionState, EngineAction, EngineCapabilities, EngineError,
-    EngineFlavor, EngineHealth, EngineResult, KeyStroke, SessionHandle,
+    EngineFlavor, EngineHealth, EngineResult, FieldHint, KeyStroke, SessionHandle,
 };
 
 /// TRIMASEL's internal conversion boundary (design Section 4.4).
@@ -45,6 +45,14 @@ pub trait ConversionEngine: Send {
         preceding_text: &str,
         following_text: &str,
     ) -> EngineResult<()>;
+
+    /// Tells the engine what kind of field `session` types into. Conversion
+    /// backends ignore it (the default). The no-mode-switch layer above a
+    /// backend uses it: `ascii_preferred` keeps tokens English, and direct
+    /// or private fields never reach conversion or learning.
+    fn set_field_hint(&mut self, _session: SessionHandle, _hint: FieldHint) -> EngineResult<()> {
+        Ok(())
+    }
 
     /// Sends one key stroke.
     fn send_key(&mut self, session: SessionHandle, key: KeyStroke)

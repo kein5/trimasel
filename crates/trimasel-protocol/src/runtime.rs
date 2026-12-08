@@ -38,6 +38,7 @@ pub enum HostCommand {
     Cancel,
     Clear,
     ResendUndelivered,
+    DiscardUndelivered,
 }
 
 enum Event {
@@ -118,6 +119,10 @@ impl HostHandle {
 
     pub fn resend_undelivered(&self) -> bool {
         self.send(HostCommand::ResendUndelivered)
+    }
+
+    pub fn discard_undelivered(&self) -> bool {
+        self.send(HostCommand::DiscardUndelivered)
     }
 }
 
@@ -356,6 +361,7 @@ fn core_loop<E: ConversionEngine>(
                 HostCommand::Cancel => server.cancel(),
                 HostCommand::Clear => server.clear(),
                 HostCommand::ResendUndelivered => server.resend_undelivered(),
+                HostCommand::DiscardUndelivered => server.discard_undelivered(),
             },
             Some(Event::Shutdown) => {
                 let out = server.shutdown();

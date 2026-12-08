@@ -22,7 +22,7 @@ pub enum Step {
 /// - keys: `{space}` `{enter}` `{bs}` `{del}` `{esc}` `{tab}` `{left}`
 ///   `{right}` `{up}` `{down}` `{home}` `{end}`
 /// - actions: `{convert}` `{submit}` `{dismiss}` `{cancel}` `{clear}`
-///   `{resend}`
+///   `{resend}` `{discard}`
 /// - `{wait:MS}` pauses for `MS` milliseconds
 /// - `{{` and `}}` type a literal brace
 pub fn parse_script(script: &str) -> Result<Vec<Step>, String> {
@@ -84,6 +84,7 @@ fn named_step(name: &str) -> Result<Step, String> {
         "cancel" => command(HostCommand::Cancel),
         "clear" => command(HostCommand::Clear),
         "resend" => command(HostCommand::ResendUndelivered),
+        "discard" => command(HostCommand::DiscardUndelivered),
         other => Err(format!("unknown key {{{other}}}")),
     }
 }

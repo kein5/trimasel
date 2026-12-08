@@ -20,7 +20,7 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 2. While the SteamVR dashboard is open or the headset is in standby, every press is cancelled without firing and the trigger is ignored until it has been released once.
 3. The placement mode computes the keyboard pose (Section 3.4).
 4. For each hand: a ray along the controller's `-Z` axis (tilted by `ray_pitch_deg`) is intersected with the keyboard (`ComputeOverlayIntersection` on OpenVR). The hit's texture coordinates become a canvas point, which the One Euro Filter smooths and the layout hit-tests. The laser state machine turns hover changes, trigger pulls, and releases into events.
-5. Activated keys go to `KeyboardController`, which sends `KeyStroke`s or `EngineAction`s across the `ConversionEngine` boundary. Committed text and keys the engine did not use go to an `OutputSink` (Generic mode in M4, ASTAROT mode in M5).
+5. Activated keys go to `KeyboardController`, which sends `KeyStroke`s or `EngineAction`s across the `ConversionEngine` boundary. Committed text and keys the engine did not use go to an `OutputSink`. Since 2026-12-09 `trimasel.exe` gives the controller an `EmitterSink` over the M4 `TextEmitter` for Generic mode; in ASTAROT mode the keys go to the M5 server and the sink is not used (Section 8).
 6. The canvas is rendered again only when what it shows changed (hover target, press state, composition, candidates, status), then uploaded with `SetOverlayRaw`.
 7. Each hand's small pointer overlay is placed on the hit point, and a short beam overlay (0.25 m) follows the controller.
 
@@ -42,7 +42,7 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 - While a conversion with a focused segment shows candidates, digit keys `1`–`7` pick the candidate in that strip slot (marked with a dot on the key). Otherwise digits type.
 - The candidate strip shows up to 7 candidates of the engine's current page. `▼ 他の候補` opens a 3 x 5 grid over the keys with up to 15 candidates of the page.
 - Hover-lock: when the candidate list changes without your action (for example after Zenz rescoring) while a laser points at the strip, the grid, or `More`, the list on screen stays still for up to 1.5 s or until the laser leaves. Clicking a held candidate selects the candidate with the same text in the new list; if it is gone, the click only refreshes the list.
-- `英 / あ` sends `TransliterateHalfAscii` while composing. The two-way override with local learning belongs to M3's decision layer.
+- `英 / あ` sends `TransliterateHalfAscii` while composing. The two-way override with local learning belongs to M3's decision layer. Since 2026-12-09 the engine behind the keyboard is M3's `ModelessEngine`, which answers this action by switching the word between English and Japanese and learning the choice (Section 8).
 - `取消` sends `Revert` and discards the draft.
 - Committed text is shown dimmed before the composition (last 24 characters) until `Enter` is sent with no composition.
 
@@ -97,10 +97,12 @@ cargo test --workspace
 | Tests | What they check |
 |---|---|
 | `trimasel-vr` (8) | Pose math, flat and curved intersection round trips, front-side-only hits, the mock backend. |
-| `trimasel-ui` unit (8) | Layout: permanent number row, no overlapping keys, every required key, all 32 ASCII symbols on the `記号` layer, hit priority, UV mapping; font folders; PNG checksums. |
-| `trimasel-ui` snapshots (4) | Scene snapshots of nine states (idle, hover by both hands, press-locked, multi-segment preedit with the candidate strip, expanded grid, symbol layer, caps lock, kept draft with direct input, warm-up with context) against `tests/snapshots/*.scene.txt`; bit-exact raster fingerprints without fonts (produced on x86_64; debug and release builds give the same values); key-state pixels; identical output when rendering twice with the system fonts, and legend ink. |
-| `trimasel-overlay` unit (20) | Laser state machine, One Euro Filter, placement modes and grip drag, settings load, clamp, and atomic save. |
+| `trimasel-ui` unit (11) | Layout: permanent number row, no overlapping keys, every required key, all 32 ASCII symbols on the `記号` layer, hit priority, an open panel taking every hit below the top bar, UV mapping; disabled panel buttons; text wrapping; font folders; PNG checksums. |
+| `trimasel-ui` snapshots (4) | Scene snapshots of fourteen states (idle, hover by both hands, press-locked, multi-segment preedit with the candidate strip, expanded grid, symbol layer, caps lock, kept draft with direct input, warm-up with context, a word on the English side, private typing, the menu, a text panel, a notice) against `tests/snapshots/*.scene.txt`; bit-exact raster fingerprints without fonts (produced on x86_64; debug and release builds give the same values); key-state pixels; identical output when rendering twice with the system fonts, and legend ink. |
+| `trimasel-overlay` unit (32) | Laser state machine, One Euro Filter, placement modes and grip drag, settings load, clamp, and atomic save, the menu screens, and delivery through a `TextEmitter`. |
 | `trimasel-overlay` headless (20) | The full loop over `MockVrBackend` with a scripted engine: dual-hand typing and haptics, cancel on drift, repeat, placement cycling and saved settings, grip drag and recenter, close and reopen with the draft kept, outside clicks, dashboard and standby release, hover-lock, digit selection, the grid, Shift, Enter pass-through, render-on-change, quit, and warm-up. |
+| `trimasel-overlay` integration (18) | The loop over `MockVrBackend` with the real `ModelessEngine`, `SharedEngine`, and `ServerRuntime` (Section 8): word-by-word language choice and `英 / あ` with learning, delivery failures with send-again and drop, private typing, clearing learning, licenses, erasing saved data, and typing into an application's field over the local protocol. |
+| `trimasel-app` (11) | The Zenz model services with a fake downloader, the license sections, erasing saved data, and the preview images of every menu screen. |
 | `trimasel-openvr` (5) | Function-table positions, null entries, and the search order for `openvr_api`. |
 
 Useful variables:
@@ -203,7 +205,27 @@ Not in M2 (design items left for later work):
 - The `[Restart]` action when conversion stopped (Section 3.7); only the status is shown.
 - The optional click sound (Section 3.3).
 - Summoning by a SteamVR binding, tray, or hotkey (Section 3.1); the wrist button is the only way to reopen.
-- Text delivery (M4, M5) and the two-way `英 / あ` override (M3).
+- Text delivery (M4, M5) and the two-way `英 / あ` override (M3). Both were connected on 2026-12-09 (Section 8).
+
+## 8. Connections added on 2026-12-09
+
+On 2026-12-09 the keyboard was connected to the M3 to M6 crates. Design Section 3.9 describes the screens and design Section 4.1 the wiring. This section lists what changed in the M2 crates.
+
+| Crate | Change |
+|---|---|
+| `trimasel-ui` | A panel that covers the keyboard below the top bar (`PanelView`: title, note, wrapped text or six large buttons, and a row of up to five buttons), the `メニュー` button in the top bar, the status and hint of private typing, and the `英 / あ` key showing which side the word being typed is on. |
+| `trimasel-overlay` | `Menu` (the menu and its screens, behind the `MenuServices` trait). `EmitterSink` (an `OutputSink` over any `TextEmitter`). Delivery errors on `OutputSink` (`DeliveryError::Blocked` with the text that was not sent) and the notice that offers to send again or to drop. The private-typing switch (`ModelessControl`). The ASTAROT path: `KeyboardController::attach_host` takes the `HostHandle` and the `HostEvent` receiver of a `ServerRuntime`; while an application's field is open, keys go to the server and its events update the keyboard. |
+| `trimasel-app` | Builds the `SharedEngine`, one `ModelessEngine` for the keyboard and one for the server, the Generic sink (`Win32SendInputEmitter` on Windows), the `ServerRuntime`, and `AppServices` (the Zenz model, the licenses, and erasing saved data). `--render-preview` also writes every menu screen (`screen-*.png`). |
+
+Behavior:
+
+- A build for an OS other than Windows has no Generic delivery adapter. Committed text is shown on the keyboard only, and a line on standard error says so at startup.
+- An `open_keyboard` request shows a closed keyboard. When that session ends, the keyboard hides again if the request had opened it.
+- In ASTAROT mode the keyboard shows the server's composition. The first state the server reports within 1 s of a key press is shown at once; other updates take the hover-lock path of Section 3.2.
+- `閉じる ×` during an ASTAROT session ends the session with `user_dismissed`; the server keeps the draft (D6).
+- If the protocol endpoint cannot be opened, for example because another program owns it, TRIMASEL prints the reason and runs in Generic mode only.
+
+Not verified: everything in this section on Windows with SteamVR. The integration tests ran on Linux (x86_64, Rust 1.100.0) with a fake conversion server, `MockVrBackend`, a scripted `TextEmitter`, and a real protocol connection over a Unix socket.
 
 ---
 
@@ -229,7 +251,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 2. SteamVR ダッシュボードの表示中やヘッドセットのスタンバイ中は、押下中のキーを発火させずに取り消し、トリガーを一度離すまで入力を受け付けません。
 3. 配置モードがキーボードの姿勢を決めます（3.4節）。
 4. 手ごとに、コントローラーの `-Z` 軸方向（`ray_pitch_deg` で傾けられます）のレイとキーボードの交点を求めます（OpenVR では `ComputeOverlayIntersection`）。交点のテクスチャ座標をキャンバス上の点に直し、One Euro Filter で平滑化してから当たり判定にかけます。レーザーの状態機械が、ホバーの変化、トリガーの引き、離しをイベントに変えます。
-5. 発火したキーは `KeyboardController` へ渡り、`ConversionEngine` 境界越しに `KeyStroke` か `EngineAction` として送られます。確定した文字と、エンジンが使わなかったキーは `OutputSink` へ渡ります（汎用モードは M4、ASTAROT モードは M5 で実装）。
+5. 発火したキーは `KeyboardController` へ渡り、`ConversionEngine` 境界越しに `KeyStroke` か `EngineAction` として送られます。確定した文字と、エンジンが使わなかったキーは `OutputSink` へ渡ります。2026-12-09 以降、`trimasel.exe` は汎用モード用に、M4 の `TextEmitter` へ送る `EmitterSink` をコントローラーに渡します。ASTAROT モードではキーを M5 のサーバーへ送り、`OutputSink` は使いません（8節）。
 6. キャンバスは、表示内容（ホバー先、押下状態、変換中文字列、候補、状態表示）が変わったときだけ描き直し、`SetOverlayRaw` で送ります。
 7. 手ごとの小さなポインター用オーバーレイを交点に置き、短いレーザー（0.25 m）をコントローラーに追従させます。
 
@@ -251,7 +273,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 - 文節に焦点がある変換で候補が出ている間は、数字キー `1`〜`7` が候補バーの同じ番号の候補を選びます（キーに点で印が付きます）。それ以外では数字を入力します。
 - 候補バーにはエンジンの現在のページから最大7件を表示します。`▼ 他の候補` でキーの上に 3 x 5 のグリッドを開き、そのページの最大15件を表示します。
 - ホバーロック: レーザーが候補バー、グリッド、`他の候補` を指している間に、操作なしで候補が変わった場合（Zenz の再評価など）、画面上の候補を最大 1.5 秒、またはレーザーが離れるまで動かしません。固定中の候補を押すと、新しい候補一覧から同じ文字列の候補を選びます。見つからない場合は一覧を更新するだけです。
-- `英 / あ` は変換中に `TransliterateHalfAscii` を送ります。学習付きの双方向の切り替えは M3 の判定層の担当です。
+- `英 / あ` は変換中に `TransliterateHalfAscii` を送ります。学習付きの双方向の切り替えは M3 の判定層の担当です。2026-12-09 以降、キーボードの後ろにあるエンジンは M3 の `ModelessEngine` で、この操作を受けると語を英語と日本語の間で切り替え、選択を学習します（8節）。
 - `取消` は `Revert` を送り、下書きを捨てます。
 - 確定した文字は、変換中文字列の前に薄く表示します（最大24文字）。変換中文字列がない状態で `Enter` を送ると消えます。
 
@@ -306,10 +328,12 @@ cargo test --workspace
 | 試験 | 確かめること |
 |---|---|
 | `trimasel-vr`（8件） | 姿勢の計算、平面と湾曲面の交差判定の往復、表側だけの当たり、モックバックエンド。 |
-| `trimasel-ui` 単体（8件） | 配列（常設の数字行、キーの重なりなし、必須キーの存在、`記号` レイヤーに ASCII 記号32種、当たり判定の優先順位、UV 変換）、フォントの探索先、PNG のチェックサム。 |
-| `trimasel-ui` スナップショット（4件） | 9状態（待機、両手のホバー、押下ロック、複数文節の変換中文字列と候補バー、展開グリッド、記号レイヤー、Shift 固定、直接入力中の保持した下書き、文脈付きの起動待ち）の表示リストを `tests/snapshots/*.scene.txt` と比較。フォントなしのラスタの指紋がビット単位で一致すること（x86_64 で作成。debug と release のビルドで同じ値になります）。キーの状態が画素に出ること。お使いの PC のフォントで2回描いても同じ結果になり、凡例の文字が描かれること。 |
-| `trimasel-overlay` 単体（20件） | レーザーの状態機械、One Euro Filter、配置モードとグリップ移動、設定の読み込み・丸め・原子的な保存。 |
+| `trimasel-ui` 単体（11件） | 配列（常設の数字行、キーの重なりなし、必須キーの存在、`記号` レイヤーに ASCII 記号32種、当たり判定の優先順位、開いたパネルが上部バーより下の当たりをすべて受けること、UV 変換）、押せないパネルのボタン、文章の折り返し、フォントの探索先、PNG のチェックサム。 |
+| `trimasel-ui` スナップショット（4件） | 14状態（待機、両手のホバー、押下ロック、複数文節の変換中文字列と候補バー、展開グリッド、記号レイヤー、Shift 固定、直接入力中の保持した下書き、文脈付きの起動待ち、英語側の語、プライベート入力、メニュー、文章のパネル、通知）の表示リストを `tests/snapshots/*.scene.txt` と比較。フォントなしのラスタの指紋がビット単位で一致すること（x86_64 で作成。debug と release のビルドで同じ値になります）。キーの状態が画素に出ること。お使いの PC のフォントで2回描いても同じ結果になり、凡例の文字が描かれること。 |
+| `trimasel-overlay` 単体（32件） | レーザーの状態機械、One Euro Filter、配置モードとグリップ移動、設定の読み込み・丸め・原子的な保存、メニューの各画面、`TextEmitter` への送出。 |
 | `trimasel-overlay` ヘッドレス（20件） | `MockVrBackend` と台本どおりに動くエンジンで、全体の流れを確かめます。両手の入力と触覚振動、ずれによる取り消し、リピート、配置モードの切り替えと設定の保存、グリップ移動と正面復帰、下書きを残した閉じる・再表示、領域外の押下、ダッシュボードとスタンバイでの解除、ホバーロック、数字キーでの候補選択、グリッド、Shift、Enter の素通し、変化時だけの再描画、終了、起動待ち。 |
+| `trimasel-overlay` 結合（18件） | `MockVrBackend` の上で、実際の `ModelessEngine`、`SharedEngine`、`ServerRuntime` を使って全体の流れを確かめます（8節）。語ごとの言語の判定と学習付きの `英 / あ`、送出の失敗と送り直し・破棄、プライベート入力、学習の消去、ライセンス、保存データの削除、ローカルプロトコル経由でのアプリの入力欄への入力。 |
+| `trimasel-app`（11件） | 模擬のダウンローダーを使った Zenz モデルの機能、ライセンスの項目、保存データの削除、メニューの全画面のプレビュー画像。 |
 | `trimasel-openvr`（5件） | 関数テーブルの位置、空の項目、`openvr_api` の探索順。 |
 
 便利な環境変数:
@@ -412,4 +436,24 @@ M2 に含めなかったこと（後の作業に残した設計項目）:
 - 変換停止時の `[再起動]` 操作（3.7節）。今は状態の表示だけです。
 - 任意のクリック音（3.3節）。
 - SteamVR の割り当て、タスクトレイ、ホットキーからの呼び出し（3.1節）。再表示の手段は手元のボタンだけです。
-- 文字の送り先（M4、M5）と、双方向の `英 / あ` 切り替え（M3）。
+- 文字の送り先（M4、M5）と、双方向の `英 / あ` 切り替え（M3）。どちらも 2026-12-09 に接続しました（8節）。
+
+## 8. 2026-12-09 に追加した接続
+
+2026-12-09 に、キーボードを M3〜M6 のクレートにつなぎました。画面は設計書 3.9節、接続の構成は設計書 4.1節に書いています。この節は、M2 のクレートで変わった点をまとめます。
+
+| クレート | 変更 |
+|---|---|
+| `trimasel-ui` | 上部バーより下でキーボードを覆うパネル（`PanelView`: 見出し、注記、折り返した本文または大きなボタン6つ、最大5つのボタンの行）、上部バーの `メニュー` ボタン、プライベート入力の状態表示と案内文、入力中の語が英語側か日本語側かを示す `英 / あ` キーの表示。 |
+| `trimasel-overlay` | `Menu`（メニューとその画面。`MenuServices` トレイトの裏側にアプリの機能があります）。`EmitterSink`（任意の `TextEmitter` に送る `OutputSink`）。`OutputSink` の送出エラー（`DeliveryError::Blocked`。送れなかった文字を持ちます）と、送り直すか捨てるかを選ぶ通知。プライベート入力のスイッチ（`ModelessControl`）。ASTAROT の経路: `KeyboardController::attach_host` が `ServerRuntime` の `HostHandle` と `HostEvent` の受信口を受け取り、アプリの入力欄が開いている間は、キーをサーバーへ送り、サーバーのイベントでキーボードの表示を更新します。 |
+| `trimasel-app` | `SharedEngine`、キーボード用とサーバー用の `ModelessEngine`、汎用モードの送出先（Windows では `Win32SendInputEmitter`）、`ServerRuntime`、`AppServices`（Zenz モデル、ライセンス、保存データの削除）を組み立てます。`--render-preview` はメニューの全画面（`screen-*.png`）も書き出します。 |
+
+動作:
+
+- Windows 以外のビルドには汎用モードの送出部がありません。確定した文字はキーボード上に表示するだけで、起動時に標準エラー出力へその旨を1行出します。
+- `open_keyboard` の要求は、閉じているキーボードを表示します。そのセッションが終わると、要求で開いたキーボードはまた隠れます。
+- ASTAROT モードでは、サーバーの変換中文字列をキーボードに表示します。キーを押してから1秒以内にサーバーが最初に知らせた状態はすぐに表示し、それ以外の更新は 3.2節のホバーロックの経路を通します。
+- ASTAROT のセッション中に `閉じる ×` を押すと、セッションを `user_dismissed` で終えます。下書きはサーバーが保持します（D6）。
+- ほかのプログラムが使っているなどの理由でプロトコルの待ち受けを開けなかった場合、TRIMASEL は理由を出力し、汎用モードだけで動きます。
+
+未検証: この節の内容すべてについて、SteamVR が動く Windows での確認。結合試験は Linux（x86_64、Rust 1.100.0）で、模擬の変換サーバー、`MockVrBackend`、台本どおりに動く `TextEmitter`、Unix ソケット上の実際のプロトコル接続を使って実行しました。

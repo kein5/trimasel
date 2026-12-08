@@ -3,60 +3,105 @@
 //! Usage:
 //! - `trimasel` connects to SteamVR and shows the keyboard.
 //! - `trimasel --render-preview <folder>` writes PNG images of sample
-//!   keyboard states without VR (desktop preview for development).
+//!   keyboard states and of the menu's screens without VR (desktop preview
+//!   for development).
 //!
-//! M2 shows committed text on the keyboard only. Delivery to the focused
-//! window (Generic mode, M4) and to ASTAROT (M5) plug into
-//! [`trimasel_overlay::OutputSink`].
+//! What is connected here:
+//!
+//! - One conversion engine ([`SharedEngine`]) serves the keyboard and the
+//!   local protocol server. Both reach it through the no-mode-switch layer
+//!   ([`ModelessEngine`]) with one override store and one set of switches,
+//!   so the `英 / あ` choices and the private switch apply to both.
+//! - Generic mode: committed text is typed into the focused window through
+//!   `SendInput` (`trimasel_overlay::EmitterSink`).
+//! - ASTAROT mode: the local protocol server ([`ServerRuntime`]) listens
+//!   on the current user's endpoint; while an application has a field
+//!   open, the keyboard types into that field.
+//! - The optional Zenz model is checked on disk before the conversion
+//!   server starts; the menu's screens come from [`services::AppServices`].
+
+mod preview;
+mod services;
 
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
-use trimasel_conversion::{AsciiFallbackEngine, ConversionEngine, KeyStroke};
-use trimasel_overlay::{
-    EngineHost, KeyboardController, OutputSink, OverlayApp, Settings, UiLanguage,
-};
-use trimasel_platform::StoragePaths;
-use trimasel_ui::{Layout, Renderer, Strings, Theme, build_scene, png, samples, system_fonts};
+use trimasel_conversion::{AsciiFallbackEngine, ConversionEngine, SharedEngine};
+use trimasel_modeless::{ModelessControl, ModelessEngine, OverrideStore};
+use trimasel_models::ZENZ_V3_2_SMALL;
+use trimasel_overlay::{EngineHost, KeyboardController, OutputSink, OverlayApp, Settings};
+use trimasel_platform::{Downloader, StoragePaths};
+use trimasel_protocol::{ProtocolServer, ServerConfig, ServerRuntime, local};
+use trimasel_ui::{Renderer, system_fonts};
 
-/// Committed text stays on the keyboard until text delivery exists (M4,
-/// M5). Nothing is logged, so typed text never leaves the overlay.
-struct NoDelivery;
+use services::AppServices;
 
-impl OutputSink for NoDelivery {
-    fn commit_text(&mut self, _text: &str) {}
-    fn forward_key(&mut self, _key: KeyStroke) {}
+/// The conversion bundle next to `trimasel.exe`.
+#[derive(Clone, Debug)]
+struct Bundle {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    dir: std::path::PathBuf,
+    /// The bundle has the Zenz scorer (Mozkey).
+    zenz_capable: bool,
 }
 
+/// The bundled Mozc server: folder `mozc` next to `trimasel.exe`, or
+/// `TRIMASEL_MOZC_DIR`.
 #[cfg(windows)]
-fn exe_dir() -> Option<std::path::PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-}
-
-/// The conversion engine: the bundled Mozc server when it is present next
-/// to `trimasel.exe` (folder `mozc`) or in `TRIMASEL_MOZC_DIR`, otherwise
-/// direct ASCII input.
-#[cfg(windows)]
-fn make_engine(paths: &StoragePaths) -> Box<dyn ConversionEngine> {
+fn find_bundle() -> Option<Bundle> {
     use std::path::PathBuf;
-    use trimasel_conversion::{EngineFlavor, ResilientEngine, RestartPolicy};
-    use trimasel_mozc::{LAUNCHER_EXE, MozcBackendConfig, WindowsMozcBackend};
+    use trimasel_mozc::LAUNCHER_EXE;
 
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
     let dir = std::env::var_os("TRIMASEL_MOZC_DIR")
         .map(PathBuf::from)
-        .or_else(|| exe_dir().map(|d| d.join("mozc")));
-    let Some(dir) = dir.filter(|d| d.join(LAUNCHER_EXE).is_file()) else {
+        .or_else(|| exe_dir.map(|d| d.join("mozc")))
+        .filter(|d| d.join(LAUNCHER_EXE).is_file())?;
+    Some(Bundle {
+        zenz_capable: dir.join("mozc_zenz_scorer.exe").is_file(),
+        dir,
+    })
+}
+
+#[cfg(not(windows))]
+fn find_bundle() -> Option<Bundle> {
+    // The Mozc process supervisor exists only for Windows so far.
+    None
+}
+
+/// The conversion engine: the bundled Mozc server when it is present,
+/// otherwise direct ASCII input. Runs on the engine start thread: the
+/// model check reads the whole model file.
+#[cfg(windows)]
+fn make_engine(
+    paths: &StoragePaths,
+    bundle: Option<Bundle>,
+    services: &AppServices,
+) -> Box<dyn ConversionEngine> {
+    use trimasel_conversion::{EngineFlavor, ResilientEngine, RestartPolicy};
+    use trimasel_mozc::{MozcBackendConfig, WindowsMozcBackend};
+
+    let Some(bundle) = bundle else {
         eprintln!("trimasel: Japanese conversion is not installed; typing goes in directly");
         return Box::new(AsciiFallbackEngine::new());
     };
-    let flavor = if dir.join("mozc_zenz_scorer.exe").is_file() {
+    let flavor = if bundle.zenz_capable {
         EngineFlavor::Mozkey
     } else {
         EngineFlavor::UpstreamMozc
     };
-    let config = MozcBackendConfig::new(flavor, dir, paths.mozc_profile.clone());
+    let mut config = MozcBackendConfig::new(flavor, bundle.dir, paths.mozc_profile.clone());
+    if bundle.zenz_capable {
+        // Zenz is on only with a model whose size and SHA-256 match. No
+        // network is used here; a download needs the consent screen.
+        let model = services.check_at_startup();
+        config.zenz.enabled = model.is_some();
+        config.zenz_model = model.map(|m| m.path().to_path_buf());
+    }
     Box::new(ResilientEngine::new(
         Box::new(WindowsMozcBackend::windows(config)),
         RestartPolicy::default(),
@@ -64,10 +109,95 @@ fn make_engine(paths: &StoragePaths) -> Box<dyn ConversionEngine> {
 }
 
 #[cfg(not(windows))]
-fn make_engine(_paths: &StoragePaths) -> Box<dyn ConversionEngine> {
-    // The Mozc process supervisor exists only for Windows so far.
+fn make_engine(
+    _paths: &StoragePaths,
+    _bundle: Option<Bundle>,
+    _services: &AppServices,
+) -> Box<dyn ConversionEngine> {
     eprintln!("trimasel: Japanese conversion is not available on this OS yet");
     Box::new(AsciiFallbackEngine::new())
+}
+
+/// Generic mode: types committed text into the focused window.
+#[cfg(windows)]
+fn generic_sink() -> Box<dyn OutputSink> {
+    use trimasel_overlay::EmitterSink;
+    use trimasel_platform::windows::Win32SendInputEmitter;
+    Box::new(EmitterSink::new(Win32SendInputEmitter::new()))
+}
+
+/// No adapter types into other windows on this OS yet: committed text is
+/// shown on the keyboard only. Nothing is logged.
+#[cfg(not(windows))]
+fn generic_sink() -> Box<dyn OutputSink> {
+    use trimasel_conversion::KeyStroke;
+    use trimasel_overlay::DeliveryError;
+
+    struct KeyboardOnly;
+    impl OutputSink for KeyboardOnly {
+        fn commit_text(&mut self, _text: &str) -> Result<(), DeliveryError> {
+            Ok(())
+        }
+        fn forward_key(&mut self, _key: KeyStroke) -> Result<(), DeliveryError> {
+            Ok(())
+        }
+    }
+    eprintln!(
+        "trimasel: typing into other windows is not available on this OS yet; \
+         committed text stays on the keyboard"
+    );
+    Box::new(KeyboardOnly)
+}
+
+#[cfg(windows)]
+fn downloader() -> Box<dyn Downloader + Send + Sync> {
+    Box::new(trimasel_platform::windows::WinHttpDownloader::new())
+}
+
+#[cfg(not(windows))]
+fn downloader() -> Box<dyn Downloader + Send + Sync> {
+    Box::new(trimasel_platform::UnsupportedDownloader)
+}
+
+/// Stops conversion so "erase saved data" can delete its files: direct
+/// input replaces the engine, whose server stops and cannot be started
+/// again before TRIMASEL quits.
+fn stop_conversion(shared: Option<&SharedEngine>) -> Result<(), String> {
+    let Some(shared) = shared else {
+        return Ok(());
+    };
+    if shared.is_starting() {
+        // The start thread would install the engine after this.
+        return Err("conversion is still starting".into());
+    }
+    let mut direct = AsciiFallbackEngine::new();
+    let _ = direct.start();
+    shared.install(Box::new(direct));
+    Ok(())
+}
+
+/// ASTAROT mode: starts the local protocol server over `engine` and
+/// connects it to the keyboard. Without it the keyboard still works in
+/// Generic mode.
+fn start_protocol_server<E>(engine: E, controller: &mut KeyboardController) -> Option<ServerRuntime>
+where
+    E: ConversionEngine + 'static,
+{
+    let listener = local::default_endpoint()
+        .map_err(|e| e.to_string())
+        .and_then(|endpoint| local::bind(&endpoint).map_err(|e| e.to_string()));
+    match listener {
+        Ok(listener) => {
+            let server = ProtocolServer::new(engine, ServerConfig::default(), Instant::now());
+            let (runtime, events) = ServerRuntime::start(listener, server);
+            controller.attach_host(runtime.host(), events);
+            Some(runtime)
+        }
+        Err(e) => {
+            eprintln!("trimasel: other applications cannot open the keyboard in this run: {e}");
+            None
+        }
+    }
 }
 
 fn run_vr() -> Result<(), String> {
@@ -104,52 +234,68 @@ fn run_vr() -> Result<(), String> {
         None => eprintln!("trimasel: no Japanese font found; key labels will be missing"),
     }
 
-    let engine_paths = paths.clone();
-    let host = EngineHost::start_in_background(move || make_engine(&engine_paths));
-    let controller = KeyboardController::new(host, Box::new(NoDelivery));
+    // Conversion starts in the background; keys typed meanwhile go in
+    // directly (design Section 3.7).
+    let bundle = find_bundle();
+    let engine_cell: Arc<OnceLock<SharedEngine>> = Arc::default();
+    let stop_cell = engine_cell.clone();
+    let services = AppServices::new(
+        &ZENZ_V3_2_SMALL,
+        paths.clone(),
+        downloader(),
+        bundle.as_ref().is_some_and(|b| b.zenz_capable),
+        Box::new(move || stop_conversion(stop_cell.get())),
+    );
+    let (start_paths, start_services) = (paths.clone(), services.clone());
+    let mut shared = SharedEngine::start_in_background(move || {
+        make_engine(&start_paths, bundle, &start_services)
+    });
+    let _ = engine_cell.set(shared.clone());
 
     let backend = trimasel_openvr::OpenVrBackend::connect().map_err(|e| e.to_string())?;
     eprintln!(
         "trimasel: connected to SteamVR ({})",
         backend.library_path().display()
     );
-    let mut app = OverlayApp::new(
+
+    // The `英 / あ` choices. A damaged file is left as it is; this run then
+    // keeps its choices in memory only.
+    let store = OverrideStore::open(&paths.overrides_file).unwrap_or_else(|e| {
+        eprintln!("trimasel: your word choices could not be read ({e}); starting without them");
+        OverrideStore::in_memory()
+    });
+    let control = ModelessControl::new();
+    let layer = || ModelessEngine::with_control(shared.clone(), store.clone(), control.clone());
+
+    let mut controller =
+        KeyboardController::new(EngineHost::ready(Box::new(layer())), generic_sink());
+    controller.set_modeless_control(control.clone());
+    controller.set_services(Box::new(services));
+    let runtime = start_protocol_server(layer(), &mut controller);
+
+    let result = OverlayApp::new(
         backend,
         controller,
         renderer,
         settings,
         Some(paths.config_file.clone()),
     )
-    .map_err(|e| e.to_string())?;
-    app.run().map_err(|e| e.to_string())?;
-    if let Some(e) = &app.settings_error {
-        eprintln!("trimasel: settings were not saved: {e}");
-    }
-    Ok(())
-}
+    .and_then(|mut app| {
+        let result = app.run();
+        if let Some(e) = &app.settings_error {
+            eprintln!("trimasel: settings were not saved: {e}");
+        }
+        result
+    })
+    .map_err(|e| e.to_string());
 
-fn render_preview(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let settings = StoragePaths::for_current_user()
-        .ok()
-        .and_then(|p| Settings::load(&p.config_file).ok())
-        .unwrap_or_default();
-    let strings = match settings.language {
-        UiLanguage::Japanese => Strings::japanese(),
-        UiLanguage::English => Strings::english(),
-    };
-    let fonts = system_fonts(settings.font_family.clone());
-    let mut renderer = Renderer::new(fonts.as_ref());
-    let layout = Layout::standard();
-    let theme = Theme::default();
-    for (name, view) in samples::sample_views(&layout) {
-        let img = renderer.render(&build_scene(&layout, &view, &theme, &strings));
-        let path = dir.join(format!("{name}.png"));
-        std::fs::write(&path, png::encode_rgba(img.width, img.height, &img.data))
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-        println!("{}", path.display());
+    // The open field, if any, is closed for its application; then the
+    // conversion server stops.
+    if let Some(runtime) = runtime {
+        runtime.stop();
     }
-    Ok(())
+    shared.stop();
+    result
 }
 
 const HELP: &str = "\
@@ -166,7 +312,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         None => run_vr(),
         Some("--render-preview") => match args.get(1) {
-            Some(dir) => render_preview(Path::new(dir)),
+            Some(dir) => preview::render_preview(Path::new(dir)),
             None => Err("--render-preview needs a folder".into()),
         },
         Some("--help" | "-h") => {
