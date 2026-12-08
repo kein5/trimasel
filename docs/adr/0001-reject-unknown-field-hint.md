@@ -1,6 +1,6 @@
 # 0001. Reject unknown `field_hint` values at the protocol boundary
 
-Status: Proposed
+Status: Accepted (2026-12-09, PR #24)
 Authoritative language: English; the Japanese edition follows ([日本語](#日本語)).
 
 ## Context
@@ -22,7 +22,7 @@ The crates were not connected, so the difference had no effect. The acceptance r
 
 ## Decision
 
-Option 1.
+Option 1. [Pull request #24](https://github.com/kein5/trimasel/pull/24) applied it to the code as described below and was merged into `develop` on 2026-12-09. The maintainer accepted the decision on the same date.
 
 - `FieldHint` is one typed enum in `trimasel-conversion`. `trimasel-modeless` re-exports it. `FieldHint::from_protocol` was removed.
 - `trimasel-protocol` converts its own `field_hint` enum into that type with an exhaustive `match`, and `ProtocolServer` passes it to the engine through `ConversionEngine::set_field_hint`. Below the protocol decoder, no code reads a field kind from a string.
@@ -70,7 +70,7 @@ ASTAROTローカルプロトコルの`open_keyboard`は、任意の項目`field_
 
 ## 決定
 
-選択肢1を採用します。
+選択肢1を採用します。[PR #24](https://github.com/kein5/trimasel/pull/24)が次のとおりコードへ反映し、2026-12-09に`develop`へマージされました。保守担当者は同じ日にこの判断を決定済みとしました。
 
 - `FieldHint`は`trimasel-conversion`にある型付きの列挙型で、定義は1つだけです。`trimasel-modeless`はそれを再エクスポートします。`FieldHint::from_protocol`は削除しました。
 - `trimasel-protocol`は自分の`field_hint`の列挙型を網羅的な`match`でこの型に変換し、`ProtocolServer`が`ConversionEngine::set_field_hint`でエンジンに渡します。プロトコルのデコーダーより下で、入力欄の種類を文字列から読むコードはありません。
