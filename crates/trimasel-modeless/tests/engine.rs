@@ -273,3 +273,27 @@ fn clearing_learning_deletes_the_store_and_the_engine_history() {
     assert!(!report.is_complete());
     assert!(e.clear_user_history().is_err());
 }
+
+#[test]
+fn clearing_learning_deletes_a_store_file_that_could_not_be_read() {
+    let dir = fake::temp_dir("engine-clear-damaged");
+    let path = dir.join("overrides.json");
+    std::fs::write(&path, "not json").unwrap();
+    // What `trimasel.exe` does when it cannot read the file at startup.
+    let store =
+        OverrideStore::open(&path).unwrap_or_else(|_| OverrideStore::in_memory_instead_of(&path));
+    let fake = FakeEngine::default();
+    let mut e = ModelessEngine::new(fake.clone(), store);
+    let s = e.create_session().unwrap();
+    type_keys(&mut e, s, "make");
+    e.send_action(s, EngineAction::TransliterateHalfAscii)
+        .unwrap();
+    e.send_key(s, KeyStroke::plain(Key::Enter)).unwrap();
+    assert!(!e.store().is_empty());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+
+    e.clear_user_history().unwrap();
+    assert!(!path.exists());
+    assert!(e.store().is_empty());
+    assert_eq!(fake.log.lock().unwrap().clears, 1);
+}
