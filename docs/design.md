@@ -50,12 +50,12 @@ TRIMASEL lives in its own public repository ([kein5/trimasel](https://github.com
 ### 3.1 Summoning and dismissing
 
 - **ASTAROT mode summon**: ASTAROT sends an `open_keyboard` request when the user activates a text input field in VR. TRIMASEL appears in front of the user, pre-populated with field context.
-- **Standalone / Generic mode summon**: users can open TRIMASEL directly via a SteamVR input binding (controller chord), a small optional wrist/dock launcher overlay, or a system tray / desktop hotkey trigger.
+- **Standalone / Generic mode summon**: the keyboard is shown when TRIMASEL starts. While it is closed, a small `あ` button rides on the anchor controller (the left one by default); pointing the other controller's laser at it and pulling the trigger opens the keyboard again. As of M2 (2026-12-01) this wrist button is the only way to reopen the keyboard. A SteamVR input binding (controller chord) and a system tray or desktop hotkey trigger are not implemented.
 - **Dismissing**:
-  - Explicit close button (`×` / `Close`) on the keyboard frame.
+  - Explicit close button (`閉じる ×`; `Close ×` with English labels) in the top bar.
   - ASTAROT mode `close_keyboard` request when the consumer closes its text field.
-  - Optional controller dismiss action (for example clicking outside the overlay only if enabled, disabled by default to prevent accidental closure during rapid aiming).
-- **Uncommitted text on dismiss**: TRIMASEL preserves uncommitted drafts locally when closed and clears them only on commit or an explicit `Clear / Cancel` action ([D6](#d6-uncommitted-draft-behavior-on-dismiss), decided 2026-11-28).
+  - Optional dismiss by pulling the trigger while pointing away from the keyboard (`laser.dismiss_on_outside_click` in `config.json`; off by default to prevent accidental closure during rapid aiming).
+- **Uncommitted text on dismiss**: TRIMASEL preserves uncommitted drafts locally when closed and clears them only on commit or an explicit `取消` (`Clear`) action ([D6](#d6-uncommitted-draft-behavior-on-dismiss), decided 2026-11-28). A `下書きを保持中` chip shows that a kept draft is waiting.
 
 ### 3.2 Placement and attachment
 
@@ -73,39 +73,39 @@ TRIMASEL supports three placement modes, with playspace-locked as the default du
 ### 3.3 Laser input behavior
 
 - **Dual-hand laser typing**: both left and right VR controllers project independent laser rays and can press keys alternately. Single-handed typing works identically with either controller.
-- **Hit testing**: controller poses are intersected against the keyboard overlay using OpenVR `IVROverlay::ComputeOverlayIntersection`. Both controllers display a subtle ray and a distinct on-surface reticle on the hovered key.
+- **Hit testing**: controller poses are intersected against the keyboard overlay using OpenVR `IVROverlay::ComputeOverlayIntersection`. Each controller shows a short beam (0.25 m) and its own small pointer at the hit point on the keyboard surface, and the hovered key is highlighted on the canvas ([Section 4.2](#42-overlay-rendering-approach)).
 - **Press mechanics and tremor tolerance**:
-  - Trigger pull activates the hovered key; release completes the click.
-  - **Press-lock with hysteresis**: once the trigger crosses the activation threshold on key `K`, small hand tremor during the pull does not slip onto an adjacent key unless the laser moves past a generous cancel margin (for example >40% outside the key bounds), which cancels the press rather than firing the neighbor.
-  - **Feedback**: light haptic pulse on hover-enter, distinct crisp haptic pulse on press, and optional subtle click audio.
-  - **Key repeat**: holding `Backspace` or cursor arrows repeats after an initial delay (about 400 ms) at a steady interval (about 70 ms). Letter keys do not auto-repeat by default to avoid unintended romaji streams.
+  - Pulling the trigger to 0.70 or more locks the hovered key, and releasing it below 0.40 fires the key (default thresholds).
+  - **Press-lock with hysteresis**: once the trigger crosses the activation threshold on key `K`, small hand tremor during the pull does not slip onto an adjacent key unless the laser moves past a generous cancel margin (more than 40% of the key's width or height outside its bounds), which cancels the press rather than firing the neighbor.
+  - **Feedback**: light haptic pulse on hover-enter and a distinct crisp haptic pulse on press. The optional click sound is not implemented (M2, 2026-12-01).
+  - **Key repeat**: holding `BackSpace`, `←`, or `→` repeats after an initial delay (400 ms by default) at a steady interval (70 ms by default). Letter keys never repeat, to avoid unintended romaji streams.
 - **SteamVR state handling**: SteamVR suppresses application controller buttons while the SteamVR dashboard is open and reports no overlay intersection while a headset is in standby (verified in SERGULATH measurements). TRIMASEL detects dashboard visibility and pauses laser clicks cleanly instead of sticking keys in a pressed state.
 
 ### 3.4 Key layout
 
 The primary typing surface is an on-screen QWERTY layout designed for romaji input with large hit targets and clear gutters between keys:
 
-- **Top bar (overlay frame)**: drag handle, recenter button, placement-mode toggle, mode badge (`ASTAROT` or `Generic`), engine status indicator, and close button.
+- **Top bar (overlay frame)**: from left to right, the mode badge (`汎用` for Generic, or `ASTAROT`), the engine status, the drag bar, the placement-mode button (`配置`), the recenter button (`正面に戻す`), and the close button (`閉じる ×`).
 - **Preview bar**: displays preceding field context (muted, when provided by ASTAROT), current committed buffer (when editing multi-clause text before final send), and active preedit/composition text with clear segment underlines (active conversion segment highlighted).
-- **Candidate strip**: sits directly between the preview bar and the key grid to minimize eye travel. Displays horizontal conversion candidates as laser-sized buttons, with previous/next page arrows, thumbstick scrolling, and an expand toggle (`▾`) for a multi-row candidate grid when browsing deeper candidates.
+- **Candidate strip**: sits directly between the preview bar and the key grid to minimize eye travel. Displays up to 7 conversion candidates of the engine's current page as laser-sized buttons. `▼ 他の候補` opens a 3 x 5 grid over the keys with up to 15 candidates of that page. Page arrows for candidates beyond the engine's current page and thumbstick scrolling are not implemented (M2, 2026-12-01).
 - **Main key grid**:
-  - Standard QWERTY rows (`Q`–`P`, `A`–`L`, `Z`–`M`) plus essential Japanese punctuation (`,`, `.`, `ー`, `?`, `!`).
-  - Permanent top number row (`1`–`0`) above the alpha rows ([D5](#d5-qwerty-top-number-row-vs-123-layer), decided 2026-11-28); the layout engine remains row-configurable.
+  - Standard QWERTY rows (`q`–`p` with `[` `]`, `a`–`l`, `z`–`m`) plus `,`, `.`, `?`, and `!`. The keys send ASCII and the engine decides the Japanese form (for example `[` becomes `「` in Mozc). There is no separate `ー` key; `-` is in the number row.
+  - Permanent top number row (`1`–`0`, `-`, `BackSpace`) above the alpha rows ([D5](#d5-qwerty-top-number-row-vs-123-layer), decided 2026-11-28); the layout engine remains row-configurable.
   - **Action keys**:
     - `Shift`: one-shot uppercase / symbol shift (double-press for caps lock; holding is avoided as a requirement because holding with a laser pointer is awkward). The no-mode-switch layer does not look at how `Shift` was pressed: it checks whether each letter it receives is uppercase, and it never reads uppercase letters as Japanese romaji ([Section 3.6](#36-the-no-mode-switch-romaji-flow)).
-    - `123 / 記号`: switches to numbers and symbols layer (including full-width and half-width punctuation, brackets `「」`, `（）`, and common emoticons/symbols).
-    - `Space`: context-sensitive (triggers conversion or next candidate during composition; inserts an ASCII space when the active token is in English/ASCII state or no composition is active).
-    - `Backspace`: deletes last romaji/kana unit or previous character; holds to repeat.
-    - `←` / `→`: moves cursor or focused conversion segment; secondary `縮小` / `拡大` (segment shrink/extend) buttons appear when in multi-segment conversion.
+    - `記号`: switches the letter rows to a layer with all 32 ASCII symbols and keeps the number row; the same key (then `ABC`) switches back. The layer has no full-width punctuation, Japanese brackets, or emoticons of its own, because symbols are sent as ASCII keys.
+    - `Space / 変換`: context-sensitive (triggers conversion or next candidate during composition; inserts an ASCII space when the active token is in English/ASCII state or no composition is active).
+    - `BackSpace`: deletes last romaji/kana unit or previous character; holds to repeat.
+    - `←` / `→`: moves cursor or focused conversion segment. The `縮小` / `拡大` (segment shrink/extend) buttons are not implemented (M2, 2026-12-01).
     - `英 / あ` (word override key): flips the current composition word between Japanese conversion and raw Latin/English without changing a global mode.
-    - `Cancel / Esc`: reverts conversion or clears current composition.
-    - `Enter / 確定`: commits the current composition; when no composition is active, sends submit/newline (in ASTAROT mode, signals `submit_field` or inserts newline per `field_hint`).
+    - `取消` (`Clear` with English labels): reverts conversion and discards the current composition.
+    - `確定 / Enter`: commits the current composition; when no composition is active, sends submit/newline (in ASTAROT mode, signals `submit_field` or inserts newline per `field_hint`).
 
 ### 3.5 Composition and candidate display
 
 - **Immediate visual feedback**: every laser key press updates the preview bar on the next rendered frame (target <16 ms key-to-photon for key echo).
-- **Non-blocking neural rescoring**: base Mozc conversion candidates appear immediately. When Zenz context correction finishes asynchronously (or synchronously within budget), updated rankings refresh smoothly without locking input or discarding keys typed in the meantime. If a user is already aiming at a candidate button, candidate positions freeze briefly (debounce / hover-lock) so the list does not jump underneath the laser right before a click.
-- **Segment editing**: multi-clause sentences show distinct segment borders so the user can select any segment directly by pointing at it in the preview bar rather than stepping only with arrow keys.
+- **Non-blocking neural rescoring**: base Mozc conversion candidates appear immediately. When Zenz context correction finishes asynchronously (or synchronously within budget), updated rankings refresh smoothly without locking input or discarding keys typed in the meantime. If a user is already aiming at a candidate button, candidate positions freeze (hover-lock) for up to 1.5 s or until the laser leaves, so the list does not jump underneath the laser right before a click.
+- **Segment editing**: multi-clause sentences show each segment with its own underline, and the focused segment is highlighted. `←` and `→` move the focus. Selecting a segment by pointing at it in the preview bar is not implemented (M2, 2026-12-01).
 
 ### 3.6 The no-mode-switch romaji flow
 
@@ -146,11 +146,11 @@ To bridge this gap without coupling to a specific conversion engine, TRIMASEL pl
 
 ### 3.7 Error and empty states
 
-- **Engine warm-up (startup)**: the keyboard overlay opens immediately even while `mozc_server.exe` or the Zenz scorer is still initializing. The preview bar shows a non-blocking status chip ("Starting Japanese conversion...") and accepts direct ASCII or queues initial keystrokes cleanly.
-- **Conversion server failure**: if `mozc_server.exe` crashes or fails to respond within timeout, TRIMASEL automatically attempts a bounded restart (for example up to 3 retries with backoff). While unavailable, the keyboard degrades to direct ASCII input and displays an actionable notice ("Japanese conversion stopped. Typing directly in English. [Restart]"). Keystrokes are never silently dropped and the overlay never freezes.
-- **Zenz scorer failure or timeout**: if the Zenz scorer process fails to start, runs out of memory, or misses its latency budget, Mozkey/TRIMASEL falls back to standard Mozc dictionary conversion without interrupting typing, showing a subtle indicator ("Context correction off").
-- **Empty state**: when opened with an empty buffer, the preview bar displays a short hint ("Type romaji for Japanese or English") and keeps the candidate strip collapsed until text is entered.
-- **Generic mode focus notice**: displays a small badge ("Typing to focused window") so the user knows committed text goes to whichever desktop/VR window holds Windows focus.
+- **Engine warm-up (startup)**: the keyboard overlay opens immediately even while `mozc_server.exe` or the Zenz scorer is still initializing. The engine status in the top bar reads `日本語変換を起動中…` ("Starting Japanese conversion..."). Keys pressed before conversion is ready are typed as direct ASCII; they are not queued for conversion.
+- **Conversion server failure**: if `mozc_server.exe` crashes or fails to respond within timeout, TRIMASEL automatically attempts a bounded restart (3 attempts, after 250 ms, 1 s, and 4 s). While unavailable, the keyboard degrades to direct ASCII input and the engine status reads `変換停止中・英字で入力` ("Conversion stopped: typing in English"). The `[Restart]` action is not implemented (M2, 2026-12-01). Keystrokes are never silently dropped and the overlay never freezes.
+- **Zenz scorer failure or timeout**: if the Zenz scorer process fails to start, runs out of memory, or misses its latency budget, Mozkey/TRIMASEL falls back to standard Mozc dictionary conversion without interrupting typing. The "Context correction off" indicator is not implemented (M2, 2026-12-01).
+- **Empty state**: when opened with an empty buffer, the preview bar displays a short hint (`ローマ字で入力（日本語も英語もそのまま）`, "Type romaji for Japanese or English"), and the candidate strip stays empty until text is entered.
+- **Generic mode focus notice**: the mode badge in the top bar reads `汎用` ("Generic"). A separate "Typing to focused window" badge is not implemented (M2, 2026-12-01).
 
 ### 3.8 Fatigue and reach considerations
 
@@ -218,10 +218,10 @@ TRIMASEL reuses the OpenVR patterns proven in ASTAROT's VR work (dynamic loading
   - ASTAROT's VR settings panel captures an off-screen WebView2 window, which is suited to complex settings forms but introduces capture latency, higher memory overhead, and OS window-focus risks.
   - A VR keyboard requires low key-to-photon latency (<16 ms target), crisp real-time kanji candidate updates, and zero OS windows that could steal foreground focus in Generic mode.
 - **Planned rendering pipeline**:
-  - TRIMASEL renders the keyboard, preview bar, candidate strip, and hover reticles on a Rust CPU 2D canvas ([D4](#d4-overlay-2d-rendering-stack), decided 2026-11-28), redrawing only on state or hover change and uploading frames to SteamVR through a platform overlay adapter (`IVROverlay::SetOverlayTexture` or `IVROverlay::SetOverlayRaw`).
+  - TRIMASEL renders the keyboard, preview bar, candidate strip, and the highlight of the hovered element on a Rust CPU 2D canvas ([D4](#d4-overlay-2d-rendering-stack), decided 2026-11-28), redrawing only on state or hover change and uploading frames to SteamVR through a platform overlay adapter (`IVROverlay::SetOverlayTexture` or `IVROverlay::SetOverlayRaw`).
   - Text shaping and Japanese glyph rasterization support full JIS/Unicode Japanese kanji, kana, punctuation, and Latin glyphs. On Windows v1, TRIMASEL loads Windows system fonts at runtime behind an abstract font-loader interface so Linux font discovery can be plugged in later ([D8](#d8-japanese-font-sourcing-for-the-overlay), decided 2026-11-28; [Section 4.7](#47-platform-boundaries-and-linux-portability)).
   - Because SteamVR and OpenVR run on Linux as well as Windows, the overlay layout, raycast interaction, and 2D rendering core do not depend on Windows-only graphics or windowing APIs.
-  - Laser beams are drawn either as lightweight OpenVR overlays or simple ray geometry coupled to controller poses, while the active hover cursor renders directly on the keyboard texture for crisp pixel alignment.
+  - Each hand has two small OpenVR overlays of its own: a beam (`trimasel.beam.left` / `trimasel.beam.right`, 0.25 m long) that follows the controller, and a pointer (`trimasel.pointer.left` / `trimasel.pointer.right`) placed at the hit point, 3 mm in front of the keyboard surface. The pointer is not drawn on the keyboard texture: it moves every frame, and a separate overlay moves by transform only, so the 1600 x 800 canvas is uploaded only when its content changes ([m2-overlay.md](m2-overlay.md) Section 4).
 
 ### 4.3 Mozc protocol client boundary
 
@@ -400,17 +400,17 @@ Every third-party component named in this design is recorded below. No component
 | Component | Role in TRIMASEL | Known license | Source | Still needs checking |
 |---|---|---|---|---|
 | **TRIMASEL** | Standalone VR keyboard application | MIT (`Copyright (c) 2026 Keisuke Namba`) | [LICENSE](../LICENSE) | Confirm compatibility of all bundled components with MIT distribution. |
-| **koyasi777/mozkey** | First-candidate conversion server (`mozc_server.exe`, `src/session/zenz_*`, `mozc_zenz_scorer.exe`) | **BSD-3-Clause** (V1 verified 2026-11-29: repository `LICENSE` matches `google/mozc`). Fork-added files carry no separate copyright/license headers and are read as BSD-3-Clause under the repository `LICENSE` per [Section 6.3](#63-maintainer-decisions-on-v1-findings-2026-11-29). | [github.com/koyasi777/mozkey](https://github.com/koyasi777/mozkey) (`v1.1.0` `7f8af6b`, released 2026-11-11; passes 14-day rule) | Exclude the `daily` dictionary profile and Qt GUI tools (LGPL-3.0); do not reuse Mozkey's Zenz notice files; remove committed GGUF / prebuilt `llama-server.exe` in TRIMASEL's fork; confirm linked third-party set in V2; decide before M6 whether to ask the Mozkey maintainer for explicit headers. |
+| **koyasi777/mozkey** | First-candidate conversion server (`mozc_server.exe`, `src/session/zenz_*`, `mozc_zenz_scorer.exe`) | **BSD-3-Clause** (V1 verified 2026-11-29: repository `LICENSE` matches `google/mozc`). Fork-added files carry no separate copyright/license headers and are read as BSD-3-Clause under the repository `LICENSE` per [Section 6.3](#63-maintainer-decisions-on-v1-findings-2026-11-29). | [github.com/koyasi777/mozkey](https://github.com/koyasi777/mozkey) (`v1.1.0` `7f8af6b`, released 2026-11-11; passes 14-day rule) | Exclude the `daily` dictionary profile and Qt GUI tools (LGPL-3.0); do not reuse Mozkey's Zenz notice files; never bundle the GGUF model or the prebuilt `llama-server.exe` that Mozkey commits (they stay in TRIMASEL's fork by the decision on Issue #5, 2026-12-01, and `scripts/assemble-mozc-bundle.ps1` refuses every file inside the fork's source tree); confirm linked third-party set in V2; decide before M6 whether to ask the Mozkey maintainer for explicit headers. |
 | **google/mozc** (and `dictionary_oss`) | Upstream base of Mozkey and fallback conversion engine | BSD-3-Clause (`Copyright 2010-2018, Google Inc.`); `src/data/dictionary_oss/` requires **IPAdic (NAIST)** and **ICOT ("NO WARRANTY")** notices; Okinawa dictionary is public domain (V1 verified 2026-11-29). | [github.com/google/mozc](https://github.com/google/mozc) (`src/data/dictionary_oss/README.txt`) | Ship NAIST and ICOT notices with binaries (compiled dictionary data inside `mozc_server.exe` counts); confirm the actually linked third-party set from `credits_en.html` (Abseil Apache-2.0, Protobuf BSD-3-Clause, etc.) in V2; if fallback is used, pin a commit >=14 days old. |
 | **Zenz model** (`Miwa-Keita/zenz-v3.2-small-gguf`) | Optional local GPT-2-class neural model for kana-kanji context correction (downloaded by the user on demand, not bundled) | **`CC-BY-SA-4.0`** (V1 verified 2026-11-29 at revision `ef3e66e`; base model `ku-nlp/gpt2-small-japanese-char`, `CC-BY-SA-4.0`). Mozkey's `Apache-2.0` entry is outdated. | [huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf) (pinned revision `ef3e66e3665fe6a19598e6578e9b88a994b647fd`, 2026-11-07; passes 14-day rule) | Implement [D2](#d2-zenz-model-distribution-strategy) consent-based download from Hugging Face revision `ef3e66e` with the attribution text and four placement sites in [Section 6.2](#62-zenz-attribution-text-and-placement); never fetch from Mozkey's repository or MSI; re-verify on every model update. |
 | **llama.cpp** (`ggml-org/llama.cpp`) | Inference backend (`llama-server.exe`) invoked by Zenz scorer | **MIT** (`Copyright (c) 2023-2026 The ggml authors`); links vendored code including `cpp-httplib` (MIT), `nlohmann/json` (MIT), and build-dependent `stb_image` / `miniaudio` / `subprocess.h` / `xxHash` (V1 verified 2026-11-29). | [github.com/ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) (`v0.7.0` `620d222`, released 2026-10-15; passes 14-day rule) | Confirm the exact linked vendor set and any runtime/BLAS DLLs when building `llama-server.exe` from source in V2; do not rely on Mozkey's incomplete notice list. |
 | **OpenVR SDK / API** (`ValveSoftware/openvr`) | SteamVR overlay and controller pose/intersection API | BSD-3-Clause | [github.com/ValveSoftware/openvr](https://github.com/ValveSoftware/openvr) | **Decided in M2 (2026-12-01)**: `openvr_api.dll` is loaded at run time from the SteamVR installation and is not redistributed. The FFI declarations in `crates/trimasel-openvr/src/ffi.rs` follow SDK v2.15.6 headers (2026-03-27); no SDK file is included. The BSD-3-Clause notice is in `NOTICE.md` Section 7 as a precaution ([m2-overlay.md](m2-overlay.md) Section 6). |
 | **Meltype** (`yksr-melt/Meltype`) | UX inspiration only (no-mode-switch romaji idea) | GPL-3.0 | [github.com/yksr-melt/Meltype](https://github.com/yksr-melt/Meltype) | **Not adopted.** Ensure zero code, models, or dictionaries are copied (clean-room implementation only). |
 | **Overlay Japanese fonts** | Rendering Japanese kanji/kana glyphs on the overlay | Windows system fonts loaded at runtime (no bundling in v1) | [D8](#d8-japanese-font-sourcing-for-the-overlay) (decided 2026-11-28) | No font is bundled in v1; loaded behind an abstract `FontProvider` for Linux portability. M2 reads `%WINDIR%\Fonts` and the per-user folder `%LOCALAPPDATA%\Microsoft\Windows\Fonts`. If an OFL-1.1 font is bundled later, record its name, version, and license text in `NOTICE.md`. |
-| **Rust crates of the M1 conversion core** (`prost` 0.14.6, `windows-sys` 0.61.2, and their dependencies) | Protobuf encoding and Win32 bindings in `trimasel.exe` | Apache-2.0 (`prost`, `prost-derive`); MIT (`bytes`); MIT OR Apache-2.0 (others); `unicode-ident` adds Unicode-3.0 (checked 2026-12-01 from crates.io metadata) | Versions, release dates, and licenses: [m1-conversion-core.md](m1-conversion-core.md) Section 5 | Apache-2.0 and Unicode-3.0 texts are in `NOTICE.md` (M6, 2026-12-01). Crates added in M2–M5 must be added to its Rust crates table; a unit test compares it with `Cargo.lock`. |
+| **Rust crates of the M1 conversion core** (`prost` 0.14.6, `windows-sys` 0.61.2, and their dependencies) | Protobuf encoding and Win32 bindings in `trimasel.exe` | Apache-2.0 (`prost`, `prost-derive`); MIT (`bytes`); MIT OR Apache-2.0 (others); `unicode-ident` adds Unicode-3.0 (checked 2026-12-01 from crates.io metadata) | Versions, release dates, and licenses: [m1-conversion-core.md](m1-conversion-core.md) Section 5 | Apache-2.0 and Unicode-3.0 texts are in `NOTICE.md` (M6, 2026-12-01). The crates added in M2–M5 are in its Rust crates table (Section 2, 2026-12-01); a unit test compares the table with `Cargo.lock`. |
 | **Rust crates of the M2 overlay** (`tiny-skia` 0.12.0, `cosmic-text` 0.19.0, `libloading` 0.9.1, `serde` 1.0.229, `serde_json` 1.0.154, and their dependencies) | CPU 2D canvas, text shaping, runtime loading of `openvr_api`, and settings in `trimasel.exe` | BSD-3-Clause (`tiny-skia`, `tiny-skia-path`); BSD-2-Clause (`arrayref`); ISC (`libloading`); Zlib (`slotmap`); Apache-2.0 (`unicode-linebreak`); `self_cell` used under Apache-2.0 (not GPL-2.0-only); MIT or MIT OR Apache-2.0 (others) (checked 2026-12-01 from crates.io metadata) | Versions, release dates, and licenses: [m2-overlay.md](m2-overlay.md) Section 6 | Listed with their notices in `NOTICE.md` Section 2 (2026-12-01). |
 | **Microsoft Visual C++ runtime** (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` 14.44.35211) | Copied next to `mozc_server.exe` by `scripts/assemble-mozc-bundle.ps1` so the conversion server runs without the Visual C++ Redistributable | Microsoft redistributable files (not open source); Visual Studio license terms for distributable code | V2 bundle inventory (Issue #3) | Confirm the redistribution terms of the toolchain used (portable MSVC 14.44, V2 decision 3), or link the C++ runtime statically; pending item in `NOTICE.md` ([m6-beta-packaging.md](m6-beta-packaging.md) Section 6). |
-| **Rust crates of the M5 local protocol** (`serde` 1.0.229, `serde_json` 1.0.154, and their dependencies `serde_core`, `serde_derive`, `itoa`, `memchr`, `zmij`, `syn` 3.0.10) | JSON encoding of the ASTAROT local protocol in `trimasel.exe` | MIT OR Apache-2.0; `memchr` Unlicense OR MIT; `zmij` MIT (checked 2026-12-01 from crates.io metadata and the packaged license files) | Versions, release dates, and licenses: [m5-local-protocol.md](m5-local-protocol.md) Section 7 | Add their license texts to `NOTICE.md` before binaries are distributed (M6). |
+| **Rust crates of the M5 local protocol** (`serde` 1.0.229, `serde_json` 1.0.154, and their dependencies `serde_core`, `serde_derive`, `itoa`, `memchr`, `zmij`, `syn` 3.0.10) | JSON encoding of the ASTAROT local protocol in `trimasel.exe` | MIT OR Apache-2.0; `memchr` Unlicense OR MIT; `zmij` MIT (checked 2026-12-01 from crates.io metadata and the packaged license files) | Versions, release dates, and licenses: [m5-local-protocol.md](m5-local-protocol.md) Section 7 | Listed with their notices in `NOTICE.md` Section 2 (2026-12-01); `serde_derive` and `syn` are marked as build only. |
 | **English lexicon** (`crates/trimasel-modeless/data/english.txt`) | Assisting no-mode-switch English/Japanese decision | **MIT** as part of TRIMASEL (M3, 2026-12-01): written for TRIMASEL by topic; not copied or derived from any third-party word list | [m3-modeless-romaji.md](m3-modeless-romaji.md) Section 8 | None: the list has no third-party data, and `NOTICE.md` Section 7 records that no separate notice is needed. By maintainer decision ([Issue #8](https://github.com/kein5/trimasel/issues/8), 2026-12-02), TRIMASEL keeps this hand-written list, adds words topic by topic, and adopts no external word list ([Section 5.2](#52-dictionary-and-data-files)). |
 
 ### 6.1 V1 license audit findings and handling rules (2026-11-29)
@@ -436,7 +436,7 @@ Verification Item V1 ([Issue #2](https://github.com/kein5/trimasel/issues/2)) co
    - **BSD-3-Clause**: keep `LICENSE` in the fork source; reproduce the Google copyright notice, conditions, and disclaimer in `NOTICE.md` and the license screen; do not use Google's name for endorsement; include attribution for Mozkey additions (for example `Includes code from Mozkey (https://github.com/koyasi777/mozkey), distributed under the same BSD-3-Clause terms as Mozc.`).
    - **Dictionary notices**: include the IPAdic (NAIST) copyright notice/terms and ICOT "NO WARRANTY" text with every binary carrying compiled `dictionary_oss` data; Okinawa dictionary is public domain (notice recommended).
    - **Exclusions**: do **not** build or use the `daily` dictionary profile (uncleared third-party rights in Mozkey's `DICTIONARY_NOTICES.md`) and do **not** ship Qt GUI tools (LGPL-3.0). Build from source with the OSS dictionary only, and verify in V2 that `mozc_server.exe` and `mozc_zenz_scorer.exe` link no Qt libraries.
-   - **Notice hygiene**: do **not** reuse Mozkey's `src/win32/installer/zenz_runtime/licenses/` files (outdated Zenz notice and incomplete `llama.cpp` vendor list). Remove the committed GGUF model and prebuilt `llama-server.exe` in TRIMASEL's fork and build `llama-server.exe` from source in V2.
+   - **Notice hygiene**: do **not** reuse Mozkey's `src/win32/installer/zenz_runtime/licenses/` files (outdated Zenz notice and incomplete `llama.cpp` vendor list). Never bundle the committed GGUF model or the prebuilt `llama-server.exe`: they stay in TRIMASEL's fork (decision on Issue #5, 2026-12-01), `scripts/assemble-mozc-bundle.ps1` refuses every file that lies inside the fork's source tree, and `llama-server.exe` is built from source ([m1-conversion-core.md](m1-conversion-core.md)).
    - **14-day rule candidates confirmed in V1 (as of 2026-11-29)**: Mozkey `v1.1.0` (`7f8af6b`, 2026-11-11, 18 days — pass; do not pin `main`), Zenz `ef3e66e` (2026-11-07, 22 days — pass), `llama.cpp` `v0.7.0` (`620d222`, 2026-10-15, 45 days — pass), Bazel `9.0.2` (2026-04-09, 234 days — pass). Visual Studio / MSVC, Windows SDK, Python, and WiX versions are checked in V2.
 
 ### 6.2 Zenz attribution text and placement
@@ -755,12 +755,12 @@ TRIMASELは独立した公開リポジトリ（[kein5/trimasel](https://github.c
 ### 3.1 呼び出しと終了
 
 - **ASTAROTモードでの呼び出し**: VR内で利用者がASTAROTの入力欄を選ぶと、ASTAROTが`open_keyboard`要求を送ります。TRIMASELは入力欄の文脈を受け取った状態で視界の正面に表示されます。
-- **単独／汎用モードでの呼び出し**: SteamVRの入力バインディング（コントローラーの同時押し）、任意の手首／ドックランチャーオーバーレイ、またはタスクトレイ／デスクトップのホットキーから直接呼び出せます。
+- **単独／汎用モードでの呼び出し**: TRIMASELを起動すると、キーボードを表示します。閉じている間は、基準側のコントローラー（既定では左）に小さな`あ`ボタンが付きます。反対の手のレーザーで指してトリガーを引くと、キーボードが再び開きます。M2（2026-12-01）の時点で、再表示の手段はこの手元のボタンだけです。SteamVRの入力バインディング（コントローラーの同時押し）と、タスクトレイやデスクトップのホットキーからの呼び出しは実装していません。
 - **閉じる操作**:
-  - キーボード枠の閉じるボタン（`×`／`閉じる`）。
+  - 上部バーの閉じるボタン（`閉じる ×`。英語表示では`Close ×`）。
   - 利用先アプリが入力欄を閉じたときのASTAROTモード`close_keyboard`要求。
-  - オーバーレイ外を押して閉じる操作は誤操作を防ぐため既定では無効とし、設定で有効化できる形にします。
-- **未確定文字が残っているときの終了動作**: キーボードを閉じても未確定文字をローカルに下書きとして保持し、確定または明示的な`クリア／キャンセル`操作で消去します（[D6](#d6-閉じる操作時の未確定下書きの扱い)、2026-11-28決定済み）。
+  - キーボードの外を指してトリガーを引くと閉じる操作は、誤操作を防ぐため既定では無効です。`config.json`の`laser.dismiss_on_outside_click`で有効にできます。
+- **未確定文字が残っているときの終了動作**: キーボードを閉じても未確定文字をローカルに下書きとして保持し、確定または明示的な`取消`（英語表示では`Clear`）の操作で消去します（[D6](#d6-閉じる操作時の未確定下書きの扱い)、2026-11-28決定済み）。保持している下書きがあるときは、`下書きを保持中`と表示します。
 
 ### 3.2 配置と追従方式
 
@@ -778,39 +778,39 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
 ### 3.3 レーザー入力の振る舞い
 
 - **両手レーザー入力**: 左右のVRコントローラーが独立してレーザーを出し、交互にキーを押せます。片手のみでの入力も同様に動作します。
-- **当たり判定**: OpenVRの`IVROverlay::ComputeOverlayIntersection`でコントローラー姿勢とオーバーレイの交点を計算します。各コントローラーには細い光線と、狙っているキー上の明確な照準カーソルを表示します。
+- **当たり判定**: OpenVRの`IVROverlay::ComputeOverlayIntersection`でコントローラー姿勢とオーバーレイの交点を計算します。各コントローラーには短い光線（0.25 m）と、キーボード面の交点に置く手ごとの小さなポインターを表示し、狙っているキーはキャンバス上で強調表示します（[4.2節](#42-オーバーレイ描画方式)）。
 - **押下判定と手ブレ対策**:
-  - トリガーを引くとホバー中のキーが反応し、離すと1回の入力として確定します。
-  - **押下ロックとヒステリシス**: トリガーが閾値を超えた瞬間にキー`K`を固定し、引き切る際の手ブレで隣キーへ滑らないようにします。キー領域から大きく外れた場合（例: キー幅の40%以上外れた場合）は隣キーを押すのではなく押下をキャンセルします。
-  - **フィードバック**: キー上に乗ったときの弱い触覚振動、押下時の明瞭な振動、任意の控えめなクリック音を提供します。
-  - **キーリピート**: `Backspace`とカーソル移動キーは長押しリピートに対応します（開始遅延 約400 ms、間隔 約70 ms）。文字キーは意図しないローマ字連続入力を防ぐため既定ではリピートしません。
+  - トリガーを0.70以上引くとホバー中のキーを固定し、0.40未満まで離すとそのキーを入力します（既定のしきい値）。
+  - **押下ロックとヒステリシス**: トリガーが閾値を超えた瞬間にキー`K`を固定し、引き切る際の手ブレで隣キーへ滑らないようにします。キー領域から大きく外れた場合（キーの幅または高さの40%を超えて外れた場合）は、隣キーを押すのではなく押下をキャンセルします。
+  - **フィードバック**: キー上に乗ったときの弱い触覚振動と、押下時の明瞭な振動を提供します。任意のクリック音は実装していません（M2、2026-12-01）。
+  - **キーリピート**: `BackSpace`、`←`、`→`は長押しリピートに対応します（既定の開始遅延は400 ms、間隔は70 ms）。文字キーは、意図しないローマ字の連続入力を防ぐためリピートしません。
 - **SteamVR状態への配慮**: SteamVRダッシュボード表示中はアプリ側へボタン入力が届かず、ヘッドセットのスタンバイ中は`ComputeOverlayIntersection`が交点を返しません（SERGULATHの実測で確認済み）。ダッシュボード表示を検知した際は押下状態を安全に解除し、キーが押しっぱなしにならないようにします。
 
 ### 3.4 キー配列
 
 ローマ字入力に最適化したQWERTY配列を採用し、レーザーの揺れを吸収できる十分なキー面積とキー間余白を確保します。
 
-- **上部バー（フレーム）**: 移動ハンドル、正面再配置ボタン、配置モード切替、出力モード表示（`ASTAROT`または`汎用`）、変換エンジン状態表示、閉じるボタン。
+- **上部バー（フレーム）**: 左から、出力モード表示（`汎用`または`ASTAROT`）、変換エンジンの状態表示、移動用のバー、配置モードのボタン（`配置`）、正面に戻すボタン（`正面に戻す`）、閉じるボタン（`閉じる ×`）。
 - **プレビューバー**: ASTAROTから受け取ったカーソル前の文脈（控えめな色）、確定済みバッファ（送信前の複数文節編集時）、変換中の未確定文字列を文節下線付きで表示します（注目文節を強調表示）。
-- **候補バー**: 視線移動を最小化するため、プレビューバーとキー配列の間に水平配置します。レーザーで押しやすい大きさの候補ボタン、ページ送り矢印、スティックによるスクロール、さらに多くの候補を一覧できる展開ボタン（`▾`）を備えます。
+- **候補バー**: 視線移動を最小化するため、プレビューバーとキー配列の間に水平配置します。エンジンの現在のページの候補を最大7個、レーザーで押しやすい大きさのボタンで表示します。`▼ 他の候補`を押すと、キーの上に3行5列のグリッドを開き、そのページの候補を最大15個表示します。エンジンの現在のページより先の候補へ進むページ送り矢印と、スティックによるスクロールは実装していません（M2、2026-12-01）。
 - **メインキー領域**:
-  - 標準QWERTYの3段（`Q`〜`P`、`A`〜`L`、`Z`〜`M`）に加え、日本語入力で頻出する記号（`、`、`。`、`ー`、`?`、`!`）を配置します。
-  - 最上段に常設の数字列（`1`〜`0`）を配置します（[D5](#d5-qwerty最上段の数字列常設か123レイヤーか)、2026-11-28決定済み）。レイアウトエンジン自体は可変段数に対応させます。
+  - 標準QWERTYの3段（`q`〜`p`と`[` `]`、`a`〜`l`、`z`〜`m`）に加え、`,`、`.`、`?`、`!`を配置します。キーはASCIIの文字を送り、日本語での形はエンジンが決めます（たとえばMozcでは`[`が`「`になります）。`ー`専用のキーはなく、`-`は数字列にあります。
+  - 最上段に常設の数字列（`1`〜`0`、`-`、`BackSpace`）を配置します（[D5](#d5-qwerty最上段の数字列常設か123レイヤーか)、2026-11-28決定済み）。レイアウトエンジン自体は可変段数に対応させます。
   - **機能キー**:
     - `Shift`: 1文字限りの大文字／記号シフト（2回押しで固定。レーザー操作で押しっぱなしを要求しない設計にします）。モード切替なしの判定層は`Shift`の押し方を見ず、受け取った文字が大文字かどうかで判断し、大文字は日本語のローマ字として読みません（[3.6節](#36-モード切替なしローマ字入力の設計mozcの到達範囲と追加実装の境界)）。
-    - `123 / 記号`: 数字・全角／半角記号・括弧（`「」`、`（）`）・よく使う記号レイヤーへ切り替えます。
-    - `Space`: 状態依存（日本語変換中は変換／次候補、英語判定中または未変換時は半角スペース挿入）。
-    - `Backspace`: 直前のローマ字／かな、または確定文字を1文字削除（長押しリピート対応）。
-    - `←` / `→`: カーソル移動または注目文節の移動。複数文節の変換中は文節の`縮小`／`拡大`ボタンを補助表示します。
+    - `記号`: 文字の段を、ASCIIの記号32種すべてを並べたレイヤーに切り替えます。数字列はそのまま残り、同じキー（表示は`ABC`に変わります）で元に戻ります。記号はASCIIのキーとして送るため、このレイヤーに全角記号、日本語の括弧、顔文字は置いていません。
+    - `Space / 変換`: 状態依存（日本語変換中は変換／次候補、英語判定中または未変換時は半角スペース挿入）。
+    - `BackSpace`: 直前のローマ字／かな、または確定文字を1文字削除（長押しリピート対応）。
+    - `←` / `→`: カーソル移動または注目文節の移動。文節の`縮小`／`拡大`ボタンは実装していません（M2、2026-12-01）。
     - `英 / あ`（語単位の切替キー）: 全体の入力モードを変えず、現在の未確定語だけを日本語変換と英数字（生のローマ字）の間で即座に切り替えます。
-    - `キャンセル / Esc`: 変換の取り消し、または未確定文字列のクリア。
-    - `Enter / 確定`: 未確定文字列を確定します。未確定がない場合は送信または改行を行います（ASTAROTモードでは`field_hint`に応じて`submit_field`送信または改行）。
+    - `取消`（英語表示では`Clear`）: 変換を取り消し、未確定文字列を破棄します。
+    - `確定 / Enter`: 未確定文字列を確定します。未確定がない場合は送信または改行を行います（ASTAROTモードでは`field_hint`に応じて`submit_field`送信または改行）。
 
 ### 3.5 変換中表示と候補表示
 
 - **即時フィードバック**: キー押下の反響は次フレームでプレビューバーへ反映します（目標: キー押下から表示更新まで16 ms未満）。
-- **入力を止めない文脈補正**: まずMozcの基本候補を即座に表示し、Zenzの文脈補正が終わり次第、入力を止めずに候補順位を更新します。利用者が候補ボタンを狙ってレーザーを乗せている間は、押下直前の候補飛びを防ぐためにホバーロック（一時的な並び替え保留）を掛けます。
-- **文節の直接選択**: プレビューバー上の各文節をレーザーで直接押せるようにし、矢印キー連打なしで任意の文節を修正できます。
+- **入力を止めない文脈補正**: まずMozcの基本候補を即座に表示し、Zenzの文脈補正が終わり次第、入力を止めずに候補順位を更新します。利用者が候補ボタンを狙ってレーザーを乗せている間は、押下直前の候補飛びを防ぐため、最大1.5秒間、またはレーザーが離れるまで、候補の並びを固定します（ホバーロック）。
+- **文節の編集**: 複数文節の文は、文節ごとに下線を引き、注目文節を強調表示します。注目文節は`←`と`→`で移します。プレビューバー上の文節をレーザーで直接選ぶ操作は実装していません（M2、2026-12-01）。
 
 ### 3.6 モード切替なしローマ字入力の設計（Mozcの到達範囲と追加実装の境界）
 
@@ -851,11 +851,11 @@ Mozc標準機能だけでは、Meltypeのような自然な日英自動判別は
 
 ### 3.7 エラー状態と空状態
 
-- **起動・ウォームアップ中**: `mozc_server.exe`やZenzスコアラーの初期化中でもキーボード自体は即座に表示します。プレビューバーに「日本語変換を準備中...」と控えめに示し、直接の英数字入力や初期打鍵の受け付けを止めません。
-- **変換サーバー異常終了時**: `mozc_server.exe`が落ちたか応答が途切れた場合、回数上限と待機間隔を設けて自動再起動します（例: 最大3回）。復旧までの間は直接の英数字入力へ安全に縮退し、「日本語変換が停止しました。英数字で直接入力できます。［再起動］」と案内を出します。入力を取りこぼしたりオーバーレイを固まらせたりしません。
-- **Zenzスコアラーの障害・タイムアウト時**: スコアラーが起動できない、メモリ不足、または応答遅延を超えた場合は、打鍵を止めずにMozc標準の辞書変換へ切り替えます。状態表示に「文脈補正オフ」と簡潔に示します。
-- **空状態**: 入力が空のときはプレビューバーに案内（「ローマ字で日本語と英語を入力できます」）を出し、候補バーは畳んで視界を広く保ちます。
-- **汎用モードのフォーカス案内**: 汎用モード中は「フォーカス中のウィンドウへ入力します」と小さく表示し、送信先を明示します。
+- **起動・ウォームアップ中**: `mozc_server.exe`やZenzスコアラーの初期化中でもキーボード自体は即座に表示します。上部バーの状態表示に`日本語変換を起動中…`と示します。変換の準備が整う前に押したキーは、直接の英数字入力として入り、変換待ちにはなりません。
+- **変換サーバー異常終了時**: `mozc_server.exe`が落ちたか応答が途切れた場合、回数上限と待機間隔を設けて自動再起動します（3回。250 ms後、1秒後、4秒後）。復旧までの間は直接の英数字入力へ安全に縮退し、状態表示に`変換停止中・英字で入力`と示します。`［再起動］`の操作は実装していません（M2、2026-12-01）。入力を取りこぼしたりオーバーレイを固まらせたりしません。
+- **Zenzスコアラーの障害・タイムアウト時**: スコアラーが起動できない、メモリ不足、または応答遅延を超えた場合は、打鍵を止めずにMozc標準の辞書変換へ切り替えます。「文脈補正オフ」の表示は実装していません（M2、2026-12-01）。
+- **空状態**: 入力が空のときはプレビューバーに案内（`ローマ字で入力（日本語も英語もそのまま）`）を出します。候補バーは、文字を入力するまで空のままです。
+- **汎用モードのフォーカス案内**: 上部バーの出力モード表示が`汎用`になります。「フォーカス中のウィンドウへ入力します」という別の表示は実装していません（M2、2026-12-01）。
 
 ### 3.8 疲労と到達距離への配慮
 
@@ -923,10 +923,10 @@ ASTAROTのVR実装で実証済みのパターン（`openvr_api.dll`の動的読�
   - ASTAROTのVR設定画面はオフスクリーンのWebView2を撮影する方式ですが、キーボード用途ではキャプチャ遅延、メモリ消費、OSウィンドウのフォーカス奪取リスクが問題になります。
   - VRキーボードでは低い入力遅延（目標16 ms未満）、高精細な漢字候補描画、そして汎用モードで送信先アプリのフォーカスを絶対に奪わない構造が必要です。
 - **描画パイプラインの方針**:
-  - キーボード、プレビューバー、候補バー、照準カーソルをRustのCPU 2Dキャンバスへ描画し（状態やホバーが変わったときのみ再描画。[D4](#d4-オーバーレイの2d描画方式)、2026-11-28決定済み）、プラットフォーム側のオーバーレイアダプター経由でSteamVRへ転送します（`IVROverlay::SetOverlayTexture`または`IVROverlay::SetOverlayRaw`）。
+  - キーボード、プレビューバー、候補バー、ホバー中の要素の強調表示をRustのCPU 2Dキャンバスへ描画し（状態やホバーが変わったときのみ再描画。[D4](#d4-オーバーレイの2d描画方式)、2026-11-28決定済み）、プラットフォーム側のオーバーレイアダプター経由でSteamVRへ転送します（`IVROverlay::SetOverlayTexture`または`IVROverlay::SetOverlayRaw`）。
   - 日本語の漢字・かな・記号・英字を鮮明に描画できるテキストシェーピングとグリフ描画を使用します。Windows v1ではWindowsシステムフォントを実行時に読み込みますが、将来のLinuxフォント構成へ差し替えられるようフォント読み込み層を抽象化します（[D8](#d8-オーバーレイ用日本語フォントの供給方式)、2026-11-28決定済み。[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。
   - SteamVRとOpenVRはLinuxにも存在するため、オーバーレイのレイアウト、レーザー交点制御、2D描画の中核はWindows専用の描画・ウィンドウAPIへ結び付けません。
-  - レーザー光線は軽量なOpenVRオーバーレイまたはコントローラー姿勢に基づく線分として描画し、照準カーソルはキーボード面テクスチャ上へ直接描いてピクセル精度のズレを防ぎます。
+  - 手ごとに小さなOpenVRオーバーレイを2つ持ちます。コントローラーに追従する光線（`trimasel.beam.left`／`trimasel.beam.right`、長さ0.25 m）と、交点に置くポインター（`trimasel.pointer.left`／`trimasel.pointer.right`、キーボード面の3 mm手前）です。ポインターはキーボード面のテクスチャには描きません。ポインターは毎フレーム動きますが、独立したオーバーレイなら姿勢の更新だけで動かせるため、1600 x 800のキャンバスを転送するのは内容が変わったときだけで済みます（[m2-overlay.md](m2-overlay.md) 4節）。
 
 ### 4.3 Mozcプロトコルクライアント境界
 
@@ -1105,17 +1105,17 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
 | コンポーネント | TRIMASELでの役割 | 既知のライセンス | 出典 | 要確認事項 |
 |---|---|---|---|---|
 | **TRIMASEL** | VRキーボード本体 | MIT（`Copyright (c) 2026 Keisuke Namba`） | [LICENSE](../LICENSE) | 同梱する全コンポーネントとMIT配布の両立性を確認。 |
-| **koyasi777/mozkey** | 第1候補の変換サーバー（`mozc_server.exe`、`src/session/zenz_*`、`mozc_zenz_scorer.exe`） | **BSD-3-Clause**（V1確認済み 2026-11-29: リポジトリの`LICENSE`は`google/mozc`と同一）。フォーク追加分には独自のライセンス／著作権ヘッダーがないため、[6.3節](#63-v1監査結果に対する保守担当者の判断2026-11-29)の判断により当面リポジトリの`LICENSE`に従いBSD-3-Clauseと読む。 | [github.com/koyasi777/mozkey](https://github.com/koyasi777/mozkey)（`v1.1.0` `7f8af6b`、2026-11-11公開。14日ルール適合） | `daily`辞書プロファイルとQtのGUIツール（LGPL-3.0）を除外する。MozkeyのZenz表記ファイルを流用しない。TRIMASELのフォークではコミット済みのGGUFとビルド済み`llama-server.exe`を除外する。リンクされるサードパーティ部品をV2で確定する。保守担当者へ明示ヘッダーを依頼するかはM6配布前に判断する。 |
+| **koyasi777/mozkey** | 第1候補の変換サーバー（`mozc_server.exe`、`src/session/zenz_*`、`mozc_zenz_scorer.exe`） | **BSD-3-Clause**（V1確認済み 2026-11-29: リポジトリの`LICENSE`は`google/mozc`と同一）。フォーク追加分には独自のライセンス／著作権ヘッダーがないため、[6.3節](#63-v1監査結果に対する保守担当者の判断2026-11-29)の判断により当面リポジトリの`LICENSE`に従いBSD-3-Clauseと読む。 | [github.com/koyasi777/mozkey](https://github.com/koyasi777/mozkey)（`v1.1.0` `7f8af6b`、2026-11-11公開。14日ルール適合） | `daily`辞書プロファイルとQtのGUIツール（LGPL-3.0）を除外する。MozkeyのZenz表記ファイルを流用しない。MozkeyがコミットしているGGUFモデルとビルド済み`llama-server.exe`は同梱しない（Issue #5の判断（2026-12-01）によりTRIMASELのフォークには残し、`scripts/assemble-mozc-bundle.ps1`がフォークのソースツリー内のファイルをすべて拒否する）。リンクされるサードパーティ部品をV2で確定する。保守担当者へ明示ヘッダーを依頼するかはM6配布前に判断する。 |
 | **google/mozc**（および`dictionary_oss`） | Mozkeyの上流基盤および代替変換エンジン | BSD-3-Clause（`Copyright 2010-2018, Google Inc.`）。`src/data/dictionary_oss/`は**IPAdic（NAIST）**と**ICOT（「NO WARRANTY」）**の表記が必要、沖縄辞書はパブリックドメイン（V1確認済み 2026-11-29）。 | [github.com/google/mozc](https://github.com/google/mozc)（`src/data/dictionary_oss/README.txt`） | バイナリへNAIST・ICOT表記を添える（`mozc_server.exe`に組み込まれた辞書データも対象）。`credits_en.html`記載のサードパーティ部品（Abseil Apache-2.0、Protobuf BSD-3-Clause等）のうち実際にリンクされる範囲をV2で確定する。代替構成を使う場合は14日以上前のコミットに固定する。 |
 | **Zenzモデル**（`Miwa-Keita/zenz-v3.2-small-gguf`） | かな漢字文脈補正用のローカルGPT-2相当ニューラルモデル（利用者が任意でダウンロード、非同梱） | **`CC-BY-SA-4.0`**（V1確認済み 2026-11-29、リビジョン`ef3e66e`。基盤モデル`ku-nlp/gpt2-small-japanese-char`も`CC-BY-SA-4.0`）。Mozkeyの`Apache-2.0`表記は古い。 | [huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（固定リビジョン`ef3e66e3665fe6a19598e6578e9b88a994b647fd`、2026-11-07。14日ルール適合） | Hugging Faceのリビジョン`ef3e66e`から[6.2節](#62-zenzモデルの帰属表示文面と表示場所)の帰属表示と4か所の表示場所を満たして[D2](#d2-zenzモデルの配布方式)を実装する。MozkeyのリポジトリやMSIからは取得しない。モデルを更新するたびに再確認する。 |
 | **llama.cpp**（`ggml-org/llama.cpp`） | Zenzスコアラーが呼び出す推論バックエンド（`llama-server.exe`） | **MIT**（`Copyright (c) 2023-2026 The ggml authors`）。同梱の`cpp-httplib`（MIT）、`nlohmann/json`（MIT）およびビルド構成に応じた`stb_image`／`miniaudio`／`subprocess.h`／`xxHash`をリンク（V1確認済み 2026-11-29）。 | [github.com/ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp)（`v0.7.0` `620d222`、2026-10-15公開。14日ルール適合） | V2で`llama-server.exe`をソースからビルドする際、リンクされる同梱部品とランタイム／BLAS DLLの正確な一覧を確定する。Mozkeyの不完全な表記一覧は流用しない。 |
 | **OpenVR SDK / API**（`ValveSoftware/openvr`） | SteamVRオーバーレイおよびコントローラー姿勢・交点API | BSD-3-Clause | [github.com/ValveSoftware/openvr](https://github.com/ValveSoftware/openvr) | **M2で決定（2026-12-01）**: `openvr_api.dll`は実行時にSteamVRのインストール先から読み込み、再配布しない。`crates/trimasel-openvr/src/ffi.rs`のFFI宣言はSDK v2.15.6（2026-03-27）のヘッダーに従い、SDKのファイルは含めない。念のためBSD-3-Clauseの表示を`NOTICE.md` 7節に載せている（[m2-overlay.md](m2-overlay.md) 6節）。 |
 | **Meltype**（`yksr-melt/Meltype`） | UX着想元のみ（モード切替なしローマ字入力のアイデア） | GPL-3.0 | [github.com/yksr-melt/Meltype](https://github.com/yksr-melt/Meltype) | **不採用**。コード・モデル・辞書を一切流用しないクリーンルーム設計を徹底。 |
 | **オーバーレイ用日本語フォント** | オーバーレイ上の漢字・かな描画 | Windowsシステムフォントを実行時に利用（v1は非同梱） | [D8](#d8-オーバーレイ用日本語フォントの供給方式)（2026-11-28決定済み） | v1では同梱せず、Linux移植性のため抽象化した`FontProvider`越しに読み込む。M2は`%WINDIR%\Fonts`と利用者別の`%LOCALAPPDATA%\Microsoft\Windows\Fonts`を読む。将来OFL-1.1フォントを同梱する場合は名称・版・全文を`NOTICE.md`へ記録。 |
-| **M1 変換中核の Rust クレート**（`prost` 0.14.6、`windows-sys` 0.61.2 とその依存） | `trimasel.exe` 内の Protobuf の符号化と Win32 呼び出し | Apache-2.0（`prost`、`prost-derive`）、MIT（`bytes`）、MIT OR Apache-2.0（その他）。`unicode-ident` は Unicode-3.0 も加わる（2026-12-01 に crates.io の情報で確認） | 版、公開日、ライセンス: [m1-conversion-core.md](m1-conversion-core.md) 5節 | Apache-2.0 と Unicode-3.0 の本文は `NOTICE.md` に掲載済み（M6、2026-12-01）。M2〜M5 で追加するクレートは同ファイルの Rust クレートの表へ加える。単体試験が `Cargo.lock` と照合する。 |
+| **M1 変換中核の Rust クレート**（`prost` 0.14.6、`windows-sys` 0.61.2 とその依存） | `trimasel.exe` 内の Protobuf の符号化と Win32 呼び出し | Apache-2.0（`prost`、`prost-derive`）、MIT（`bytes`）、MIT OR Apache-2.0（その他）。`unicode-ident` は Unicode-3.0 も加わる（2026-12-01 に crates.io の情報で確認） | 版、公開日、ライセンス: [m1-conversion-core.md](m1-conversion-core.md) 5節 | Apache-2.0 と Unicode-3.0 の本文は `NOTICE.md` に掲載済み（M6、2026-12-01）。M2〜M5 で追加したクレートは同ファイルの Rust クレートの表（2節）に掲載済み（2026-12-01）。単体試験がこの表を `Cargo.lock` と照合する。 |
 | **M2 オーバーレイの Rust クレート**（`tiny-skia` 0.12.0、`cosmic-text` 0.19.0、`libloading` 0.9.1、`serde` 1.0.229、`serde_json` 1.0.154 とその依存） | `trimasel.exe` 内の CPU 2D キャンバス、文字の整形、`openvr_api` の実行時読み込み、設定 | BSD-3-Clause（`tiny-skia`、`tiny-skia-path`）、BSD-2-Clause（`arrayref`）、ISC（`libloading`）、Zlib（`slotmap`）、Apache-2.0（`unicode-linebreak`）、`self_cell` は Apache-2.0 を選択（GPL-2.0-only は選ばない）、その他は MIT または MIT OR Apache-2.0（2026-12-01 に crates.io の情報で確認） | 版、公開日、ライセンス: [m2-overlay.md](m2-overlay.md) 6節 | `NOTICE.md` 2節に表記とともに掲載済み（2026-12-01）。 |
 | **Microsoft Visual C++ ランタイム**（`msvcp140.dll`、`vcruntime140.dll`、`vcruntime140_1.dll` 14.44.35211） | Visual C++ 再頒布可能パッケージなしで変換サーバーを動かすため、`scripts/assemble-mozc-bundle.ps1` が `mozc_server.exe` の隣へコピーする | Microsoft の再頒布可能ファイル（オープンソースではない）。Visual Studio のライセンスが定める再頒布可能コードの条件 | V2 のバンドル一覧（Issue #3） | ビルドに使ったツールチェーン（ポータブル MSVC 14.44、V2 の判断3）の再頒布条件を確認するか、C++ ランタイムを静的リンクする。`NOTICE.md` の確認待ち事項（[m6-beta-packaging.md](m6-beta-packaging.md) 6節）。 |
-| **M5 ローカルプロトコルの Rust クレート**（`serde` 1.0.229、`serde_json` 1.0.154 と、その依存の `serde_core`、`serde_derive`、`itoa`、`memchr`、`zmij`、`syn` 3.0.10） | `trimasel.exe` 内の ASTAROT ローカルプロトコルの JSON 符号化 | MIT OR Apache-2.0。`memchr` は Unlicense OR MIT、`zmij` は MIT（2026-12-01 に crates.io の情報と同梱のライセンスファイルで確認） | 版、公開日、ライセンス: [m5-local-protocol.md](m5-local-protocol.md) 7節 | バイナリを配布する前（M6）にライセンス本文を `NOTICE.md` に載せる。 |
+| **M5 ローカルプロトコルの Rust クレート**（`serde` 1.0.229、`serde_json` 1.0.154 と、その依存の `serde_core`、`serde_derive`、`itoa`、`memchr`、`zmij`、`syn` 3.0.10） | `trimasel.exe` 内の ASTAROT ローカルプロトコルの JSON 符号化 | MIT OR Apache-2.0。`memchr` は Unlicense OR MIT、`zmij` は MIT（2026-12-01 に crates.io の情報と同梱のライセンスファイルで確認） | 版、公開日、ライセンス: [m5-local-protocol.md](m5-local-protocol.md) 7節 | 表記とともに `NOTICE.md` 2節へ掲載済み（2026-12-01）。`serde_derive` と `syn` はビルド時だけ使う部品として載せている。 |
 | **英単語リスト**（`crates/trimasel-modeless/data/english.txt`） | モード切替なしの日英判定補助 | TRIMASELの一部として**MIT**（M3、2026-12-01）。TRIMASELのために話題ごとに作成し、サードパーティの単語リストを複製・改変していない | [m3-modeless-romaji.md](m3-modeless-romaji.md) 8節 | 対応不要（サードパーティのデータを含まず、個別の表記が不要であることを`NOTICE.md`の7節に記載）。保守担当者の判断（[Issue #8](https://github.com/kein5/trimasel/issues/8)、2026-12-02）により、この自作の一覧を維持して話題ごとに語を足し、外部の単語リストは採用しない（[5.2節](#52-辞書とデータファイル)）。 |
 
 ### 6.1 V1ライセンス監査の結論と運用条件（2026-11-29）
@@ -1141,7 +1141,7 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
    - **BSD-3-Clause**: フォークのソースに`LICENSE`を残し、バイナリ付属文書（`NOTICE.md`とライセンス画面）にGoogleの著作権表示・3条件・免責文を記載し、Google名を推奨に使わないこと。フォーク追加分にはMozkey由来の帰属文（例: `Includes code from Mozkey (https://github.com/koyasi777/mozkey), distributed under the same BSD-3-Clause terms as Mozc.`）を添えます。
    - **辞書表記**: `dictionary_oss`の組み込みデータを含むすべてのバイナリに、IPAdic（NAIST）の著作権表示・条項とICOTの「NO WARRANTY」文面を添付します。沖縄辞書はパブリックドメイン（表記推奨）。
    - **除外対象**: `daily`辞書プロファイル（Mozkeyの`DICTIONARY_NOTICES.md`上、第三者権利が未確定）とQtのGUIツール（LGPL-3.0）は使用・同梱しません。OSS辞書のみでソースからビルドし、`mozc_server.exe`と`mozc_zenz_scorer.exe`がQtをリンクしていないことをV2で確認します。
-   - **表記の流用禁止**: Mozkeyの`src/win32/installer/zenz_runtime/licenses/`は古いZenz表記と不完全な`llama.cpp`同梱物一覧を含むため流用しません。TRIMASELのフォークではコミット済みのGGUFファイルとビルド済み`llama-server.exe`を外し、V2でソースからビルドします。
+   - **表記の流用禁止**: Mozkeyの`src/win32/installer/zenz_runtime/licenses/`は古いZenz表記と不完全な`llama.cpp`同梱物一覧を含むため流用しません。コミット済みのGGUFモデルとビルド済み`llama-server.exe`は同梱しません。これらはTRIMASELのフォークに残し（Issue #5の判断、2026-12-01）、`scripts/assemble-mozc-bundle.ps1`がフォークのソースツリー内にあるファイルをすべて拒否します。`llama-server.exe`はソースからビルドします（[m1-conversion-core.md](m1-conversion-core.md)）。
    - **14日ルール確認済み候補（2026-11-29時点）**: Mozkey `v1.1.0`（`7f8af6b`、2026-11-11、18日 — 適合。`main`は固定しない）、Zenz `ef3e66e`（2026-11-07、22日 — 適合）、`llama.cpp` `v0.7.0`（`620d222`、2026-10-15、45日 — 適合）、Bazel `9.0.2`（2026-04-09、234日 — 適合）。Visual Studio / MSVC、Windows SDK、Python、WiX等の版はV2で確認します。
 
 ### 6.2 Zenzモデルの帰属表示文面と表示場所

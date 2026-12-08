@@ -29,7 +29,7 @@ TRIMASEL-<version>-windows-x64\
   LICENSE              TRIMASEL's MIT license
   NOTICE.md            third-party notices
   MANIFEST.txt         SHA-256, size, and path of every other file
-  conversion\
+  mozc\
     mozc_server.exe, mozc_zenz_scorer.exe, trimasel_mozc_launcher.exe,
     llama-server.exe, msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
 ```
@@ -130,7 +130,7 @@ Pending markers in `NOTICE.md` (each blocks a release package):
 Decisions for the maintainer:
 
 1. **Package format for the first beta.** (a) Portable ZIP only (implemented; no new tool, no administrator rights). (b) Add an installer (WiX or Inno Setup), which needs a 14-day and license check of the tool and a Windows test of install, upgrade, and uninstall. Recommendation: (a) for the first beta.
-2. **Model location for the scorer.** (a) Add a fork patch so the release scorer reads `TRIMASEL_MOZC_ZENZ_MODEL` (one small change in `zenz_scorer/main.cc`; keeps models in `%LOCALAPPDATA%\trimasel\models\` across upgrades). (b) Store the model in `conversion\models\` inside the package folder (works with the current fork, but an upgrade by replacing the folder loses the model, and the folder must be writable). Recommendation: (a).
+2. **Model location for the scorer.** (a) Add a fork patch so the release scorer reads `TRIMASEL_MOZC_ZENZ_MODEL` (one small change in `zenz_scorer/main.cc`; keeps models in `%LOCALAPPDATA%\trimasel\models\` across upgrades). (b) Store the model in `mozc\models\` inside the package folder (works with the current fork, but an upgrade by replacing the folder loses the model, and the folder must be writable). Recommendation: (a).
 3. **Visual C++ runtime.** (a) Confirm the redistribution terms of portable MSVC 14.44 and keep the three DLLs. (b) Link the C++ runtime statically in the fork and the llama.cpp build. Recommendation: (b), because it removes non-open-source files from the package.
 
 Not done in this package because it needs M2–M5: rendering the dialog and the license screen, the "remove my data" choice in the UI, the user guide (English and Japanese), and the Windows install, upgrade, and uninstall test of a real package. The two screens and the data removal choice were added to the keyboard's menu on 2026-12-09 (Section 3.5); the user guide and the Windows test remain.
@@ -168,7 +168,7 @@ TRIMASEL-<版>-windows-x64\
   LICENSE              TRIMASEL の MIT ライセンス
   NOTICE.md            サードパーティ表記
   MANIFEST.txt         ほかの全ファイルの SHA-256、サイズ、パス
-  conversion\
+  mozc\
     mozc_server.exe, mozc_zenz_scorer.exe, trimasel_mozc_launcher.exe,
     llama-server.exe, msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
 ```
@@ -269,7 +269,7 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダ�
 保守担当者の判断が必要な事項:
 
 1. **最初のベータの配布形式**: (a) ポータブル ZIP のみ（実装済み。新しいツールも管理者権限も不要）。(b) インストーラー（WiX または Inno Setup）を加える。ツールの14日ルールとライセンスの確認、Windows でのインストール・更新・アンインストールの試験が必要です。推奨は最初のベータでは (a) です。
-2. **スコアラーが読むモデルの場所**: (a) リリースビルドのスコアラーが `TRIMASEL_MOZC_ZENZ_MODEL` を読むパッチをフォークに加える（`zenz_scorer/main.cc` の小さな変更。モデルは `%LOCALAPPDATA%\trimasel\models\` に置かれ、更新しても残ります）。(b) モデルを配布物フォルダー内の `conversion\models\` に置く（今のフォークのままで動きますが、フォルダーを置き換える更新でモデルが消え、フォルダーに書き込める必要があります）。推奨は (a) です。
+2. **スコアラーが読むモデルの場所**: (a) リリースビルドのスコアラーが `TRIMASEL_MOZC_ZENZ_MODEL` を読むパッチをフォークに加える（`zenz_scorer/main.cc` の小さな変更。モデルは `%LOCALAPPDATA%\trimasel\models\` に置かれ、更新しても残ります）。(b) モデルを配布物フォルダー内の `mozc\models\` に置く（今のフォークのままで動きますが、フォルダーを置き換える更新でモデルが消え、フォルダーに書き込める必要があります）。推奨は (a) です。
 3. **Visual C++ ランタイム**: (a) ポータブル MSVC 14.44 の再頒布条件を確認し、3つの DLL を同梱し続ける。(b) フォークと llama.cpp のビルドで C++ ランタイムを静的リンクする。推奨は (b) です。オープンソースでないファイルを配布物からなくせるためです。
 
 M2〜M5 が必要なため、この作業単位では行っていないこと: ダイアログとライセンス画面の描画、UI での「データも削除する」の選択、利用者ガイド（英語と日本語）、実際の配布物を使った Windows でのインストール・更新・アンインストールの試験。このうち2つの画面とデータ削除の選択は、2026-12-09 にキーボードのメニューへ追加しました（3.5節）。利用者ガイドと Windows での試験は残っています。
