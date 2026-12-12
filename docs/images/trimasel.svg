@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 96" width="112" height="96">
+  <title>TRIMASEL</title>
+  <rect x="3" y="3" width="106" height="90" rx="23" fill="#111925" stroke="#39516c" stroke-width="3"/>
+  <path fill="#89bcff" d="M19 22h21v15H19zm27 0h20v15H46zm26 0h21v15H72zM46 43h20v15H46z"/>
+  <path fill="#34455d" d="M19 43h21v15H19zm53 0h21v15H72z"/>
+  <rect x="30" y="65" width="52" height="9" rx="4.5" fill="#67e1aa"/>
+</svg>
