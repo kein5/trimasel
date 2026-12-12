@@ -2,7 +2,7 @@
 
 Status: first M6 work package (Issue #11), 2026-12-01. Authoritative language: English; the Japanese edition follows ([日本語](#日本語)).
 
-This package adds the parts of Issue #11 that do not depend on M2–M5: the package assembly, the Zenz download flow with consent and verification, and the license notices. The overlay UI (M2) renders the dialog and screen contents defined here; until then they exist as data and tests only.
+This package adds the parts of Issue #11 that do not depend on M2–M5: the package assembly, the Zenz download flow with consent and verification, and the license notices. The keyboard menu displays the consent and license screens (Section 3.5).
 
 ## 1. What this package contains
 
@@ -28,6 +28,7 @@ TRIMASEL-<version>-windows-x64\
   trimasel.exe
   LICENSE              TRIMASEL's MIT license
   NOTICE.md            third-party notices
+  USER-GUIDE.md        English and Japanese user guide
   MANIFEST.txt         SHA-256, size, and path of every other file
   mozc\
     mozc_server.exe, mozc_zenz_scorer.exe, trimasel_mozc_launcher.exe,
@@ -58,7 +59,7 @@ Install, upgrade, and uninstall follow from the layout:
 
 ### 3.1 Flow
 
-1. At start, the app calls `ModelStore::check(&ZENZ_V3_2_SMALL)` on `StoragePaths::models`. It reads local files only. `Missing` or `Invalid` keeps Zenz off; Japanese input works without it. `check` also deletes a leftover `.part` file, renames a file you placed under its source name (`ggml-model-Q5_K_M.gguf`), and restores a missing attribution file.
+1. At startup with the Mozkey scorer present, the app calls `ModelStore::check(&ZENZ_V3_2_SMALL)` on `StoragePaths::models`. It reads local files only. `Missing` or `Invalid` keeps Zenz off; Japanese input works without it. `check` also deletes a leftover `.part` file, renames a file you placed under its source name (`ggml-model-Q5_K_M.gguf`), and restores a missing attribution file.
 2. When you open the Zenz setting, the app shows `ModelStore::consent_request(spec).dialog(lang)`: model name, author, exact size (`73,871,936` bytes), SHA-256, source URL pinned to revision `ef3e66e`, license with link, destination folder, and the full attribution text.
 3. Only the dialog's accept button calls `ConsentRequest::accept`, which returns the `Consent` that `ModelStore::download` requires. No other code path can start a download.
 4. `download` writes to `zenz-v3.2-small-Q5_K_M.gguf.part`, stops early when the server announces another size or sends more bytes than pinned, and checks size and SHA-256 before renaming the file into place. A mismatch, an error, or a cancel deletes the partial file; a model that was installed before stays in place.
@@ -86,7 +87,7 @@ Connected on 2026-12-09 in `crates/trimasel-app` (design Section 4.1):
 
 - `make_engine` in `src/main.rs` runs on the thread that starts the conversion server. For a Mozkey bundle it calls `AppServices::check_at_startup`, which calls `ModelStore::check(&ZENZ_V3_2_SMALL)`, and sets `config.zenz.enabled` and `config.zenz_model` from the verified model. Other bundles and a missing model leave Zenz off.
 - `AppServices` in `src/services.rs` implements the menu's `MenuServices`: the model state, the consent text from `ConsentRequest::dialog`, the download on a worker thread, the file check, the license sections, and erasing saved data. `ConsentRequest::accept` is called in one place, the handler of the consent screen's `ダウンロード` button.
-- A model added while TRIMASEL runs is used from the next start: the running conversion server is not restarted.
+- The next start passes the verified path to Mozkey. The menu reports verification only. The consent screen explains the release scorer limitation in Section 3.4.
 - `ファイルから追加…` calls `ModelStore::check`, which finds a file you copied into the model folder (Section 3.2). `ModelStore::install_from_file` is not reachable from the keyboard, because the overlay has no file picker.
 - `保存データを消して終了` stops the conversion server before `StoragePaths::remove_user_data` and tries the deletion again for up to 2 s, because Windows releases the files of a stopped process a moment after it ends. How long Windows needs is not verified (a Windows PC was not available). The menu has no action that removes only the model.
 
@@ -133,7 +134,7 @@ Decisions for the maintainer:
 2. **Model location for the scorer.** (a) Add a fork patch so the release scorer reads `TRIMASEL_MOZC_ZENZ_MODEL` (one small change in `zenz_scorer/main.cc`; keeps models in `%LOCALAPPDATA%\trimasel\models\` across upgrades). (b) Store the model in `mozc\models\` inside the package folder (works with the current fork, but an upgrade by replacing the folder loses the model, and the folder must be writable). Recommendation: (a).
 3. **Visual C++ runtime.** (a) Confirm the redistribution terms of portable MSVC 14.44 and keep the three DLLs. (b) Link the C++ runtime statically in the fork and the llama.cpp build. Recommendation: (b), because it removes non-open-source files from the package.
 
-Not done in this package because it needs M2–M5: rendering the dialog and the license screen, the "remove my data" choice in the UI, the user guide (English and Japanese), and the Windows install, upgrade, and uninstall test of a real package. The two screens and the data removal choice were added to the keyboard's menu on 2026-12-09 (Section 3.5); the user guide and the Windows test remain.
+The keyboard menu includes consent, licenses and data removal (Section 3.5). The ZIP includes the [user guide](user-guide.md). Installation, upgrade and removal of a real Windows package remain unverified because testing used stand-in files on Linux.
 
 ---
 
@@ -141,7 +142,7 @@ Not done in this package because it needs M2–M5: rendering the dialog and the 
 
 状態: M6（Issue #11）の最初の作業単位、2026-12-01。英語版を正本とします。
 
-この作業単位では、Issue #11 のうち M2〜M5 に依存しない部分を追加しました。配布物の組み立て、同意と照合を伴う Zenz のダウンロード、ライセンス表記です。ここで定めたダイアログと画面の内容はオーバーレイ UI（M2）が描画します。それまでは、データと試験としてだけ存在します。
+この作業単位では、Issue #11 のうち M2〜M5 に依存しない部分を追加しました。配布物の組み立て、同意と照合を伴う Zenz のダウンロード、ライセンス表記です。同意画面とライセンス画面はキーボードのメニューから開けます（3.5節）。
 
 ## 1. この作業単位に含まれるもの
 
@@ -167,6 +168,7 @@ TRIMASEL-<版>-windows-x64\
   trimasel.exe
   LICENSE              TRIMASEL の MIT ライセンス
   NOTICE.md            サードパーティ表記
+  USER-GUIDE.md        日英の利用者ガイド
   MANIFEST.txt         ほかの全ファイルの SHA-256、サイズ、パス
   mozc\
     mozc_server.exe, mozc_zenz_scorer.exe, trimasel_mozc_launcher.exe,
@@ -197,7 +199,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 ### 3.1 流れ
 
-1. 起動時、アプリは `StoragePaths::models` に対して `ModelStore::check(&ZENZ_V3_2_SMALL)` を呼びます。読むのはローカルのファイルだけです。`Missing` または `Invalid` のときは Zenz を無効のままにし、日本語入力は Zenz なしで動きます。`check` は、残っていた `.part` ファイルの削除、入手元の名前（`ggml-model-Q5_K_M.gguf`）で置かれたファイルの名前の変更、欠けた帰属表示ファイルの書き直しも行います。
+1. Mozkey のスコアラーがある場合、起動時にアプリは `StoragePaths::models` に対して `ModelStore::check(&ZENZ_V3_2_SMALL)` を呼びます。読むのはローカルのファイルだけです。`Missing` または `Invalid` のときは Zenz を無効のままにし、日本語入力は Zenz なしで動きます。`check` は、残っていた `.part` ファイルの削除、入手元の名前（`ggml-model-Q5_K_M.gguf`）で置かれたファイルの名前の変更、欠けた帰属表示ファイルの書き直しも行います。
 2. Zenz の設定を開くと、アプリは `ModelStore::consent_request(spec).dialog(lang)` を表示します。モデル名、作者、正確なサイズ（`73,871,936`バイト）、SHA-256、リビジョン `ef3e66e` に固定した入手元 URL、ライセンスとそのリンク、保存先、帰属表示の全文です。
 3. `ModelStore::download` に必要な `Consent` を返す `ConsentRequest::accept` は、ダイアログの承諾ボタンだけが呼びます。ほかの経路からダウンロードを始めることはできません。
 4. `download` は `zenz-v3.2-small-Q5_K_M.gguf.part` に書き込みます。サーバーが別のサイズを告げたときや、固定したサイズより多く送ってきたときは途中で止めます。サイズと SHA-256 を確かめてから正式な名前に変えます。一致しないとき、失敗したとき、取り消したときは途中のファイルを削除し、それまで導入していたモデルはそのまま残します。
@@ -225,7 +227,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 - `src/main.rs` の `make_engine` は、変換サーバーを起動するスレッドで動きます。Mozkey のバンドルでは `AppServices::check_at_startup` を呼び、その中で `ModelStore::check(&ZENZ_V3_2_SMALL)` を実行して、照合済みのモデルから `config.zenz.enabled` と `config.zenz_model` を設定します。ほかのバンドルのときと、モデルがないときは、Zenz を無効のままにします。
 - `src/services.rs` の `AppServices` は、メニューが使う `MenuServices` を実装します。モデルの状態、`ConsentRequest::dialog` から作る同意文、別スレッドでのダウンロード、ファイルの確認、ライセンスの項目、保存データの削除です。`ConsentRequest::accept` を呼ぶのは、同意画面の `ダウンロード` ボタンの処理の1か所だけです。
-- TRIMASEL の実行中に入れたモデルは、次の起動から使います。動いている変換サーバーは再起動しません。
+- 次の起動時に照合したファイルの場所を Mozkey に渡します。メニューは照合結果だけを示します。同意画面には3.4節のリリース版スコアラーの制約を表示します。
 - `ファイルから追加…` は `ModelStore::check` を呼び、利用者がモデルフォルダーにコピーしたファイルを見つけます（3.2節）。オーバーレイにはファイルを選ぶ画面がないため、キーボードから `ModelStore::install_from_file` を呼ぶ経路はありません。
 - `保存データを消して終了` は、`StoragePaths::remove_user_data` の前に変換サーバーを止め、削除を最大2秒間やり直します。Windows は、止めたプロセスのファイルを終了の少し後に解放するためです。Windows で実際にかかる時間は未検証です（Windows の PC を使えなかったため）。メニューには、モデルだけを削除する操作はありません。
 
@@ -272,4 +274,4 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダ�
 2. **スコアラーが読むモデルの場所**: (a) リリースビルドのスコアラーが `TRIMASEL_MOZC_ZENZ_MODEL` を読むパッチをフォークに加える（`zenz_scorer/main.cc` の小さな変更。モデルは `%LOCALAPPDATA%\trimasel\models\` に置かれ、更新しても残ります）。(b) モデルを配布物フォルダー内の `mozc\models\` に置く（今のフォークのままで動きますが、フォルダーを置き換える更新でモデルが消え、フォルダーに書き込める必要があります）。推奨は (a) です。
 3. **Visual C++ ランタイム**: (a) ポータブル MSVC 14.44 の再頒布条件を確認し、3つの DLL を同梱し続ける。(b) フォークと llama.cpp のビルドで C++ ランタイムを静的リンクする。推奨は (b) です。オープンソースでないファイルを配布物からなくせるためです。
 
-M2〜M5 が必要なため、この作業単位では行っていないこと: ダイアログとライセンス画面の描画、UI での「データも削除する」の選択、利用者ガイド（英語と日本語）、実際の配布物を使った Windows でのインストール・更新・アンインストールの試験。このうち2つの画面とデータ削除の選択は、2026-12-09 にキーボードのメニューへ追加しました（3.5節）。利用者ガイドと Windows での試験は残っています。
+同意、ライセンス、保存データの削除はキーボードのメニューにあります（3.5節）。ZIP には[利用者ガイド](user-guide.md#日本語)を同梱します。Linux 上で代用ファイルを使って試験したため、実際の配布物を使った Windows での導入、更新、削除は未検証です。

@@ -27,6 +27,7 @@ TRIMASEL is an independent project in [kein5/trimasel](https://github.com/kein5/
 
 ## Documents
 
+- [User guide](docs/user-guide.md) for installation, SteamVR controls, typing and troubleshooting.
 - [docs/design.md](docs/design.md): architecture, UX design, conversion strategy, license ledger, Phase 0 verification plan, milestones, and recorded design decisions.
 - [docs/m1-conversion-core.md](docs/m1-conversion-core.md) to [docs/m6-beta-packaging.md](docs/m6-beta-packaging.md): what each milestone's work package built and how it was checked.
 - [docs/adr/](docs/adr/README.md): architecture decision records, and how to add one.
@@ -72,6 +73,7 @@ TRIMASELは[kein5/trimasel](https://github.com/kein5/trimasel)で管理する独
 
 ## 文書
 
+- [利用者ガイド](docs/user-guide.md#日本語)で、導入、SteamVRでの操作、入力方法、トラブル対処を説明します。
 - [docs/design.md](docs/design.md): アーキテクチャ、UX設計、変換の設計、ライセンス台帳、フェーズ0検証計画、マイルストーン、設計判断の記録。
 - [docs/m1-conversion-core.md](docs/m1-conversion-core.md)〜[docs/m6-beta-packaging.md](docs/m6-beta-packaging.md): 各マイルストーンの作業パッケージで作ったものと、その確認方法。
 - [docs/adr/](docs/adr/README.md): 設計判断記録（ADR）と、その追加方法。
