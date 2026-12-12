@@ -37,7 +37,6 @@ pub struct FakeEngine {
     /// An asynchronous update is waiting. Timing comes from the
     /// controller's clock: it polls after `next_async_delay`.
     async_pending: bool,
-    pub start_delay: Duration,
 }
 
 impl FakeEngine {
@@ -52,7 +51,6 @@ impl FakeEngine {
                 focused: 0,
                 async_after: None,
                 async_pending: false,
-                start_delay: Duration::ZERO,
             },
             calls,
         )
@@ -126,7 +124,6 @@ impl ConversionEngine for FakeEngine {
     }
 
     fn start(&mut self) -> EngineResult<()> {
-        std::thread::sleep(self.start_delay);
         Ok(())
     }
 

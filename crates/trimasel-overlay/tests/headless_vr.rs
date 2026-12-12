@@ -533,11 +533,14 @@ fn quit_request_ends_the_loop() {
 
 #[test]
 fn keys_typed_during_engine_warm_up_are_not_dropped() {
-    let (mut engine, _calls) = FakeEngine::new();
-    engine.start_delay = Duration::from_millis(300);
+    let (engine, _calls) = FakeEngine::new();
+    let (release, wait) = std::sync::mpsc::channel::<()>();
     let sink = RecordingSink::new();
     let events = sink.handle();
-    let host = EngineHost::start_in_background(move || Box::new(engine));
+    let host = EngineHost::start_in_background(move || {
+        let _ = wait.recv();
+        Box::new(engine)
+    });
     let controller = KeyboardController::new(host, Box::new(sink));
     let mut app = OverlayApp::new(
         MockVrBackend::new(),
@@ -573,8 +576,13 @@ fn keys_typed_during_engine_warm_up_are_not_dropped() {
         vec![SinkEvent::Text("o".into())],
         "typed directly"
     );
-    std::thread::sleep(Duration::from_millis(400));
-    now += common::FRAME;
-    app.tick(now).unwrap();
+    release.send(()).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while app.shown_view().unwrap().engine == EngineStatus::Starting {
+        assert!(std::time::Instant::now() < deadline, "engine did not start");
+        std::thread::sleep(Duration::from_millis(1));
+        now += common::FRAME;
+        app.tick(now).unwrap();
+    }
     assert_eq!(app.shown_view().unwrap().engine, EngineStatus::Ready);
 }
