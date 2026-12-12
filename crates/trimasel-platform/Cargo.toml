@@ -21,6 +21,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Pipes",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 # Only for the opt-in live test in tests/send_input_live.rs.
@@ -28,7 +29,6 @@ windows-sys = { workspace = true, features = [
 windows-sys = { workspace = true, features = [
     "Win32_System_DataExchange",
     "Win32_UI_Input_Ime",
-    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [lints]

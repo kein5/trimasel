@@ -85,9 +85,9 @@ TRIMASEL supports three placement modes, with playspace-locked as the default du
 
 The primary typing surface is an on-screen QWERTY layout designed for romaji input with large hit targets and clear gutters between keys:
 
-- **Top bar (overlay frame)**: from left to right, the mode badge (`汎用` for Generic, or `ASTAROT`), the engine status, the drag bar, the placement-mode button (`配置`), the recenter button (`正面に戻す`), and the close button (`閉じる ×`).
-- **Preview bar**: displays preceding field context (muted, when provided by ASTAROT), current committed buffer (when editing multi-clause text before final send), and active preedit/composition text with clear segment underlines (active conversion segment highlighted).
-- **Candidate strip**: sits directly between the preview bar and the key grid to minimize eye travel. Displays up to 7 conversion candidates of the engine's current page as laser-sized buttons. `▼ 他の候補` opens a 3 x 5 grid over the keys with up to 15 candidates of that page. Page arrows for candidates beyond the engine's current page and thumbstick scrolling are not implemented (M2, 2026-12-01).
+- **Top bar (overlay frame)**: from left to right, the mode badge (`汎用` for Generic, or `ASTAROT`), the engine status, the drag bar, the menu button, the placement-mode button (`配置`), the recenter button (`正面に戻す`), and the close button (`閉じる ×`).
+- **Preview bar**: displays preceding field context (muted, when provided by ASTAROT) and active preedit/composition text with clear segment underlines (active conversion segment highlighted). Long text scrolls to the caret or the focused conversion segment.
+- **Candidate strip**: sits directly between the preview bar and the key grid to minimize eye travel. Displays up to 7 conversion candidates of the engine's current page as laser-sized buttons. `▼ 他の候補` opens a 3 x 5 grid over the keys with up to 15 candidates of that page. Long labels keep both ends around an ellipsis. Even a single candidate can be expanded. The strip then shows the full candidate under the laser without covering the composition. Page arrows for candidates beyond the engine's current page and thumbstick scrolling are not implemented (M2, 2026-12-01).
 - **Main key grid**:
   - Standard QWERTY rows (`q`–`p` with `[` `]`, `a`–`l`, `z`–`m`) plus `,`, `.`, `?`, and `!`. The keys send ASCII and the engine decides the Japanese form (for example `[` becomes `「` in Mozc). There is no separate `ー` key; `-` is in the number row.
   - Permanent top number row (`1`–`0`, `-`, `BackSpace`) above the alpha rows ([D5](#d5-qwerty-top-number-row-vs-123-layer), decided 2026-11-28); the layout engine remains row-configurable.
@@ -219,7 +219,7 @@ TRIMASEL reuses the OpenVR patterns proven in ASTAROT's VR work (dynamic loading
   - A VR keyboard requires low key-to-photon latency (<16 ms target), crisp real-time kanji candidate updates, and zero OS windows that could steal foreground focus in Generic mode.
 - **Planned rendering pipeline**:
   - TRIMASEL renders the keyboard, preview bar, candidate strip, and the highlight of the hovered element on a Rust CPU 2D canvas ([D4](#d4-overlay-2d-rendering-stack), decided 2026-11-28), redrawing only on state or hover change and uploading frames to SteamVR through a platform overlay adapter (`IVROverlay::SetOverlayTexture` or `IVROverlay::SetOverlayRaw`).
-  - Text shaping and Japanese glyph rasterization support full JIS/Unicode Japanese kanji, kana, punctuation, and Latin glyphs. On Windows v1, TRIMASEL loads Windows system fonts at runtime behind an abstract font-loader interface so Linux font discovery can be plugged in later ([D8](#d8-japanese-font-sourcing-for-the-overlay), decided 2026-11-28; [Section 4.7](#47-platform-boundaries-and-linux-portability)).
+  - Text shaping and Japanese glyph rasterization support full JIS/Unicode Japanese kanji, kana, punctuation, and Latin glyphs. On Windows v1, TRIMASEL loads Windows system fonts at runtime behind an abstract font-loader interface so Linux font discovery can be plugged in later ([D8](#d8-japanese-font-sourcing-for-the-overlay), decided 2026-11-28; [Section 4.7](#47-platform-boundaries-and-linux-portability)). If no font loads, Windows shows recovery instructions and TRIMASEL exits before opening the keyboard.
   - Because SteamVR and OpenVR run on Linux as well as Windows, the overlay layout, raycast interaction, and 2D rendering core do not depend on Windows-only graphics or windowing APIs.
   - Each hand has two small OpenVR overlays of its own: a beam (`trimasel.beam.left` / `trimasel.beam.right`, 0.25 m long) that follows the controller, and a pointer (`trimasel.pointer.left` / `trimasel.pointer.right`) placed at the hit point, 3 mm in front of the keyboard surface. The pointer is not drawn on the keyboard texture: it moves every frame, and a separate overlay moves by transform only, so the 1600 x 800 canvas is uploaded only when its content changes ([m2-overlay.md](m2-overlay.md) Section 4).
 
@@ -790,9 +790,9 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
 
 ローマ字入力に最適化したQWERTY配列を採用し、レーザーの揺れを吸収できる十分なキー面積とキー間余白を確保します。
 
-- **上部バー（フレーム）**: 左から、出力モード表示（`汎用`または`ASTAROT`）、変換エンジンの状態表示、移動用のバー、配置モードのボタン（`配置`）、正面に戻すボタン（`正面に戻す`）、閉じるボタン（`閉じる ×`）。
-- **プレビューバー**: ASTAROTから受け取ったカーソル前の文脈（控えめな色）、確定済みバッファ（送信前の複数文節編集時）、変換中の未確定文字列を文節下線付きで表示します（注目文節を強調表示）。
-- **候補バー**: 視線移動を最小化するため、プレビューバーとキー配列の間に水平配置します。エンジンの現在のページの候補を最大7個、レーザーで押しやすい大きさのボタンで表示します。`▼ 他の候補`を押すと、キーの上に3行5列のグリッドを開き、そのページの候補を最大15個表示します。エンジンの現在のページより先の候補へ進むページ送り矢印と、スティックによるスクロールは実装していません（M2、2026-12-01）。
+- **上部バー（フレーム）**: 左から、出力モード表示（`汎用`または`ASTAROT`）、変換エンジンの状態表示、移動用のバー、メニューボタン、配置モードのボタン（`配置`）、正面に戻すボタン（`正面に戻す`）、閉じるボタン（`閉じる ×`）。
+- **プレビューバー**: ASTAROTから受け取ったカーソル前の文脈（控えめな色）、変換中の未確定文字列を文節下線付きで表示します（注目文節を強調表示）。長文ではカーソルまたは注目文節に合わせて表示範囲を移動します。
+- **候補バー**: 視線移動を最小化するため、プレビューバーとキー配列の間に水平配置します。エンジンの現在のページの候補を最大7個、レーザーで押しやすい大きさのボタンで表示します。`▼ 他の候補`を押すと、キーの上に3行5列のグリッドを開き、そのページの候補を最大15個表示します。長い候補は先頭と末尾を残して中央を「…」で省略します。候補が1件でも展開できます。展開時は編集中の文を隠さずに、レーザーを合わせた候補の全文を候補バーに表示します。エンジンの現在のページより先の候補へ進むページ送り矢印と、スティックによるスクロールは実装していません（M2、2026-12-01）。
 - **メインキー領域**:
   - 標準QWERTYの3段（`q`〜`p`と`[` `]`、`a`〜`l`、`z`〜`m`）に加え、`,`、`.`、`?`、`!`を配置します。キーはASCIIの文字を送り、日本語での形はエンジンが決めます（たとえばMozcでは`[`が`「`になります）。`ー`専用のキーはなく、`-`は数字列にあります。
   - 最上段に常設の数字列（`1`〜`0`、`-`、`BackSpace`）を配置します（[D5](#d5-qwerty最上段の数字列常設か123レイヤーか)、2026-11-28決定済み）。レイアウトエンジン自体は可変段数に対応させます。
@@ -924,7 +924,7 @@ ASTAROTのVR実装で実証済みのパターン（`openvr_api.dll`の動的読�
   - VRキーボードでは低い入力遅延（目標16 ms未満）、高精細な漢字候補描画、そして汎用モードで送信先アプリのフォーカスを絶対に奪わない構造が必要です。
 - **描画パイプラインの方針**:
   - キーボード、プレビューバー、候補バー、ホバー中の要素の強調表示をRustのCPU 2Dキャンバスへ描画し（状態やホバーが変わったときのみ再描画。[D4](#d4-オーバーレイの2d描画方式)、2026-11-28決定済み）、プラットフォーム側のオーバーレイアダプター経由でSteamVRへ転送します（`IVROverlay::SetOverlayTexture`または`IVROverlay::SetOverlayRaw`）。
-  - 日本語の漢字・かな・記号・英字を鮮明に描画できるテキストシェーピングとグリフ描画を使用します。Windows v1ではWindowsシステムフォントを実行時に読み込みますが、将来のLinuxフォント構成へ差し替えられるようフォント読み込み層を抽象化します（[D8](#d8-オーバーレイ用日本語フォントの供給方式)、2026-11-28決定済み。[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。
+  - 日本語の漢字・かな・記号・英字を鮮明に描画できるテキストシェーピングとグリフ描画を使用します。Windows v1ではWindowsシステムフォントを実行時に読み込みますが、将来のLinuxフォント構成へ差し替えられるようフォント読み込み層を抽象化します（[D8](#d8-オーバーレイ用日本語フォントの供給方式)、2026-11-28決定済み。[4.7節](#47-プラットフォーム境界とlinux実装の余地)）。フォントを1つも読み込めない場合は、Windows上で復旧手順を表示し、キーボードを開く前に終了します。
   - SteamVRとOpenVRはLinuxにも存在するため、オーバーレイのレイアウト、レーザー交点制御、2D描画の中核はWindows専用の描画・ウィンドウAPIへ結び付けません。
   - 手ごとに小さなOpenVRオーバーレイを2つ持ちます。コントローラーに追従する光線（`trimasel.beam.left`／`trimasel.beam.right`、長さ0.25 m）と、交点に置くポインター（`trimasel.pointer.left`／`trimasel.pointer.right`、キーボード面の3 mm手前）です。ポインターはキーボード面のテクスチャには描きません。ポインターは毎フレーム動きますが、独立したオーバーレイなら姿勢の更新だけで動かせるため、1600 x 800のキャンバスを転送するのは内容が変わったときだけで済みます（[m2-overlay.md](m2-overlay.md) 4節）。
 

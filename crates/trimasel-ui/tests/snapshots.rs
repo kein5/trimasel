@@ -171,3 +171,90 @@ fn rendering_with_system_fonts_is_deterministic() {
     }
     assert!(ink > 200, "legend pixels in the space key: {ink}");
 }
+
+#[test]
+fn expanded_candidate_tracks_the_laser_and_locked_press_above_the_grid() {
+    use trimasel_ui::Item;
+    let layout = Layout::standard();
+    let mut view = sample(&layout, "candidate_grid");
+    view.candidates.truncate(2);
+    view.candidates[0].text = "東京都千代田区丸の内一丁目一番地甲".into();
+    view.candidates[1].text = "東京都千代田区丸の内一丁目一番地乙".into();
+    view.hover = [None, Some(Target::GridCell(1))];
+    for index in [1, 0] {
+        let scene = build_scene(&layout, &view, &Theme::default(), &Strings::japanese());
+        assert!(scene.items.iter().any(|item| matches!(item,
+            Item::Text {rect, text, ..} if rect.y >= layout.strip.y
+                && rect.bottom() <= layout.strip.bottom() && rect.right() <= layout.more.x
+                && text == &view.candidates[index].text)));
+        view.pressed[0] = Some(Target::GridCell(0));
+    }
+    view.grid_open = false;
+    view.candidates.truncate(1);
+    assert!(view.hit_context().more_enabled);
+}
+
+#[test]
+fn long_composition_keeps_the_caret_and_focused_segment_visible() {
+    use trimasel_ui::{SegmentLook, SegmentView};
+    let layout = Layout::standard();
+    let theme = Theme::default();
+    let mut renderer = Renderer::new(system_fonts(None).as_ref());
+    if renderer.face_count() == 0 {
+        return;
+    }
+    let mut view = KeyboardView::default();
+    view.preview.context = "context ".repeat(20);
+    view.preview.segments.push(SegmentView {
+        text: "abcdefghij".repeat(15),
+        look: SegmentLook::Composing,
+    });
+    let visible = |image: &RgbaImage, color: trimasel_ui::Color| {
+        (80..180).any(|y| (40..1560).any(|x| image.pixel(x, y) == [color.r, color.g, color.b, 255]))
+    };
+    for caret in [0, 5, 75, 148, 150] {
+        view.preview.caret = Some(caret);
+        let image = renderer.render_keyboard(&layout, &view, &theme, &Strings::english());
+        assert!(visible(&image, theme.caret), "caret {caret}");
+    }
+    view.preview.segments.insert(
+        0,
+        SegmentView {
+            text: "focus".into(),
+            look: SegmentLook::Focused,
+        },
+    );
+    let image = renderer.render_keyboard(&layout, &view, &theme, &Strings::english());
+    assert!(visible(&image, theme.focused_segment));
+}
+
+#[test]
+fn candidate_suffix_remains_distinct_in_both_layouts() {
+    let layout = Layout::standard();
+    let mut renderer = Renderer::new(system_fonts(None).as_ref());
+    if renderer.face_count() == 0 {
+        return;
+    }
+    let mut view = sample(&layout, "candidate_grid");
+    view.candidates.truncate(1);
+    view.hover = [None, None];
+    for grid in [false, true] {
+        view.grid_open = grid;
+        let mut render = |suffix| {
+            view.candidates[0].text = format!("{}{}", "abcdefgh".repeat(6), suffix);
+            renderer.render_keyboard(&layout, &view, &Theme::default(), &Strings::english())
+        };
+        let a = render('A');
+        let b = render('B');
+        let cell = layout.cap_rect(if grid {
+            Target::GridCell(0)
+        } else {
+            Target::Candidate(0)
+        });
+        assert!(
+            (cell.y as u32..cell.bottom() as u32)
+                .any(|y| (cell.x as u32..cell.right() as u32)
+                    .any(|x| a.pixel(x, y) != b.pixel(x, y)))
+        );
+    }
+}

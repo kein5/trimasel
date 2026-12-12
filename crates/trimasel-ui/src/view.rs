@@ -354,10 +354,9 @@ pub struct KeyboardView {
 }
 
 impl KeyboardView {
-    /// `More` is shown when the strip cannot show every candidate, or to
-    /// close the grid.
+    /// `More` is shown even for a single candidate so its full text can be read.
     pub fn more_enabled(&self) -> bool {
-        self.grid_open || self.candidates.len() > STRIP_SLOTS
+        self.grid_open || !self.candidates.is_empty()
     }
 
     /// What the laser can hit in this state.

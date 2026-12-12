@@ -1,13 +1,13 @@
 idle f46147b5ef01b9db
 hovered ef8b6f8fe4291517
-press_locked dc9aaabaee1fae13
+press_locked 0e23c79ab7f18b37
 preedit_segments 152d1821c847e139
 candidate_grid ff0fd7d0f3093d50
 symbols_layer 4bc1ff7109752ba8
 caps_lock cea7bb55331b2e34
 draft_direct 09b0ebc806ef77bc
 starting_context 2e8871dbded53537
-word_latin 0f8a25f4dfec8a79
+word_latin a69be89809ef0255
 private_typing f70444a353f53f83
 menu 112b2064b1319ed8
 text_panel 654ae6b382217b30
