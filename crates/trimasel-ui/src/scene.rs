@@ -487,10 +487,21 @@ impl Builder<'_> {
             Align::Left,
             false,
         );
-        let body = Rect::new(cap.x + 12.0, cap.y + 14.0, cap.w - 24.0, cap.h - 20.0);
+        let note = Rect::new(cap.x + 8.0, cap.bottom() - 26.0, cap.w - 16.0, 22.0);
+        let annotation = cand.annotation.as_deref().filter(|a| !a.is_empty());
+        let body = if matches!(t, Target::Candidate(_)) && annotation.is_some() {
+            // Leave room for the number on the left and the note below.
+            Rect::new(
+                cap.x + 32.0,
+                cap.y + 8.0,
+                cap.w - 44.0,
+                note.y - cap.y - 8.0,
+            )
+        } else {
+            Rect::new(cap.x + 12.0, cap.y + 14.0, cap.w - 24.0, cap.h - 20.0)
+        };
         self.text(body, &cand.text, size, color, Align::Center, true);
-        if let Some(a) = &cand.annotation {
-            let note = Rect::new(cap.x + 8.0, cap.bottom() - 26.0, cap.w - 16.0, 22.0);
+        if let Some(a) = annotation {
             self.text(note, a, 16.0, number_color, Align::Right, true);
         }
     }
@@ -654,10 +665,9 @@ impl Builder<'_> {
                 self.fill(mark, 6.0, theme.focus);
             }
             if kind == KeyKind::WordOverride
-                && color == theme.legend
                 && let Some(side) = view.word
             {
-                self.word_sides(cap, side, self.secondary(t));
+                self.word_sides(t, side, color);
                 continue;
             }
             let (label, size) = self.key_label(kind);
@@ -665,11 +675,15 @@ impl Builder<'_> {
         }
     }
 
-    /// The `英 / あ` key while a word is being typed: the side the word is
-    /// on is bright and underlined, so the key shows what the word is now
-    /// and that pressing it switches to the other side.
-    fn word_sides(&mut self, cap: Rect, side: WordSide, dim: Color) {
+    /// Keep the current side underlined even when both labels use the pressed color.
+    fn word_sides(&mut self, target: Target, side: WordSide, color: Color) {
         let (theme, strings) = (self.theme, self.strings);
+        let cap = self.layout.cap_rect(target);
+        let dim = self.secondary(target);
+        let underline = match interaction(self.view, target).0 {
+            Interaction::Pressed(_) => theme.legend_on_hand,
+            _ => theme.focus,
+        };
         let half = cap.w / 2.0;
         let sides = [
             (WordSide::Latin, &strings.word_latin, cap.x),
@@ -682,13 +696,13 @@ impl Builder<'_> {
                 rect,
                 label,
                 theme.action_size,
-                if active { theme.legend } else { dim },
+                if active { color } else { dim },
                 Align::Center,
                 true,
             );
             if active {
                 let bar = Rect::new(x + half / 2.0 - 18.0, cap.bottom() - 16.0, 36.0, 5.0);
-                self.fill(bar, 2.0, theme.focus);
+                self.fill(bar, 2.0, underline);
             }
         }
         self.text(cap, "/", theme.action_size, dim, Align::Center, false);
