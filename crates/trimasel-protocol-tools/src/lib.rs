@@ -176,4 +176,37 @@ mod tests {
         assert!(a.flag("once"));
         assert!(Args::parse(["--text".to_owned()], &[]).is_err());
     }
+
+    #[test]
+    fn waits_accept_unsigned_milliseconds_without_wrapping() {
+        let steps = parse_script("{wait:0}{wait:18446744073709551615}").unwrap();
+        assert_eq!(
+            steps,
+            [
+                Step::Wait(Duration::ZERO),
+                Step::Wait(Duration::from_millis(u64::MAX))
+            ]
+        );
+        for script in ["{wait:}", "{wait:-1}", "{wait:18446744073709551616}"] {
+            assert!(parse_script(script).is_err(), "{script}");
+        }
+    }
+
+    #[test]
+    fn escaped_action_names_are_literal_and_draft_commands_are_distinct() {
+        let steps = parse_script("🦀{{clear}}{resend}{discard}{clear}").unwrap();
+        let mut expected: Vec<_> = "🦀{clear}"
+            .chars()
+            .map(|c| Step::Command(HostCommand::Key(c.into())))
+            .collect();
+        expected.extend(
+            [
+                HostCommand::ResendUndelivered,
+                HostCommand::DiscardUndelivered,
+                HostCommand::Clear,
+            ]
+            .map(Step::Command),
+        );
+        assert_eq!(steps, expected);
+    }
 }

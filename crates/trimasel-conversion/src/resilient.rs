@@ -655,4 +655,63 @@ mod tests {
     fn ascii_fallback_has_nothing_to_clear() {
         assert_eq!(AsciiFallbackEngine::new().clear_user_history(), Ok(()));
     }
+
+    #[test]
+    fn deletion_during_a_crash_invalidates_only_that_session() {
+        let (mut engine, sw, clock) = setup();
+        engine.start().unwrap();
+        let closed = engine.create_session().unwrap();
+        let live = engine.create_session().unwrap();
+        engine.send_key(closed, 'a'.into()).unwrap();
+        *sw.up.lock().unwrap() = false;
+        engine.delete_session(closed).unwrap();
+        assert!(!engine.capabilities().kana_kanji);
+        assert_eq!(
+            engine.send_key(closed, 'x'.into()),
+            Err(EngineError::UnknownSession(closed))
+        );
+        assert_eq!(
+            engine
+                .send_key(live, 'b'.into())
+                .unwrap()
+                .committed
+                .as_deref(),
+            Some("b")
+        );
+        clock.advance(Duration::from_millis(250));
+        engine.send_key(live, 'c'.into()).unwrap();
+        assert!(engine.capabilities().kana_kanji);
+        assert_eq!(
+            engine.delete_session(closed),
+            Err(EngineError::UnknownSession(closed))
+        );
+    }
+
+    #[test]
+    fn stop_cancels_scheduled_restarts_and_invalidates_fallback_handles() {
+        let (mut engine, sw, clock) = setup();
+        *sw.allow_start.lock().unwrap() = false;
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        assert!(
+            !engine
+                .send_action(s, EngineAction::Convert)
+                .unwrap()
+                .consumed
+        );
+        engine.stop();
+        *sw.allow_start.lock().unwrap() = true;
+        clock.advance(Duration::from_secs(60));
+        assert_eq!(
+            engine.send_key(s, 'x'.into()),
+            Err(EngineError::UnknownSession(s))
+        );
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 1);
+        engine.start().unwrap();
+        assert_ne!(s, engine.create_session().unwrap());
+        assert_eq!(
+            engine.set_context(s, "old", ""),
+            Err(EngineError::UnknownSession(s))
+        );
+    }
 }

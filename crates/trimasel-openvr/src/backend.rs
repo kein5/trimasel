@@ -645,3 +645,23 @@ impl Drop for OpenVrBackend {
         unsafe { (self.shutdown)() };
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracking_matrix_keeps_translation_and_forward_axis() {
+        let matrix = ffi::HmdMatrix34 {
+            m: [
+                [0.0, 0.0, 1.0, 0.5],
+                [0.0, 1.0, 0.0, 1.6],
+                [-1.0, 0.0, 0.0, -2.0],
+            ],
+        };
+        let pose = mat_to_pose(&matrix);
+        assert_eq!(pose.position(), Vec3::new(0.5, 1.6, -2.0));
+        assert_eq!(pose.forward(), Vec3::new(-1.0, 0.0, 0.0));
+        assert_eq!(pose_to_mat(&pose).m, matrix.m);
+    }
+}

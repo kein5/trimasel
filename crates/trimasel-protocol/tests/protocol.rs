@@ -1042,3 +1042,37 @@ fn the_field_kind_reaches_the_conversion_boundary_for_converted_fields_only() {
         ]
     );
 }
+
+#[test]
+fn unicode_field_limits_count_scalars_and_invalid_opens_keep_the_active_session() {
+    let mut h = Harness::new();
+    h.client(1, &"あ".repeat(128));
+    let session = "🦀".repeat(128);
+    let mut valid = open_msg(&session, &"名".repeat(256));
+    valid.request_id = Some("指".repeat(128));
+    valid.purpose = Some("文".repeat(256));
+    let opened = h.open_with(1, valid.clone());
+    assert!(matches!(
+        to(&opened, 1).first(),
+        Some(ServerMessage::KeyboardOpened(_))
+    ));
+    h.type_text("ab");
+
+    let mut long_session = valid.clone();
+    long_session.session_id.push('x');
+    let mut long_request = valid.clone();
+    long_request.request_id.as_mut().unwrap().push('x');
+    let mut long_field = valid.clone();
+    long_field.field_id.push('x');
+    let mut long_purpose = valid;
+    long_purpose.purpose.as_mut().unwrap().push('x');
+    for open in [long_session, long_request, long_field, long_purpose] {
+        let out = h.open_with(1, open);
+        assert_eq!(error_of(&only(&out, 1)).code, ErrorCode::InvalidField);
+    }
+    let out = h.key(Key::Enter);
+    let sent = commits(&out);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].session_id, session);
+    assert_eq!(sent[0].text, "ab");
+}

@@ -204,4 +204,26 @@ mod tests {
         write_frame(&mut out, "{}").unwrap();
         assert_eq!(out, b"{}\n");
     }
+
+    #[test]
+    fn limit_counts_bytes_and_recovers_before_an_unterminated_last_frame() {
+        for piece in [1, 3, 64] {
+            let got = frames("あ\nあ!\nい".as_bytes(), 3, piece);
+            assert_eq!(got.len(), 3);
+            assert_eq!(got[0], Ok("あ".into()));
+            assert!(got[1].is_err());
+            assert_eq!(got[2], Ok("い".into()));
+        }
+    }
+
+    #[test]
+    fn oversized_tail_at_eof_reports_one_error() {
+        let mut reader = FrameReader::with_limit(Trickle(b"abcdef", 1), 2);
+        assert!(matches!(
+            reader.next_frame().unwrap(),
+            Some(Err(FrameError::TooLarge))
+        ));
+        assert!(reader.next_frame().unwrap().is_none());
+        assert!(reader.next_frame().unwrap().is_none());
+    }
 }
