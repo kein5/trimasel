@@ -382,7 +382,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
 
     /// Writes TRIMASEL-owned settings into a server config. Fields not named
     /// here keep the server's values.
-    fn apply_owned_settings(&self, config: &mut Config) {
+    fn apply_owned_settings(&self, config: &mut Config, z: &ZenzSettings) {
         config.session_keymap = Some(SessionKeymap::Msime as i32);
         config.history_learning_level = Some(if self.config.history_learning {
             HistoryLearningLevel::DefaultHistory
@@ -390,7 +390,6 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
             HistoryLearningLevel::NoHistory
         } as i32);
         if self.config.flavor == EngineFlavor::Mozkey {
-            let z = &self.config.zenz;
             // Mozkey turns live conversion, Zenz, and Zenz feedback learning
             // on when the fields are unset (config_handler.cc), so TRIMASEL
             // always sets them explicitly.
@@ -407,9 +406,9 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         }
     }
 
-    fn push_config(&mut self) -> EngineResult<()> {
+    fn push_config(&mut self, settings: Option<&ZenzSettings>) -> EngineResult<()> {
         let mut config = self.get_config()?;
-        self.apply_owned_settings(&mut config);
+        self.apply_owned_settings(&mut config, settings.unwrap_or(&self.config.zenz));
         self.set_config(config)
     }
 
@@ -430,7 +429,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
             server_pid: launched.main_pid,
             endpoint,
         });
-        self.push_config()?;
+        self.push_config(None)?;
         Ok(())
     }
 }
@@ -573,15 +572,19 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
                 };
                 self.send_key(handle, key.into())
             }
+            EngineAction::ResizeSegment(0) => {
+                self.session(handle)?;
+                Ok(ConversionState::default())
+            }
             EngineAction::ResizeSegment(delta) => {
                 // MS-IME keymap: Shift+Left shrinks, Shift+Right extends the
                 // focused segment.
                 let key = if delta < 0 { Key::Left } else { Key::Right };
-                let mut state = None;
-                for _ in 0..delta.unsigned_abs().max(1) {
-                    state = Some(self.send_key(handle, KeyStroke::shifted(key))?);
+                let mut state = ConversionState::default();
+                for _ in 0..delta.unsigned_abs() {
+                    state = self.send_key(handle, KeyStroke::shifted(key))?;
                 }
-                Ok(state.unwrap_or_default())
+                Ok(state)
             }
             EngineAction::TransliterateHalfAscii => {
                 self.send_key_event(handle, mapping::function_key(SpecialKey::F10))
@@ -642,10 +645,10 @@ impl<S: ProcessSupervisor, T: IpcTransport> ZenzExtension for MozcIpcBackend<S, 
         if self.config.flavor != EngineFlavor::Mozkey {
             return Err(EngineError::Unsupported("Zenz needs the Mozkey backend"));
         }
-        self.config.zenz = settings.clone();
         if self.running.is_some() {
-            self.push_config()?;
+            self.push_config(Some(settings))?;
         }
+        self.config.zenz = settings.clone();
         Ok(())
     }
 }

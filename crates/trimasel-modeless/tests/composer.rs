@@ -85,6 +85,23 @@ fn japanese_word_converts_with_ascii_one_press_away() {
 }
 
 #[test]
+fn zero_resize_preserves_the_composition_without_an_engine_action() {
+    let (mut c, engine) = composer();
+    type_keys(&mut c, "kyouha");
+    let before = press(&mut c, Key::Space);
+    let calls = engine.log.lock().unwrap().text_calls();
+    let after = c.resize_segment(0).unwrap();
+    assert_eq!(engine.log.lock().unwrap().text_calls(), calls);
+    assert_eq!(after.preedit, before.preedit);
+    assert_eq!(after.candidates, before.candidates);
+    assert!(after.committed.is_none());
+    assert_eq!(
+        press(&mut c, Key::Enter).committed.as_deref(),
+        Some("今日は")
+    );
+}
+
+#[test]
 fn continuous_mixed_sentence_needs_no_mode_switch() {
     let (mut c, engine) = composer();
     let (committed, st) = type_keys(&mut c, "vrchatdeworldnihairu");
