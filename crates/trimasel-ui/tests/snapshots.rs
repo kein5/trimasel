@@ -258,3 +258,101 @@ fn candidate_suffix_remains_distinct_in_both_layouts() {
         );
     }
 }
+
+#[test]
+fn annotated_strip_keeps_body_and_note_ink_separate() {
+    use trimasel_ui::{CandidateView, Item};
+    let layout = Layout::standard();
+    let mut renderer = Renderer::new(system_fonts(None).as_ref());
+    let mut view = KeyboardView::default();
+    for (strings, body, note) in [
+        (Strings::japanese(), "お疲れ様", "ご挨拶"),
+        (Strings::english(), "Flying", "Greeting"),
+    ] {
+        view.candidates = vec![CandidateView {
+            text: body.into(),
+            annotation: Some(note.into()),
+            focused: false,
+        }];
+        let scene = build_scene(&layout, &view, &Theme::default(), &strings);
+        let bounds = |label: &str| {
+            scene
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Text { text, rect, .. } if text == label => Some(*rect),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let separated = bounds(body).bottom() <= bounds(note).y;
+        if renderer.face_count() > 0 {
+            // Remove drawing commands after layout so the body stays in its annotated position.
+            let mut render = |omit: &[&str]| {
+                let mut control = scene.clone();
+                control.items.retain(
+                    |item| !matches!(item, Item::Text {text,..} if omit.contains(&text.as_str())),
+                );
+                renderer.render(&control)
+            };
+            let blank = render(&[body, note]);
+            let body_only = render(&[note]);
+            let note_only = render(&[body]);
+            let both = render(&[]);
+            assert!(body_only.data != blank.data);
+            assert!(note_only.data != blank.data);
+            let cap = layout.cap_rect(Target::Candidate(0));
+            let mut shared = 0;
+            for y in cap.y as u32..cap.bottom() as u32 {
+                for x in cap.x as u32..cap.right() as u32 {
+                    let bg = blank.pixel(x, y);
+                    let a = body_only.pixel(x, y);
+                    let b = note_only.pixel(x, y);
+                    if a != bg && b != bg {
+                        shared += 1;
+                    } else {
+                        assert_eq!(both.pixel(x, y), if a != bg { a } else { b });
+                    }
+                }
+            }
+            assert_eq!(shared, 0, "{body} / {note}");
+        }
+        assert!(separated);
+    }
+}
+
+#[test]
+fn word_underline_tracks_the_selected_half_during_hover_and_press() {
+    use trimasel_ui::WordSide;
+    let layout = Layout::standard();
+    let theme = Theme::default();
+    let mut renderer = Renderer::new(&NoFonts);
+    let mut view = sample(&layout, "word_latin");
+    let key = Target::Key(
+        layout
+            .find_key(Layer::Letters, KeyKind::WordOverride)
+            .unwrap(),
+    );
+    let cap = layout.cap_rect(key);
+    view.hover = [Some(key), None];
+    for side in [WordSide::Latin, WordSide::Japanese] {
+        view.word = Some(side);
+        for pressed in [false, true] {
+            view.pressed = [pressed.then_some(key), None];
+            let image = renderer.render_keyboard(&layout, &view, &theme, &Strings::japanese());
+            let (bar, fill) = if pressed {
+                (theme.legend_on_hand, theme.hand[0])
+            } else {
+                (theme.focus, theme.hover_fill)
+            };
+            for (half, at) in [(WordSide::Latin, 0.25), (WordSide::Japanese, 0.75)] {
+                let c = if half == side { bar } else { fill };
+                assert_eq!(
+                    image.pixel((cap.x + cap.w * at) as u32, (cap.bottom() - 14.0) as u32),
+                    [c.r, c.g, c.b, 255],
+                    "{side:?}, pressed={pressed}"
+                );
+            }
+        }
+    }
+}
