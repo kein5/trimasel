@@ -1216,6 +1216,9 @@ impl<E: ConversionEngine> ModelessComposer<E> {
 
     /// Shrinks (negative) or extends (positive) the focused segment.
     pub fn resize_segment(&mut self, delta: i32) -> EngineResult<ComposerState> {
+        if delta == 0 {
+            return Ok(self.view(Step::default()));
+        }
         self.converting_action(EngineAction::ResizeSegment(delta))
     }
 

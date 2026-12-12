@@ -83,7 +83,8 @@ impl<R: Read> FrameReader<R> {
                 continue;
             }
             self.scanned = self.buf.len();
-            if self.buf.len() > self.max {
+            // A trailing CR may be the first half of a split CRLF.
+            if self.buf.strip_suffix(b"\r").unwrap_or(&self.buf).len() > self.max {
                 self.buf.clear();
                 self.scanned = 0;
                 if !self.discarding {
@@ -175,6 +176,22 @@ mod tests {
                 ],
                 "piece {piece}"
             );
+        }
+    }
+
+    #[test]
+    fn crlf_at_the_limit_is_independent_of_read_boundaries() {
+        for piece in 1..=4 {
+            assert_eq!(
+                frames(b"{}\r\n", 2, piece),
+                [Ok("{}".into())],
+                "piece {piece}"
+            );
+            // A CR inside the payload still counts toward the limit.
+            let got = frames(b"{}\rx\r\n[]\r\n", 2, piece);
+            assert_eq!(got.len(), 2);
+            assert!(got[0].is_err());
+            assert_eq!(got[1], Ok("[]".into()));
         }
     }
 

@@ -488,3 +488,67 @@ fn settling_drains_chained_callbacks_and_returns_the_last_state() {
     assert_eq!(state.committed.as_deref(), Some("あ"));
     assert_eq!(engine.next_async_delay(s), None);
 }
+
+#[test]
+fn rejected_zenz_settings_leave_the_last_accepted_settings_in_effect() {
+    let (mut engine, transport) = backend("zenz-rejected");
+    engine.start().unwrap();
+    let accepted = ZenzSettings {
+        debounce: Some(Duration::from_millis(300)),
+        ..Default::default()
+    };
+    engine
+        .zenz()
+        .unwrap()
+        .apply_zenz_settings(&accepted)
+        .unwrap();
+    assert_eq!(engine.zenz().unwrap().zenz_settings(), accepted);
+    transport.take();
+
+    transport.reply(Output {
+        config: Some(Config::default()),
+        ..Default::default()
+    });
+    transport.reply(Output {
+        error_code: Some(output::ErrorCode::SessionFailure as i32),
+        ..Default::default()
+    });
+    let rejected = ZenzSettings {
+        enabled: true,
+        feedback_learning: true,
+        debounce: None,
+    };
+    assert!(matches!(
+        engine.zenz().unwrap().apply_zenz_settings(&rejected),
+        Err(EngineError::Rejected(_))
+    ));
+    let requests = transport.take();
+    assert_eq!(requests[1].r#type(), CommandType::SetConfig);
+    assert_eq!(
+        requests[1]
+            .config
+            .as_ref()
+            .unwrap()
+            .use_zenz_live_correction,
+        Some(true)
+    );
+    assert_eq!(engine.zenz().unwrap().zenz_settings(), accepted);
+    assert_eq!(engine.config().zenz, accepted);
+}
+
+#[test]
+fn zero_resize_sends_no_key_and_still_validates_the_session() {
+    let (mut engine, transport, s) = session("resize-zero");
+    transport.take();
+    let state = engine
+        .send_action(s, EngineAction::ResizeSegment(0))
+        .unwrap();
+    assert!(transport.take().is_empty());
+    assert!(!state.consumed);
+    assert!(state.committed.is_none());
+    engine.delete_session(s).unwrap();
+    assert_eq!(
+        engine.send_action(s, EngineAction::ResizeSegment(0)),
+        Err(EngineError::UnknownSession(s))
+    );
+}
