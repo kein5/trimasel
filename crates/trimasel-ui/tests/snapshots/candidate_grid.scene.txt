@@ -20,6 +20,8 @@ spans 40.0,76.0 1520.0x112.0 s46 w600
   span #f4f6fa Bold bg #2b3c5c "広場"
   span #f4f6fa Thin "で"
 fill 16.0,196.0 1568.0x96.0 r14 #171a21
+text 16.0,196.0 64.0x96.0 s22 w600 #c3cad6 Center "8"
+text 80.0,196.0 1338.0x96.0 s40 w600 #f4f6fa Center fit "ﾋﾛﾊﾞ"
 fill 1439.0,201.0 140.0x86.0 r12 #1f2a3a
 text 1439.0,201.0 140.0x86.0 s22 w600 #f4f6fa Center fit "▲ 閉じる"
 fill 16.0,300.0 1568.0x490.0 r14 #171a21
@@ -47,7 +49,7 @@ text 344.6,472.3 40.0x26.0 s22 w600 #8a93a3 Left "7"
 text 346.6,482.3 279.6x133.3 s44 w600 #f4f6fa Center fit "hiroba"
 fill 648.2,468.3 303.6x153.3 r12 #363d4b
 stroke 650.2,470.3 299.6x149.3 r12 #f5a62b w4
-text 658.2,472.3 40.0x26.0 s22 w600 #8a93a3 Left "8"
+text 658.2,472.3 40.0x26.0 s22 w600 #c3cad6 Left "8"
 text 660.2,482.3 279.6x133.3 s44 w600 #f4f6fa Center fit "ﾋﾛﾊﾞ"
 fill 961.8,468.3 303.6x153.3 r12 #272c36
 text 971.8,472.3 40.0x26.0 s22 w600 #8a93a3 Left "9"

@@ -262,6 +262,32 @@ impl Renderer {
             buffer = self.shape(text, size, weight);
             width = line_width(&buffer);
         }
+        // Keep the distinguishing suffix of a long candidate. Use shaped
+        // cluster boundaries so the ellipsis never cuts through a glyph.
+        if fit && align == Align::Center && width > rect.w {
+            let dots = self.shape("…", size, weight);
+            let side = (rect.w - line_width(&dots)) / 2.0;
+            if let Some(run) = buffer.layout_runs().next() {
+                let left = run
+                    .glyphs
+                    .iter()
+                    .take_while(|g| g.x + g.w <= side)
+                    .last()
+                    .map_or(0, |g| g.end);
+                let right = run
+                    .glyphs
+                    .iter()
+                    .rev()
+                    .take_while(|g| width - g.x <= side)
+                    .last()
+                    .map_or(text.len(), |g| g.start);
+                if left < right {
+                    let label = format!("{}…{}", &text[..left], &text[right..]);
+                    buffer = self.shape(&label, size, weight);
+                    width = line_width(&buffer);
+                }
+            }
+        }
         let align = if width > rect.w { Align::Left } else { align };
         let x = match align {
             Align::Left => rect.x,
@@ -299,12 +325,6 @@ impl Renderer {
         );
         buffer.shape_until_scroll(&mut self.fonts, false);
         let width = line_width(&buffer);
-        // Keep the end (where you type) visible when the text overflows.
-        let x = if width > rect.w {
-            rect.right() - width
-        } else {
-            rect.x
-        };
         let line_top = rect.y + (rect.h - size * 1.25) / 2.0;
 
         // Per-span horizontal extents and the baseline.
@@ -319,17 +339,37 @@ impl Renderer {
             baseline = line_top + run.line_y;
             for g in run.glyphs {
                 if let Some(e) = extents.get_mut(g.metadata) {
-                    let (a, b) = (x + g.x, x + g.x + g.w);
+                    let (a, b) = (g.x, g.x + g.w);
                     *e = Some(e.map_or((a, b), |(l, r)| (l.min(a), r.max(b))));
                 }
                 // Glyph offsets are byte offsets into the concatenated line.
-                if caret_byte == Some(g.start) {
-                    caret_x = Some(x + g.x);
+                if caret_byte.is_some_and(|b| (g.start..g.end).contains(&b)) {
+                    caret_x = Some(g.x);
                 }
             }
             if caret_x.is_none() && caret.is_some() {
-                caret_x = Some(x + run.line_w);
+                caret_x = Some(run.line_w);
             }
+        }
+        // Measure first, then move glyphs, decorations and caret together.
+        let focus = spans
+            .iter()
+            .zip(&extents)
+            .find_map(|(span, ext)| span.background.and(*ext));
+        let anchor = match (focus, caret_x) {
+            (Some((l, r)), Some(c)) if r.max(c) - l.min(c) <= rect.w - 8.0 => {
+                (l.min(c) + r.max(c)) / 2.0
+            }
+            (Some((l, r)), Some(c)) if (l..=r).contains(&c) => c,
+            (Some((l, r)), _) => (l + r.min(l + rect.w - 8.0)) / 2.0,
+            (_, Some(c)) => c,
+            _ => width,
+        };
+        let scroll = (anchor - rect.w / 2.0).clamp(0.0, (width + 4.0 - rect.w).max(0.0));
+        let x = rect.x - scroll;
+        for (l, r) in extents.iter_mut().flatten() {
+            *l += x;
+            *r += x;
         }
         for (span, ext) in spans.iter().zip(&extents) {
             if let (Some(bg), Some((l, r))) = (span.background, ext) {
@@ -361,10 +401,17 @@ impl Renderer {
                 rect,
             );
         }
-        if let (Some(cx), Some((_, c))) = (caret_x, caret) {
+        if let (Some(cx), Some((_, c))) = (caret_x, caret)
+            && (rect.x..=rect.right()).contains(&(x + cx))
+        {
             fill_rect_clipped(
                 pixmap,
-                &Rect::new(cx - 1.5, line_top + 4.0, 3.0, size * 1.25 - 8.0),
+                &Rect::new(
+                    (x + cx - 1.5).clamp(rect.x, (rect.right() - 3.0).max(rect.x)),
+                    line_top + 4.0,
+                    3.0,
+                    size * 1.25 - 8.0,
+                ),
                 c,
                 rect,
             );

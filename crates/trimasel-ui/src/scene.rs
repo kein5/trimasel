@@ -31,7 +31,7 @@ pub struct TextStyle {
     pub weight: u16,
     pub color: Color,
     pub align: Align,
-    /// Shrink (down to 60 %) to fit the box width, then clip.
+    /// Shrink (down to 60 %) to fit the box width, then shorten centered labels.
     pub fit: bool,
 }
 
@@ -72,7 +72,7 @@ pub enum Item {
         style: TextStyle,
     },
     /// Mixed-style text on one line (the preview bar). When it is wider
-    /// than its box, the end stays visible.
+    /// than its box, follow the editing position or focused segment.
     Spans {
         rect: Rect,
         spans: Vec<Span>,
@@ -280,6 +280,14 @@ impl Builder<'_> {
         }
     }
 
+    fn secondary(&self, target: Target) -> Color {
+        match interaction(self.view, target).0 {
+            Interaction::Idle => self.theme.legend_dim,
+            Interaction::Hover(_) => self.theme.legend_soft,
+            Interaction::Pressed(_) => self.theme.legend_on_hand,
+        }
+    }
+
     fn top_bar(&mut self) {
         let (l, theme, strings, view) = (self.layout, self.theme, self.strings, self.view);
         // Mode badge and engine status.
@@ -326,16 +334,12 @@ impl Builder<'_> {
             true,
         );
 
-        let c = self.button(Target::DragBar, theme.panel, 24.0);
+        self.button(Target::DragBar, theme.panel, 24.0);
         self.text(
             l.cap_rect(Target::DragBar),
             &strings.drag_bar,
             theme.small_size,
-            if c == theme.legend {
-                theme.legend_dim
-            } else {
-                c
-            },
+            self.secondary(Target::DragBar),
             Align::Center,
             true,
         );
@@ -474,11 +478,7 @@ impl Builder<'_> {
         if cand.focused && interaction(view, t).0 == Interaction::Idle {
             self.stroke(cap.inflate(-2.0, -2.0), 12.0, theme.focus, 3.0);
         }
-        let number_color = if color == theme.legend {
-            theme.legend_dim
-        } else {
-            color
-        };
+        let number_color = self.secondary(t);
         self.text(
             Rect::new(cap.x + 10.0, cap.y + 4.0, 40.0, 26.0),
             &number.to_string(),
@@ -498,18 +498,17 @@ impl Builder<'_> {
     fn candidates(&mut self) {
         let (l, theme, strings, view) = (self.layout, self.theme, self.strings, self.view);
         self.fill(l.strip, 14.0, theme.panel);
-        let shown = if view.grid_open {
-            0
+        if view.grid_open {
+            self.candidate_detail();
         } else {
-            view.candidates.len()
-        };
-        for slot in 0..STRIP_SLOTS.min(shown) {
-            self.candidate_cell(
-                Target::Candidate(slot),
-                slot + 1,
-                slot,
-                theme.candidate_size,
-            );
+            for slot in 0..STRIP_SLOTS.min(view.candidates.len()) {
+                self.candidate_cell(
+                    Target::Candidate(slot),
+                    slot + 1,
+                    slot,
+                    theme.candidate_size,
+                );
+            }
         }
         if view.more_enabled() {
             let c = self.button(Target::More, theme.key_action, 12.0);
@@ -523,6 +522,62 @@ impl Builder<'_> {
                 label,
                 theme.small_size,
                 c,
+                Align::Center,
+                true,
+            );
+        }
+    }
+
+    /// The strip is free while the grid covers the keys. A locked press
+    /// takes precedence over either laser, then the engine's focus.
+    fn candidate_detail(&mut self) {
+        let view = self.view;
+        let index = view
+            .pressed
+            .iter()
+            .chain(&view.hover)
+            .find_map(|target| match target {
+                Some(Target::GridCell(i)) if *i < view.candidates.len() => Some(*i),
+                _ => None,
+            })
+            .or_else(|| view.candidates.iter().position(|c| c.focused))
+            .unwrap_or(0);
+        let Some(candidate) = view.candidates.get(index) else {
+            return;
+        };
+        let strip = self.layout.strip;
+        let x = strip.x + 64.0;
+        let width = self.layout.more.x - x - 16.0;
+        self.text(
+            Rect::new(strip.x, strip.y, 64.0, strip.h),
+            &(index + 1).to_string(),
+            self.theme.small_size,
+            self.theme.legend_soft,
+            Align::Center,
+            false,
+        );
+        let count = candidate.text.chars().count();
+        // Balance full-width characters across lines. Start a new row
+        // before the renderer would need to shorten the detail itself.
+        let mut rows = 1;
+        while rows < count
+            && count.div_ceil(rows) as f32
+                * self.theme.candidate_size.min(strip.h * 0.75 / rows as f32)
+                * 0.6
+                > width
+        {
+            rows += 1;
+        }
+        let height = strip.h / rows as f32;
+        let size = self.theme.candidate_size.min(height * 0.75);
+        let mut chars = candidate.text.chars();
+        for row in 0..rows {
+            let line: String = chars.by_ref().take(count.div_ceil(rows)).collect();
+            self.text(
+                Rect::new(x, strip.y + row as f32 * height, width, height),
+                &line,
+                size,
+                self.theme.legend,
                 Align::Center,
                 true,
             );
@@ -602,7 +657,7 @@ impl Builder<'_> {
                 && color == theme.legend
                 && let Some(side) = view.word
             {
-                self.word_sides(cap, side);
+                self.word_sides(cap, side, self.secondary(t));
                 continue;
             }
             let (label, size) = self.key_label(kind);
@@ -613,7 +668,7 @@ impl Builder<'_> {
     /// The `英 / あ` key while a word is being typed: the side the word is
     /// on is bright and underlined, so the key shows what the word is now
     /// and that pressing it switches to the other side.
-    fn word_sides(&mut self, cap: Rect, side: WordSide) {
+    fn word_sides(&mut self, cap: Rect, side: WordSide, dim: Color) {
         let (theme, strings) = (self.theme, self.strings);
         let half = cap.w / 2.0;
         let sides = [
@@ -627,11 +682,7 @@ impl Builder<'_> {
                 rect,
                 label,
                 theme.action_size,
-                if active {
-                    theme.legend
-                } else {
-                    theme.legend_dim
-                },
+                if active { theme.legend } else { dim },
                 Align::Center,
                 true,
             );
@@ -640,40 +691,30 @@ impl Builder<'_> {
                 self.fill(bar, 2.0, theme.focus);
             }
         }
-        self.text(
-            cap,
-            "/",
-            theme.action_size,
-            theme.legend_dim,
-            Align::Center,
-            false,
-        );
+        self.text(cap, "/", theme.action_size, dim, Align::Center, false);
     }
 
     fn panel_button(&mut self, t: Target, button: &PanelButton, large: bool) {
         let theme = self.theme;
         let cap = self.layout.cap_rect(t);
         let size = if large { 34.0 } else { theme.action_size };
-        if !button.enabled {
-            self.fill(cap, 12.0, theme.key_disabled);
-            self.text(
-                cap,
-                &button.label,
-                size,
-                theme.legend_dim,
-                Align::Center,
-                true,
-            );
-            return;
-        }
         let base = match button.look {
             ButtonLook::Normal => theme.key_action,
             ButtonLook::Primary => theme.key_accent,
             ButtonLook::Danger => theme.key_danger,
             ButtonLook::On => theme.key_active,
         };
-        let color = self.button(t, base, 12.0);
-        let inner = cap.inflate(-16.0, 0.0);
+        let color = if button.enabled {
+            self.button(t, base, 12.0)
+        } else {
+            self.fill(cap, 12.0, theme.key_disabled);
+            theme.legend_dim
+        };
+        let inner = if button.enabled || large {
+            cap.inflate(-16.0, 0.0)
+        } else {
+            cap
+        };
         if large && !button.detail.is_empty() {
             let label = Rect::new(inner.x, cap.y + cap.h * 0.18, inner.w, cap.h * 0.34);
             let detail = Rect::new(inner.x, cap.y + cap.h * 0.54, inner.w, cap.h * 0.26);

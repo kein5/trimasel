@@ -23,7 +23,8 @@ stroke 548.3,167.0 503.3x239.0 r12 #f5a62b w4
 text 562.3,208.7 475.3x82.6 s34 w600 #f4f6fa Center fit "変換の学習を消す"
 text 562.3,296.2 475.3x63.2 s26 w600 #c3cad6 Center fit "よく使う変換と「英／あ」の選び方"
 fill 1063.7,165.0 507.3x243.0 r12 #1b1e25
-text 1063.7,165.0 507.3x243.0 s34 w600 #8a93a3 Center fit "文脈から漢字を選ぶ（Zenz）"
+text 1079.7,208.7 475.3x82.6 s34 w600 #8a93a3 Center fit "文脈から漢字を選ぶ（Zenz）"
+text 1079.7,296.2 475.3x63.2 s26 w600 #8a93a3 Center fit "確認中…"
 fill 29.0,418.0 507.3x243.0 r12 #1f2a3a
 text 45.0,461.7 475.3x82.6 s34 w600 #f4f6fa Center fit "ライセンス"
 text 45.0,549.2 475.3x63.2 s26 w600 #c3cad6 Center fit "TRIMASELと同梱物の表記"

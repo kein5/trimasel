@@ -449,6 +449,41 @@ impl Pages {
         }
     }
 
+    /// Keep a long download address with its label, wrapping at path
+    /// separators so the file name can be copied as a whole.
+    fn consent(text: &str, per_page: usize) -> Self {
+        let columns = PanelText::Small.columns();
+        let mut pages = Self::new("", per_page);
+        for line in text.split_inclusive('\n') {
+            let Some(start) = line
+                .find("https://")
+                .filter(|start| line[*start..].trim_end().len() > columns)
+            else {
+                pages.lines.extend(wrap_text(line, columns));
+                continue;
+            };
+            let (label, url) = line.trim_end().split_at(start);
+            let mut group = wrap_text(label.trim_end(), columns);
+            let mut row = String::new();
+            for part in url.split_inclusive('/') {
+                if row.len() + part.len() > columns && !row.is_empty() {
+                    group.extend(wrap_text(&row, columns));
+                    row.clear();
+                }
+                row.push_str(part);
+            }
+            group.extend(wrap_text(&row, columns));
+            let remaining = pages.per_page - pages.lines.len() % pages.per_page;
+            if group.len() > remaining && group.len() <= pages.per_page {
+                pages
+                    .lines
+                    .resize(pages.lines.len() + remaining, String::new());
+            }
+            pages.lines.extend(group);
+        }
+        pages
+    }
+
     fn count(&self) -> usize {
         self.lines.len().div_ceil(self.per_page).max(1)
     }
@@ -827,7 +862,7 @@ impl Menu {
             }
             ModelStatus::Missing | ModelStatus::Invalid(_) | ModelStatus::Failed(_) => {
                 let text = self.services.model_consent(self.language);
-                let pages = Pages::new(&text.body, self.small_lines());
+                let pages = Pages::consent(&text.body, self.small_lines());
                 let read = pages.is_last();
                 self.screen = Some(Screen::Consent { text, pages, read });
             }
@@ -1083,6 +1118,21 @@ mod tests {
 
     fn panel(menu: &Menu) -> PanelView {
         menu.panel(false, true).expect("a screen is open")
+    }
+
+    #[test]
+    fn consent_keeps_source_and_filename_on_one_page() {
+        let url = format!("https://example.org/{}/model.gguf", "a".repeat(100));
+        for label in ["入手元：", "Source: "] {
+            let mut pages = Pages::consent(&format!("first\nsecond\n{label}{url}\nend"), 4);
+            assert_eq!(pages.visible(), ["first", "second", "", ""]);
+            pages.turn(true);
+            let lines = pages.visible();
+            assert_eq!(lines[0], label.trim_end());
+            assert_eq!(lines[1..3].concat(), url);
+            assert_eq!(lines[2], "model.gguf");
+            assert_eq!(lines[3], "end");
+        }
     }
 
     #[test]

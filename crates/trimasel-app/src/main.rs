@@ -31,7 +31,9 @@ use std::time::Instant;
 use trimasel_conversion::{AsciiFallbackEngine, ConversionEngine, SharedEngine};
 use trimasel_modeless::{ModelessControl, ModelessEngine, OverrideStore};
 use trimasel_models::ZENZ_V3_2_SMALL;
-use trimasel_overlay::{EngineHost, KeyboardController, OutputSink, OverlayApp, Settings};
+use trimasel_overlay::{
+    EngineHost, KeyboardController, OutputSink, OverlayApp, Settings, UiLanguage,
+};
 use trimasel_platform::{Downloader, StoragePaths};
 use trimasel_protocol::{ProtocolServer, ServerConfig, ServerRuntime, local};
 use trimasel_ui::{Renderer, system_fonts};
@@ -200,6 +202,35 @@ where
     }
 }
 
+fn require_fonts(renderer: &Renderer, language: UiLanguage) -> Result<(), &'static str> {
+    if renderer.face_count() > 0 {
+        return Ok(());
+    }
+    Err(match language {
+        UiLanguage::Japanese => {
+            "フォントを読み込めないため、キーボードを開けません。Windows で游ゴシックやメイリオなどの日本語フォントをインストールまたは修復し、TRIMASEL を再起動してください。"
+        }
+        UiLanguage::English => {
+            "The keyboard cannot open because no fonts could be loaded. Install or repair a Japanese font such as Yu Gothic or Meiryo in Windows, then restart TRIMASEL."
+        }
+    })
+}
+
+#[test]
+fn missing_fonts_block_startup_in_both_languages() {
+    let renderer = Renderer::new(&trimasel_ui::NoFonts);
+    assert!(
+        require_fonts(&renderer, UiLanguage::Japanese)
+            .unwrap_err()
+            .contains("再起動")
+    );
+    assert!(
+        require_fonts(&renderer, UiLanguage::English)
+            .unwrap_err()
+            .contains("restart")
+    );
+}
+
 fn run_vr() -> Result<(), String> {
     let paths = StoragePaths::for_current_user()
         .map_err(|e| format!("cannot find your data folder: {e}"))?;
@@ -223,15 +254,19 @@ fn run_vr() -> Result<(), String> {
 
     let fonts = system_fonts(settings.font_family.clone());
     let renderer = Renderer::new(fonts.as_ref());
+    if let Err(message) = require_fonts(&renderer, settings.language) {
+        #[cfg(windows)]
+        trimasel_platform::windows::show_startup_error(message);
+        return Err(message.into());
+    }
     match renderer.family() {
         Some(f) => eprintln!("trimasel: font {f} ({} faces)", renderer.face_count()),
-        None if renderer.face_count() > 0 => {
+        None => {
             eprintln!(
                 "trimasel: preferred fonts not found; using {} other faces",
                 renderer.face_count()
             )
         }
-        None => eprintln!("trimasel: no Japanese font found; key labels will be missing"),
     }
 
     // Conversion starts in the background; keys typed meanwhile go in

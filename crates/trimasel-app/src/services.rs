@@ -29,9 +29,33 @@ const REMOVE_RETRY: Duration = Duration::from_millis(100);
 /// repository.
 const JAPANESE_HEADING: &str = "# 日本語";
 
+/// Remove document navigation and inline markup from the notices for
+/// display. Leave quoted license lines untouched.
+fn display_notices(body: &str) -> String {
+    let mut fenced = false;
+    let mut result = String::new();
+    for line in body.split_inclusive('\n') {
+        if line.starts_with("```") {
+            fenced = !fenced;
+        } else if fenced {
+            result.push_str(line);
+        } else if line.trim() == "[日本語](#日本語)" {
+            result.truncate(result.trim_end().len());
+            result.push('\n');
+        } else {
+            let text = line
+                .strip_prefix("### ")
+                .or_else(|| line.strip_prefix("## "))
+                .or_else(|| line.strip_prefix("# "))
+                .unwrap_or(line);
+            result.push_str(&text.replace('`', "").replace("**", ""));
+        }
+    }
+    result
+}
+
 /// Splits a long text at its `# ` and `## ` headings, so the license screen
-/// can jump from one part to the next instead of turning every page. Every
-/// line stays in exactly one part, heading lines included. With
+/// can jump from one part to the next instead of turning every page. With
 /// `japanese_first`, the parts from [`JAPANESE_HEADING`] on come first.
 ///
 /// The first part shown keeps `title`; the others are named after their
@@ -59,6 +83,7 @@ fn notice_parts(title: &str, body: &str, japanese_first: bool) -> Vec<LicenseTex
         }
         offset += line.len();
     }
+    let notices = body == trimasel_models::NOTICE_MD;
     let japanese = starts.iter().position(|(_, _, japanese)| *japanese);
     let mut parts: Vec<LicenseText> = starts
         .iter()
@@ -67,7 +92,11 @@ fn notice_parts(title: &str, body: &str, japanese_first: bool) -> Vec<LicenseTex
             let end = starts.get(i + 1).map_or(body.len(), |(_, next, _)| *next);
             LicenseText {
                 title: heading.replace('`', ""),
-                body: body[*start..end].trim_end().to_owned(),
+                body: if notices {
+                    display_notices(body[*start..end].trim_end())
+                } else {
+                    body[*start..end].trim_end().to_owned()
+                },
             }
         })
         .collect();
@@ -758,9 +787,14 @@ mod tests {
         assert!(japanese.len() > 10, "{}", japanese.len());
         assert_eq!(japanese[0].title, "TRIMASEL（MITライセンス）");
         assert_eq!(japanese[1].title, "サードパーティ製コンポーネントの表記");
-        assert!(japanese[1].body.starts_with("# 日本語"));
+        assert!(japanese[1].body.starts_with("日本語"));
         assert_eq!(english[1].title, "Third-party notices");
-        assert!(english[1].body.starts_with("# Third-party notices"));
+        assert!(english[1].body.starts_with("Third-party notices"));
+        assert!(!english[1].body.contains("[日本語](#日本語)"));
+        assert_eq!(
+            display_notices("```text\n# **verbatim** `x`\n```"),
+            "# **verbatim** `x`\n"
+        );
         // Both orders show the same text.
         let size = |parts: &[LicenseText]| -> usize { parts.iter().map(|p| p.body.len()).sum() };
         assert_eq!(size(&japanese), size(&english));
