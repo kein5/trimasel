@@ -26,7 +26,7 @@ pub enum ModelStatus {
         total: u64,
     },
     /// A verified model is present. `active` is `false` when it was added
-    /// while TRIMASEL was running; it is used from the next start.
+    /// while TRIMASEL was running. Neither state confirms scorer activity.
     Ready {
         active: bool,
     },
@@ -210,10 +210,10 @@ impl MenuText {
             model_label: "文脈から漢字を選ぶ（Zenz）",
             model_unavailable: "この構成では使えません",
             model_checking: "確認中…",
-            model_missing: "オフ：モデルを入れると使えます",
+            model_missing: "モデル未導入",
             model_downloading: "ダウンロード中",
-            model_ready: "オン",
-            model_ready_next: "入りました：次の起動から使います",
+            model_ready: "モデル照合済み",
+            model_ready_next: "追加済み：再起動時に再照合",
             model_failed: "入れられませんでした：もう一度試せます",
             model_invalid: "ファイルが合いません：入れ直せます",
             license_label: "ライセンス",
@@ -263,8 +263,10 @@ impl MenuText {
                 "この構成にはMozkeyが入っていないため、使えません。日本語入力はそのまま使えます。",
             ],
             model_ready_title: "Zenzモデルは入っています",
-            model_ready_lines: &["文脈から漢字を選ぶ機能はオンです。"],
-            model_ready_next_lines: &["次にTRIMASELを起動したときから使います。"],
+            model_ready_lines: &["ファイルを照合しました。文脈補正の動作は確認できません。"],
+            model_ready_next_lines: &[
+                "次の起動時にモデルを再照合し、変換エンジンに保存先を伝えます。",
+            ],
             model_progress_title: "Zenzモデルをダウンロードしています",
             model_progress_lines: &["終わるまで、キーボードに戻って入力を続けられます。"],
             model_stop: "中止する",
@@ -315,10 +317,10 @@ impl MenuText {
             model_label: "Pick kanji from context (Zenz)",
             model_unavailable: "Not available in this setup",
             model_checking: "Checking...",
-            model_missing: "Off: add the model to use it",
+            model_missing: "No model installed",
             model_downloading: "Downloading",
-            model_ready: "On",
-            model_ready_next: "Added: used from the next start",
+            model_ready: "Model verified",
+            model_ready_next: "Added. Recheck on restart",
             model_failed: "Could not be added: try again",
             model_invalid: "The file does not match: add it again",
             license_label: "Licenses",
@@ -370,8 +372,12 @@ impl MenuText {
                 "This setup has no Mozkey, so Zenz cannot be used. Japanese input works without it.",
             ],
             model_ready_title: "The Zenz model is on your PC",
-            model_ready_lines: &["Picking kanji from context is on."],
-            model_ready_next_lines: &["It is used from the next time you start TRIMASEL."],
+            model_ready_lines: &[
+                "File verified. TRIMASEL cannot confirm that context correction is running.",
+            ],
+            model_ready_next_lines: &[
+                "At startup, TRIMASEL checks the file again and tells the engine where to find it.",
+            ],
             model_progress_title: "Downloading the Zenz model",
             model_progress_lines: &["You can go back to the keyboard and keep typing meanwhile."],
             model_stop: "Stop",
@@ -662,7 +668,6 @@ impl Menu {
         Some(match self.screen.as_ref()? {
             Screen::Menu => {
                 let status = self.services.model_status();
-                let model_on = matches!(status, ModelStatus::Ready { active: true });
                 let mut items = vec![PanelButton::default(); 6];
                 items[ITEM_PRIVATE] = PanelButton::new(t.private_label)
                     .detail(if private { t.private_on } else { t.private_off })
@@ -675,11 +680,6 @@ impl Menu {
                 items[ITEM_CLEAR] = PanelButton::new(t.clear_label).detail(t.clear_detail);
                 items[ITEM_MODEL] = PanelButton::new(t.model_label)
                     .detail(self.model_detail(&status))
-                    .look(if model_on {
-                        ButtonLook::On
-                    } else {
-                        ButtonLook::Normal
-                    })
                     .enabled(status != ModelStatus::Checking);
                 items[ITEM_LICENSE] = PanelButton::new(t.license_label).detail(t.license_detail);
                 items[ITEM_REMOVE] = PanelButton::new(t.remove_label).detail(t.remove_detail);
@@ -1105,7 +1105,7 @@ mod tests {
             ]
         );
         assert_eq!(p.items[ITEM_PRIVATE].detail, "オフ");
-        assert_eq!(p.items[ITEM_MODEL].detail, "オフ：モデルを入れると使えます");
+        assert_eq!(p.items[ITEM_MODEL].detail, "モデル未導入");
         let p = m.panel(true, true).unwrap();
         assert_eq!(p.items[ITEM_PRIVATE].detail, "オン：変換せず、覚えません");
         assert_eq!(p.items[ITEM_PRIVATE].look, ButtonLook::On);
@@ -1117,6 +1117,10 @@ mod tests {
             total: 100,
         });
         assert_eq!(panel(&m).items[ITEM_MODEL].detail, "ダウンロード中 42%");
+        *fake.0.status.borrow_mut() = Some(ModelStatus::Ready { active: true });
+        let p = panel(&m);
+        assert_eq!(p.items[ITEM_MODEL].detail, "モデル照合済み");
+        assert_eq!(p.items[ITEM_MODEL].look, ButtonLook::Normal);
         *fake.0.status.borrow_mut() = Some(ModelStatus::Checking);
         assert!(!panel(&m).items[ITEM_MODEL].enabled);
 
@@ -1201,7 +1205,10 @@ mod tests {
         m.poll();
         let p = panel(&m);
         assert_eq!(p.title, "Zenzモデルを入れました");
-        assert_eq!(p.lines, ["次にTRIMASELを起動したときから使います。"]);
+        assert_eq!(
+            p.lines,
+            ["次の起動時にモデルを再照合し、変換エンジンに保存先を伝えます。"]
+        );
     }
 
     #[test]

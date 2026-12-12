@@ -113,7 +113,7 @@ impl Inner {
     }
 
     /// What is in the model folder right now, without the network. A model
-    /// found here is used from the next start.
+    /// found here is passed to the conversion server at the next start.
     fn local_status(&self) -> ModelStatus {
         match self.store.check(self.spec) {
             Ok(ModelState::Ready(_)) => ModelStatus::Ready { active: false },
@@ -251,7 +251,14 @@ fn consent_body(dialog: &trimasel_models::ConsentDialog, language: UiLanguage) -
             "Copy it into the folder shown above under \"Saved in\".",
         ),
     };
-    let mut body = String::new();
+    let mut body = String::from(match language {
+        UiLanguage::Japanese => {
+            "Mozkey trimasel/v1.1.0 のリリース版では、モデルを保存しても、この保存先から読み込めないため文脈補正は使えません。\n\n"
+        }
+        UiLanguage::English => {
+            "The Mozkey trimasel/v1.1.0 release build cannot load the model from this folder. Downloading it will leave context correction off.\n\n"
+        }
+    });
     for paragraph in &dialog.paragraphs {
         body.push_str(paragraph);
         body.push_str("\n\n");
@@ -576,6 +583,10 @@ mod tests {
         for language in [UiLanguage::Japanese, UiLanguage::English] {
             let consent = s.services.model_consent(language);
             let spec = spec();
+            assert!(consent.body.starts_with(match language {
+                UiLanguage::Japanese => "Mozkey trimasel/v1.1.0",
+                UiLanguage::English => "The Mozkey trimasel/v1.1.0",
+            }));
             for needed in [
                 spec.sha256,
                 spec.download_url,
@@ -597,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn accepting_downloads_verifies_and_reports_use_from_the_next_start() {
+    fn accepting_downloads_and_verifies_before_the_next_start() {
         let s = setup("download", BODY, false, None);
         s.services.check_at_startup();
         s.services.accept_model_download();
@@ -616,7 +627,7 @@ mod tests {
         assert!(licenses[1].title.contains("Test model"));
         assert!(licenses[1].body.contains("Test License"));
         assert!(licenses[0].body.contains("MIT License"));
-        // The next start finds the verified model and turns Zenz on.
+        // The next start returns the verified model for the launch configuration.
         assert!(s.services.check_at_startup().is_some());
         assert_eq!(
             s.services.model_status(),

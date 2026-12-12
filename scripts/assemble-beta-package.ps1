@@ -10,6 +10,7 @@
       trimasel.exe
       LICENSE                  TRIMASEL's MIT license
       NOTICE.md                third-party notices
+      USER-GUIDE.md            English and Japanese user guide
       MANIFEST.txt             SHA-256, size, and path of every other file
       mozc\                    made by scripts/assemble-mozc-bundle.ps1; trimasel.exe
                                looks for the conversion bundle in this folder
@@ -43,7 +44,7 @@ param(
     [Parameter(Mandatory)] [string]$ConversionBundle,
     [Parameter(Mandatory)] [string]$Version,
     [Parameter(Mandatory)] [string]$Out,
-    # Folder with LICENSE and NOTICE.md (default: this repository).
+    # Folder with LICENSE, NOTICE.md and docs/user-guide.md (default: this repository).
     [string]$RepoRoot = (Join-Path $PSScriptRoot '..'),
     [switch]$AllowPendingNotices,
     [switch]$NoZip
@@ -62,7 +63,8 @@ if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') {
 # --- Notices -----------------------------------------------------------------
 $license = Join-Path $RepoRoot 'LICENSE'
 $notice = Join-Path $RepoRoot 'NOTICE.md'
-foreach ($f in $license, $notice) {
+$guide = Join-Path $RepoRoot 'docs/user-guide.md'
+foreach ($f in $license, $notice, $guide) {
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing $f." }
 }
 # Same rule as trimasel_models::pending_notice_lines.
@@ -144,6 +146,7 @@ New-Item -ItemType Directory -Path $conv | Out-Null
 Copy-Item -LiteralPath $TrimaselExe -Destination (Join-Path $pkg 'trimasel.exe')
 Copy-Item -LiteralPath $license -Destination (Join-Path $pkg 'LICENSE')
 Copy-Item -LiteralPath $notice -Destination (Join-Path $pkg 'NOTICE.md')
+Copy-Item -LiteralPath $guide -Destination (Join-Path $pkg 'USER-GUIDE.md')
 foreach ($n in $required + $presentRuntime) {
     Copy-Item -LiteralPath (Join-Path $bundleRoot $n) -Destination (Join-Path $conv $n)
 }

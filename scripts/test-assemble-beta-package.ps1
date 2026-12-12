@@ -47,6 +47,8 @@ function New-Repo([string]$Name, [string]$Notice) {
     $dir = Join-Path $WorkDir $Name
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $dir 'LICENSE')
+    New-Item -ItemType Directory -Path (Join-Path $dir 'docs') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repo 'docs/user-guide.md') -Destination (Join-Path $dir 'docs/user-guide.md')
     Set-Content -LiteralPath (Join-Path $dir 'NOTICE.md') -Value $Notice -Encoding utf8
     $dir
 }
@@ -95,7 +97,7 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     $result = & $script @a
     if (-not $result.Releasable) { throw 'expected a releasable package' }
     $pkg = $result.Package
-    $expected = @('LICENSE', 'MANIFEST.txt', 'NOTICE.md', 'trimasel.exe',
+    $expected = @('LICENSE', 'MANIFEST.txt', 'NOTICE.md', 'trimasel.exe', 'USER-GUIDE.md',
         'mozc/llama-server.exe', 'mozc/mozc_server.exe', 'mozc/mozc_zenz_scorer.exe',
         'mozc/msvcp140.dll', 'mozc/trimasel_mozc_launcher.exe',
         'mozc/vcruntime140.dll', 'mozc/vcruntime140_1.dll') | Sort-Object
@@ -105,11 +107,13 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     if (($actual -join ',') -ne ($expected -join ',')) { throw "layout: $($actual -join ', ')" }
     $manifest = Get-Content -LiteralPath (Join-Path $pkg 'MANIFEST.txt')
     $listed = @($manifest | Where-Object { $_ -match '^[0-9a-f]{64}  ' })
-    if ($listed.Count -ne 10) { throw "manifest lists $($listed.Count) files" }
+    if ($listed.Count -ne 11) { throw "manifest lists $($listed.Count) files" }
     $line = $listed | Where-Object { $_ -match 'mozc\\mozc_server\.exe$' }
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg 'mozc/mozc_server.exe')).Hash.ToLowerInvariant()
     if (-not $line -or -not $line.StartsWith($hash)) { throw 'manifest hash of mozc_server.exe is wrong' }
     if ($manifest -match 'NOT FOR RELEASE') { throw 'releasable package marked not for release' }
+    $guideHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $repo 'docs/user-guide.md')).Hash.ToLowerInvariant()
+    if (-not ($listed -match "^$guideHash  +[0-9]+  USER-GUIDE[.]md$")) { throw 'missing or changed user guide' }
     $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $result.Zip).Hash.ToLowerInvariant()
     $recorded = (Get-Content -LiteralPath "$($result.Zip).sha256").Split(' ')[0]
     if ($zipHash -ne $recorded) { throw 'zip checksum file does not match' }
