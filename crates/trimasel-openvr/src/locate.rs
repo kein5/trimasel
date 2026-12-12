@@ -161,4 +161,26 @@ mod tests {
         let env = |k: &str| (k == ENV_OVERRIDE).then(|| OsString::from("openvr_api.dll"));
         assert!(candidate_paths(&env, None, &|_| None).is_empty());
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn relative_xdg_config_falls_back_to_home_and_skips_invalid_runtimes() {
+        let env = |key: &str| match key {
+            "XDG_CONFIG_HOME" => Some("relative".into()),
+            "HOME" => Some("/home/test".into()),
+            _ => None,
+        };
+        let paths = candidate_paths(&env, None, &|file| {
+            assert_eq!(
+                file,
+                Path::new("/home/test/.config/openvr/openvrpaths.vrpath")
+            );
+            Some(r#"{"runtime":[null,"./local","/first",42,"/second"]}"#.into())
+        });
+        assert_eq!(
+            paths,
+            ["/first", "/second"]
+                .map(|root| Path::new(root).join("bin/linux64").join(LIBRARY_NAME))
+        );
+    }
 }

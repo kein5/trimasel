@@ -390,3 +390,90 @@ fn debug_output_leaves_typed_text_out() {
         assert!(!text.contains("himitsu"), "{text}");
     }
 }
+
+#[test]
+fn escape_returns_to_the_reading_then_discards_then_passes_through() {
+    let (mut c, _) = composer();
+    type_keys(&mut c, "kyouha");
+    assert_eq!(press(&mut c, Key::Space).preedit.text(), "今日は");
+    let reading = press(&mut c, Key::Escape);
+    assert_eq!(reading.preedit.text(), "きょうは");
+    assert!(reading.consumed && reading.committed.is_none());
+    let cancelled = press(&mut c, Key::Escape);
+    assert!(cancelled.consumed && cancelled.is_idle());
+    assert!(cancelled.committed.is_none());
+    assert!(!press(&mut c, Key::Escape).consumed);
+}
+
+#[test]
+fn tab_commits_the_highlighted_candidate_and_still_moves_focus() {
+    let (mut c, _) = composer();
+    type_keys(&mut c, "kyouha");
+    let second = trimasel_conversion::CandidateId(1);
+    assert!(!c.highlight(second).unwrap().consumed);
+    press(&mut c, Key::Space);
+    let selected = c.highlight(second).unwrap();
+    assert_eq!(selected.preedit.text(), "京は");
+    assert!(selected.committed.is_none());
+    let tab = press(&mut c, Key::Tab);
+    assert_eq!(tab.committed.as_deref(), Some("京は"));
+    assert!(!tab.consumed);
+    assert!(tab.is_idle());
+    assert!(press(&mut c, Key::Tab).committed.is_none());
+}
+
+#[test]
+fn manual_privacy_and_password_fields_are_independent() {
+    let (mut c, engine) = composer();
+    c.set_context("before", "after");
+    type_keys(&mut c, "kyouha");
+    let private = c.set_private(true).unwrap();
+    assert!(private.is_idle() && private.committed.is_none());
+    let calls = engine.log.lock().unwrap().text_calls();
+    c.set_field_hint(FieldHint::Password).unwrap();
+    c.set_private(false).unwrap();
+    assert!(c.is_private());
+    c.set_context("secret", "hidden");
+    assert_eq!(type_keys(&mut c, "a b").0, "a b");
+    assert_eq!(engine.log.lock().unwrap().text_calls(), calls);
+    c.set_field_hint(FieldHint::Chat).unwrap();
+    assert!(!c.is_direct());
+    type_keys(&mut c, "a");
+    let log = engine.log.lock().unwrap();
+    assert_eq!(log.contexts.last(), Some(&(String::new(), String::new())));
+}
+
+#[test]
+fn context_limit_keeps_whole_scalars_and_sends_only_changed_context() {
+    for (limit, expected) in [(0, ""), (2, "🦀文"), (3, "前🦀文")] {
+        let engine = FakeEngine::default();
+        let config = trimasel_modeless::ComposerConfig {
+            context_limit: limit,
+            ..Default::default()
+        };
+        let mut c =
+            ModelessComposer::with_config(engine.clone(), OverrideStore::in_memory(), config);
+        c.set_context("前🦀文", "後");
+        type_keys(&mut c, "kyouha");
+        assert_eq!(
+            engine.log.lock().unwrap().contexts,
+            [(expected.into(), "後".into())]
+        );
+    }
+}
+
+#[test]
+fn navigation_hands_english_text_to_the_engine_once() {
+    let (mut c, engine) = composer();
+    type_keys(&mut c, "hello");
+    for key in [Key::Left, Key::Home, Key::Right] {
+        let state = press(&mut c, key);
+        assert!(state.consumed);
+        assert_eq!(state.preedit.text(), "hello");
+    }
+    assert_eq!(
+        engine.log.lock().unwrap().actions,
+        [trimasel_conversion::EngineAction::TransliterateHalfAscii]
+    );
+    assert!(press(&mut c, Key::Escape).is_idle());
+}

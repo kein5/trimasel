@@ -152,3 +152,58 @@ fn password_field_gets_raw_ascii_commits_without_composition() {
     assert!(out.contains("reason=Submitted"), "{out}");
     assert!(host.wait().unwrap().success());
 }
+
+#[test]
+fn refusing_a_commit_keeps_the_field_unchanged_and_preserves_a_draft() {
+    let endpoint = endpoint("refuse");
+    let (mut host, lines) = start_host(&endpoint, "hello{space}{enter}");
+    let client = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+        .args([
+            "demo",
+            "--endpoint",
+            &endpoint,
+            "--text",
+            "前🦀後",
+            "--cursor",
+            "2",
+            "--refuse",
+            "--close-after",
+            "1",
+            "--timeout",
+            "10",
+        ])
+        .output()
+        .unwrap();
+    if !client.status.success() {
+        let _ = host.kill();
+    }
+    let status = host.wait().unwrap();
+    let out = String::from_utf8_lossy(&client.stdout);
+    assert!(
+        client.status.success(),
+        "{}\n{out}",
+        String::from_utf8_lossy(&client.stderr)
+    );
+    assert!(status.success());
+    assert!(out.contains(r#""accepted":false"#), "{out}");
+    assert!(out.contains(r#"has_draft=true; field: "前🦀後""#), "{out}");
+    assert!(lines.iter().any(|line| line.contains(r#"refused "HELLO""#)));
+}
+
+#[test]
+fn bad_host_arguments_fail_before_listening() {
+    for (args, reason) in [
+        (["--engine", "unknown"], "unknown engine"),
+        (["--type", "{wait:-1}"], "needs milliseconds"),
+        (["--typo", "x"], "unknown option --typo"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-host"))
+            .args(["--endpoint", &endpoint("bad")])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(reason));
+    }
+}

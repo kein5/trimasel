@@ -1,13 +1,19 @@
 //! Protocol-level tests of `MozcIpcBackend` against an in-process fake
 //! server (no conversion bundle needed; runs on every platform).
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use prost::Message;
-use trimasel_conversion::{ConversionEngine, EngineFlavor};
-use trimasel_mozc::proto::mozc::commands::{Input, Output, input::CommandType};
+use trimasel_conversion::{
+    CandidateId, ConversionEngine, EngineAction, EngineError, EngineFlavor, EngineHealth,
+    ZenzSettings,
+};
+use trimasel_mozc::proto::mozc::commands::{
+    self, Input, Output, input::CommandType, output, session_command::CommandType as Command,
+};
 use trimasel_mozc::proto::mozc::config::Config;
 use trimasel_mozc::proto::mozc::ipc::IpcPathInfo;
 use trimasel_mozc::{IPC_PROTOCOL_VERSION, MozcBackendConfig, MozcIpcBackend};
@@ -43,11 +49,26 @@ impl ProcessSupervisor for FakeSupervisor {
     }
 }
 
-/// Answers every request like a healthy server and records the command
-/// types it received.
+/// Record decoded requests and use healthy defaults after scripted replies run out.
 #[derive(Clone, Debug, Default)]
 struct FakeTransport {
-    received: Arc<Mutex<Vec<CommandType>>>,
+    received: Arc<Mutex<Vec<Input>>>,
+    replies: Arc<Mutex<VecDeque<Reply>>>,
+}
+
+type Reply = Result<Vec<u8>, TransportError>;
+
+impl FakeTransport {
+    fn reply(&self, output: Output) {
+        self.replies
+            .lock()
+            .unwrap()
+            .push_back(Ok(output.encode_to_vec()));
+    }
+
+    fn take(&self) -> Vec<Input> {
+        std::mem::take(&mut *self.received.lock().unwrap())
+    }
 }
 
 impl IpcTransport for FakeTransport {
@@ -61,7 +82,10 @@ impl IpcTransport for FakeTransport {
         assert_eq!(expected_server_pid, Some(SERVER_PID));
         let input = Input::decode(request).expect("valid request");
         let kind = input.r#type();
-        self.received.lock().unwrap().push(kind);
+        self.received.lock().unwrap().push(input);
+        if let Some(reply) = self.replies.lock().unwrap().pop_front() {
+            return reply;
+        }
         let mut out = Output::default();
         if kind == CommandType::GetConfig {
             out.config = Some(Config::default());
@@ -98,11 +122,15 @@ fn clear_user_history_clears_both_mozc_stores() {
         MozcBackendConfig::new(EngineFlavor::UpstreamMozc, PathBuf::from("bundle"), profile);
     let mut engine = MozcIpcBackend::new(config, FakeSupervisor::default(), transport.clone());
     engine.start().expect("start against the fake server");
-    transport.received.lock().unwrap().clear();
+    transport.take();
 
     engine.clear_user_history().expect("clear");
     assert_eq!(
-        *transport.received.lock().unwrap(),
+        transport
+            .take()
+            .iter()
+            .map(Input::r#type)
+            .collect::<Vec<_>>(),
         vec![
             CommandType::ClearUserHistory,
             CommandType::ClearUserPrediction
@@ -119,4 +147,344 @@ fn clear_user_history_needs_a_running_server() {
     let mut engine =
         MozcIpcBackend::new(config, FakeSupervisor::default(), FakeTransport::default());
     assert!(engine.clear_user_history().is_err());
+}
+
+type Backend = MozcIpcBackend<FakeSupervisor, FakeTransport>;
+
+fn backend(name: &str) -> (Backend, FakeTransport) {
+    let mut config =
+        MozcBackendConfig::new(EngineFlavor::Mozkey, "bundle".into(), profile_dir(name));
+    config.startup_timeout = Duration::ZERO;
+    let transport = FakeTransport::default();
+    (
+        MozcIpcBackend::new(config, FakeSupervisor::default(), transport.clone()),
+        transport,
+    )
+}
+
+fn session(name: &str) -> (Backend, FakeTransport, trimasel_conversion::SessionHandle) {
+    let (mut engine, transport) = backend(name);
+    engine.start().unwrap();
+    transport.take();
+    transport.reply(Output {
+        id: Some(91),
+        ..Output::default()
+    });
+    let handle = engine.create_session().unwrap();
+    (engine, transport, handle)
+}
+
+#[test]
+fn session_uses_server_id_and_starts_in_hiragana() {
+    let (_, transport, _) = session("hiragana");
+    let inputs = transport.take();
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[0].r#type(), CommandType::CreateSession);
+    assert_eq!(inputs[1].r#type(), CommandType::SendCommand);
+    assert_eq!(inputs[1].id, Some(91));
+    let on = inputs[1].command.as_ref().unwrap();
+    assert_eq!(on.r#type(), Command::TurnOnIme);
+    assert_eq!(
+        on.composition_mode,
+        Some(commands::CompositionMode::Hiragana as i32)
+    );
+}
+
+#[test]
+fn context_is_isolated_and_empty_text_removes_it() {
+    let (mut engine, transport, a) = session("context");
+    transport.reply(Output {
+        id: Some(92),
+        ..Output::default()
+    });
+    let b = engine.create_session().unwrap();
+    transport.take();
+    engine.set_context(a, "前文", "後文").unwrap();
+    engine.send_key(a, 'a'.into()).unwrap();
+    engine.send_key(b, 'b'.into()).unwrap();
+    engine.set_context(a, "", "続き").unwrap();
+    engine.send_action(a, EngineAction::Submit).unwrap();
+    engine.set_context(a, "", "").unwrap();
+    engine.send_key(a, 'c'.into()).unwrap();
+    let inputs = transport.take();
+    let first = inputs[0].context.as_ref().unwrap();
+    assert_eq!(first.preceding_text.as_deref(), Some("前文"));
+    assert_eq!(first.following_text.as_deref(), Some("後文"));
+    assert_eq!(inputs[1].id, Some(92));
+    assert!(inputs[1].context.is_none());
+    let changed = inputs[2].context.as_ref().unwrap();
+    assert!(changed.preceding_text.is_none());
+    assert_eq!(changed.following_text.as_deref(), Some("続き"));
+    assert!(inputs[3].context.is_none());
+}
+
+#[test]
+fn selecting_a_candidate_preserves_its_id_and_returns_the_commit() {
+    let (mut engine, transport, s) = session("select");
+    transport.take();
+    let id = CandidateId(-3);
+    engine
+        .send_action(s, EngineAction::HighlightCandidate(id))
+        .unwrap();
+    transport.reply(committed("変換🦀"));
+    let state = engine
+        .send_action(s, EngineAction::SelectCandidate(id))
+        .unwrap();
+    assert!(state.consumed);
+    assert_eq!(state.committed.as_deref(), Some("変換🦀"));
+    let inputs = transport.take();
+    assert_eq!(inputs.len(), 2);
+    for (input, kind) in inputs
+        .iter()
+        .zip([Command::HighlightCandidate, Command::SelectCandidate])
+    {
+        let command = input.command.as_ref().unwrap();
+        assert_eq!(command.r#type(), kind);
+        assert_eq!(command.id, Some(-3));
+    }
+}
+
+fn callback(delay: u32) -> Output {
+    Output {
+        callback: Some(output::Callback {
+            session_command: Some(commands::SessionCommand {
+                r#type: Command::ApplyLiveConversion as i32,
+                ..Default::default()
+            }),
+            delay_millisec: Some(delay),
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn immediate_callback_is_sent_only_once() {
+    let (mut engine, transport, s) = session("callback");
+    transport.reply(callback(0));
+    engine.send_key(s, 'a'.into()).unwrap();
+    transport.take();
+    assert_eq!(engine.next_async_delay(s), Some(Duration::ZERO));
+    assert!(engine.poll_async(s).unwrap().is_some());
+    assert!(engine.poll_async(s).unwrap().is_none());
+    let inputs = transport.take();
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].id, Some(91));
+    assert_eq!(
+        inputs[0].command.as_ref().unwrap().r#type(),
+        Command::ApplyLiveConversion
+    );
+}
+
+#[test]
+fn new_output_cancels_a_deferred_callback() {
+    let (mut engine, transport, s) = session("deferred");
+    transport.reply(callback(u32::MAX));
+    engine.send_key(s, 'a'.into()).unwrap();
+    transport.take();
+    assert!(engine.settle_async(s, Duration::ZERO).unwrap().is_none());
+    assert!(engine.next_async_delay(s).is_some());
+    assert!(engine.poll_async(s).unwrap().is_none());
+    assert!(transport.take().is_empty());
+    engine.send_action(s, EngineAction::Revert).unwrap();
+    assert_eq!(engine.next_async_delay(s), None);
+}
+
+#[test]
+fn deleted_and_stopped_sessions_cannot_reach_the_server() {
+    let (mut engine, transport, s) = session("stop");
+    transport.take();
+    engine.delete_session(s).unwrap();
+    let requests = transport.take();
+    assert_eq!(requests[0].r#type(), CommandType::DeleteSession);
+    assert_eq!(requests[0].id, Some(91));
+    assert!(
+        matches!(engine.send_key(s, 'x'.into()), Err(EngineError::UnknownSession(h)) if h == s)
+    );
+    assert!(transport.take().is_empty());
+    transport.reply(Output {
+        id: Some(91),
+        ..Default::default()
+    });
+    let next = engine.create_session().unwrap();
+    assert_ne!(s, next);
+    engine.stop();
+    assert_eq!(engine.health(), EngineHealth::Stopped);
+    assert!(engine.supervised_pids().is_empty());
+    assert!(engine.endpoint().is_none());
+    assert!(matches!(
+        engine.poll_async(next),
+        Err(EngineError::UnknownSession(_))
+    ));
+}
+
+#[test]
+fn a_bad_reply_is_distinct_from_a_server_timeout() {
+    let (mut engine, transport, s) = session("errors");
+    transport.replies.lock().unwrap().push_back(Ok(vec![0xff]));
+    assert!(matches!(
+        engine.send_key(s, 'a'.into()),
+        Err(EngineError::Protocol(_))
+    ));
+    transport.reply(Output {
+        error_code: Some(output::ErrorCode::SessionFailure as i32),
+        ..Default::default()
+    });
+    assert!(matches!(
+        engine.send_key(s, 'b'.into()),
+        Err(EngineError::Rejected(_))
+    ));
+    assert_eq!(engine.health(), EngineHealth::Ready);
+    transport
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(TransportError::Timeout));
+    assert!(matches!(
+        engine.send_key(s, 'c'.into()),
+        Err(EngineError::Timeout)
+    ));
+    assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));
+}
+
+#[test]
+fn startup_failure_releases_the_process_and_allows_retry() {
+    let (mut engine, transport) = backend("retry");
+    transport.reply(Output::default()); // ping
+    transport.reply(Output::default()); // missing config
+    assert!(matches!(engine.start(), Err(EngineError::Protocol(_))));
+    assert!(engine.supervised_pids().is_empty());
+    assert_eq!(engine.server_pid(), None);
+    assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));
+    engine.start().unwrap();
+    assert_eq!(engine.server_pid(), Some(SERVER_PID));
+    assert_eq!(engine.health(), EngineHealth::Ready);
+    transport.take();
+    engine.start().unwrap();
+    assert!(transport.take().is_empty());
+}
+
+#[test]
+fn mozkey_enables_live_conversion_without_enabling_feedback() {
+    let (mut engine, transport) = backend("zenz");
+    engine.start().unwrap();
+    transport.take();
+    engine
+        .zenz()
+        .unwrap()
+        .apply_zenz_settings(&ZenzSettings {
+            enabled: true,
+            feedback_learning: false,
+            debounce: Some(Duration::MAX),
+        })
+        .unwrap();
+    let inputs = transport.take();
+    assert_eq!(inputs[0].r#type(), CommandType::GetConfig);
+    assert_eq!(inputs[1].r#type(), CommandType::SetConfig);
+    let config = inputs[1].config.as_ref().unwrap();
+    assert_eq!(config.use_live_conversion, Some(true));
+    assert_eq!(config.use_zenz_live_correction, Some(true));
+    assert_eq!(config.zenz_live_correction_delay_msec, Some(u32::MAX));
+    assert_eq!(config.use_zenz_feedback_learning, Some(false));
+    assert_eq!(config.use_zenz_feedback_recording, Some(false));
+    assert_eq!(config.use_zenz_feedback_reuse, Some(false));
+    assert_eq!(config.use_zenz_mozc_history_learning, Some(false));
+}
+
+#[test]
+fn wrong_server_stops_startup_before_config_or_text_is_sent() {
+    let (mut engine, transport) = backend("collision");
+    transport
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(TransportError::WrongServer {
+            expected: SERVER_PID,
+            actual: SERVER_PID + 1,
+        }));
+    assert!(matches!(engine.start(), Err(EngineError::Unavailable(_))));
+    assert!(engine.supervised_pids().is_empty());
+    let inputs = transport.take();
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].r#type(), CommandType::NoOperation);
+}
+
+#[test]
+fn segment_resize_sends_one_shifted_arrow_per_character() {
+    use commands::key_event::{ModifierKey, SpecialKey};
+    let (mut engine, transport, s) = session("resize");
+    transport.take();
+    for (delta, arrow) in [(-2_i32, SpecialKey::Left), (3, SpecialKey::Right)] {
+        engine
+            .send_action(s, EngineAction::ResizeSegment(delta))
+            .unwrap();
+        let inputs = transport.take();
+        assert_eq!(inputs.len(), delta.unsigned_abs() as usize);
+        for input in inputs {
+            let key = input.key.unwrap();
+            assert_eq!(key.special_key(), arrow);
+            assert_eq!(key.modifier_keys, [ModifierKey::Shift as i32]);
+        }
+    }
+}
+
+fn committed(text: &str) -> Output {
+    Output {
+        consumed: Some(true),
+        result: Some(commands::Result {
+            r#type: commands::result::ResultType::String as i32,
+            value: text.into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn commit_candidate_prefers_submit_but_keeps_an_early_commit() {
+    let (mut engine, transport, s) = session("submit");
+    transport.take();
+    for (submit, expected) in [(Output::default(), "文"), (committed("文章"), "文章")] {
+        transport.reply(committed("文"));
+        transport.reply(submit);
+        let state = engine.commit_candidate(s, CandidateId(0)).unwrap();
+        assert_eq!(state.committed.as_deref(), Some(expected));
+        let kinds: Vec<_> = transport
+            .take()
+            .into_iter()
+            .map(|input| input.command.unwrap().r#type())
+            .collect();
+        assert_eq!(kinds, [Command::SelectCandidate, Command::Submit]);
+    }
+}
+
+#[test]
+fn reset_clears_context_before_the_reset_command_and_next_key() {
+    let (mut engine, transport, s) = session("reset");
+    transport.take();
+    engine.set_context(s, "前", "後").unwrap();
+    engine.reset(s).unwrap();
+    engine.send_key(s, 'a'.into()).unwrap();
+    let inputs = transport.take();
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(
+        inputs[0].command.as_ref().unwrap().r#type(),
+        Command::ResetContext
+    );
+    assert_eq!(inputs[1].r#type(), CommandType::SendKey);
+    assert!(inputs.iter().all(|input| input.context.is_none()));
+}
+
+#[test]
+fn settling_drains_chained_callbacks_and_returns_the_last_state() {
+    let (mut engine, transport, s) = session("settle");
+    transport.reply(callback(0));
+    engine.send_key(s, 'a'.into()).unwrap();
+    transport.reply(callback(0));
+    transport.reply(committed("あ"));
+    let state = engine
+        .settle_async(s, Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.committed.as_deref(), Some("あ"));
+    assert_eq!(engine.next_async_delay(s), None);
 }

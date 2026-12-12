@@ -257,4 +257,21 @@ mod tests {
         assert_eq!(p.families()[1], "Yu Gothic UI");
         std::fs::remove_dir_all(&base).unwrap();
     }
+
+    #[test]
+    fn linux_fonts_skip_missing_files_and_keep_family_fallbacks() {
+        let base =
+            std::env::temp_dir().join(format!("trimasel-linux-fonts-{}", std::process::id()));
+        let font = base.join("opentype/noto-cjk/NotoSansCJK-Regular.ttc");
+        std::fs::create_dir_all(font.parent().unwrap()).unwrap();
+        std::fs::write(&font, b"x").unwrap();
+        std::fs::write(base.join("unrelated.ttf"), b"x").unwrap();
+        let provider = LinuxKnownFonts {
+            dirs: vec![base.join("missing"), base.clone()],
+            preferred_family: Some("Preferred".into()),
+        };
+        assert_eq!(provider.files(), [FontFile { path: font }]);
+        assert_eq!(provider.families()[..2], ["Preferred", "Noto Sans CJK JP"]);
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }

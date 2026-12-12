@@ -672,4 +672,71 @@ mod tests {
             .is_valid()
         );
     }
+
+    #[test]
+    fn commit_and_ack_preserve_large_ids_and_escaped_text() {
+        let text = "一行目\n\"二行目\"\\🦀";
+        for (mode, name, cursor) in [
+            (EditMode::InsertAtCursor, "insert_at_cursor", None),
+            (EditMode::ReplaceSelection, "replace_selection", None),
+            (EditMode::ReplaceAll, "replace_all", Some(0)),
+        ] {
+            let message = ServerMessage::Commit(Commit {
+                session_id: "入力".into(),
+                commit_id: u64::MAX,
+                text: text.into(),
+                edit_mode: mode,
+                submit_field: false,
+                cursor_pos: cursor,
+            });
+            let frame = message.encode();
+            assert!(!frame.contains('\n'));
+            let json: Value = serde_json::from_str(&frame).unwrap();
+            assert_eq!(json["type"], "commit");
+            assert_eq!(json["edit_mode"], name);
+            assert_eq!(json["commit_id"].as_u64(), Some(u64::MAX));
+            assert_eq!(json.get("cursor_pos").is_some(), cursor.is_some());
+            assert_eq!(ServerMessage::decode(&frame).unwrap(), message);
+        }
+
+        let ack = ClientMessage::CommitAck(CommitAck {
+            session_id: "入力".into(),
+            commit_id: u64::MAX,
+            accepted: true,
+            updated_text: Some(text.into()),
+            updated_cursor_pos: Some(0),
+        });
+        assert_eq!(ClientMessage::decode(&ack.encode()).unwrap(), ack);
+        assert!(ServerMessage::decode(&ack.encode()).is_err());
+    }
+
+    #[test]
+    fn composition_round_trip_keeps_segment_order_and_scalar_cursor() {
+        let frame = r#"{"v":1,"type":"composition_update","session_id":"s","preedit":"🦀かな","segments":[{"text":"🦀","style":"plain"},{"text":"かな","style":"highlight"}],"active_segment":1,"cursor":3}"#;
+        let message = ServerMessage::decode(frame).unwrap();
+        let ServerMessage::CompositionUpdate(update) = &message else {
+            panic!("expected composition")
+        };
+        assert_eq!(update.segments[1].style, SegmentStyle::Highlight);
+        assert_eq!(update.active_segment, Some(1));
+        assert_eq!(update.cursor as usize, update.preedit.chars().count());
+        assert_eq!(
+            serde_json::from_str::<Value>(&message.encode()).unwrap(),
+            serde_json::from_str::<Value>(frame).unwrap()
+        );
+    }
+
+    #[test]
+    fn invalid_commit_ids_keep_error_correlation_fields() {
+        for id in ["-1", "18446744073709551616", "1.5", "null", r#""1""#] {
+            let frame = format!(
+                r#"{{"v":1,"type":"commit_ack","session_id":"s","request_id":"r","commit_id":{id},"accepted":true}}"#
+            );
+            let err = ClientMessage::decode(&frame).unwrap_err();
+            assert_eq!(err.kind, DecodeErrorKind::InvalidMessage);
+            assert_eq!(err.message_type.as_deref(), Some("commit_ack"));
+            assert_eq!(err.session_id.as_deref(), Some("s"));
+            assert_eq!(err.request_id.as_deref(), Some("r"));
+        }
+    }
 }

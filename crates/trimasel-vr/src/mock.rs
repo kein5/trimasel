@@ -238,6 +238,7 @@ mod tests {
                 sort_order: 0,
             })
             .unwrap();
+        assert!(!b.aim_at(Hand::Right, id, [0.25, 0.75]));
         let px = vec![0u8; 8 * 4 * 4];
         b.set_texture(
             id,
@@ -250,13 +251,52 @@ mod tests {
         .unwrap();
         b.set_transform(id, &Pose::translation(Vec3::new(0.0, 1.2, -0.7)))
             .unwrap();
-        b.set_visible(id, true).unwrap();
         assert!(b.aim_at(Hand::Right, id, [0.25, 0.75]));
         let frame = b.poll().unwrap();
         let ray = Ray::from_pose(&frame.controller(Hand::Right).aim.unwrap());
+        assert!(b.intersect(id, &ray).is_none());
+        b.set_visible(id, true).unwrap();
         let hit = b.intersect(id, &ray).unwrap();
         assert!((hit.uv[0] - 0.25).abs() < 1e-3 && (hit.uv[1] - 0.75).abs() < 1e-3);
         b.frame.headset_active = false;
         assert!(b.intersect(id, &ray).is_none());
+    }
+
+    fn spec() -> OverlaySpec {
+        OverlaySpec {
+            key: "test".into(),
+            name: "Test".into(),
+            width_m: 1.0,
+            sort_order: 0,
+        }
+    }
+
+    #[test]
+    fn reused_key_never_revives_a_destroyed_handle() {
+        let mut vr = MockVrBackend::new();
+        let old = vr.create_overlay(&spec()).unwrap();
+        assert!(vr.create_overlay(&spec()).is_err());
+        vr.destroy_overlay(old);
+        let new = vr.create_overlay(&spec()).unwrap();
+        assert_ne!(old, new);
+        assert!(vr.set_visible(old, true).is_err());
+        assert!(!vr.overlay(new).visible);
+    }
+
+    #[test]
+    fn rejected_texture_leaves_the_previous_upload_intact() {
+        let mut vr = MockVrBackend::new();
+        let id = vr.create_overlay(&spec()).unwrap();
+        let image = Texture {
+            width: 2,
+            height: 1,
+            rgba: &[10; 8],
+        };
+        vr.set_texture(id, &image).unwrap();
+        let before = vr.overlay(id).clone();
+        for rgba in [&[1; 7][..], &[1; 9][..]] {
+            assert!(vr.set_texture(id, &Texture { rgba, ..image }).is_err());
+            assert_eq!(vr.overlay(id), &before);
+        }
     }
 }
