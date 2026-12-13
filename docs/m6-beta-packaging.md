@@ -44,8 +44,8 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 The script writes the folder, `<name>.zip`, and `<name>.zip.sha256`. It refuses to build when:
 
-- the conversion bundle holds a model (`*.gguf` or a `models` folder; D2), a Qt library (LGPL-3.0; V1), a missing executable, any runtime DLL or a VC runtime import, or any other file;
-- an executable does not start with the `MZ` header;
+- the conversion bundle holds a model (`*.gguf` or a `models` folder; D2), a Qt library (LGPL-3.0; V1), a missing executable, any runtime DLL, or any other file;
+- an executable lacks an x64 PE header or imports a VC runtime DLL, including delayed imports;
 - `NOTICE.md` has a pending marker. `-AllowPendingNotices` builds a test package named `…-not-for-release` instead, and `MANIFEST.txt` says so;
 - the output already exists.
 
@@ -184,8 +184,8 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 スクリプトはフォルダー、`<名前>.zip`、`<名前>.zip.sha256` を書き出します。次の場合は作りません。
 
-- 変換バンドルにモデル（`*.gguf` または `models` フォルダー。D2）、Qt ライブラリ（LGPL-3.0。V1）が含まれる場合、実行ファイルが欠けている場合、ランタイム DLL がある場合、VC ランタイム DLL に依存する場合、それ以外のファイルがある場合。
-- 実行ファイルが `MZ` ヘッダーで始まらない場合。
+- 変換バンドルにモデル（`*.gguf` または `models` フォルダー。D2）、Qt ライブラリ（LGPL-3.0。V1）が含まれる場合、実行ファイルが欠けている場合、ランタイム DLL がある場合、それ以外のファイルがある場合。
+- 実行ファイルに x64 PE ヘッダーがない場合、または遅延読み込みを含めて VC ランタイム DLL をインポートする場合。
 - `NOTICE.md` に確認待ちの印が残っている場合。`-AllowPendingNotices` を付けると、代わりに `…-not-for-release` という名前の試験用配布物を作り、`MANIFEST.txt` にもその旨を書きます。
 - 出力先がすでにある場合。
 
