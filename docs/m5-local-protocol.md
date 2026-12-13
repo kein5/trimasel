@@ -21,7 +21,7 @@ This document is the wire reference for TRIMASEL's local protocol (design Sectio
 **Windows (D3).** The endpoint is the Named Pipe `\\.\pipe\trimasel-ipc-v1-<user-sid>`, where `<user-sid>` is the string SID of the user running TRIMASEL (for example `S-1-5-21-…-1001`).
 
 - Every pipe instance has the security descriptor `O:<user-sid>D:P(A;;GA;;;<user-sid>)`: the current user owns it, and the protected DACL grants access to that user only. Remote clients are rejected (`PIPE_REJECT_REMOTE_CLIENTS`).
-- TRIMASEL creates the first instance with `FILE_FLAG_FIRST_PIPE_INSTANCE`. If another process already created a pipe with that name, TRIMASEL refuses to start serving instead of sharing the name. One unconnected instance always waits, so the name stays reserved between clients.
+- TRIMASEL reserves the case-insensitive endpoint with a mutex in the Windows session. It creates the first pipe with `FILE_FLAG_FIRST_PIPE_INSTANCE`. It normally keeps a waiting instance between clients. If replacement fails, the next accept requires a new first instance to avoid joining another server.
 - The pipe is in byte mode. Clients should open it with `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` and check that the pipe owner is their own user SID before sending text. `trimasel-protocol-client` does both.
 
 **Linux and other Unix systems.** The endpoint is the socket file `$XDG_RUNTIME_DIR/trimasel/ipc-v1.sock`. The `trimasel` folder is created with mode `0700` and the socket with mode `0600`. A stale socket file left by a crashed process is replaced; a socket that still answers makes the second server fail with `AddressInUse`.
@@ -159,7 +159,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 
 ## 8. Not verified yet
 
-- **Windows run.** These changes were built and tested on Linux (Unix domain socket). The Windows adapter passed `cargo clippy --target x86_64-pc-windows-msvc` but has not run. `cargo test --workspace` on Windows still has to confirm the Named Pipe tests and the transport tests over the pipe. The Named Pipe tests cover these behaviors:
+- **Windows run.** The Windows GNU build passed the pipe and transport tests under Wine 11.23. The MSVC target passed Clippy. Native Windows still needs `cargo test --workspace` to confirm the following behaviors.
   - The DACL holds exactly one entry, which allows the current user.
   - A second server on the same name is refused.
   - After shutdown, no read or write succeeds.
@@ -167,7 +167,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
   - Data written before the server closes is still read.
 
   Run them once under a local account and once under an Entra ID account, whose SIDs start with `S-1-12-1-`.
-- **Pipe name hardening.** If creating the next pipe instance fails after a client connects, the name can become free once that connection closes. A later instance is then created without `FILE_FLAG_FIRST_PIPE_INSTANCE`. Checking the owner of every later instance would close this gap; it is left until it can be tested on Windows.
+- **Resource exhaustion.** Recovery after the OS refuses a replacement instance still needs a native Windows test.
 - **ASTAROT thin receiver.** No end-to-end check with ASTAROT's receiver has been run, and no versions can be recorded yet. It needs ASTAROT's receiver built against Section 3 of this document. Since 2026-12-09 `trimasel.exe` starts `ServerRuntime` and drives the keyboard overlay from its events (design Section 4.1); that path is checked on Linux with `ProtocolClient` over a Unix socket and is not verified on Windows or with ASTAROT. The headless host remains for tests without VR.
 - **Mozkey through the host.** `--engine mozkey` has not been run; the M1 bundle tests cover the context path into Mozc (`set_context`).
 
@@ -196,7 +196,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 **Windows（D3）。** 待ち受け口は名前付きパイプ `\\.\pipe\trimasel-ipc-v1-<user-sid>` です。`<user-sid>` は TRIMASEL を動かしている利用者の SID の文字列（例: `S-1-5-21-…-1001`）です。
 
 - パイプの各インスタンスはセキュリティ記述子 `O:<user-sid>D:P(A;;GA;;;<user-sid>)` を持ちます。所有者は現在の利用者で、継承を受けない DACL はその利用者だけに接続を許します。リモートからの接続は拒否します（`PIPE_REJECT_REMOTE_CLIENTS`）。
-- TRIMASEL は最初のインスタンスを `FILE_FLAG_FIRST_PIPE_INSTANCE` 付きで作ります。同じ名前のパイプを別のプロセスが先に作っていた場合、名前を共有せずに待ち受けを中止します。未接続のインスタンスを常に1つ用意しておくため、クライアントの切り替わりの間も名前は確保されたままです。
+- TRIMASEL は Windows セッション内のミューテックスで大文字小文字を区別せずに名前を確保し、最初のパイプを `FILE_FLAG_FIRST_PIPE_INSTANCE` 付きで作ります。通常は接続の合間も待機用のパイプを保ちます。補充できなかったときは、別のサーバーと共有しないよう次の受け付けで再び最初のインスタンスを要求します。
 - パイプはバイトモードです。クライアントは `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` で開き、文字を送る前にパイプの所有者が自分の SID であることを確かめてください。`trimasel-protocol-client` は両方を行います。
 
 **Linux などの Unix。** 待ち受け口はソケットファイル `$XDG_RUNTIME_DIR/trimasel/ipc-v1.sock` です。`trimasel` フォルダーはモード `0700`、ソケットはモード `0600` で作ります。異常終了したプロセスが残した古いソケットファイルは置き換えます。応答するソケットがすでにある場合、2つ目のサーバーは `AddressInUse` で失敗します。
@@ -334,7 +334,7 @@ cargo test --workspace
 
 ## 8. 未検証の事項
 
-- **Windows での実行。** 今回の変更は Linux（Unix ドメインソケット）でビルドと試験をしました。Windows 実装は `cargo clippy --target x86_64-pc-windows-msvc` を通りましたが、まだ動かしていません。名前付きパイプの試験とパイプ越しの通信試験は、Windows で `cargo test --workspace` を実行して確かめる必要があります。名前付きパイプの試験は次の動作を確認します。
+- **Windows での実行。** Windows GNU 版は Wine 11.23 でパイプと通信の試験を通りました。MSVC 向け Clippy も通りました。Windows 実機で `cargo test --workspace` を実行し、以下を確認する必要があります。
   - DACL の項目が現在の利用者を許可する1つだけであること。
   - 同じ名前の2つ目のサーバーが拒否されること。
   - 終了後は読み書きが成功しないこと。
@@ -342,6 +342,6 @@ cargo test --workspace
   - サーバーが閉じる前に書いたデータを読めること。
 
   ローカルアカウントと、SID が `S-1-12-1-` で始まる Entra ID のアカウントの両方で実行してください。
-- **パイプ名の保護の強化。** クライアントの接続後に次のパイプのインスタンスを作れなかった場合、その接続が閉じた時点で名前が空く可能性があります。その後のインスタンスは `FILE_FLAG_FIRST_PIPE_INSTANCE` なしで作られます。後から作るインスタンスごとに所有者を確かめればこの隙間はなくなりますが、Windows で試験できるようになるまで見送りました。
+- **資源不足。** OS が待機用パイプの補充を拒否したときの復帰は Windows 実機で未検証です。
 - **ASTAROT の薄い受信側。** ASTAROT の受信側との結合試験はまだ行っておらず、記録できる版もありません。この文書の3章に沿って作った ASTAROT 側の受信部が必要です。2026-12-09 以降、`trimasel.exe` は `ServerRuntime` を起動し、そのイベントでキーボードオーバーレイを動かします（設計書 4.1節）。この経路は Linux で `ProtocolClient` と Unix ソケットを使って確認しましたが、Windows と ASTAROT では未検証です。画面なしのホストは、VR を使わない試験のために残しています。
 - **ホスト経由の Mozkey。** `--engine mozkey` はまだ動かしていません。Mozc への文脈の受け渡し（`set_context`）は M1 のバンドル試験で確認しています。

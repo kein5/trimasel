@@ -49,7 +49,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::core::{BOOL, PWSTR};
 
 use super::handle::OwnedHandle;
-use super::{last_error, wide};
+use super::{SingleInstanceLock, last_error, wide};
 use crate::ipc::{IpcListener, IpcStream, TransportError};
 
 /// Pipe name prefix; the current user's SID follows (D3).
@@ -238,6 +238,8 @@ pub struct NamedPipeListener {
     pending: Mutex<Option<OwnedHandle>>,
     /// Signaled by [`IpcListener::close`].
     stop: OwnedHandle,
+    /// Keep the reservation until the pending pipe handle is dropped.
+    _reservation: SingleInstanceLock,
 }
 
 impl std::fmt::Debug for NamedPipeListener {
@@ -263,7 +265,18 @@ impl NamedPipeListener {
         let security = LocalSecurityDescriptor::from_sddl(&format!("O:{sid}D:P(A;;GA;;;{sid})"))
             .map_err(io_error("security descriptor"))?;
         let stop = new_event().map_err(io_error("CreateEventW"))?;
+        // Wine can accept a duplicate even with FIRST_PIPE_INSTANCE. Use
+        // the same per-session lock as the conversion service, with a
+        // distinct name per endpoint. Native pipe names ignore case.
+        let key = endpoint
+            .to_lowercase()
+            .replace('%', "%25")
+            .replace('\\', "%5c");
+        let reservation = SingleInstanceLock::acquire(&format!(r"Local\TRIMASEL.pipe.{key}"))
+            .map_err(io_error("pipe reservation"))?
+            .ok_or(TransportError::AddressInUse)?;
         let listener = Self {
+            _reservation: reservation,
             endpoint: endpoint.to_owned(),
             name: wide(endpoint),
             security,
@@ -381,7 +394,9 @@ impl IpcListener for NamedPipeListener {
             }
             let pipe = match pending.take() {
                 Some(p) => p,
-                None => self.create_instance(false)?,
+                // A failed replacement may have released the name. Require
+                // a fresh first instance before accepting any more clients.
+                None => self.create_instance(true)?,
             };
             match self.wait_for_client(&pipe)? {
                 Connect::Connected => {
@@ -828,6 +843,18 @@ mod tests {
             NamedPipeListener::bind(&name).unwrap_err(),
             TransportError::AddressInUse
         );
+    }
+
+    #[test]
+    fn reservation_ignores_case_and_ends_with_listener() {
+        let name = unique("reservation");
+        let first = NamedPipeListener::bind(&name).unwrap();
+        assert_eq!(
+            NamedPipeListener::bind(&name.to_uppercase()).unwrap_err(),
+            TransportError::AddressInUse
+        );
+        drop(first);
+        NamedPipeListener::bind(&name).unwrap();
     }
 
     #[test]
