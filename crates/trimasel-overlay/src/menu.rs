@@ -10,7 +10,8 @@
 
 use trimasel_ui::{ButtonLook, PanelButton, PanelText, PanelView, Target, wrap_text};
 
-use crate::settings::UiLanguage;
+use crate::settings::{ConversionPreferences, UiLanguage};
+use trimasel_conversion::HistoryMode;
 
 /// State of the optional Zenz model.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +62,10 @@ pub struct LicenseText {
 
 /// What the menu needs from the application.
 pub trait MenuServices {
+    /// Apply all changes in one server request before saving them.
+    fn apply_conversion(&self, _preferences: ConversionPreferences) -> bool {
+        false
+    }
     /// Current state of the optional model.
     fn model_status(&self) -> ModelStatus;
     /// Contents of the download consent screen.
@@ -423,6 +428,7 @@ impl MenuText {
 /// What the keyboard should do after a press on a menu screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuRequest {
+    SaveConversion(ConversionPreferences),
     None,
     /// Flip the "type a password or secret" switch.
     TogglePrivate,
@@ -512,6 +518,7 @@ impl Pages {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Screen {
+    Conversion(ConversionPreferences),
     Menu,
     ConfirmClear,
     ConfirmRemove,
@@ -542,10 +549,11 @@ const ITEM_CLEAR: usize = 1;
 const ITEM_MODEL: usize = 2;
 const ITEM_LICENSE: usize = 3;
 const ITEM_REMOVE: usize = 4;
-const ITEM_BACK: usize = 5;
+const ITEM_CONVERSION: usize = 5;
 
 /// The menu and its screens.
 pub struct Menu {
+    pub(crate) conversion: ConversionPreferences,
     services: Box<dyn MenuServices>,
     language: UiLanguage,
     text: MenuText,
@@ -572,6 +580,7 @@ impl Menu {
     /// in canvas pixels (`Layout::panel_body`).
     pub fn new(language: UiLanguage, body_height: f32) -> Self {
         Self {
+            conversion: ConversionPreferences::default(),
             services: Box::new(NoServices),
             language,
             text: MenuText::for_language(language),
@@ -694,6 +703,109 @@ impl Menu {
         }
     }
 
+    fn words(&self, ja: &'static str, en: &'static str) -> &'static str {
+        match self.language {
+            UiLanguage::Japanese => ja,
+            UiLanguage::English => en,
+        }
+    }
+
+    pub(crate) fn save_failed(&mut self) {
+        self.notice(
+            self.words("設定を保存できませんでした", "Could not save settings"),
+            &[self.words(
+                "変更は適用されましたが、再起動すると元に戻ることがあります。",
+                "Changes are in effect but may be lost on restart.",
+            )],
+            &[],
+        );
+    }
+
+    fn conversion_panel(&self, p: ConversionPreferences) -> PanelView {
+        let words = |ja, en| self.words(ja, en);
+        let status = self.services.model_status();
+        let ready = matches!(status, ModelStatus::Ready { active: true });
+        let zenz = p.effective(ready).enabled;
+        let switch = |label, on| {
+            PanelButton::new(label)
+                .detail(if on {
+                    words("オン", "On")
+                } else {
+                    words("オフ", "Off")
+                })
+                .look(if on {
+                    ButtonLook::On
+                } else {
+                    ButtonLook::Normal
+                })
+        };
+        let mut live = switch(
+            words("入力中に自動で変換する", "Convert as you type"),
+            p.live_conversion || zenz,
+        );
+        if zenz {
+            live = live
+                .detail(words(
+                    "オン（Zenz補正に必要）",
+                    "On while Zenz correction is on",
+                ))
+                .enabled(false);
+        }
+        let mut correction = switch(
+            words("入力中にZenzで補正する", "Correct with Zenz as you type"),
+            zenz,
+        );
+        if !ready {
+            correction = correction.detail(self.model_detail(&status)).enabled(false);
+        }
+        let history = match p.history {
+            HistoryMode::Learn => words("覚えて使う", "Remember and use"),
+            HistoryMode::ReadOnly => words("過去の履歴だけ使う", "Use past choices only"),
+            HistoryMode::Off => words("覚えず、使わない", "Do not remember or use"),
+        };
+        let delay = p.delay_ms.unwrap_or(700);
+        let detail = match p.delay_ms {
+            Some(ms) => format!("{ms} {}", words("ミリ秒", "ms")),
+            None => words(
+                "指定なし（標準は700ミリ秒）",
+                "Server setting (default 700 ms)",
+            )
+            .to_owned(),
+        };
+        PanelView {
+            title: words("変換の設定", "Conversion settings").into(),
+            items: vec![
+                live,
+                correction,
+                switch(
+                    words(
+                        "Zenzで確定した補正を覚えて使う",
+                        "Remember and reuse Zenz corrections",
+                    ),
+                    p.feedback_learning,
+                ),
+                PanelButton::new(words("変換履歴の学習", "Conversion history")).detail(history),
+                PanelButton::new(words(
+                    "Zenzの待ち時間を100ミリ秒短く",
+                    "Shorten Zenz delay by 100 ms",
+                ))
+                .detail(&detail)
+                .enabled(delay > 0),
+                PanelButton::new(words(
+                    "Zenzの待ち時間を100ミリ秒長く",
+                    "Lengthen Zenz delay by 100 ms",
+                ))
+                .detail(detail)
+                .enabled(delay < 5000),
+            ],
+            buttons: vec![
+                PanelButton::new(words("保存", "Save")).look(ButtonLook::Primary),
+                PanelButton::new(self.text.cancel),
+            ],
+            ..PanelView::default()
+        }
+    }
+
     /// The open screen. `private` is the state of the "type a password or
     /// secret" switch; `can_switch_private` is `false` when the input layer
     /// has no such switch.
@@ -718,13 +830,25 @@ impl Menu {
                     .enabled(status != ModelStatus::Checking);
                 items[ITEM_LICENSE] = PanelButton::new(t.license_label).detail(t.license_detail);
                 items[ITEM_REMOVE] = PanelButton::new(t.remove_label).detail(t.remove_detail);
-                items[ITEM_BACK] = PanelButton::new(t.back_to_keyboard);
+                items[ITEM_CONVERSION] =
+                    PanelButton::new(self.words("変換の設定", "Conversion settings"))
+                        .detail(if status == ModelStatus::Unavailable {
+                            t.model_unavailable
+                        } else {
+                            self.words("入力中の変換と学習", "Live conversion and learning")
+                        })
+                        .enabled(!matches!(
+                            status,
+                            ModelStatus::Unavailable | ModelStatus::Checking
+                        ));
                 PanelView {
                     title: t.menu_title.to_owned(),
+                    buttons: vec![PanelButton::new(t.back_to_keyboard)],
                     items,
                     ..PanelView::default()
                 }
             }
+            Screen::Conversion(p) => self.conversion_panel(*p),
             Screen::ConfirmClear => PanelView {
                 title: t.clear_question.to_owned(),
                 lines: wrap_lines(t.clear_explanation, &[]),
@@ -833,11 +957,12 @@ impl Menu {
     }
 
     /// `true` for buttons that repeat while the trigger is held (turning
-    /// pages).
+    /// pages or adjusting the Zenz delay).
     pub fn repeats(&self, target: Target) -> bool {
         matches!(
             (&self.screen, target),
-            (Some(Screen::Consent { .. }), Target::PanelButton(3 | 4))
+            (Some(Screen::Conversion(_)), Target::MenuItem(4 | 5))
+                | (Some(Screen::Consent { .. }), Target::PanelButton(3 | 4))
                 | (Some(Screen::License { .. }), Target::PanelButton(1 | 2))
         )
     }
@@ -897,9 +1022,59 @@ impl Menu {
                 ITEM_MODEL => self.open_model(),
                 ITEM_LICENSE => self.open_licenses(),
                 ITEM_REMOVE => self.screen = Some(Screen::ConfirmRemove),
-                ITEM_BACK => self.screen = None,
+                ITEM_CONVERSION
+                    if !matches!(
+                        self.services.model_status(),
+                        ModelStatus::Unavailable | ModelStatus::Checking
+                    ) =>
+                {
+                    self.screen = Some(Screen::Conversion(self.conversion))
+                }
                 _ => {}
             },
+            (Screen::Menu, Target::PanelButton(0)) => self.screen = None,
+            (Screen::Conversion(p), Target::MenuItem(i)) => {
+                let ready = matches!(
+                    self.services.model_status(),
+                    ModelStatus::Ready { active: true }
+                );
+                let delay = p.delay_ms.unwrap_or(700);
+                match i {
+                    0 if !p.effective(ready).enabled => p.live_conversion = !p.live_conversion,
+                    1 if ready => p.zenz = Some(!p.zenz.unwrap_or(true)),
+                    2 => p.feedback_learning = !p.feedback_learning,
+                    3 => {
+                        p.history = match p.history {
+                            HistoryMode::Learn => HistoryMode::ReadOnly,
+                            HistoryMode::ReadOnly => HistoryMode::Off,
+                            HistoryMode::Off => HistoryMode::Learn,
+                        }
+                    }
+                    4 => p.delay_ms = Some(delay.saturating_sub(100)),
+                    5 => p.delay_ms = Some((delay + 100).min(5000)),
+                    _ => {}
+                }
+            }
+            (Screen::Conversion(_), Target::PanelButton(1)) => self.screen = Some(Screen::Menu),
+            (Screen::Conversion(p), Target::PanelButton(0)) => {
+                let next = *p;
+                if self.services.apply_conversion(next) {
+                    self.conversion = next;
+                    self.screen = Some(Screen::Menu);
+                    return MenuRequest::SaveConversion(next);
+                }
+                self.notice(
+                    self.words(
+                        "変換の設定を変更できませんでした",
+                        "Could not change conversion settings",
+                    ),
+                    &[self.words(
+                        "日本語変換が使えるときに、もう一度試してください。",
+                        "Try again when Japanese conversion is available.",
+                    )],
+                    &[],
+                );
+            }
             (Screen::ConfirmClear, Target::PanelButton(0)) => return MenuRequest::ClearLearning,
             (Screen::ConfirmRemove, Target::PanelButton(0)) => {
                 match self.services.remove_user_data() {
@@ -1136,6 +1311,35 @@ mod tests {
     }
 
     #[test]
+    fn conversion_edits_are_bounded_and_discarded_on_cancel_or_rejection() {
+        let (mut m, _) = menu();
+        m.toggle();
+        m.click(Target::MenuItem(ITEM_CONVERSION));
+        assert!(!panel(&m).items[1].enabled);
+        m.click(Target::MenuItem(1));
+        m.click(Target::MenuItem(3));
+        m.click(Target::MenuItem(3));
+        assert_eq!(panel(&m).items[3].detail, "覚えず、使わない");
+        for _ in 0..55 {
+            m.click(Target::MenuItem(5));
+        }
+        assert_eq!(panel(&m).items[4].detail, "5000 ミリ秒");
+        assert!(!panel(&m).items[5].enabled);
+        for _ in 0..55 {
+            m.click(Target::MenuItem(4));
+        }
+        assert_eq!(panel(&m).items[5].detail, "0 ミリ秒");
+        assert!(!panel(&m).items[4].enabled);
+        m.click(Target::PanelButton(1));
+        m.click(Target::MenuItem(ITEM_CONVERSION));
+        assert_eq!(panel(&m).items[3].detail, "覚えて使う");
+        m.click(Target::MenuItem(2));
+        assert_eq!(m.click(Target::PanelButton(0)), MenuRequest::None);
+        assert_eq!(panel(&m).title, "変換の設定を変更できませんでした");
+        assert_eq!(m.conversion, ConversionPreferences::default());
+    }
+
+    #[test]
     fn the_menu_lists_every_action_with_its_state() {
         let (mut m, fake) = menu();
         assert!(m.panel(false, true).is_none());
@@ -1151,7 +1355,7 @@ mod tests {
                 "文脈から漢字を選ぶ（Zenz）",
                 "ライセンス",
                 "保存データを消して終了",
-                "キーボードに戻る"
+                "変換の設定"
             ]
         );
         assert_eq!(p.items[ITEM_PRIVATE].detail, "オフ");
@@ -1179,7 +1383,7 @@ mod tests {
             MenuRequest::TogglePrivate
         );
         assert!(m.is_open(), "the switch keeps the menu open");
-        m.click(Target::MenuItem(ITEM_BACK));
+        m.click(Target::PanelButton(0));
         assert!(!m.is_open());
     }
 

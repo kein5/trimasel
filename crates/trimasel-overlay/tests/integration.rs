@@ -51,14 +51,26 @@ struct Wired {
     runtime: Option<ServerRuntime>,
 }
 
-/// Menu services that only count "erase saved data".
+/// Menu services for headless tests.
 struct Services {
+    conversion: Option<Rc<Cell<Option<trimasel_overlay::ConversionPreferences>>>>,
     removed: Rc<Cell<u32>>,
 }
 
 impl MenuServices for Services {
     fn model_status(&self) -> ModelStatus {
-        ModelStatus::Unavailable
+        if self.conversion.is_some() {
+            ModelStatus::Ready { active: true }
+        } else {
+            ModelStatus::Unavailable
+        }
+    }
+    fn apply_conversion(&self, p: trimasel_overlay::ConversionPreferences) -> bool {
+        let Some(saved) = &self.conversion else {
+            return false;
+        };
+        saved.set(Some(p));
+        true
     }
     fn model_consent(&self, _: trimasel_overlay::UiLanguage) -> ConsentText {
         ConsentText::default()
@@ -82,6 +94,84 @@ impl MenuServices for Services {
         self.removed.set(self.removed.get() + 1);
         Ok(())
     }
+}
+
+#[test]
+fn conversion_choices_survive_overlay_restart_and_placement_changes() {
+    use trimasel_conversion::HistoryMode;
+    let path =
+        std::env::temp_dir().join(format!("trimasel-conversion-{}.json", std::process::id()));
+    let saved = Rc::new(Cell::new(None));
+    let start = |settings| {
+        let mut rig = Rig::with(settings, Some(path.clone()), common::FakeEngine::new());
+        rig.app.controller_mut().set_services(Box::new(Services {
+            conversion: Some(saved.clone()),
+            removed: Rc::default(),
+        }));
+        rig.click(Hand::Right, Target::Menu);
+        rig.click(Hand::Right, Target::MenuItem(5));
+        rig
+    };
+    let mut rig = start(Settings::from_json("{}").unwrap());
+    let panel = rig.app.shown_view().unwrap().panel.as_ref().unwrap();
+    assert!(!panel.items[0].enabled);
+    assert_eq!(panel.items[1].detail, "オン");
+    for i in [1, 0, 2, 3, 4] {
+        rig.click(Hand::Right, Target::MenuItem(i));
+    }
+    assert_eq!(saved.get(), None);
+    rig.click(Hand::Right, Target::PanelButton(0));
+    let p = saved.get().unwrap();
+    assert_eq!(p.zenz, Some(false));
+    assert!(p.live_conversion && p.feedback_learning);
+    assert_eq!(p.history, HistoryMode::ReadOnly);
+    assert_eq!(p.delay_ms, Some(600));
+    assert_eq!(Settings::load(&path).unwrap().conversion, p);
+    rig.click(Hand::Right, Target::PanelButton(0));
+    rig.click(Hand::Right, Target::Placement);
+    drop(rig);
+
+    let restored = Settings::load(&path).unwrap();
+    assert_eq!(restored.conversion, p);
+    assert!(!restored.conversion.effective(true).enabled);
+    let rig = start(restored);
+    let items = &rig.app.shown_view().unwrap().panel.as_ref().unwrap().items;
+    assert_eq!(items[0].detail, "オン");
+    assert_eq!(items[1].detail, "オフ");
+    assert_eq!(items[2].detail, "オン");
+    assert_eq!(items[3].detail, "過去の履歴だけ使う");
+    assert_eq!(items[4].detail, "600 ミリ秒");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn failed_save_warns_that_the_change_is_only_in_memory() {
+    let dir = std::env::temp_dir().join(format!("trimasel-save-failure-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut rig = Rig::with(
+        Settings::default(),
+        Some(dir.clone()),
+        common::FakeEngine::new(),
+    );
+    rig.app.controller_mut().set_services(Box::new(Services {
+        conversion: Some(Rc::default()),
+        removed: Rc::default(),
+    }));
+    for t in [
+        Target::Menu,
+        Target::MenuItem(5),
+        Target::MenuItem(2),
+        Target::PanelButton(0),
+    ] {
+        rig.click(Hand::Right, t);
+    }
+    std::fs::remove_dir(dir).unwrap();
+    assert!(rig.app.settings_error.is_some());
+    assert!(rig.app.settings().conversion.feedback_learning);
+    assert_eq!(
+        rig.app.shown_view().unwrap().panel.as_ref().unwrap().title,
+        "設定を保存できませんでした"
+    );
 }
 
 fn endpoint() -> String {
@@ -128,6 +218,7 @@ impl Wired {
         let removed = Rc::new(Cell::new(0));
         controller.set_services(Box::new(Services {
             removed: removed.clone(),
+            conversion: None,
         }));
         let runtime = server.then(|| {
             let listener = local::bind(&endpoint()).unwrap();
@@ -475,7 +566,7 @@ fn the_menu_switch_types_secrets_directly_and_remembers_nothing() {
     // Off again: conversion is back.
     w.click(Target::Menu);
     w.click(Target::MenuItem(0));
-    w.click(Target::MenuItem(5));
+    w.click(Target::PanelButton(0));
     assert!(!w.view().private && w.view().panel.is_none());
     w.type_keys("ame");
     assert_eq!(w.preedit(), "あめ");
@@ -519,7 +610,7 @@ fn learning_is_erased_from_the_menu_after_a_question() {
     assert!(w.store.is_empty(), "the 英 / あ choices are gone");
     assert_eq!(w.engine.log.lock().unwrap().clears, 1, "the engine's too");
     w.click(Target::PanelButton(0));
-    w.click(Target::MenuItem(5));
+    w.click(Target::PanelButton(0));
     // After a Japanese word, "make" reads as Japanese again.
     w.type_keys("ame \n");
     w.type_keys("make");

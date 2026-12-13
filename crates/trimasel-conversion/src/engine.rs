@@ -139,16 +139,28 @@ pub trait ConversionEngine: Send {
     }
 }
 
-/// Settings of Zenz neural context correction (Mozkey only).
+/// How the conversion server uses its word history.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HistoryMode {
+    #[default]
+    Learn,
+    ReadOnly,
+    Off,
+}
+
+/// Conversion settings applied together through Mozkey's Zenz extension.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ZenzSettings {
+    pub history: HistoryMode,
+    /// Live conversion can also be used without Zenz.
+    pub live_conversion: bool,
     /// Turns Zenz live correction on.
     pub enabled: bool,
     /// Zenz feedback learning (records accepted corrections on disk). Off by
     /// default by maintainer decision (Issue #5, 2026-12-01).
     pub feedback_learning: bool,
     /// Debounce after the last key before Zenz runs. `None` keeps the
-    /// server default (700 ms in Mozkey `v1.1.0`).
+    /// server value (default 700 ms in Mozkey `v1.1.0`).
     pub debounce: Option<Duration>,
 }
 

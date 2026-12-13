@@ -208,7 +208,7 @@ fn mozc_engine(name: &str, args: &Args) -> Result<Box<dyn ConversionEngine>, Str
             enabled: true,
             ..ZenzSettings::default()
         };
-        config.live_conversion = true;
+        config.zenz.live_conversion = true;
     }
     Ok(Box::new(WindowsMozcBackend::windows(config)))
 }

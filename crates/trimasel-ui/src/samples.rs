@@ -195,8 +195,11 @@ pub fn sample_views(layout: &Layout) -> Vec<(&'static str, KeyboardView)> {
                 .enabled(false),
             PanelButton::new("ライセンス").detail("TRIMASELと同梱物の表記"),
             PanelButton::new("保存データを消して終了").detail("TRIMASELを削除する前に使います"),
-            PanelButton::new("キーボードに戻る"),
+            PanelButton::new("変換の設定")
+                .detail("入力中の変換と学習")
+                .enabled(false),
         ],
+        buttons: vec![PanelButton::new("キーボードに戻る")],
         ..PanelView::default()
     });
 

@@ -153,6 +153,7 @@ impl<B: VrBackend> OverlayApp<B> {
         let theme = Theme::default();
         let layout = Layout::standard();
         controller.configure(settings.language, &layout);
+        controller.menu.conversion = settings.conversion;
         let placement = Placement::new(&settings.placement);
 
         let keyboard = backend.create_overlay(&OverlaySpec {
@@ -399,6 +400,13 @@ impl<B: VrBackend> OverlayApp<B> {
                 self.close()?;
                 self.tick_launcher(input)?;
             }
+            AppCommand::SaveConversion(preferences) => {
+                self.settings.conversion = preferences;
+                self.save_settings();
+                if self.settings_error.is_some() {
+                    self.controller.menu.save_failed();
+                }
+            }
             AppCommand::Recenter => self.placement.recenter(input, &self.settings.placement),
             AppCommand::CyclePlacement => {
                 let next = self.placement.mode().next();
@@ -577,8 +585,8 @@ impl<B: VrBackend> OverlayApp<B> {
                             .keys
                             .get(k)
                             .is_some_and(|s| s.kind(trimasel_ui::Layer::Letters).repeats()),
-                        // Page buttons of a long text.
-                        Target::PanelButton(_) => controller.repeats(t),
+                        // Paging and delay adjustments.
+                        Target::PanelButton(_) | Target::MenuItem(_) => controller.repeats(t),
                         _ => false,
                     });
                 for e in events {

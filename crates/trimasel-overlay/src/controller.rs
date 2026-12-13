@@ -146,6 +146,7 @@ impl OutputSink for RecordingSink {
 /// Requests for the overlay application.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppCommand {
+    SaveConversion(crate::ConversionPreferences),
     Close,
     Recenter,
     CyclePlacement,
@@ -321,7 +322,7 @@ pub struct KeyboardController {
     undelivered: String,
     /// The delivery notice on screen.
     problem: Option<DeliveryProblem>,
-    menu: Menu,
+    pub(crate) menu: Menu,
     /// Switches of the no-mode-switch layer, when the engine has one.
     control: Option<ModelessControl>,
     remote: Option<Remote>,
@@ -778,6 +779,7 @@ impl KeyboardController {
     fn menu_click(&mut self, target: Target, now: Instant) -> Option<AppCommand> {
         match self.menu.click(target) {
             MenuRequest::None => None,
+            MenuRequest::SaveConversion(p) => Some(AppCommand::SaveConversion(p)),
             MenuRequest::TogglePrivate => {
                 self.set_private(!self.switch_on(), now);
                 None
