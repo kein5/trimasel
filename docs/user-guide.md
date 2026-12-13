@@ -24,12 +24,12 @@ Check the underlined side of `英 / あ` before committing. Press once to switch
 
 ## 4. Protect secrets and clear learning
 
-- Before entering a secret, finish any draft you want to keep. Turn on `メニュー` → `パスワードなどを入力する`. This discards the draft and sends keys directly without conversion or learning. Turn it off to resume conversion. It starts off each time. ASTAROT password fields apply this protection automatically. Generic mode cannot detect password fields.
+- Before entering a secret, finish any draft you want to keep. Turn on `メニュー` → `パスワードなどを入力する`. This discards the draft and sends keys directly without conversion or learning. Turn it off to resume conversion. It starts off each time. Fields marked as passwords by a connected app apply this protection automatically. Generic mode cannot detect password fields.
 - To erase learned conversion preferences and word choices permanently, choose `メニュー` → `変換の学習を消す` → `消す`. Settings stay intact. If the keyboard reports a partial failure, retry when Japanese conversion is running.
 
 ## 5. Optional Zenz model
 
-**You can skip this download.** The Mozkey `trimasel/v1.1.0` release build cannot load models from TRIMASEL's data folder. A verified file alone will leave context correction off with that build.
+**You can skip this download.** Restart TRIMASEL after installing the model. Japanese input works without it.
 
 1. With Mozkey installed, open `メニュー` → `文脈から漢字を選ぶ（Zenz）`. Review the source, destination, attribution and CC BY-SA 4.0 terms for Zenz v3.2 small (Q5_K_M, 73,871,936 bytes). Only choosing `ダウンロード` after viewing the last page starts a download. You can review notices under `ライセンス`.
 2. For offline setup, copy `ggml-model-Q5_K_M.gguf` from the source shown on the consent screen into `%LOCALAPPDATA%\trimasel\models\` and choose `ファイルから追加…`.
@@ -71,12 +71,12 @@ Windows x64 向けポータブルベータの利用ガイドです。Linux 上�
 
 ## 4. 秘密の文字を入力する・学習を消す
 
-- 残したい下書きを確定してから、`メニュー` → `パスワードなどを入力する` をオンにします。下書きは破棄され、変換も学習もせずに直接入力します。変換を再開するときはオフにします。起動時は毎回オフです。ASTAROT のパスワード欄では自動で保護されます。汎用モードではパスワード欄を判別できません。
+- 残したい下書きを確定してから、`メニュー` → `パスワードなどを入力する` をオンにします。下書きは破棄され、変換も学習もせずに直接入力します。変換を再開するときはオフにします。起動時は毎回オフです。接続先のアプリがパスワード欄と指定した場合は自動で保護されます。汎用モードではパスワード欄を判別できません。
 - 覚えた変換の順番と単語ごとの選び方を消すには、`メニュー` → `変換の学習を消す` → `消す` を選びます。元には戻せません。設定は残ります。一部を消せなかったと表示されたら、日本語変換が動いているときに再度試してください。
 
 ## 5. 任意の Zenz モデル
 
-**ダウンロードは省略できます。** Mozkey `trimasel/v1.1.0` のリリース版は TRIMASEL のデータフォルダーからモデルを読み込めません。この版ではファイルの照合に成功しても文脈補正は働きません。
+**ダウンロードは省略できます。** モデルを入れたら TRIMASEL を再起動してください。モデルがなくても日本語は入力できます。
 
 1. Mozkey が入った構成で `メニュー` → `文脈から漢字を選ぶ（Zenz）` を開きます。Zenz v3.2 small（Q5_K_M、73,871,936 バイト）の入手元、保存先、帰属表示、CC BY-SA 4.0 の条件を確認します。最終ページまで表示して `ダウンロード` を選んだときだけ取得が始まります。表記は `ライセンス` でも確認できます。
 2. オフラインで導入する場合は同意画面の入手元から取得した `ggml-model-Q5_K_M.gguf` を `%LOCALAPPDATA%\trimasel\models\` にコピーし、`ファイルから追加…` を選びます。

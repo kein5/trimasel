@@ -288,12 +288,8 @@ fn consent_body(dialog: &trimasel_models::ConsentDialog, language: UiLanguage) -
         ),
     };
     let mut body = String::from(match language {
-        UiLanguage::Japanese => {
-            "Mozkey trimasel/v1.1.0 のリリース版では、モデルを保存しても、この保存先から読み込めないため文脈補正は使えません。\n\n"
-        }
-        UiLanguage::English => {
-            "The Mozkey trimasel/v1.1.0 release build cannot load the model from this folder. Downloading it will leave context correction off.\n\n"
-        }
+        UiLanguage::Japanese => "ダウンロード後に TRIMASEL を再起動してください。\n\n",
+        UiLanguage::English => "Restart TRIMASEL after the download.\n\n",
     });
     for paragraph in &dialog.paragraphs {
         body.push_str(paragraph);
@@ -598,6 +594,78 @@ mod tests {
         }
     }
 
+    /// Replay the pinned payload through the same worker as the menu. The
+    /// extracted package and the separately obtained model stay read-only.
+    #[test]
+    #[ignore = "set TRIMASEL_TEST_PACKAGE and TRIMASEL_TEST_GGUF for the offline package check"]
+    fn packaged_zenz_consent_and_attribution() {
+        use trimasel_models::{NOTICE_MD, ZENZ_V3_2_SMALL};
+        let spec = &ZENZ_V3_2_SMALL;
+        let package = PathBuf::from(std::env::var_os("TRIMASEL_TEST_PACKAGE").unwrap());
+        let notice = std::fs::read_to_string(package.join("NOTICE.md")).unwrap();
+        assert_eq!(
+            notice.replace("\r\n", "\n"),
+            NOTICE_MD.replace("\r\n", "\n")
+        );
+        let exe = std::fs::read(package.join("trimasel.exe")).unwrap();
+        assert!(
+            exe.windows(NOTICE_MD.len())
+                .any(|w| w == NOTICE_MD.as_bytes())
+        );
+        assert!(!package.join("mozc/models").exists());
+        let body = std::fs::read(std::env::var_os("TRIMASEL_TEST_GGUF").unwrap()).unwrap();
+        let paths = StoragePaths::under(scratch("package"));
+        let requests = Arc::new(AtomicU32::new(0));
+        let app = AppServices::new(
+            spec,
+            paths.clone(),
+            Box::new(FakeDownloader {
+                body,
+                requests: requests.clone(),
+                cancel: None,
+                fail: None,
+            }),
+            true,
+            Box::new(|| Ok(())),
+        );
+        assert!(app.check_at_startup().is_none());
+        let languages = [UiLanguage::English, UiLanguage::Japanese];
+        for language in languages {
+            let consent = app.model_consent(language);
+            let attribution = spec.attribution(lang(language));
+            for required in [
+                spec.name(lang(language)),
+                "73,871,936",
+                spec.sha256,
+                spec.download_url,
+                spec.license(lang(language)),
+                attribution,
+            ] {
+                assert!(consent.body.contains(required));
+            }
+            assert!(notice.replace("\r\n", "\n").contains(attribution));
+        }
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
+        app.accept_model_download();
+        app.wait_idle();
+        assert_eq!(app.model_status(), ModelStatus::Ready { active: false });
+        let model = app.check_at_startup().expect("verified at restart");
+        assert_eq!(model.path(), paths.models.join(spec.local_file_name));
+        assert_eq!(
+            std::fs::read_to_string(model.attribution_path()).unwrap(),
+            spec.attribution_file_text()
+        );
+        for language in languages {
+            assert_eq!(
+                app.licenses(language)[1].body,
+                spec.attribution(lang(language))
+            );
+        }
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        app.remove_user_data().unwrap();
+        assert!(!paths.root.exists());
+    }
+
     #[test]
     fn startup_finds_no_model_and_uses_no_network() {
         let s = setup("startup", BODY, false, None);
@@ -633,8 +701,8 @@ mod tests {
             let consent = s.services.model_consent(language);
             let spec = spec();
             assert!(consent.body.starts_with(match language {
-                UiLanguage::Japanese => "Mozkey trimasel/v1.1.0",
-                UiLanguage::English => "The Mozkey trimasel/v1.1.0",
+                UiLanguage::Japanese => "ダウンロード後に",
+                UiLanguage::English => "Restart TRIMASEL",
             }));
             for needed in [
                 spec.sha256,

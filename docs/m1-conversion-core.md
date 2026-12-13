@@ -47,13 +47,14 @@ cargo test -p trimasel-mozc -- --test-threads=1
 Build the bundle from TRIMASEL's Mozkey fork (`kein5/mozkey`, branch `trimasel/v1.1.0`):
 
 ```bat
+pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src
 bazelisk --nowindows_enable_symlinks build --config release_build --platforms=//:windows-x86_64 ^
   //server:mozc_server_win //zenz_scorer:mozc_zenz_scorer //trimasel:trimasel_mozc_launcher
 pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <fork>\src ^
   -LlamaServer <llama.cpp build>\bin\llama-server.exe -VcRuntimeDir <VC redist> -Out <bundle folder>
 ```
 
-The Zenz model is not part of the bundle (D2). The Zenz test needs `models\zenz-v3.2-small-Q5_K_M.gguf` in the bundle folder (`-ModelForTests`) and is skipped without it.
+The ZIP excludes models (D2). Set `TRIMASEL_TEST_GGUF` to the separately obtained model file to test the extracted bundle. The test verifies it in a temporary profile. Without this file or a local `-ModelForTests` model the Zenz test skips.
 
 ## 4. TRIMASEL's Mozkey fork
 
@@ -142,13 +143,14 @@ cargo test -p trimasel-mozc -- --test-threads=1
 バンドルは TRIMASEL の Mozkey フォーク（`kein5/mozkey` のブランチ `trimasel/v1.1.0`）から作ります。
 
 ```bat
+pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src
 bazelisk --nowindows_enable_symlinks build --config release_build --platforms=//:windows-x86_64 ^
   //server:mozc_server_win //zenz_scorer:mozc_zenz_scorer //trimasel:trimasel_mozc_launcher
 pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <フォーク>\src ^
   -LlamaServer <llama.cpp のビルド>\bin\llama-server.exe -VcRuntimeDir <VC 再頒布ファイル> -Out <バンドルのフォルダー>
 ```
 
-Zenz のモデルはバンドルに含めません（D2）。Zenz の試験には、バンドルのフォルダーに `models\zenz-v3.2-small-Q5_K_M.gguf` が必要です（`-ModelForTests`）。ない場合、その試験は飛ばされます。
+ZIP にモデルは含めません（D2）。展開したバンドルの試験には、別途入手したモデルファイルを `TRIMASEL_TEST_GGUF` に指定します。試験用の一時プロファイルで照合します。指定がなく、ローカルの `-ModelForTests` 用モデルもなければ、Zenz の試験は飛ばされます。
 
 ## 4. TRIMASEL の Mozkey フォーク
 

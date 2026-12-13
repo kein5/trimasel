@@ -37,6 +37,8 @@ function New-Bundle([string]$Name, [switch]$NoRuntime) {
     foreach ($f in 'mozc_server.exe', 'mozc_zenz_scorer.exe', 'trimasel_mozc_launcher.exe', 'llama-server.exe') {
         New-Exe (Join-Path $dir $f)
     }
+    [IO.File]::WriteAllBytes((Join-Path $dir 'mozc_zenz_scorer.exe'),
+        [byte[]](0x4D, 0x5A) + [Text.Encoding]::Unicode.GetBytes('TRIMASEL_MOZC_ZENZ_MODEL'))
     if (-not $NoRuntime) {
         foreach ($f in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { New-Exe (Join-Path $dir $f) }
     }
@@ -57,6 +59,10 @@ $exe = Join-Path $WorkDir 'trimasel.exe'
 New-Exe $exe
 $cleanRepo = New-Repo 'repo-clean' "# Third-party notices`n`nLines marked ``[PENDING: …]`` are open; none remain.`n"
 $pendingRepo = New-Repo 'repo-pending' "# Third-party notices`n`n[PENDING: something to confirm.]`n- [PENDING: another item.]`n"
+
+foreach ($fixture in $cleanRepo, $pendingRepo) {
+    [IO.File]::AppendAllText($exe, [IO.File]::ReadAllText((Join-Path $fixture 'NOTICE.md')))
+}
 
 function Invoke-Case([string]$Title, [scriptblock]$Body) {
     try {
@@ -89,6 +95,18 @@ function Base-Args([string]$OutName, [string]$Bundle, [string]$Repo = $cleanRepo
         Out              = (Join-Path $WorkDir $OutName)
         RepoRoot         = $Repo
     }
+}
+
+Invoke-Case 'rejects a stale embedded notice' {
+    $bundle = New-Bundle 'bundle-stale'
+    $stale = New-Repo 'repo-stale' 'A changed notice'
+    Assert-Refused (Base-Args 'out-stale' $bundle $stale) 'Rebuild trimasel.exe'
+}
+
+Invoke-Case 'rejects a scorer without the private model path' {
+    $bundle = New-Bundle 'bundle-old'
+    New-Exe (Join-Path $bundle 'mozc_zenz_scorer.exe')
+    Assert-Refused (Base-Args 'out-old' $bundle) 'prepare-zenz-scorer'
 }
 
 Invoke-Case 'builds the documented layout with a manifest and a checksummed zip' {

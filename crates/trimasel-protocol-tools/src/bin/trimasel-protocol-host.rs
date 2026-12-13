@@ -204,6 +204,25 @@ fn mozc_engine(name: &str, args: &Args) -> Result<Box<dyn ConversionEngine>, Str
     };
     let mut config = MozcBackendConfig::new(flavor, bundle.into(), profile);
     if args.flag("zenz") {
+        use trimasel_models::{ModelState, ModelStore, ZENZ_V3_2_SMALL};
+        if flavor != EngineFlavor::Mozkey {
+            return Err("--zenz requires --engine mozkey".into());
+        }
+        let test_models = config.server_dir.join("models");
+        let folder = if test_models.is_dir() {
+            test_models
+        } else {
+            StoragePaths::for_current_user()
+                .map_err(|e| e.to_string())?
+                .models
+        };
+        let ModelState::Ready(model) = ModelStore::new(folder)
+            .check(&ZENZ_V3_2_SMALL)
+            .map_err(|e| e.to_string())?
+        else {
+            return Err("--zenz requires a verified Zenz model".into());
+        };
+        config.zenz_model = Some(model.path().canonicalize().map_err(|e| e.to_string())?);
         config.zenz = ZenzSettings {
             enabled: true,
             ..ZenzSettings::default()

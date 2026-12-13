@@ -15,6 +15,7 @@ trimasel-protocol.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 trimasel-mozc.workspace = true
+trimasel-models.workspace = true
 
 [lints]
 workspace = true

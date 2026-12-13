@@ -35,7 +35,7 @@ TRIMASEL-<version>-windows-x64\
     llama-server.exe, msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
 ```
 
-Build it after `scripts/assemble-mozc-bundle.ps1` (without `-ModelForTests`):
+Prepare the scorer before Bazel (Section 3.4). Build it after `scripts/assemble-mozc-bundle.ps1` (without `-ModelForTests`):
 
 ```bat
 pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe ^
@@ -79,7 +79,7 @@ Install, upgrade, and uninstall follow from the layout:
 
 ### 3.4 Where the conversion server finds the model
 
-The scorer of fork branch `trimasel/v1.1.0` loads the model only from `models\zenz-v3.2-small-Q5_K_M.gguf` next to `mozc_zenz_scorer.exe` (`zenz_scorer/main.cc`, `LoadOptions`; the `MOZC_ZENZ_MODEL` override exists only in debug builds). The design (Section 5.4) and `StoragePaths::models` put models in `%LOCALAPPDATA%\trimasel\models\` instead, so that an upgrade keeps them. TRIMASEL now passes the verified path as `TRIMASEL_MOZC_ZENZ_MODEL` (`MozcBackendConfig::zenz_model`, Mozkey only); the M1 rule that strips inherited `TRIMASEL_MOZC_*` variables still applies first. The fork does not read this variable yet; see Section 6, decision 2.
+Before building the scorer, run `pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src` once in a clean build checkout of `trimasel/v1.1.0` at `3177ca3`. This checks the source hash and changes model selection in `zenz_scorer/main.cc`. The release scorer reads only `TRIMASEL_MOZC_ZENZ_MODEL`. TRIMASEL removes inherited values, then sets the path after checking the file in `%LOCALAPPDATA%\trimasel\models`. Replacing the program folder preserves that file. The ZIP builder rejects scorers missing the variable name and apps missing the exact packaged notice. These checks detect stale builds. Confirm actual correction with the Windows conversion test.
 
 ### 3.5 Wiring in `trimasel.exe`
 
@@ -87,7 +87,7 @@ Connected on 2026-12-09 in `crates/trimasel-app` (design Section 4.1):
 
 - `make_engine` in `src/main.rs` runs on the thread that starts the conversion server. For a Mozkey bundle it calls `AppServices::check_at_startup`, which calls `ModelStore::check(&ZENZ_V3_2_SMALL)`, and sets `config.zenz.enabled` and `config.zenz_model` from the verified model. Other bundles and a missing model leave Zenz off.
 - `AppServices` in `src/services.rs` implements the menu's `MenuServices`: the model state, the consent text from `ConsentRequest::dialog`, the download on a worker thread, the file check, the license sections, and erasing saved data. `ConsentRequest::accept` is called in one place, the handler of the consent screen's `ダウンロード` button.
-- The next start passes the verified path to Mozkey. The menu reports verification only. The consent screen explains the release scorer limitation in Section 3.4.
+- On restart the app passes the verified path to Mozkey. The menu reports file verification only.
 - `ファイルから追加…` calls `ModelStore::check`, which finds a file you copied into the model folder (Section 3.2). `ModelStore::install_from_file` is not reachable from the keyboard, because the overlay has no file picker.
 - `保存データを消して終了` stops the conversion server before `StoragePaths::remove_user_data` and tries the deletion again for up to 2 s, because Windows releases the files of a stopped process a moment after it ends. How long Windows needs is not verified (a Windows PC was not available). The menu has no action that removes only the model.
 
@@ -115,6 +115,7 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <empty scratch folder>
 - `trimasel-models/tests/store.rs`: download with consent, checksum mismatch, oversize and truncated bodies, wrong announced length, cancel, network failure keeping the previous model, the pinned HTTPS URL, damaged files, adoption of a placed file, attribution restore, manual install (copy and rename), and removal. A fake downloader is used; no network.
 - `trimasel-platform`: URL parsing (HTTPS only), `remove_user_data` (deletes only the `trimasel` folder, keeps a neighbouring `Mozc` folder, refuses unexpected roots).
 - `trimasel-mozc`: the model path reaches the Mozkey server environment only.
+- For an offline check, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe` and `TRIMASEL_TEST_GGUF` to a separately obtained pinned model. Run `cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored`. It replays the file through the download worker and checks all four attributions.
 - Windows only, never by default: `trimasel-models/tests/network.rs` downloads the real model through WinHTTP and verifies it. Run it with `set TRIMASEL_TEST_ALLOW_NETWORK=1` and `cargo test -p trimasel-models --test network -- --ignored`.
 
 ## 6. Open items and decisions
@@ -131,7 +132,7 @@ Pending markers in `NOTICE.md` (each blocks a release package):
 Decisions for the maintainer:
 
 1. **Package format for the first beta.** (a) Portable ZIP only (implemented; no new tool, no administrator rights). (b) Add an installer (WiX or Inno Setup), which needs a 14-day and license check of the tool and a Windows test of install, upgrade, and uninstall. Recommendation: (a) for the first beta.
-2. **Model location for the scorer.** (a) Add a fork patch so the release scorer reads `TRIMASEL_MOZC_ZENZ_MODEL` (one small change in `zenz_scorer/main.cc`; keeps models in `%LOCALAPPDATA%\trimasel\models\` across upgrades). (b) Store the model in `mozc\models\` inside the package folder (works with the current fork, but an upgrade by replacing the folder loses the model, and the folder must be writable). Recommendation: (a).
+2. **Model location.** The build step in Section 3.4 keeps the model outside the program folder.
 3. **Visual C++ runtime.** (a) Confirm the redistribution terms of portable MSVC 14.44 and keep the three DLLs. (b) Link the C++ runtime statically in the fork and the llama.cpp build. Recommendation: (b), because it removes non-open-source files from the package.
 
 The keyboard menu includes consent, licenses and data removal (Section 3.5). The ZIP includes the [user guide](user-guide.md). Installation, upgrade and removal of a real Windows package remain unverified because testing used stand-in files on Linux.
@@ -175,7 +176,7 @@ TRIMASEL-<版>-windows-x64\
     llama-server.exe, msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
 ```
 
-`scripts/assemble-mozc-bundle.ps1`（`-ModelForTests` なし）のあとに作ります。
+Bazel の実行前に3.4節の手順でスコアラーを準備します。`scripts/assemble-mozc-bundle.ps1`（`-ModelForTests` なし）のあとに作ります。
 
 ```bat
 pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe ^
@@ -219,7 +220,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 ### 3.4 変換サーバーがモデルを見つける場所
 
-フォークのブランチ `trimasel/v1.1.0` のスコアラーは、`mozc_zenz_scorer.exe` の隣の `models\zenz-v3.2-small-Q5_K_M.gguf` からしかモデルを読みません（`zenz_scorer/main.cc` の `LoadOptions`。`MOZC_ZENZ_MODEL` による上書きはデバッグビルドだけです）。一方、設計書（5.4節）と `StoragePaths::models` は、更新してもモデルが残るように `%LOCALAPPDATA%\trimasel\models\` に置きます。TRIMASEL は照合済みの場所を `TRIMASEL_MOZC_ZENZ_MODEL` として渡すようにしました（`MozcBackendConfig::zenz_model`、Mozkey のときだけ）。引き継いだ `TRIMASEL_MOZC_*` 変数を取り除く M1 の規則は、その前に適用されます。フォークはまだこの変数を読みません。6節の判断2を参照してください。
+スコアラーのビルド前に、`trimasel/v1.1.0` の `3177ca3` を取り出した未変更のビルド用作業ツリーで `pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src` を1回実行します。ソースのハッシュを照合し、`zenz_scorer/main.cc` のモデル選択を変更します。リリース版は `TRIMASEL_MOZC_ZENZ_MODEL` だけを読みます。TRIMASEL は引き継いだ値を消し、`%LOCALAPPDATA%\trimasel\models` で照合したファイルの場所を設定します。プログラムのフォルダーを置き換えてもモデルは残ります。古いビルドの混入を防ぐため、変数名を含まないスコアラーと、同梱する表記の全文を含まないアプリは ZIP 作成時に拒否します。実際の文脈補正は Windows の変換試験で確認します。
 
 ### 3.5 `trimasel.exe` での組み込み方
 
@@ -227,7 +228,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 - `src/main.rs` の `make_engine` は、変換サーバーを起動するスレッドで動きます。Mozkey のバンドルでは `AppServices::check_at_startup` を呼び、その中で `ModelStore::check(&ZENZ_V3_2_SMALL)` を実行して、照合済みのモデルから `config.zenz.enabled` と `config.zenz_model` を設定します。ほかのバンドルのときと、モデルがないときは、Zenz を無効のままにします。
 - `src/services.rs` の `AppServices` は、メニューが使う `MenuServices` を実装します。モデルの状態、`ConsentRequest::dialog` から作る同意文、別スレッドでのダウンロード、ファイルの確認、ライセンスの項目、保存データの削除です。`ConsentRequest::accept` を呼ぶのは、同意画面の `ダウンロード` ボタンの処理の1か所だけです。
-- 次の起動時に照合したファイルの場所を Mozkey に渡します。メニューは照合結果だけを示します。同意画面には3.4節のリリース版スコアラーの制約を表示します。
+- 再起動時に照合したファイルの場所を Mozkey に渡します。メニューはファイルの照合結果だけを示します。
 - `ファイルから追加…` は `ModelStore::check` を呼び、利用者がモデルフォルダーにコピーしたファイルを見つけます（3.2節）。オーバーレイにはファイルを選ぶ画面がないため、キーボードから `ModelStore::install_from_file` を呼ぶ経路はありません。
 - `保存データを消して終了` は、`StoragePaths::remove_user_data` の前に変換サーバーを止め、削除を最大2秒間やり直します。Windows は、止めたプロセスのファイルを終了の少し後に解放するためです。Windows で実際にかかる時間は未検証です（Windows の PC を使えなかったため）。メニューには、モデルだけを削除する操作はありません。
 
@@ -255,6 +256,7 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダ�
 - `trimasel-models/tests/store.rs`: 同意付きのダウンロード、チェックサムの不一致、長すぎる本文と途中で切れた本文、告げられたサイズの違い、取り消し、通信失敗時に前のモデルが残ること、固定した HTTPS の URL、壊れたファイル、置かれたファイルの取り込み、帰属表示の書き直し、手動導入（コピーと名前の変更）、削除。偽のダウンローダーを使い、ネットワークは使いません。
 - `trimasel-platform`: URL の解析（HTTPS のみ）、`remove_user_data`（`trimasel` フォルダーだけを削除し、隣の `Mozc` フォルダーを残し、想定外の場所を拒否する）。
 - `trimasel-mozc`: モデルの場所が Mozkey のサーバーの環境にだけ渡ること。
+- オフライン試験では、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE`、別途入手した固定版モデルのファイルを `TRIMASEL_TEST_GGUF` に指定します。`cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored` で、ダウンロード処理にファイルを渡して帰属表示4か所を確認します。
 - Windows だけで、既定では実行しない試験: `trimasel-models/tests/network.rs` は WinHTTP で本物のモデルをダウンロードして照合します。`set TRIMASEL_TEST_ALLOW_NETWORK=1` のうえで `cargo test -p trimasel-models --test network -- --ignored` を実行します。
 
 ## 6. 残件と判断事項
@@ -271,7 +273,7 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダ�
 保守担当者の判断が必要な事項:
 
 1. **最初のベータの配布形式**: (a) ポータブル ZIP のみ（実装済み。新しいツールも管理者権限も不要）。(b) インストーラー（WiX または Inno Setup）を加える。ツールの14日ルールとライセンスの確認、Windows でのインストール・更新・アンインストールの試験が必要です。推奨は最初のベータでは (a) です。
-2. **スコアラーが読むモデルの場所**: (a) リリースビルドのスコアラーが `TRIMASEL_MOZC_ZENZ_MODEL` を読むパッチをフォークに加える（`zenz_scorer/main.cc` の小さな変更。モデルは `%LOCALAPPDATA%\trimasel\models\` に置かれ、更新しても残ります）。(b) モデルを配布物フォルダー内の `mozc\models\` に置く（今のフォークのままで動きますが、フォルダーを置き換える更新でモデルが消え、フォルダーに書き込める必要があります）。推奨は (a) です。
+2. **モデルの場所**。3.4節のビルド手順で、モデルをプログラムのフォルダー外に保ちます。
 3. **Visual C++ ランタイム**: (a) ポータブル MSVC 14.44 の再頒布条件を確認し、3つの DLL を同梱し続ける。(b) フォークと llama.cpp のビルドで C++ ランタイムを静的リンクする。推奨は (b) です。オープンソースでないファイルを配布物からなくせるためです。
 
 同意、ライセンス、保存データの削除はキーボードのメニューにあります（3.5節）。ZIP には[利用者ガイド](user-guide.md#日本語)を同梱します。Linux 上で代用ファイルを使って試験したため、実際の配布物を使った Windows での導入、更新、削除は未検証です。
