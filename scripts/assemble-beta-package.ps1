@@ -163,6 +163,10 @@ foreach ($entry in @(
     if (!$english.Contains($entry)) { throw "Missing required notice in NOTICE.md: $entry" }
 }
 
+if ($releasable -and !$english.Contains('The Windows build selects the static Microsoft runtime.')) {
+    throw 'Missing required notice in NOTICE.md: static Microsoft runtime'
+}
+
 # Catch stale builds of the release scorer that ignore the verified model.
 $scorer = [IO.File]::ReadAllBytes((Join-Path $bundleRoot 'mozc_zenz_scorer.exe'))
 if (-not [Text.Encoding]::Unicode.GetString($scorer).Contains('TRIMASEL_MOZC_ZENZ_MODEL')) {

@@ -58,6 +58,11 @@ function New-Repo([string]$Name, [string]$Notice) {
 $exe = Join-Path $WorkDir 'trimasel.exe'
 New-Exe $exe
 $clean = (Get-Content -Raw -Encoding utf8 (Join-Path $repo 'NOTICE.md')) -replace '(?m)^\[PENDING:.*$', ''
+# Model the release state even while Windows verification is pending.
+if (!$clean.Contains('The Windows build selects the static Microsoft runtime.')) {
+    $clean = $clean.Replace('## 5. Microsoft Visual C++ runtime',
+        "## 5. Microsoft Visual C++ runtime`n`nThe Windows build selects the static Microsoft runtime.")
+}
 $cleanRepo = New-Repo 'repo-clean' $clean
 $pendingRepo = New-Repo 'repo-pending' ($clean + "`n[PENDING: something to confirm.]`n- [PENDING: another item.]`n")
 
@@ -123,7 +128,7 @@ Invoke-Case 'rejects a prefix of the embedded notice' {
     Assert-Refused (Base-Args 'out-prefix' $bundle $prefix) 'Rebuild trimasel.exe'
 }
 
-foreach ($missing in 'Copyright 2022 Google LLC', 'KEN_ALL.CSV', 'Copyright 2024 Mozilla Foundation', 'CC BY-SA 4.0') {
+foreach ($missing in 'Copyright 2022 Google LLC', 'KEN_ALL.CSV', 'Copyright 2024 Mozilla Foundation', 'static Microsoft runtime', 'CC BY-SA 4.0') {
     Invoke-Case "rejects matching files missing $missing" {
         $id = $missing.Replace(' ', '-')
         $incomplete = New-Repo "repo-$id" ($clean.Replace($missing, 'removed'))
