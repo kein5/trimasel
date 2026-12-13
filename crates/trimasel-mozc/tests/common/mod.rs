@@ -79,8 +79,10 @@ impl Drop for TestProfile {
 pub fn config(flavor: EngineFlavor, dir: PathBuf, profile: &TestProfile) -> MozcBackendConfig {
     let mut c = MozcBackendConfig::new(flavor, dir, profile.0.clone());
     // Deterministic results: no learning between test cases.
-    c.history_learning = false;
-    c.zenz = ZenzSettings::default();
+    c.zenz = ZenzSettings {
+        history: trimasel_conversion::HistoryMode::Off,
+        ..Default::default()
+    };
     c.request_timeout = Duration::from_secs(5);
     c
 }

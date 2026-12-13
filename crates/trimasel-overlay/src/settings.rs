@@ -6,6 +6,7 @@ use std::io::{self, Write as _};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use trimasel_conversion::{HistoryMode, ZenzSettings};
 use trimasel_vr::Hand;
 
 /// Where the keyboard stays (design Section 3.2).
@@ -172,6 +173,42 @@ impl Default for HapticSettings {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "HistoryMode", rename_all = "snake_case")]
+enum SavedHistory {
+    Learn,
+    ReadOnly,
+    Off,
+}
+
+/// User choices, independent of whether a model was verified at startup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConversionPreferences {
+    /// Unset preserves automatic activation on first model installation.
+    pub zenz: Option<bool>,
+    pub live_conversion: bool,
+    pub feedback_learning: bool,
+    /// Unset leaves the server's delay untouched.
+    pub delay_ms: Option<u32>,
+    #[serde(with = "SavedHistory")]
+    pub history: HistoryMode,
+}
+
+impl ConversionPreferences {
+    pub fn effective(self, verified_model: bool) -> ZenzSettings {
+        ZenzSettings {
+            enabled: verified_model && self.zenz.unwrap_or(true),
+            live_conversion: self.live_conversion,
+            feedback_learning: self.feedback_learning,
+            debounce: self
+                .delay_ms
+                .map(|ms| std::time::Duration::from_millis(ms.min(5000).into())),
+            history: self.history,
+        }
+    }
+}
+
 /// Everything stored in `config.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -183,6 +220,7 @@ pub struct Settings {
     pub key_repeat: RepeatSettings,
     pub haptics: HapticSettings,
     pub language: UiLanguage,
+    pub conversion: ConversionPreferences,
     /// Font family to prefer over the defaults (for example a font you
     /// installed for your user only).
     pub font_family: Option<String>,
@@ -197,6 +235,7 @@ impl Default for Settings {
             key_repeat: RepeatSettings::default(),
             haptics: HapticSettings::default(),
             language: UiLanguage::default(),
+            conversion: ConversionPreferences::default(),
             font_family: None,
         }
     }
@@ -232,6 +271,7 @@ impl Settings {
     /// a hand-edited file cannot place it out of reach.
     pub fn sanitized(mut self) -> Self {
         let d = Self::default();
+        self.conversion.delay_ms = self.conversion.delay_ms.map(|ms| ms.min(5000));
         let p = &mut self.placement;
         p.distance_m = finite_or(p.distance_m, d.placement.distance_m).clamp(0.3, 2.0);
         p.below_eye_deg = finite_or(p.below_eye_deg, d.placement.below_eye_deg).clamp(-10.0, 60.0);
@@ -350,6 +390,25 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["config.json".to_owned()]);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn verified_models_respect_explicit_choices_and_old_files_keep_defaults() {
+        let old = Settings::from_json("{}").unwrap().conversion;
+        assert_eq!(old.effective(false), ZenzSettings::default());
+        assert!(old.effective(true).enabled);
+        let settings =
+            Settings::from_json(r#"{"conversion":{"zenz":true,"delay_ms":6000,"history":"off"}}"#)
+                .unwrap();
+        let p = settings.conversion;
+        assert!(!p.effective(false).enabled);
+        assert!(p.effective(true).enabled);
+        assert_eq!(p.delay_ms, Some(5000));
+        assert_eq!(p.history, HistoryMode::Off);
+        assert_eq!(
+            Settings::from_json(&settings.to_json()).unwrap().conversion,
+            p
+        );
     }
 
     #[test]

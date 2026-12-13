@@ -19,7 +19,7 @@ fn start_with_zenz(
     let mut cfg = common::config(EngineFlavor::Mozkey, dir.clone(), profile);
     cfg.zenz = ZenzSettings {
         enabled: dir.join("models").is_dir(),
-        ..ZenzSettings::default()
+        ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
     engine.start().expect("start");

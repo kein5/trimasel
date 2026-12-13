@@ -85,7 +85,7 @@ fn desktop_ime_profiles_and_pipes_are_untouched() {
     let mut cfg = common::config(EngineFlavor::Mozkey, dir.clone(), &profile);
     cfg.zenz = ZenzSettings {
         enabled: dir.join("models").is_dir(),
-        ..ZenzSettings::default()
+        ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
     engine.start().expect("start");
@@ -257,7 +257,7 @@ fn conversion_makes_no_outbound_connections() {
     let mut cfg = common::config(EngineFlavor::Mozkey, dir.clone(), &profile);
     cfg.zenz = ZenzSettings {
         enabled: dir.join("models").is_dir(),
-        ..ZenzSettings::default()
+        ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
     engine.start().expect("start");

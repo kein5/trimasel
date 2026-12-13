@@ -104,6 +104,9 @@ fn menu_screens(language: UiLanguage, layout: &Layout) -> Vec<(String, KeyboardV
 
     s.press(Target::Menu);
     s.shot("menu");
+    s.press(Target::MenuItem(5));
+    s.shot("conversion-settings");
+    s.press(Target::PanelButton(1));
 
     // Private typing: the switch, then the keyboard while it is on.
     s.press(Target::MenuItem(0));
@@ -146,7 +149,7 @@ fn menu_screens(language: UiLanguage, layout: &Layout) -> Vec<(String, KeyboardV
     s.press(Target::MenuItem(4));
     s.shot("erase-data-question");
     s.press(Target::PanelButton(1));
-    s.press(Target::MenuItem(5));
+    s.press(Target::PanelButton(0));
 
     // The focused window refuses the text.
     *s.mode.lock().unwrap_or_else(|e| e.into_inner()) = SinkMode::Block;
@@ -200,6 +203,7 @@ mod tests {
             let names: Vec<&str> = views.iter().map(|(n, _)| n.as_str()).collect();
             for needed in [
                 "screen-menu",
+                "screen-conversion-settings",
                 "screen-private-typing",
                 "screen-erase-learning-question",
                 "screen-model-consent-1",

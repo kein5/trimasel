@@ -14,7 +14,7 @@ mod shared;
 mod types;
 
 pub use ascii::AsciiFallbackEngine;
-pub use engine::{ConversionEngine, ZenzExtension, ZenzSettings};
+pub use engine::{ConversionEngine, HistoryMode, ZenzExtension, ZenzSettings};
 pub use resilient::{Clock, ResilientEngine, RestartPolicy, SystemClock};
 pub use shared::SharedEngine;
 pub use types::{

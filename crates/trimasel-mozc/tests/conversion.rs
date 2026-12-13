@@ -136,7 +136,7 @@ fn mozkey_zenz_uses_preceding_text() {
     let mut cfg = common::config(EngineFlavor::Mozkey, dir, &profile);
     cfg.zenz = ZenzSettings {
         enabled: true,
-        ..ZenzSettings::default()
+        ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
     engine.start().expect("start");

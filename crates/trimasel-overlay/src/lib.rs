@@ -39,6 +39,6 @@ pub use menu::{
 pub use one_euro::{OneEuroParams, PointFilter};
 pub use placement::{Placement, default_hand_offset, default_head_offset, level_head};
 pub use settings::{
-    HandSetting, HapticSettings, LaserSettings, PlacementMode, PlacementSettings, RepeatSettings,
-    Settings, SettingsError, UiLanguage,
+    ConversionPreferences, HandSetting, HapticSettings, LaserSettings, PlacementMode,
+    PlacementSettings, RepeatSettings, Settings, SettingsError, UiLanguage,
 };

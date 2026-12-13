@@ -158,6 +158,7 @@ impl Inner {
 #[derive(Clone)]
 pub struct AppServices {
     inner: Arc<Inner>,
+    engine: Option<trimasel_conversion::SharedEngine>,
 }
 
 impl std::fmt::Debug for AppServices {
@@ -176,6 +177,11 @@ fn lang(language: UiLanguage) -> Lang {
 }
 
 impl AppServices {
+    pub fn with_engine(mut self, engine: trimasel_conversion::SharedEngine) -> Self {
+        self.engine = Some(engine);
+        self
+    }
+
     /// `zenz_capable` is `true` when the installed conversion bundle can
     /// run Zenz (Mozkey). Then the model is `Checking` until
     /// [`AppServices::check_at_startup`] ran; otherwise it is `Unavailable`.
@@ -192,6 +198,7 @@ impl AppServices {
             ModelStatus::Unavailable
         };
         Self {
+            engine: None,
             inner: Arc::new(Inner {
                 spec,
                 store: ModelStore::new(&paths.models),
@@ -317,6 +324,19 @@ fn consent_body(dialog: &trimasel_models::ConsentDialog, language: UiLanguage) -
 }
 
 impl MenuServices for AppServices {
+    fn apply_conversion(&self, preferences: trimasel_overlay::ConversionPreferences) -> bool {
+        let verified = matches!(self.model_status(), ModelStatus::Ready { active: true });
+        self.engine.as_ref().is_some_and(|shared| {
+            shared.with_engine(|engine| {
+                engine.zenz().is_some_and(|extension| {
+                    extension
+                        .apply_zenz_settings(&preferences.effective(verified))
+                        .is_ok()
+                })
+            })
+        })
+    }
+
     fn model_status(&self) -> ModelStatus {
         self.inner.status().clone()
     }

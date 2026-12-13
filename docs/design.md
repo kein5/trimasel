@@ -163,7 +163,8 @@ To bridge this gap without coupling to a specific conversion engine, TRIMASEL pl
 
 These screens were added on 2026-12-09, when the M3 to M6 crates were connected to `trimasel.exe` ([Section 4.1](#41-process-topology)). Their words say what happens, so no screen needs a manual. Japanese labels are quoted with their meaning.
 
-- **Menu button**: the top bar has a `メニュー` (Menu) button. It opens a panel that covers the keyboard below the top bar, and the same button (then labelled `戻る`, Back) closes it. Five of the six large buttons show their current state or action on a second line. `Back to the keyboard` has one line.
+- **Menu button**: the top bar has a `メニュー` (Menu) button. It opens a panel that covers the keyboard below the top bar, and the same button (then labelled `戻る`, Back) closes it. The six large buttons show their state or action on a second line. `Back to the keyboard` sits below them.
+- **`変換の設定` (conversion settings)**: with Mozkey, choose live conversion, Zenz correction while typing, whether to remember and reuse accepted Zenz corrections, the delay after typing (0–5000 ms in 100 ms steps), and how to use conversion history (learn and use, read only, or neither). History settings leave `英 / あ` choices and Zenz feedback separate. Zenz correction requires a model verified at startup and forces live conversion on while enabled. Save applies all five choices through `ZenzExtension` under the shared engine lock. Accepted choices go into `config.json` and are reapplied on startup and server recovery. Without saved choices, a verified model enables Zenz, feedback stays off, the server keeps its delay, and history learning is on.
 - **`英 / あ` key**: while you type a word, the selected side is bright and underlined and the other side is dim. While you hold the key down, both labels turn dark and a dark underline marks the selected side. Pressing the key switches the word to the other side, and the choice is learned ([Section 3.6](#36-the-no-mode-switch-romaji-flow)).
 - **`パスワードなどを入力する` (private typing)**: a switch. While it is on, keys are typed as they are, without conversion and without Zenz, and nothing is learned. The status chip reads `変換せず・覚えずに入力中` and the preview bar says the same in a sentence. Turning the switch on discards the draft being composed and stops showing the text typed before. The switch is off at every start. An ASTAROT `password` field has the same effect without the switch.
 - **`変換の学習を消す` (clear learning)**: asks once, then deletes TRIMASEL's override store and Mozc's learning data ([Section 5.4](#54-learning-data-location-and-privacy)) and reports the result. If a part could not be deleted, for example because conversion is stopped, the result screen says so.
@@ -386,7 +387,7 @@ Based on [koyasi777/mozkey](https://github.com/koyasi777/mozkey) documentation, 
   - `profile\mozc\`: isolated Mozc/Mozkey user profile (user history DB, user dictionary, Mozc config).
   - `profile\overrides.json`: TRIMASEL's local Japanese/English override preferences (JSON with `"format": "trimasel-overrides"`, version 1; at most 2,000 entries; written atomically). An entry is written only when the user commits a word in a language they chose themselves, and holds the word, the chosen language, a count, and a change order, with no time stamps ([m3-modeless-romaji.md](m3-modeless-romaji.md) Section 4).
   - `models\`: verified Zenz model files (if downloaded on demand).
-  - `config.json`: overlay placement, layout, and haptics settings.
+  - `config.json`: placement, laser, key repeat, haptics, language, font, and conversion settings.
 - **Privacy guarantees**:
   - Typed text, preedit buffers, surrounding field context, and learning databases never leave the device.
   - Mozkey already replaces Mozc's usage statistics and crash reporting with no-op implementations (`docs/security/offline_guarantee.md`); TRIMASEL never turns usage statistics on and never transmits logs containing typed content. The only usage-statistics field left in `config.proto` (`GeneralConfig.upload_usage_stats`) is used only on Android and defaults to `false`; TRIMASEL does not set it (checked 2026-12-02).
@@ -868,7 +869,8 @@ Mozc標準機能だけでは、Meltypeのような自然な日英自動判別は
 
 ここに挙げる画面は、M3〜M6のクレートを`trimasel.exe`につないだ2026-12-09に追加しました（[4.1節](#41-プロセス構成)）。説明を読まなくてもその場で意味が分かる言葉で書いています。
 
-- **メニューボタン**: 上部バーに`メニュー`ボタンがあります。押すと上部バーより下をパネルが覆い、同じボタン（表示は`戻る`に変わります）で閉じます。大きなボタン6つのうち、5つは2行目に現在の状態や操作の内容を表示します。`キーボードに戻る`は1行です。
+- **メニューボタン**: 上部バーに`メニュー`ボタンがあります。押すと上部バーより下をパネルが覆い、同じボタン（表示は`戻る`に変わります）で閉じます。大きなボタン6つの2行目に現在の状態や操作の内容を表示します。`キーボードに戻る`はその下にあります。
+- **`変換の設定`**: Mozkeyでは、入力中の自動変換、入力中のZenz補正、確定した補正の記録と再利用、入力後の待ち時間（0〜5000ミリ秒、100ミリ秒刻み）、変換履歴の扱い（覚えて使う、過去の履歴だけ使う、覚えず使わない）を選べます。変換履歴の設定は、`英 / あ`の選択やZenzの補正の学習とは独立しています。Zenz補正には起動時に照合したモデルが必要です。補正がオンの間は自動変換もオンになります。「保存」を押すと共有エンジンをロックし、`ZenzExtension`を通して5項目をまとめて適用します。受理された設定は`config.json`に保存し、起動時とサーバー復旧時に再適用します。未設定ならモデル照合時にZenzを有効にし、補正の学習はオフ、待ち時間はサーバーの値、変換履歴の学習はオンにします。
 - **`英 / あ`キー**: 語を入力している間、その語が英語側と日本語側のどちらにあるかをキーに表示します。今の側を明るい文字と下線で、反対側を薄い文字で示します。キーを押している間は両側の文字が暗くなり、選択側に暗い下線が残ります。キーを押すと語が反対側に切り替わり、その選択を学習します（[3.6節](#36-モード切替なしローマ字入力の設計mozcの到達範囲と追加実装の境界)）。
 - **`パスワードなどを入力する`（プライベート入力）**: オンとオフを切り替えるスイッチです。オンの間は、変換もZenzも通さずに打ったキーをそのまま入力し、何も学習しません。状態表示は`変換せず・覚えずに入力中`になり、プレビュー欄にも同じ内容を文で表示します。オンにすると、変換中の下書きを破棄し、それまでに入力した文字の表示を消します。起動時は常にオフです。ASTAROTの`password`欄では、スイッチを使わなくても同じ動作になります。
 - **`変換の学習を消す`**: 1回確認してから、TRIMASELの切替学習ストアとMozcの学習データ（[5.4節](#54-学習データの保存場所とプライバシー)）を消去し、結果を表示します。変換が止まっている場合など、消せなかったものがあるときは、結果の画面でそのことを伝えます。
@@ -1091,7 +1093,7 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
   - `profile\mozc\`: 隔離したMozc／Mozkeyユーザープロファイル（変換学習DB、ユーザー辞書、Mozc設定）。
   - `profile\overrides.json`: TRIMASELの日英切替学習データ（JSON形式、`"format": "trimasel-overrides"`、版1。最大2,000件で、一時ファイルを書いてから置き換える方式で保存します）。利用者が自分で選んだ言語で語を確定したときだけ書き込み、語、選んだ言語、回数、変更順を保存します。日時は保存しません（[m3-modeless-romaji.md](m3-modeless-romaji.md) 4節）。
   - `models\`: 検証済みZenzモデルファイル（オンデマンド取得時）。
-  - `config.json`: 配置、配列、触覚フィードバックなどの設定。
+  - `config.json`: 配置、レーザー、キーリピート、触覚フィードバック、言語、フォント、変換の設定。
 - **プライバシー保証**:
   - 入力文字、変換中文字列、入力欄の文脈、学習DBはお使いのPCの外へ一切送信しません。
   - MozkeyはMozcの使用統計・クラッシュ送信機能を無効化（Null実装化）しており（`docs/security/offline_guarantee.md`）、TRIMASELも利用統計の送信を有効にせず、入力内容を含むログを外部へ出しません。`config.proto`に残る利用統計の項目（`GeneralConfig.upload_usage_stats`）はAndroid専用で既定値が`false`のため、TRIMASELは設定していません（2026-12-02確認）。

@@ -68,7 +68,7 @@ The conversion engine starts on a background thread. Until it is ready, keys go 
 
 ### 3.6 Settings file
 
-`config.json` in TRIMASEL's data folder (`%LOCALAPPDATA%\trimasel\config.json` on Windows). Fields: `placement` (`mode`, `distance_m`, `below_eye_deg`, `width_m`, `curvature`, `follow_time_s`, `anchor_hand`, `anchored_width_m`), `laser` (thresholds, `cancel_margin`, `hover_margin_px`, smoothing parameters, `ray_pitch_deg`, `dismiss_on_outside_click`), `key_repeat`, `haptics`, `language` (`japanese` or `english`), and `font_family`.
+`config.json` in TRIMASEL's data folder (`%LOCALAPPDATA%\trimasel\config.json` on Windows). Fields: `placement` (`mode`, `distance_m`, `below_eye_deg`, `width_m`, `curvature`, `follow_time_s`, `anchor_hand`, `anchored_width_m`), `laser` (thresholds, `cancel_margin`, `hover_margin_px`, smoothing parameters, `ray_pitch_deg`, `dismiss_on_outside_click`), `key_repeat`, `haptics`, `language` (`japanese` or `english`), `font_family`, and `conversion` (`live_conversion`, `zenz`, `feedback_learning`, `delay_ms`, `history`).
 
 - Missing fields take defaults and unknown fields are ignored, so older and newer files load.
 - Values are clamped to usable ranges, so a hand-edited file cannot put the keyboard out of reach.
@@ -299,7 +299,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 
 ### 3.6 設定ファイル
 
-TRIMASEL のデータフォルダーの `config.json`（Windows では `%LOCALAPPDATA%\trimasel\config.json`）です。項目: `placement`（`mode`、`distance_m`、`below_eye_deg`、`width_m`、`curvature`、`follow_time_s`、`anchor_hand`、`anchored_width_m`）、`laser`（しきい値、`cancel_margin`、`hover_margin_px`、平滑化の係数、`ray_pitch_deg`、`dismiss_on_outside_click`）、`key_repeat`、`haptics`、`language`（`japanese` または `english`）、`font_family`。
+TRIMASEL のデータフォルダーの `config.json`（Windows では `%LOCALAPPDATA%\trimasel\config.json`）です。項目: `placement`（`mode`、`distance_m`、`below_eye_deg`、`width_m`、`curvature`、`follow_time_s`、`anchor_hand`、`anchored_width_m`）、`laser`（しきい値、`cancel_margin`、`hover_margin_px`、平滑化の係数、`ray_pitch_deg`、`dismiss_on_outside_click`）、`key_repeat`、`haptics`、`language`（`japanese` または `english`）、`font_family`、`conversion`（`live_conversion`、`zenz`、`feedback_learning`、`delay_ms`、`history`）。
 
 - 欠けている項目は既定値になり、未知の項目は無視します。古いファイルも新しいファイルも読めます。
 - 値は使える範囲に丸めます。手で編集したファイルでも、キーボードが手の届かない位置に行くことはありません。

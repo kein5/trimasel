@@ -68,11 +68,6 @@ pub struct MozcBackendConfig {
     /// loads `models\zenz-v3.2-small-Q5_K_M.gguf` next to itself; see
     /// `docs/m6-beta-packaging.md`.
     pub zenz_model: Option<PathBuf>,
-    /// Mozkey live conversion while typing. Zenz needs it, so it is turned
-    /// on whenever Zenz is enabled.
-    pub live_conversion: bool,
-    /// Learn from conversions (Mozc user history in the isolated profile).
-    pub history_learning: bool,
 }
 
 impl MozcBackendConfig {
@@ -88,8 +83,6 @@ impl MozcBackendConfig {
             zenz_threads: Some(2),
             zenz: ZenzSettings::default(),
             zenz_model: None,
-            live_conversion: false,
-            history_learning: true,
         }
     }
 }
@@ -384,16 +377,16 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
     /// here keep the server's values.
     fn apply_owned_settings(&self, config: &mut Config, z: &ZenzSettings) {
         config.session_keymap = Some(SessionKeymap::Msime as i32);
-        config.history_learning_level = Some(if self.config.history_learning {
-            HistoryLearningLevel::DefaultHistory
-        } else {
-            HistoryLearningLevel::NoHistory
+        config.history_learning_level = Some(match z.history {
+            trimasel_conversion::HistoryMode::Learn => HistoryLearningLevel::DefaultHistory,
+            trimasel_conversion::HistoryMode::ReadOnly => HistoryLearningLevel::ReadOnly,
+            trimasel_conversion::HistoryMode::Off => HistoryLearningLevel::NoHistory,
         } as i32);
         if self.config.flavor == EngineFlavor::Mozkey {
             // Mozkey turns live conversion, Zenz, and Zenz feedback learning
             // on when the fields are unset (config_handler.cc), so TRIMASEL
             // always sets them explicitly.
-            config.use_live_conversion = Some(self.config.live_conversion || z.enabled);
+            config.use_live_conversion = Some(z.live_conversion || z.enabled);
             config.use_zenz_live_correction = Some(z.enabled);
             config.use_zenz_feedback_learning = Some(z.feedback_learning);
             config.use_zenz_feedback_recording = Some(z.feedback_learning);

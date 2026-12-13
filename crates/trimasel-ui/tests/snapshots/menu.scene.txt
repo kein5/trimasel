@@ -31,5 +31,8 @@ text 45.0,549.2 475.3x63.2 s26 w600 #c3cad6 Center fit "TRIMASELと同梱物の�
 fill 546.3,418.0 507.3x243.0 r12 #1f2a3a
 text 562.3,461.7 475.3x82.6 s34 w600 #f4f6fa Center fit "保存データを消して終了"
 text 562.3,549.2 475.3x63.2 s26 w600 #c3cad6 Center fit "TRIMASELを削除する前に使います"
-fill 1063.7,418.0 507.3x243.0 r12 #1f2a3a
-text 1079.7,418.0 475.3x243.0 s34 w600 #f4f6fa Center fit "キーボードに戻る"
+fill 1063.7,418.0 507.3x243.0 r12 #1b1e25
+text 1079.7,461.7 475.3x82.6 s34 w600 #8a93a3 Center fit "変換の設定"
+text 1079.7,549.2 475.3x63.2 s26 w600 #8a93a3 Center fit "入力中の変換と学習"
+fill 29.0,679.0 300.4x98.0 r12 #1f2a3a
+text 45.0,679.0 268.4x98.0 s28 w600 #f4f6fa Center fit "キーボードに戻る"

@@ -83,6 +83,7 @@ fn make_engine(
     paths: &StoragePaths,
     bundle: Option<Bundle>,
     services: &AppServices,
+    preferences: trimasel_overlay::ConversionPreferences,
 ) -> Box<dyn ConversionEngine> {
     use trimasel_conversion::{EngineFlavor, ResilientEngine, RestartPolicy};
     use trimasel_mozc::{MozcBackendConfig, WindowsMozcBackend};
@@ -97,11 +98,12 @@ fn make_engine(
         EngineFlavor::UpstreamMozc
     };
     let mut config = MozcBackendConfig::new(flavor, bundle.dir, paths.mozc_profile.clone());
+    config.zenz.history = preferences.history;
     if bundle.zenz_capable {
         // Zenz is on only with a model whose size and SHA-256 match. No
         // network is used here; a download needs the consent screen.
         let model = services.check_at_startup();
-        config.zenz.enabled = model.is_some();
+        config.zenz = preferences.effective(model.is_some());
         config.zenz_model = model.map(|m| m.path().to_path_buf());
     }
     Box::new(ResilientEngine::new(
@@ -115,6 +117,7 @@ fn make_engine(
     _paths: &StoragePaths,
     _bundle: Option<Bundle>,
     _services: &AppServices,
+    _preferences: trimasel_overlay::ConversionPreferences,
 ) -> Box<dyn ConversionEngine> {
     eprintln!("trimasel: Japanese conversion is not available on this OS yet");
     Box::new(AsciiFallbackEngine::new())
@@ -282,8 +285,9 @@ fn run_vr() -> Result<(), String> {
         Box::new(move || stop_conversion(stop_cell.get())),
     );
     let (start_paths, start_services) = (paths.clone(), services.clone());
+    let preferences = settings.conversion;
     let mut shared = SharedEngine::start_in_background(move || {
-        make_engine(&start_paths, bundle, &start_services)
+        make_engine(&start_paths, bundle, &start_services, preferences)
     });
     let _ = engine_cell.set(shared.clone());
 
@@ -306,7 +310,7 @@ fn run_vr() -> Result<(), String> {
     let mut controller =
         KeyboardController::new(EngineHost::ready(Box::new(layer())), generic_sink());
     controller.set_modeless_control(control.clone());
-    controller.set_services(Box::new(services));
+    controller.set_services(Box::new(services.with_engine(shared.clone())));
     let runtime = start_protocol_server(layer(), &mut controller);
 
     let result = OverlayApp::new(

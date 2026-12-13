@@ -375,6 +375,7 @@ fn mozkey_enables_live_conversion_without_enabling_feedback() {
             enabled: true,
             feedback_learning: false,
             debounce: Some(Duration::MAX),
+            ..Default::default()
         })
         .unwrap();
     let inputs = transport.take();
@@ -517,6 +518,7 @@ fn rejected_zenz_settings_leave_the_last_accepted_settings_in_effect() {
         enabled: true,
         feedback_learning: true,
         debounce: None,
+        ..Default::default()
     };
     assert!(matches!(
         engine.zenz().unwrap().apply_zenz_settings(&rejected),
@@ -551,4 +553,76 @@ fn zero_resize_sends_no_key_and_still_validates_the_session() {
         engine.send_action(s, EngineAction::ResizeSegment(0)),
         Err(EngineError::UnknownSession(s))
     );
+}
+
+#[test]
+fn conversion_choices_survive_server_restart_and_preserve_unowned_fields() {
+    use trimasel_conversion::HistoryMode;
+    use trimasel_mozc::proto::mozc::config::config::HistoryLearningLevel;
+    let (mut engine, transport) = backend("conversion-preferences");
+    engine.start().unwrap();
+    transport.take();
+    let choices = ZenzSettings {
+        live_conversion: true,
+        enabled: false,
+        feedback_learning: true,
+        history: HistoryMode::ReadOnly,
+        debounce: Some(Duration::from_millis(900)),
+    };
+    transport.reply(Output {
+        config: Some(Config {
+            punctuation_method: Some(1),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    engine
+        .zenz()
+        .unwrap()
+        .apply_zenz_settings(&choices)
+        .unwrap();
+    let sent = transport.take();
+    assert_eq!(sent[0].r#type(), CommandType::GetConfig);
+    let config = sent[1].config.as_ref().unwrap();
+    assert_eq!(config.punctuation_method, Some(1));
+    assert_eq!(
+        config.history_learning_level(),
+        HistoryLearningLevel::ReadOnly
+    );
+    assert_eq!(config.use_live_conversion, Some(true));
+    assert_eq!(config.use_zenz_live_correction, Some(false));
+    assert_eq!(config.zenz_live_correction_delay_msec, Some(900));
+    assert_eq!(config.use_zenz_feedback_learning, Some(true));
+    assert_eq!(config.use_zenz_feedback_recording, Some(true));
+    assert_eq!(config.use_zenz_feedback_reuse, Some(true));
+    assert_eq!(config.use_zenz_mozc_history_learning, Some(true));
+    engine.stop();
+    engine.start().unwrap();
+    let restarted = transport.take();
+    let mut expected = config.clone();
+    expected.punctuation_method = None;
+    assert_eq!(restarted.last().unwrap().config, Some(expected));
+
+    transport.reply(Output {
+        config: Some(Config {
+            zenz_live_correction_delay_msec: Some(1234),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    engine
+        .zenz()
+        .unwrap()
+        .apply_zenz_settings(&ZenzSettings {
+            history: HistoryMode::Off,
+            ..Default::default()
+        })
+        .unwrap();
+    let sent = transport.take();
+    let config = sent[1].config.as_ref().unwrap();
+    assert_eq!(
+        config.history_learning_level(),
+        HistoryLearningLevel::NoHistory
+    );
+    assert_eq!(config.zenz_live_correction_delay_msec, Some(1234));
 }
