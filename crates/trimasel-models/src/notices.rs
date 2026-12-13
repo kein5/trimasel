@@ -11,7 +11,17 @@ use crate::catalog::{Lang, ModelSpec};
 pub const TRIMASEL_LICENSE: &str = include_str!("../../../LICENSE");
 
 /// Third-party notices (`NOTICE.md`).
-pub const NOTICE_MD: &str = include_str!("../../../NOTICE.md");
+pub const NOTICE_MD: &str = {
+    // Bound the bytes checked by the ZIP builder so a truncated notice
+    // cannot match a prefix of the embedded license screen.
+    let framed = concat!(
+        "TRIMASEL_NOTICE_BEGIN\0",
+        include_str!("../../../NOTICE.md"),
+        "\0TRIMASEL_NOTICE_END"
+    );
+    let body = framed.split_at("TRIMASEL_NOTICE_BEGIN\0".len()).1;
+    body.split_at(body.len() - "\0TRIMASEL_NOTICE_END".len()).0
+};
 
 /// One block of the license screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,7 +130,15 @@ mod tests {
             "NO WARRANTY",
             "Public Domain Dataです。",
             // Components from Mozc's credits.
-            "Copyright 2008, Google Inc.",
+            "Copyright 2008 Google Inc.",
+            "Copyright (c) 2019 Yibo Cai",
+            "Copyright 2022 Google LLC",
+            "KEN_ALL.CSV",
+            "JIGYOSYO.CSV",
+            "Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT",
+            "Copyright 2024 Mozilla Foundation",
+            "Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng",
+            "Copyright (c) 2023 https://github.com/cmp-nct",
             "Copyright (c) 2011, Hiroyuki Komatsu, Shoji Ogura, Tsuyoshi Horo",
             "Tamachi phonetic kanji alphabet development team",
             "Copyright (c) Microsoft Corporation. All rights reserved.",

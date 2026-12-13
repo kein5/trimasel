@@ -57,12 +57,18 @@ function New-Repo([string]$Name, [string]$Notice) {
 
 $exe = Join-Path $WorkDir 'trimasel.exe'
 New-Exe $exe
-$cleanRepo = New-Repo 'repo-clean' "# Third-party notices`n`nLines marked ``[PENDING: …]`` are open; none remain.`n"
-$pendingRepo = New-Repo 'repo-pending' "# Third-party notices`n`n[PENDING: something to confirm.]`n- [PENDING: another item.]`n"
+$clean = (Get-Content -Raw -Encoding utf8 (Join-Path $repo 'NOTICE.md')) -replace '(?m)^\[PENDING:.*$', ''
+$cleanRepo = New-Repo 'repo-clean' $clean
+$pendingRepo = New-Repo 'repo-pending' ($clean + "`n[PENDING: something to confirm.]`n- [PENDING: another item.]`n")
 
-foreach ($fixture in $cleanRepo, $pendingRepo) {
-    [IO.File]::AppendAllText($exe, [IO.File]::ReadAllText((Join-Path $fixture 'NOTICE.md')))
+function Add-Notice([string]$Path, [string]$Fixture) {
+    $body = [IO.File]::ReadAllText((Join-Path $Fixture 'NOTICE.md'))
+    [IO.File]::AppendAllText($Path, "TRIMASEL_NOTICE_BEGIN`0${body}`0TRIMASEL_NOTICE_END")
 }
+Add-Notice $exe $cleanRepo
+$pendingExe = Join-Path $pendingRepo trimasel.exe
+New-Exe $pendingExe
+Add-Notice $pendingExe $pendingRepo
 
 function Invoke-Case([string]$Title, [scriptblock]$Body) {
     try {
@@ -101,6 +107,32 @@ Invoke-Case 'rejects a stale embedded notice' {
     $bundle = New-Bundle 'bundle-stale'
     $stale = New-Repo 'repo-stale' 'A changed notice'
     Assert-Refused (Base-Args 'out-stale' $bundle $stale) 'Rebuild trimasel.exe'
+}
+
+Invoke-Case 'rejects a second conflicting embedded notice' {
+    $a = Base-Args 'out-conflict' (New-Bundle 'bundle-conflict')
+    $a.TrimaselExe = Join-Path $WorkDir 'conflict.exe'
+    Copy-Item $exe $a.TrimaselExe
+    Add-Notice $a.TrimaselExe $pendingRepo
+    Assert-Refused $a 'Rebuild trimasel.exe'
+}
+
+Invoke-Case 'rejects a prefix of the embedded notice' {
+    $bundle = New-Bundle 'bundle-prefix'
+    $prefix = New-Repo 'repo-prefix' ($clean.Substring(0, $clean.LastIndexOf("`n")).TrimEnd())
+    Assert-Refused (Base-Args 'out-prefix' $bundle $prefix) 'Rebuild trimasel.exe'
+}
+
+foreach ($missing in 'Copyright 2022 Google LLC', 'KEN_ALL.CSV', 'Copyright 2024 Mozilla Foundation', 'CC BY-SA 4.0') {
+    Invoke-Case "rejects matching files missing $missing" {
+        $id = $missing.Replace(' ', '-')
+        $incomplete = New-Repo "repo-$id" ($clean.Replace($missing, 'removed'))
+        $a = Base-Args "out-$id" (New-Bundle "bundle-$id") $incomplete
+        $a.TrimaselExe = Join-Path $incomplete 'trimasel.exe'
+        New-Exe $a.TrimaselExe
+        Add-Notice $a.TrimaselExe $incomplete
+        Assert-Refused $a 'Missing required notice'
+    }
 }
 
 Invoke-Case 'rejects a scorer without the private model path' {
@@ -156,6 +188,7 @@ Invoke-Case 'refuses while NOTICE.md has pending items' {
 Invoke-Case 'builds a not-for-release test package with -AllowPendingNotices' {
     $bundle = New-Bundle 'bundle-test'
     $a = Base-Args 'out-test' $bundle $pendingRepo
+    $a.TrimaselExe = $pendingExe
     $result = & $script @a -AllowPendingNotices
     if ($result.Releasable) { throw 'marked releasable' }
     if ((Split-Path $result.Package -Leaf) -ne 'TRIMASEL-0.1.0-beta.1-windows-x64-not-for-release') { throw "name: $($result.Package)" }
