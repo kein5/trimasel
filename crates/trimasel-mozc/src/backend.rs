@@ -63,10 +63,8 @@ pub struct MozcBackendConfig {
     /// Zenz settings applied after start (Mozkey only).
     pub zenz: ZenzSettings,
     /// Verified Zenz model file (from `trimasel-models`), passed to the
-    /// server as `TRIMASEL_MOZC_ZENZ_MODEL` (Mozkey only). The scorer of
-    /// fork branch `trimasel/v1.1.0` does not read this variable yet and
-    /// loads `models\zenz-v3.2-small-Q5_K_M.gguf` next to itself; see
-    /// `docs/m6-beta-packaging.md`.
+    /// server as `TRIMASEL_MOZC_ZENZ_MODEL` (Mozkey only). The packaged scorer reads
+    /// this variable after the build step in `scripts/prepare-zenz-scorer.ps1`.
     pub zenz_model: Option<PathBuf>,
 }
 

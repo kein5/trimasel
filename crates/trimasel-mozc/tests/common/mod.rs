@@ -78,6 +78,21 @@ impl Drop for TestProfile {
 
 pub fn config(flavor: EngineFlavor, dir: PathBuf, profile: &TestProfile) -> MozcBackendConfig {
     let mut c = MozcBackendConfig::new(flavor, dir, profile.0.clone());
+    if flavor == EngineFlavor::Mozkey {
+        use trimasel_models::{ModelStore, ZENZ_V3_2_SMALL};
+        let supplied = std::env::var_os("TRIMASEL_TEST_GGUF").map(PathBuf::from);
+        let bundled = c
+            .server_dir
+            .join("models")
+            .join(ZENZ_V3_2_SMALL.local_file_name);
+        if let Some(source) = supplied.or_else(|| bundled.is_file().then_some(bundled)) {
+            let store = ModelStore::new(profile.0.parent().unwrap().join("models"));
+            let model = store
+                .install_from_file(&ZENZ_V3_2_SMALL, &source)
+                .expect("verify test model");
+            c.zenz_model = Some(model.path().to_owned());
+        }
+    }
     // Deterministic results: no learning between test cases.
     c.zenz = ZenzSettings {
         history: trimasel_conversion::HistoryMode::Off,

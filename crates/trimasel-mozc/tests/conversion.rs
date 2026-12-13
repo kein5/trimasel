@@ -124,16 +124,12 @@ fn mozkey_zenz_uses_preceding_text() {
     let Some(dir) = common::mozkey_bundle() else {
         return;
     };
-    if !dir
-        .join("models")
-        .join("zenz-v3.2-small-Q5_K_M.gguf")
-        .is_file()
-    {
-        eprintln!("SKIPPED: the bundle has no Zenz model");
-        return;
-    }
     let profile = common::TestProfile::new("zenz");
     let mut cfg = common::config(EngineFlavor::Mozkey, dir, &profile);
+    if cfg.zenz_model.is_none() {
+        eprintln!("SKIPPED: supply TRIMASEL_TEST_GGUF or a local test model");
+        return;
+    }
     cfg.zenz = ZenzSettings {
         enabled: true,
         ..cfg.zenz

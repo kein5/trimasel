@@ -30,7 +30,7 @@
 | **Generic** · `汎用` | Focus a Windows text box first. TRIMASEL sends committed text as Unicode keystrokes. Some games ignore this input. |
 | **ASTAROT** | An app with a small local receiver can supply field context and receive committed text directly. Check for the `ASTAROT` badge. |
 
-[TRIMASEL](https://github.com/kein5/trimasel) and ASTAROT are independent projects maintained separately. ASTAROT is the first client to use the protocol. TRIMASEL doesn’t depend on ASTAROT code or use a microphone. ASTAROT handles voice input.
+[TRIMASEL](https://github.com/kein5/trimasel) and ASTAROT are independent projects maintained separately. ASTAROT’s first integration uses the conversion engine directly. Its shipping message field does not yet open this keyboard. TRIMASEL doesn’t depend on ASTAROT code or use a microphone. ASTAROT handles voice input.
 
 ## Get started
 
@@ -89,7 +89,7 @@ The display name is `TRIMASEL` and the repository name is `trimasel`. The demon-
 TRIMASEL and its [original English lexicon](docs/m3-modeless-romaji.md#8-english-lexicon-provenance-and-license) use the [MIT License](LICENSE). Third-party components retain their own licenses.
 
 - **Conversion** uses [TRIMASEL’s fork](https://github.com/kein5/mozkey) of [Mozkey](https://github.com/koyasi777/mozkey) (BSD-3-Clause). Upstream [Mozc](https://github.com/google/mozc) is the alternative engine. Mozc’s open-source dictionary includes IPAdic, ICOT and public-domain material.
-- **Context correction** is designed to use the optional [Zenz v3.2 small Q5_K_M](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf) model (CC BY-SA 4.0). TRIMASEL downloads the model only with your consent. **Mozkey’s `trimasel/v1.1.0` release build cannot load the model from TRIMASEL’s data folder.** Correction stays off even after file verification.
+- **Context correction** is designed to use the optional [Zenz v3.2 small Q5_K_M](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf) model (CC BY-SA 4.0). TRIMASEL downloads the model only with your consent. Restart TRIMASEL after installation. Correction with the packaged scorer still needs verification on Windows.
 - **Runtime** components include llama.cpp and OpenVR. TRIMASEL loads OpenVR from SteamVR.
 
 [NOTICE.md](NOTICE.md) lists the Windows package notices and full attributions. The marker `[PENDING: …]` means an entry still needs confirmation. The [license ledger](docs/design.md#6-licence-ledger) records each review before adoption.
@@ -115,7 +115,7 @@ TRIMASEL は Windows 用の独立したオーバーレイキーボードです�
 | **汎用** | 先に Windows の入力欄にフォーカスを合わせます。確定した文字を Unicode キー入力として送ります。ゲームによっては受け付けないことがあります。 |
 | **ASTAROT** | ローカル通信用の小さな受信機能を備えたアプリから入力欄の文脈を受け取り、確定した文字を直接返します。`ASTAROT` の表示を確認してください。 |
 
-[TRIMASEL](https://github.com/kein5/trimasel) と ASTAROT はそれぞれ独立したプロジェクトとして管理しています。ASTAROT はこのプロトコルを使う最初のクライアントです。TRIMASEL は ASTAROT のコードに依存しません。マイクも使いません。音声入力は ASTAROT が担当します。
+[TRIMASEL](https://github.com/kein5/trimasel) と ASTAROT はそれぞれ独立したプロジェクトとして管理しています。ASTAROT の第1段階の統合では変換エンジンを直接使います。配布版のメッセージ欄からはまだこのキーボードを開けません。TRIMASEL は ASTAROT のコードに依存しません。マイクも使いません。音声入力は ASTAROT が担当します。
 
 ## 導入手順
 
@@ -174,7 +174,7 @@ ZIP を作るときは [M6 のパッケージ手順](docs/m6-beta-packaging.md#�
 TRIMASEL と[独自の英単語リスト](docs/m3-modeless-romaji.md#8-英単語リストの出典とライセンス)は [MIT ライセンス](LICENSE) です。外部のコンポーネントにはそれぞれのライセンスが適用されます。
 
 - **変換エンジン**には [Mozkey](https://github.com/koyasi777/mozkey) の [TRIMASEL 向けフォーク](https://github.com/kein5/mozkey)（BSD-3-Clause）を使います。代替候補は上流の [Mozc](https://github.com/google/mozc) です。Mozc のオープンソース辞書には IPAdic や ICOT の条件が適用されるデータが含まれます。パブリックドメインのデータも含まれます。
-- **文脈補正**は任意の [Zenz v3.2 small Q5_K_M](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（CC BY-SA 4.0）を使う設計です。ダウンロードには同意が必要です。**Mozkey の `trimasel/v1.1.0` リリースビルドは TRIMASEL のデータフォルダーからモデルを読み込めません。** そのため、ファイルの照合が済んでも補正はオフのままです。
+- **文脈補正**は任意の [Zenz v3.2 small Q5_K_M](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（CC BY-SA 4.0）を使う設計です。ダウンロードには同意が必要です。導入後に TRIMASEL を再起動してください。配布用スコアラーでの補正は Windows 実機で未検証です。
 - **実行時**には llama.cpp や OpenVR を利用します。OpenVR は SteamVR から読み込みます。
 
 Windows パッケージの表記と帰属情報の全文は [NOTICE.md](NOTICE.md#日本語) にあります。`[PENDING: …]` は確認中の項目です。各コンポーネントの採用前にライセンスを確認し、結果を[ライセンス台帳](docs/design.md#6-ライセンス台帳)に記録します。

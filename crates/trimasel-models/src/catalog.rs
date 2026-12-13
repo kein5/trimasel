@@ -30,8 +30,7 @@ pub struct ModelSpec {
     pub download_url: &'static str,
     /// File name at the source.
     pub upstream_file_name: &'static str,
-    /// File name in TRIMASEL's model folder. Mozkey's scorer looks for this
-    /// name (`zenz_scorer/main.cc`, `models\zenz-v3.2-small-Q5_K_M.gguf`).
+    /// File name in TRIMASEL's model folder and local test bundles.
     pub local_file_name: &'static str,
     /// Companion attribution file next to the model (design Section 6.2,
     /// place 3).

@@ -14,6 +14,7 @@ trimasel-conversion.workspace = true
 trimasel-platform.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
+trimasel-models.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",

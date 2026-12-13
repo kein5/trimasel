@@ -495,6 +495,7 @@ version = "0.1.0"
 dependencies = [
  "prost",
  "trimasel-conversion",
+ "trimasel-models",
  "trimasel-platform",
  "windows-sys",
 ]
@@ -544,6 +545,7 @@ name = "trimasel-protocol-tools"
 version = "0.1.0"
 dependencies = [
  "trimasel-conversion",
+ "trimasel-models",
  "trimasel-mozc",
  "trimasel-platform",
  "trimasel-protocol",

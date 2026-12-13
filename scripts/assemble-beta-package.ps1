@@ -128,6 +128,21 @@ if (-not (Test-Path -LiteralPath $TrimaselExe -PathType Leaf)) { throw "$Trimase
 Assert-PortableExecutable (Resolve-Path -LiteralPath $TrimaselExe).Path
 foreach ($name in $required) { Assert-PortableExecutable (Join-Path $bundleRoot $name) }
 
+# The license screen embeds NOTICE.md at compile time. Compare bytes so
+# a stale executable cannot ship different terms from the adjacent file.
+$appBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $TrimaselExe).Path)
+$noticeBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $notice).Path)
+$binary = [Text.Encoding]::GetEncoding(28591)
+if (-not $noticeBytes.Length -or -not $binary.GetString($appBytes).Contains($binary.GetString($noticeBytes))) {
+    throw 'Rebuild trimasel.exe with the packaged NOTICE.md.'
+}
+
+# Catch stale builds of the release scorer that ignore the verified model.
+$scorer = [IO.File]::ReadAllBytes((Join-Path $bundleRoot 'mozc_zenz_scorer.exe'))
+if (-not [Text.Encoding]::Unicode.GetString($scorer).Contains('TRIMASEL_MOZC_ZENZ_MODEL')) {
+    throw 'Rebuild the Zenz scorer after running scripts/prepare-zenz-scorer.ps1.'
+}
+
 # --- Layout ----------------------------------------------------------------------
 $name = "TRIMASEL-$Version-windows-x64"
 if (-not $releasable) { $name += '-not-for-release' }
