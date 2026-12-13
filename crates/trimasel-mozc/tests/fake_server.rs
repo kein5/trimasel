@@ -26,10 +26,21 @@ const SERVER_PID: u32 = 4242;
 #[derive(Debug, Default)]
 struct FakeSupervisor {
     running: bool,
+    deny_profile: bool,
 }
 
 impl ProcessSupervisor for FakeSupervisor {
+    fn prepare_profile(&self, path: &std::path::Path) -> std::io::Result<()> {
+        // No child process or sandbox in these wire tests. Require the
+        // fixture created by profile_dir instead of changing its ACL.
+        if self.deny_profile {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        std::fs::metadata(path.join("session.ipc")).map(|_| ())
+    }
+
     fn launch(&mut self, _: &LaunchSpec) -> Result<Launched, SupervisorError> {
+        assert!(!self.deny_profile, "launch after profile setup failed");
         self.running = true;
         Ok(Launched {
             main_pid: SERVER_PID,
@@ -690,4 +701,19 @@ fn astarot_message_field_disables_history_and_releases_the_server() {
         assert_eq!(inputs[5].id, Some(77));
         assert_eq!(inputs[8].id, Some(77));
     }
+}
+
+#[test]
+fn profile_failure_prevents_launch_and_ipc() {
+    let config =
+        MozcBackendConfig::new(EngineFlavor::Mozkey, "bundle".into(), profile_dir("denied"));
+    let supervisor = FakeSupervisor {
+        deny_profile: true,
+        ..Default::default()
+    };
+    let transport = FakeTransport::default();
+    let mut engine = MozcIpcBackend::new(config, supervisor, transport.clone());
+    assert!(matches!(engine.start(), Err(EngineError::Unavailable(_))));
+    assert!(transport.take().is_empty());
+    assert_eq!(engine.server_pid(), None);
 }

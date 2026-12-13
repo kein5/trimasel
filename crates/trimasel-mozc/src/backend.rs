@@ -414,11 +414,9 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
     }
 
     fn start_inner(&mut self) -> EngineResult<()> {
-        #[cfg(windows)]
-        trimasel_platform::windows::ensure_low_integrity_dir(&self.config.profile_dir)
+        self.supervisor
+            .prepare_profile(&self.config.profile_dir)
             .map_err(unavailable)?;
-        #[cfg(not(windows))]
-        std::fs::create_dir_all(&self.config.profile_dir).map_err(unavailable)?;
 
         let spec = self.launch_spec();
         let launched = self.supervisor.launch(&spec).map_err(|e| match e {
