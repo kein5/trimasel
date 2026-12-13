@@ -120,10 +120,10 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <empty scratch folder>
 
 ## 6. Open items and decisions
 
-Pending markers in `NOTICE.md` (each blocks a release package):
+The ZIP check compares the complete delimited NOTICE in the app and checks required attributions even for test packages. Each remaining pending marker blocks release.
 
 1. Crates added by M2–M5 (resolved by M2 on 2026-12-01: every crate of M1 to M5 is listed with its notice; M3 added no third-party crate).
-2. The exact set of components linked into the conversion server executables (left open by V2).
+2. Compare native Windows link actions with the [license ledger](design.md) and NOTICE §3. The Windows GNU build confirmed zero UI assets and no TLS library in llama-server (item 3).
 3. Build options of `llama-server.exe`: embedded web UI assets and a TLS library.
 4. Verify the [static runtime build](m1-conversion-core.md) on Windows before release.
 5. `openvr_api.dll`, if M2 bundles it (resolved by M2 on 2026-12-01: it is loaded from the SteamVR installation and not bundled; the OpenVR SDK notice is in `NOTICE.md` Section 7.1 as a precaution).
@@ -260,10 +260,10 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダ�
 
 ## 6. 残件と判断事項
 
-`NOTICE.md` の確認待ちの印（どれか1つでも残るとリリース用の配布物は作れません）:
+ZIP 作成時にはアプリ内で開始と終了を明示した NOTICE の全文を照合し、試験用でも必須の帰属表示を確認します。確認待ちの印が1つでも残ると公開できません。
 
 1. M2〜M5 で追加されるクレート（2026-12-01 に M2 で解消。M1〜M5 のクレートはすべて表記とともに載せ済みで、M3 はサードパーティのクレートを追加していない）。
-2. 変換サーバーの実行ファイルに実際にリンクされる部品の一覧（V2 で未確定）。
+2. Windows 実機のリンク入力を[台帳](design.md)と NOTICE 3節に照合する。次の3番は Windows GNU 版で UI 資産0件、TLS ライブラリなしを確認済み。
 3. `llama-server.exe` のビルド設定: Web UI の資産と TLS ライブラリの有無。
 4. 公開前に Windows で[静的リンク構成](m1-conversion-core.md)を検証する。
 5. M2 が同梱する場合の `openvr_api.dll`（2026-12-01 に M2 で解消。SteamVR のインストール先から読み込み、同梱しない。念のため OpenVR SDK の表記を `NOTICE.md` 7.1節に載せている）。

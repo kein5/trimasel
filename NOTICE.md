@@ -4,7 +4,7 @@
 
 TRIMASEL is distributed under the MIT License (see `LICENSE`). The Windows package also contains programs and data from other projects. Each keeps its own license; this file reproduces the notices their authors require. TRIMASEL's About / License screen shows the same text.
 
-The license texts below were taken on 2026-12-01 from the upstream sources named in each section (Mozkey `v1.1.0` at `7f8af6b`, llama.cpp `v0.7.0` at `620d222`, and the crates.io packages listed in Section 2). This file records a reading of those texts; it is not legal advice.
+Sections 3 and 4 were reviewed against the build inputs on 2026-12-14. The original texts were taken on 2026-12-01 from the upstream sources named in each section (Mozkey `v1.1.0` at `7f8af6b`, llama.cpp `v0.7.0` at `620d222`, and the crates.io packages listed in Section 2). This file records a reading of those texts; it is not legal advice.
 
 **Release gate.** Lines marked `[PENDING: …]` name facts that are not confirmed yet. `scripts/assemble-beta-package.ps1` refuses to build a release package while any marker remains in this file.
 
@@ -14,9 +14,9 @@ The license texts below were taken on 2026-12-01 from the upstream sources named
 |---|---|---|---|
 | `trimasel.exe` | TRIMASEL | this repository | MIT (`LICENSE`) |
 | `trimasel.exe` | Rust crates compiled into TRIMASEL | Section 2 | Apache-2.0, MIT, BSD-3-Clause, BSD-2-Clause, ISC, Zlib |
-| `mozc\mozc_server.exe` | Mozc conversion server with the Mozc open-source dictionary, built from TRIMASEL's Mozkey fork | Section 3 | BSD-3-Clause; dictionary under the IPAdic and ICOT terms and public domain |
+| `mozc\mozc_server.exe` | Mozc conversion server with the Mozc open-source dictionary, built from TRIMASEL's Mozkey fork | Section 3 | BSD-3-Clause, Apache-2.0, MIT and the dictionary terms in Section 3 |
 | `mozc\mozc_zenz_scorer.exe` | Mozkey's Zenz scorer | Section 3 | BSD-3-Clause |
-| `mozc\trimasel_mozc_launcher.exe` | Launcher that starts the conversion server | Section 3 | BSD-3-Clause |
+| `mozc\trimasel_mozc_launcher.exe` | Launcher that starts the conversion server | Section 3 | BSD-3-Clause, Apache-2.0, MIT |
 | `mozc\llama-server.exe` | llama.cpp inference server, built from source | Section 4 | MIT, BSD-2-Clause, and public-domain parts |
 | `LICENSE`, `NOTICE.md` | License files | this repository | — |
 
@@ -25,7 +25,6 @@ Not in the package:
 - The Zenz model. You can download it from TRIMASEL after agreeing to its terms (Section 6).
 - Mozc's GUI tools and the Qt libraries they need. TRIMASEL does not build them.
 - Mozkey's `daily` dictionary profile. TRIMASEL builds the open-source dictionary only.
-- Japan Post postal-code data. Mozc's open-source dictionary does not include it.
 - Fonts. TRIMASEL uses the fonts installed in Windows.
 
 ## 2. Rust crates in `trimasel.exe`
@@ -1421,11 +1420,15 @@ Public Domain Dataです。使用・変更・配布に関しては一切の制�
 勝手ながら、沖縄辞書に寄贈された辞書も in the Public Domain' 扱いとさせていただきます。
 ```
 
-### 3.2 Other components listed in Mozc's credits
+### 3.2 Conversion libraries and data
 
-Mozc's credits file (`src/data/installer/credits_en.html` in Mozkey `v1.1.0`) lists these components for the conversion server. Qt Base and the postal-code data in the same file are not part of TRIMASEL's build (Section 1).
+The Windows link actions for fork `3177ca3` select Abseil for the launcher and server, and Protocol Buffers including `utf8_range` for the server. Both use WIL headers. The scorer uses Windows system libraries. Qt is excluded. The dictionary build includes Japanese Usage Dictionary data and accessibility descriptions. We retain the Tamachi notice from `src/data/installer/credits_en.html`.
 
-[PENDING: confirm from the build graph of the fork (for example `bazel cquery 'deps(//server:mozc_server_win)'`) that exactly these components are linked into the three executables, including whether Protocol Buffers' `utf8_range` is linked; V2 left this open.]
+[PENDING: compare the native Windows link actions and final binaries with this inventory. Analysis used substitute tool and SDK paths.]
+
+#### Japan Post postal-code data
+
+The OSS build generates `zip_code.tsv` from `KEN_ALL.CSV` and `JIGYOSYO.CSV` (snapshot `621d059f`, 2026-04-03). Japan Post claims no copyright over these datasets and permits free redistribution. See [postal codes](https://www.post.japanpost.jp/service/search/zipcode/download/readme.html) and [large-office codes](https://www.post.japanpost.jp/service/search/zipcode/download/office/readme.html).
 
 #### Abseil - C++ Common Libraries
 
@@ -1436,22 +1439,21 @@ Version `20260107.1` (https://github.com/abseil/abseil-cpp). Licensed under the 
 Version `34.1` (https://github.com/protocolbuffers/protobuf).
 
 ```text
-Copyright 2008, Google Inc.
-All rights reserved.
+Copyright 2008 Google Inc.  All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
 met:
 
     * Redistributions of source code must retain the above copyright
-      notice, this list of conditions and the following disclaimer.
+notice, this list of conditions and the following disclaimer.
     * Redistributions in binary form must reproduce the above
-      copyright notice, this list of conditions and the following disclaimer
-      in the documentation and/or other materials provided with the
-      distribution.
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
     * Neither the name of Google Inc. nor the names of its
-      contributors may be used to endorse or promote products derived from
-      this software without specific prior written permission.
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
 "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
@@ -1471,7 +1473,38 @@ standalone and requires a support library to be linked with it.  This
 support library is itself covered by the above license.
 ```
 
-#### Japanese Usage Dictionary
+#### utf8_range (MIT)
+
+[Protocol Buffers 34.1, third_party/utf8_range/LICENSE](https://github.com/protocolbuffers/protobuf/blob/v34.1/third_party/utf8_range/LICENSE)
+
+```text
+MIT License
+
+Copyright (c) 2019 Yibo Cai
+Copyright 2022 Google LLC
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+#### Japanese Usage Dictionary (BSD-2-Clause)
+
+[2025-01-25 license](https://github.com/hiroyuki-komatsu/japanese-usage-dictionary/blob/2025-01-25/LICENSE)
 
 ```text
 Copyright (c) 2011, Hiroyuki Komatsu, Shoji Ogura, Tsuyoshi Horo
@@ -1539,11 +1572,37 @@ Version `1.0.230629.1` (https://github.com/microsoft/wil).
     SOFTWARE
 ```
 
+#### libc++ portions in WIL headers
+
+[WIL ThirdPartyNotices.txt](https://github.com/microsoft/wil/blob/v1.0.230629.1/ThirdPartyNotices.txt), Libc++ (MIT).
+
+```text
+Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ## 4. Inference server (`mozc\llama-server.exe`)
 
 Built from source from llama.cpp `v0.7.0` (https://github.com/ggml-org/llama.cpp, commit `620d222`) with Mozkey's two patches, which fall under Section 3. `llama-server.exe` links the llama.cpp libraries and the vendored code below (from `tools/server`, `common`, `tools/mtmd`, and `vendor/` at that commit).
 
-[PENDING: confirm the build options of the shipped `llama-server.exe`: whether web UI assets (`tools/ui`, npm packages with their own licenses) are embedded, and whether a TLS library (OpenSSL, BoringSSL, or LibreSSL) is linked. Either case adds notices to this section.]
+The CPU build uses an empty UI asset table (0 entries). No npm assets, OpenSSL, BoringSSL or LibreSSL are included. The UI lookup code is part of llama.cpp. Both UI options and all three TLS options are disabled.
 
 ### llama.cpp
 
@@ -1680,10 +1739,93 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### CPU and tokenizer adaptations (MIT)
+
+`ggml/src/ggml-cpu/llamafile/sgemm.cpp` in llama.cpp `620d222`.
+
+```text
+Copyright 2024 Mozilla Foundation
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+`ggml/src/ggml-cpu/ops.cpp` uses [YaRN](https://github.com/jquesnelle/yarn/blob/995db5b575e75230b3384d658f8b944c9662f775/LICENSE).
+
+```text
+MIT License
+
+Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+`src/llama-vocab.cpp` uses [ggllm.cpp](https://github.com/cmp-nct/ggllm.cpp/blob/0dc65eb735f90f82143ead9dedb66e73fa25d114/LICENSE).
+
+```text
+MIT License
+
+Copyright (c) 2023 https://github.com/cmp-nct
+
+This project includes work that is Copyright (c) 2023 by Georgi Gerganov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### Public-domain parts
 
 These parts need no notice; they are listed for completeness.
 
+- Base64 (`common/base64.hpp`): Unlicense (public domain).
 - SHA-1 in C by Steve Reid (`vendor/hash/sha1`): "100% Public Domain".
 - SHA-256 by Igor Pavlov (`vendor/hash/sha256`): "Public domain".
 - stb_image by Sean Barrett (`vendor/stb`): public domain (Unlicense) or MIT; TRIMASEL uses it under the public-domain option.
@@ -2016,7 +2158,7 @@ authorization of the copyright holder.
 
 TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布しています。Windows 向け配布物には、ほかのプロジェクトのプログラムとデータも入っています。それぞれのライセンスはそのまま適用され、このファイルには各作者が求める表記を載せています。TRIMASEL の「このアプリについて／ライセンス」画面にも同じ内容が表示されます。
 
-英語版を正本とします。ライセンス本文は原文の英語のまま英語版の各節に載せ、この日本語版では翻訳しません。ライセンス本文は 2026-12-01 に、各節に記した上流のソース（Mozkey `v1.1.0` の `7f8af6b`、llama.cpp `v0.7.0` の `620d222`、2節の crates.io のパッケージ）から取得しました。このファイルはライセンス本文の読み取りの記録であり、法的助言ではありません。
+英語版を正本とします。ライセンス本文は原文の英語のまま英語版の各節に載せ、この日本語版では翻訳しません。3節と4節は 2026-12-14 にビルド入力と照合しました。当初のライセンス本文は 2026-12-01 に、各節に記した上流のソース（Mozkey `v1.1.0` の `7f8af6b`、llama.cpp `v0.7.0` の `620d222`、2節の crates.io のパッケージ）から取得しました。このファイルはライセンス本文の読み取りの記録であり、法的助言ではありません。
 
 **リリースの条件**: 英語版で `[PENDING: …]` と印を付けた行は、まだ確認できていない事項です。この印が1つでも残っている間、`scripts/assemble-beta-package.ps1` はリリース用の配布物を作りません。
 
@@ -2026,9 +2168,9 @@ TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布していま�
 |---|---|---|---|
 | `trimasel.exe` | TRIMASEL 本体 | このリポジトリ | MIT（`LICENSE`） |
 | `trimasel.exe` | TRIMASEL に組み込まれる Rust クレート | 2節 | Apache-2.0、MIT、BSD-3-Clause、BSD-2-Clause、ISC、Zlib |
-| `mozc\mozc_server.exe` | Mozc の変換サーバーと Mozc のオープンソース辞書（TRIMASEL の Mozkey フォークからビルド） | 3節 | BSD-3-Clause。辞書は IPAdic と ICOT の条件、およびパブリックドメイン |
+| `mozc\mozc_server.exe` | Mozc の変換サーバーと Mozc のオープンソース辞書（TRIMASEL の Mozkey フォークからビルド） | 3節 | BSD-3-Clause、Apache-2.0、MIT、3節の辞書の条件 |
 | `mozc\mozc_zenz_scorer.exe` | Mozkey の Zenz スコアラー | 3節 | BSD-3-Clause |
-| `mozc\trimasel_mozc_launcher.exe` | 変換サーバーを起動する補助プログラム | 3節 | BSD-3-Clause |
+| `mozc\trimasel_mozc_launcher.exe` | 変換サーバーを起動する補助プログラム | 3節 | BSD-3-Clause, Apache-2.0, MIT |
 | `mozc\llama-server.exe` | llama.cpp の推論サーバー（ソースからビルド） | 4節 | MIT、BSD-2-Clause、パブリックドメインの部品 |
 | `LICENSE`、`NOTICE.md` | ライセンスの文書 | このリポジトリ | — |
 
@@ -2037,7 +2179,6 @@ TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布していま�
 - Zenz モデル。条件に同意したうえで、TRIMASEL からダウンロードできます（6節）。
 - Mozc の GUI ツールと、それが必要とする Qt ライブラリ。TRIMASEL はビルドしません。
 - Mozkey の `daily` 辞書プロファイル。TRIMASEL はオープンソース辞書だけでビルドします。
-- 日本郵便の郵便番号データ。Mozc のオープンソース辞書には含まれていません。
 - フォント。TRIMASEL は Windows に入っているフォントを使います。
 
 ## 2. `trimasel.exe` に含まれる Rust クレート
@@ -2048,11 +2189,13 @@ TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布していま�
 
 `mozc_server.exe`、`mozc_zenz_scorer.exe`、`trimasel_mozc_launcher.exe` は、https://github.com/kein5/mozkey のブランチ `trimasel/v1.1.0` からソースでビルドします。このブランチは Mozkey `v1.1.0`（https://github.com/koyasi777/mozkey、コミット `7f8af6b`）から始まり、Mozkey は Mozc（https://github.com/google/mozc）を土台にしています。TRIMASEL の変更（オープンソース辞書のみ、パイプとプロファイルの名前の分離、起動補助プログラム）はこのブランチで公開しています。Mozkey 由来のコードは Mozc と同じ BSD-3-Clause の条件で配布されます。
 
-Mozc の著作権表示と条件、辞書（NAIST の IPAdic、ICOT、沖縄辞書）の表記、Mozc のクレジットに載っている部品（Abseil、Protocol Buffers、Japanese Usage Dictionary、Tamachi Phonetic Kanji Alphabet、Windows Implementation Library）の表記は、英語版3節に原文で載せています。これら3つの実行ファイルに実際にリンクされる部品の一覧は、フォークのビルド構成で確認する必要があります（確認待ち）。
+英語版3節に Mozc、IPAdic、ICOT、沖縄辞書の原文を載せています。フォーク `3177ca3` の Windows 向けリンク設定では、起動補助プログラムとサーバーは Abseil と WIL ヘッダー（libc++ 由来の部分を含む）を使います。サーバーは Protocol Buffers と utf8_range も使います。スコアラーは Windows のシステムライブラリを使い、Qt は対象外です。ツールと SDK のパスを代用した解析のため、Windows 実ビルドのリンク設定と完成した実行ファイルの照合が必要です。
+
+辞書には Japanese Usage Dictionary と読み上げ用説明が含まれます。Mozc の Tamachi Phonetic Kanji Alphabet の表記も残しています。日本郵便の郵便番号と大口事業所個別番号（2026-04-03、`621d059f`）の2種類から `zip_code.tsv` を生成します。日本郵便は両データの著作権を主張せず、自由な再配布を認めています。原文へのリンクは英語版3.2節にあります。
 
 ## 4. 推論サーバー（`mozc\llama-server.exe`）
 
-llama.cpp `v0.7.0`（https://github.com/ggml-org/llama.cpp、コミット `620d222`）に Mozkey の2つのパッチを当て、ソースからビルドします。llama.cpp、cpp-httplib、JSON for Modern C++、xxHash、rotate-bits の表記は英語版4節に原文で載せています。SHA-1、SHA-256、stb_image、miniaudio、subprocess.h はパブリックドメインとして利用します。Web UI の資産や TLS ライブラリが組み込まれているかどうかは、配布する `llama-server.exe` のビルド設定で確認する必要があります（確認待ち）。
+llama.cpp `v0.7.0`（https://github.com/ggml-org/llama.cpp、コミット `620d222`）に Mozkey の2つのパッチを当て、ソースからビルドします。llama.cpp、cpp-httplib、JSON for Modern C++、xxHash、rotate-bits の表記は英語版4節に原文で載せています。SHA-1、SHA-256、stb_image、miniaudio、subprocess.h はパブリックドメインとして利用します。Base64 もパブリックドメインです。sgemm、YaRN、ggllm.cpp の MIT 表記は英語版4節にあります。CPU 版は UI の2設定と TLS の3設定を無効にします。llama.cpp の UI 検索コードは残りますが、資産は0件で、npm 資産、OpenSSL、BoringSSL、LibreSSL は含みません。
 
 ## 5. Microsoft Visual C++ ランタイム
 

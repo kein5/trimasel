@@ -157,8 +157,38 @@ foreach ($name in $required) { Assert-PortableExecutable (Join-Path $bundleRoot 
 $appBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $TrimaselExe).Path)
 $noticeBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $notice).Path)
 $binary = [Text.Encoding]::GetEncoding(28591)
-if (-not $noticeBytes.Length -or -not $binary.GetString($appBytes).Contains($binary.GetString($noticeBytes))) {
+$framed = "TRIMASEL_NOTICE_BEGIN`0" + $binary.GetString($noticeBytes) + "`0TRIMASEL_NOTICE_END"
+$image = $binary.GetString($appBytes)
+# Optimized binaries can contain several copies. Every copy must agree.
+if (!$noticeBytes.Length -or !$image.Contains($framed) -or
+    $image.Replace($framed, '').Contains("TRIMASEL_NOTICE_BEGIN`0")) {
     throw 'Rebuild trimasel.exe with the packaged NOTICE.md.'
+}
+
+# Check the authoritative text even for private packages. A matching
+# executable and file can both have lost the same attribution.
+$english = [Text.Encoding]::UTF8.GetString($noticeBytes).Split("# 日本語", 2, [StringSplitOptions]::None)[0]
+foreach ($entry in @(
+    'Copyright 2010-2018, Google Inc.', 'Includes code from Mozkey',
+    'Nara Institute of Science', 'NO WARRANTY', 'Public Domain Dataです。',
+    '#### Abseil', 'Version 2.0, January 2004', 'END OF TERMS AND CONDITIONS',
+    '#### Protocol Buffers', 'Copyright 2008 Google Inc.', '#### utf8_range',
+    'Copyright (c) 2019 Yibo Cai', 'Copyright 2022 Google LLC',
+    '#### Japanese Usage Dictionary', 'Tamachi phonetic kanji alphabet development team',
+    '#### Windows Implementation Library', 'Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT',
+    'KEN_ALL.CSV', 'JIGYOSYO.CSV', 'empty UI asset table', 'OpenSSL, BoringSSL or LibreSSL',
+    'Copyright (c) 2023-2026 The ggml authors', 'Copyright (c) 2017 yhirose',
+    'Copyright (c) 2013-2025 Niels Lohmann', 'Copyright (c) 2012-2021 Yann Collet',
+    'Copyright (c) 2021 William Casarin', 'Copyright 2024 Mozilla Foundation',
+    'Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng', 'Copyright (c) 2023 https://github.com/cmp-nct',
+    'common/base64.hpp', 'vendor/hash/sha1', 'vendor/hash/sha256', 'vendor/stb',
+    'vendor/miniaudio', 'vendor/sheredom', '## 5. Microsoft Visual C++ runtime', 'CC BY-SA 4.0'
+)) {
+    if (!$english.Contains($entry)) { throw "Missing required notice in NOTICE.md: $entry" }
+}
+
+if ($releasable -and !$english.Contains('The Windows build selects the static Microsoft runtime.')) {
+    throw 'Missing required notice in NOTICE.md: static Microsoft runtime'
 }
 
 # Catch stale builds of the release scorer that ignore the verified model.
