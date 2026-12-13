@@ -4,7 +4,7 @@
   Checks the rules of assemble-beta-package.ps1 with small stand-in files.
 
 .DESCRIPTION
-  Builds fake inputs (files that start with "MZ") in -WorkDir, runs the
+  Builds fake inputs (minimal PE images) in -WorkDir, runs the
   packaging script for each rule, and prints PASS or FAIL per case. Exits
   with 1 when a case fails. Runs on Windows and, with PowerShell 7, on
   Linux.
@@ -27,21 +27,46 @@ if (Test-Path -LiteralPath $WorkDir) { Remove-Item -LiteralPath $WorkDir -Recurs
 New-Item -ItemType Directory -Path $WorkDir | Out-Null
 $WorkDir = (Resolve-Path -LiteralPath $WorkDir).Path
 
-function New-Exe([string]$Path) {
+function New-Exe([string]$Path, [string]$Import = 'kernel32.dll', [switch]$Delay) {
     New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
-    [IO.File]::WriteAllBytes($Path, [byte[]](0x4D, 0x5A) + [Text.Encoding]::ASCII.GetBytes((Split-Path $Path -Leaf)))
+    # Minimal PE32+ image with one section and one import descriptor.
+    $image = [byte[]]::new(1024)
+    function Put([int]$At, [int]$Value) {
+        [BitConverter]::GetBytes($Value).CopyTo($image, $At)
+    }
+    Put 0 0x5a4d
+    Put 60 128
+    Put 128 0x4550
+    Put 132 0x18664
+    Put 148 0x200f0
+    Put 152 0x20b
+    Put 212 512
+    Put 260 16
+    Put 400 512
+    Put 404 4096
+    Put 408 512
+    Put 412 512
+    if ($Delay) {
+        Put 368 4096
+        Put 372 64
+        Put 512 1
+        Put 516 4160
+    } else {
+        Put 272 4096
+        Put 276 40
+        Put 524 4160
+    }
+    [Text.Encoding]::ASCII.GetBytes($Import).CopyTo($image, 576)
+    [IO.File]::WriteAllBytes($Path, $image)
 }
 
-function New-Bundle([string]$Name, [switch]$NoRuntime) {
+function New-Bundle([string]$Name) {
     $dir = Join-Path $WorkDir $Name
     foreach ($f in 'mozc_server.exe', 'mozc_zenz_scorer.exe', 'trimasel_mozc_launcher.exe', 'llama-server.exe') {
         New-Exe (Join-Path $dir $f)
     }
-    [IO.File]::WriteAllBytes((Join-Path $dir 'mozc_zenz_scorer.exe'),
-        [byte[]](0x4D, 0x5A) + [Text.Encoding]::Unicode.GetBytes('TRIMASEL_MOZC_ZENZ_MODEL'))
-    if (-not $NoRuntime) {
-        foreach ($f in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { New-Exe (Join-Path $dir $f) }
-    }
+    [IO.File]::AppendAllText((Join-Path $dir 'mozc_zenz_scorer.exe'),
+        'TRIMASEL_MOZC_ZENZ_MODEL', [Text.Encoding]::Unicode)
     $dir
 }
 
@@ -117,15 +142,14 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     $pkg = $result.Package
     $expected = @('LICENSE', 'MANIFEST.txt', 'NOTICE.md', 'trimasel.exe', 'USER-GUIDE.md',
         'mozc/llama-server.exe', 'mozc/mozc_server.exe', 'mozc/mozc_zenz_scorer.exe',
-        'mozc/msvcp140.dll', 'mozc/trimasel_mozc_launcher.exe',
-        'mozc/vcruntime140.dll', 'mozc/vcruntime140_1.dll') | Sort-Object
+        'mozc/trimasel_mozc_launcher.exe') | Sort-Object
     $root = (Resolve-Path -LiteralPath $pkg).Path
     $actual = @(Get-ChildItem -LiteralPath $root -Recurse -File |
             ForEach-Object { $_.FullName.Substring($root.Length + 1) -replace '\\', '/' }) | Sort-Object
     if (($actual -join ',') -ne ($expected -join ',')) { throw "layout: $($actual -join ', ')" }
     $manifest = Get-Content -LiteralPath (Join-Path $pkg 'MANIFEST.txt')
     $listed = @($manifest | Where-Object { $_ -match '^[0-9a-f]{64}  ' })
-    if ($listed.Count -ne 11) { throw "manifest lists $($listed.Count) files" }
+    if ($listed.Count -ne 8) { throw "manifest lists $($listed.Count) files" }
     $line = $listed | Where-Object { $_ -match 'mozc\\mozc_server\.exe$' }
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg 'mozc/mozc_server.exe')).Hash.ToLowerInvariant()
     if (-not $line -or -not $line.StartsWith($hash)) { throw 'manifest hash of mozc_server.exe is wrong' }
@@ -141,7 +165,7 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
 }
 
 Invoke-Case 'accepts a bundle without the Visual C++ runtime (static runtime)' {
-    $bundle = New-Bundle 'bundle-static' -NoRuntime
+    $bundle = New-Bundle 'bundle-static'
     $a = Base-Args 'out-static' $bundle
     $result = & $script @a -NoZip
     if (Test-Path -LiteralPath (Join-Path $result.Package 'mozc/msvcp140.dll')) { throw 'unexpected runtime DLL' }
@@ -194,10 +218,20 @@ Invoke-Case 'refuses a bundle without the scorer' {
     Assert-Refused (Base-Args 'out-missing' $bundle) 'mozc_zenz_scorer.exe: missing'
 }
 
-Invoke-Case 'refuses an incomplete Visual C++ runtime' {
-    $bundle = New-Bundle 'bundle-partial-runtime'
-    Remove-Item -LiteralPath (Join-Path $bundle 'vcruntime140_1.dll')
-    Assert-Refused (Base-Args 'out-partial-runtime' $bundle) 'runtime is incomplete'
+Invoke-Case 'refuses even a complete set of VC runtime DLLs' {
+    $bundle = New-Bundle 'bundle-runtime'
+    foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+        New-Exe (Join-Path $bundle $dll)
+    }
+    Assert-Refused (Base-Args 'out-runtime' $bundle) 'not part of the conversion bundle'
+}
+
+foreach ($delay in $false, $true) {
+    Invoke-Case "rejects VC imports even without bundled DLLs (delay=$delay)" {
+        $bundle = New-Bundle "bundle-import-$delay"
+        New-Exe (Join-Path $bundle 'mozc_server.exe') 'VCRUNTIME140_1.dll' -Delay:$delay
+        Assert-Refused (Base-Args "out-import-$delay" $bundle) 'Dynamic Visual C'
+    }
 }
 
 Invoke-Case 'refuses a file that is not a Windows executable' {

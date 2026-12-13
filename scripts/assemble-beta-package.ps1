@@ -15,8 +15,7 @@
       mozc\                    made by scripts/assemble-mozc-bundle.ps1; trimasel.exe
                                looks for the conversion bundle in this folder
         mozc_server.exe, mozc_zenz_scorer.exe, trimasel_mozc_launcher.exe,
-        llama-server.exe, and (when the C++ runtime is not linked
-        statically) msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
+        llama-server.exe
 
   The package holds no user data. Settings, conversion learning, the user
   dictionary, and downloaded models live under %LOCALAPPDATA%\trimasel, so
@@ -54,7 +53,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $required = @('mozc_server.exe', 'mozc_zenz_scorer.exe', 'trimasel_mozc_launcher.exe', 'llama-server.exe')
-$optional = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+
 
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') {
     throw "Version '$Version' is not of the form 1.2.3 or 1.2.3-beta.1."
@@ -95,7 +94,7 @@ foreach ($e in $entries) {
         $problems += "${rel}: model files are never bundled (D2)."
     } elseif ($e.Name -like 'Qt*.dll') {
         $problems += "${rel}: Qt (LGPL-3.0) is excluded from TRIMASEL's package."
-    } elseif ($rel -ne $e.Name -or ($required + $optional) -notcontains $e.Name) {
+    } elseif ($rel -ne $e.Name -or $required -notcontains $e.Name) {
         $problems += "${rel}: not part of the conversion bundle."
     }
 }
@@ -104,24 +103,49 @@ foreach ($name in $required) {
         $problems += "${name}: missing from the conversion bundle."
     }
 }
-$presentRuntime = @($optional | Where-Object { Test-Path -LiteralPath (Join-Path $bundleRoot $_) -PathType Leaf })
-if ($presentRuntime.Count -ne 0 -and $presentRuntime.Count -ne $optional.Count) {
-    $problems += "The Visual C++ runtime is incomplete: ship all of $($optional -join ', ') or none."
-}
 if ($problems.Count -gt 0) {
     throw "Refusing the conversion bundle:`n  $($problems -join "`n  ")"
 }
 
 function Assert-PortableExecutable([string]$Path) {
+    $pe = $null
     $stream = [IO.File]::OpenRead($Path)
     try {
-        $head = New-Object byte[] 2
-        $read = $stream.Read($head, 0, 2)
+        $pe = [Reflection.PortableExecutable.PEReader]::new($stream)
+        $header = $pe.PEHeaders.PEHeader
+        if (!$header -or $pe.PEHeaders.CoffHeader.Machine -ne 'Amd64') {
+            throw 'Expected an x64 image.'
+        }
+        # Normal imports use 20-byte descriptors, delay imports use 32.
+        foreach ($delay in $false, $true) {
+            $directory = $header.ImportTableDirectory
+            $size = 20
+            $offset = 12
+            if ($delay) {
+                $directory = $header.DelayImportTableDirectory
+                $size = 32
+                $offset = 4
+            }
+            if (!$directory.RelativeVirtualAddress) { continue }
+            $table = $pe.GetSectionData($directory.RelativeVirtualAddress).GetReader()
+            for ($i = 0; ; $i += $size) {
+                if ($i + $size -gt $directory.Size) { throw 'Unterminated import table.' }
+                $table.Offset = $i + $offset
+                $rva = $table.ReadInt32()
+                if (!$rva) { break }
+                $name = $pe.GetSectionData($rva).GetReader()
+                $dll = ''
+                while (($byte = $name.ReadByte()) -ne 0) { $dll += [char]$byte }
+                if ($dll -match '^(msvcp|msvcr|vcruntime|concrt|vcomp|vccorlib)\d.*\.dll$') {
+                    throw "Dynamic Visual C++ runtime import $dll. Rebuild with static CRT."
+                }
+            }
+        }
+    } catch {
+        throw "$Path is not a Windows executable suitable for packaging. $($_.Exception.Message)"
     } finally {
+        if ($null -ne $pe) { $pe.Dispose() }
         $stream.Dispose()
-    }
-    if ($read -ne 2 -or $head[0] -ne 0x4D -or $head[1] -ne 0x5A) {
-        throw "$Path is not a Windows executable."
     }
 }
 if (-not (Test-Path -LiteralPath $TrimaselExe -PathType Leaf)) { throw "$TrimaselExe not found." }
@@ -162,7 +186,7 @@ Copy-Item -LiteralPath $TrimaselExe -Destination (Join-Path $pkg 'trimasel.exe')
 Copy-Item -LiteralPath $license -Destination (Join-Path $pkg 'LICENSE')
 Copy-Item -LiteralPath $notice -Destination (Join-Path $pkg 'NOTICE.md')
 Copy-Item -LiteralPath $guide -Destination (Join-Path $pkg 'USER-GUIDE.md')
-foreach ($n in $required + $presentRuntime) {
+foreach ($n in $required) {
     Copy-Item -LiteralPath (Join-Path $bundleRoot $n) -Destination (Join-Path $conv $n)
 }
 

@@ -32,7 +32,7 @@ TRIMASEL-<version>-windows-x64\
   MANIFEST.txt         SHA-256, size, and path of every other file
   mozc\
     mozc_server.exe, mozc_zenz_scorer.exe, trimasel_mozc_launcher.exe,
-    llama-server.exe, msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
+    llama-server.exe
 ```
 
 Prepare the scorer before Bazel (Section 3.4). Build it after `scripts/assemble-mozc-bundle.ps1` (without `-ModelForTests`):
@@ -44,8 +44,8 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 The script writes the folder, `<name>.zip`, and `<name>.zip.sha256`. It refuses to build when:
 
-- the conversion bundle holds a model (`*.gguf` or a `models` folder; D2), a Qt library (LGPL-3.0; V1), a missing executable, an incomplete set of Visual C++ runtime files, or any other file;
-- an executable does not start with the `MZ` header;
+- the conversion bundle holds a model (`*.gguf` or a `models` folder; D2), a Qt library (LGPL-3.0; V1), a missing executable, any runtime DLL, or any other file;
+- an executable lacks an x64 PE header or imports a VC runtime DLL, including delayed imports;
 - `NOTICE.md` has a pending marker. `-AllowPendingNotices` builds a test package named `…-not-for-release` instead, and `MANIFEST.txt` says so;
 - the output already exists.
 
@@ -125,7 +125,7 @@ Pending markers in `NOTICE.md` (each blocks a release package):
 1. Crates added by M2–M5 (resolved by M2 on 2026-12-01: every crate of M1 to M5 is listed with its notice; M3 added no third-party crate).
 2. The exact set of components linked into the conversion server executables (left open by V2).
 3. Build options of `llama-server.exe`: embedded web UI assets and a TLS library.
-4. Redistribution terms of the Visual C++ runtime files, or static linking.
+4. Verify the [static runtime build](m1-conversion-core.md) on Windows before release.
 5. `openvr_api.dll`, if M2 bundles it (resolved by M2 on 2026-12-01: it is loaded from the SteamVR installation and not bundled; the OpenVR SDK notice is in `NOTICE.md` Section 7.1 as a precaution).
 6. The English word list of M3 (resolved by M3 on 2026-12-01: the list was written for TRIMASEL under its MIT License and needs no separate notice).
 
@@ -133,7 +133,6 @@ Decisions for the maintainer:
 
 1. **Package format for the first beta.** (a) Portable ZIP only (implemented; no new tool, no administrator rights). (b) Add an installer (WiX or Inno Setup), which needs a 14-day and license check of the tool and a Windows test of install, upgrade, and uninstall. Recommendation: (a) for the first beta.
 2. **Model location.** The build step in Section 3.4 keeps the model outside the program folder.
-3. **Visual C++ runtime.** (a) Confirm the redistribution terms of portable MSVC 14.44 and keep the three DLLs. (b) Link the C++ runtime statically in the fork and the llama.cpp build. Recommendation: (b), because it removes non-open-source files from the package.
 
 The keyboard menu includes consent, licenses and data removal (Section 3.5). The ZIP includes the [user guide](user-guide.md). Installation, upgrade and removal of a real Windows package remain unverified because testing used stand-in files on Linux.
 
@@ -173,7 +172,7 @@ TRIMASEL-<版>-windows-x64\
   MANIFEST.txt         ほかの全ファイルの SHA-256、サイズ、パス
   mozc\
     mozc_server.exe, mozc_zenz_scorer.exe, trimasel_mozc_launcher.exe,
-    llama-server.exe, msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
+    llama-server.exe
 ```
 
 Bazel の実行前に3.4節の手順でスコアラーを準備します。`scripts/assemble-mozc-bundle.ps1`（`-ModelForTests` なし）のあとに作ります。
@@ -185,8 +184,8 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 スクリプトはフォルダー、`<名前>.zip`、`<名前>.zip.sha256` を書き出します。次の場合は作りません。
 
-- 変換バンドルにモデル（`*.gguf` または `models` フォルダー。D2）、Qt ライブラリ（LGPL-3.0。V1）が含まれる場合、実行ファイルが欠けている場合、Visual C++ ランタイムのファイルがそろっていない場合、それ以外のファイルがある場合。
-- 実行ファイルが `MZ` ヘッダーで始まらない場合。
+- 変換バンドルにモデル（`*.gguf` または `models` フォルダー。D2）、Qt ライブラリ（LGPL-3.0。V1）が含まれる場合、実行ファイルが欠けている場合、ランタイム DLL がある場合、それ以外のファイルがある場合。
+- 実行ファイルに x64 PE ヘッダーがない場合、または遅延読み込みを含めて VC ランタイム DLL をインポートする場合。
 - `NOTICE.md` に確認待ちの印が残っている場合。`-AllowPendingNotices` を付けると、代わりに `…-not-for-release` という名前の試験用配布物を作り、`MANIFEST.txt` にもその旨を書きます。
 - 出力先がすでにある場合。
 
@@ -266,7 +265,7 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダ�
 1. M2〜M5 で追加されるクレート（2026-12-01 に M2 で解消。M1〜M5 のクレートはすべて表記とともに載せ済みで、M3 はサードパーティのクレートを追加していない）。
 2. 変換サーバーの実行ファイルに実際にリンクされる部品の一覧（V2 で未確定）。
 3. `llama-server.exe` のビルド設定: Web UI の資産と TLS ライブラリの有無。
-4. Visual C++ ランタイムのファイルの再頒布条件、または静的リンク。
+4. 公開前に Windows で[静的リンク構成](m1-conversion-core.md)を検証する。
 5. M2 が同梱する場合の `openvr_api.dll`（2026-12-01 に M2 で解消。SteamVR のインストール先から読み込み、同梱しない。念のため OpenVR SDK の表記を `NOTICE.md` 7.1節に載せている）。
 6. M3 の英単語リスト（2026-12-01 に M3 で解消。TRIMASEL のために作成した MIT ライセンスのリストで、個別の表記は不要）。
 
@@ -274,6 +273,5 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダ�
 
 1. **最初のベータの配布形式**: (a) ポータブル ZIP のみ（実装済み。新しいツールも管理者権限も不要）。(b) インストーラー（WiX または Inno Setup）を加える。ツールの14日ルールとライセンスの確認、Windows でのインストール・更新・アンインストールの試験が必要です。推奨は最初のベータでは (a) です。
 2. **モデルの場所**。3.4節のビルド手順で、モデルをプログラムのフォルダー外に保ちます。
-3. **Visual C++ ランタイム**: (a) ポータブル MSVC 14.44 の再頒布条件を確認し、3つの DLL を同梱し続ける。(b) フォークと llama.cpp のビルドで C++ ランタイムを静的リンクする。推奨は (b) です。オープンソースでないファイルを配布物からなくせるためです。
 
 同意、ライセンス、保存データの削除はキーボードのメニューにあります（3.5節）。ZIP には[利用者ガイド](user-guide.md#日本語)を同梱します。Linux 上で代用ファイルを使って試験したため、実際の配布物を使った Windows での導入、更新、削除は未検証です。

@@ -44,14 +44,18 @@ set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<upstream bundle folder>
 cargo test -p trimasel-mozc -- --test-threads=1
 ```
 
-Build the bundle from TRIMASEL's Mozkey fork (`kein5/mozkey`, branch `trimasel/v1.1.0`):
+Use a clean copy of `kein5/mozkey` at `3177ca3`. Apply the tokenizer and dual_liveness patches in its `src/zenz_runtime/llama_runtime.lock.json` to llama.cpp `620d222`. Run from the TRIMASEL root in an x64 MSVC shell with fresh output directories. The preparation step sets the server's `static_crt` flag because its Bazel transition otherwise cancels the global feature. The CMake cache selects /MT and disables UI assets and TLS. Cargo selects the static CRT for x64 MSVC.
 
 ```bat
 pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src
-bazelisk --nowindows_enable_symlinks build --config release_build --platforms=//:windows-x86_64 ^
+pushd <fork>\src
+bazelisk --nowindows_enable_symlinks build --config release_build --features=static_link_msvcrt --platforms=//:windows-x86_64 ^
   //server:mozc_server_win //zenz_scorer:mozc_zenz_scorer //trimasel:trimasel_mozc_launcher
+popd
+cmake -C scripts/llama-release.cmake -S <patched-llama> -B <llama-build> -G Ninja
+cmake --build <llama-build> --target llama-server
 pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <fork>\src ^
-  -LlamaServer <llama.cpp build>\bin\llama-server.exe -VcRuntimeDir <VC redist> -Out <bundle folder>
+  -LlamaServer <llama-build>\bin\llama-server.exe -Out <bundle folder>
 ```
 
 The ZIP excludes models (D2). Set `TRIMASEL_TEST_GGUF` to the separately obtained model file to test the extracted bundle. The test verifies it in a temporary profile. Without this file or a local `-ModelForTests` model the Zenz test skips.
@@ -140,14 +144,18 @@ set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<上流版バンドルのフォルダー>
 cargo test -p trimasel-mozc -- --test-threads=1
 ```
 
-バンドルは TRIMASEL の Mozkey フォーク（`kein5/mozkey` のブランチ `trimasel/v1.1.0`）から作ります。
+`kein5/mozkey` の `3177ca3` の未変更のコピーを使います。`src/zenz_runtime/llama_runtime.lock.json` の tokenizer と dual_liveness のパッチを llama.cpp `620d222` に適用します。x64 MSVC のシェルで TRIMASEL のルートから実行し、新しい出力先を使います。サーバーの Bazel 設定が全体の静的リンク指定を取り消すため、準備時に `static_crt` も有効にします。CMake の初期設定で /MT を選び、UI 資産と TLS を無効にします。Cargo も x64 MSVC で CRT を静的リンクします。
 
 ```bat
 pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src
-bazelisk --nowindows_enable_symlinks build --config release_build --platforms=//:windows-x86_64 ^
+pushd <fork>\src
+bazelisk --nowindows_enable_symlinks build --config release_build --features=static_link_msvcrt --platforms=//:windows-x86_64 ^
   //server:mozc_server_win //zenz_scorer:mozc_zenz_scorer //trimasel:trimasel_mozc_launcher
+popd
+cmake -C scripts/llama-release.cmake -S <patched-llama> -B <llama-build> -G Ninja
+cmake --build <llama-build> --target llama-server
 pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <フォーク>\src ^
-  -LlamaServer <llama.cpp のビルド>\bin\llama-server.exe -VcRuntimeDir <VC 再頒布ファイル> -Out <バンドルのフォルダー>
+  -LlamaServer <llama-build>\bin\llama-server.exe -Out <バンドルのフォルダー>
 ```
 
 ZIP にモデルは含めません（D2）。展開したバンドルの試験には、別途入手したモデルファイルを `TRIMASEL_TEST_GGUF` に指定します。試験用の一時プロファイルで照合します。指定がなく、ローカルの `-ModelForTests` 用モデルもなければ、Zenz の試験は飛ばされます。

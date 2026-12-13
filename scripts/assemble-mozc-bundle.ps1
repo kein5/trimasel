@@ -18,7 +18,7 @@
 
 .EXAMPLE
   pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <fork>\src `
-       -LlamaServer <llama build>\bin\llama-server.exe -VcRuntimeDir <redist dir> -Out <dir>
+       -LlamaServer <llama build>\bin\llama-server.exe -Out <dir>
 #>
 param(
     # Bazel's bazel-out folder of the fork build (`bazel info output_path`).
@@ -28,7 +28,6 @@ param(
     [Parameter(Mandatory)] [string]$BazelOut,
     [Parameter(Mandatory)] [string]$ForkSource,
     [string]$LlamaServer,
-    [string]$VcRuntimeDir,
     [string]$ModelForTests,
     [Parameter(Mandatory)] [string]$Out
 )
@@ -61,11 +60,6 @@ $manifest += Copy-Built (Find-Built 'mozc_zenz_scorer.exe') 'mozc_zenz_scorer.ex
 $manifest += Copy-Built (Find-Built 'trimasel_mozc_launcher.exe') 'trimasel_mozc_launcher.exe'
 if ($LlamaServer) {
     $manifest += Copy-Built $LlamaServer 'llama-server.exe'
-}
-if ($VcRuntimeDir) {
-    foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
-        $manifest += Copy-Built (Join-Path $VcRuntimeDir $dll) $dll
-    }
 }
 if ($ModelForTests) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Out 'models') | Out-Null

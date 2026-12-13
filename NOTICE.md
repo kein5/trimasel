@@ -18,7 +18,6 @@ The license texts below were taken on 2026-12-01 from the upstream sources named
 | `mozc\mozc_zenz_scorer.exe` | Mozkey's Zenz scorer | Section 3 | BSD-3-Clause |
 | `mozc\trimasel_mozc_launcher.exe` | Launcher that starts the conversion server | Section 3 | BSD-3-Clause |
 | `mozc\llama-server.exe` | llama.cpp inference server, built from source | Section 4 | MIT, BSD-2-Clause, and public-domain parts |
-| `mozc\msvcp140.dll`, `mozc\vcruntime140.dll`, `mozc\vcruntime140_1.dll` | Microsoft Visual C++ runtime | Section 5 | Microsoft redistributable files |
 | `LICENSE`, `NOTICE.md` | License files | this repository | — |
 
 Not in the package:
@@ -1693,9 +1692,9 @@ These parts need no notice; they are listed for completeness.
 
 ## 5. Microsoft Visual C++ runtime
 
-`msvcp140.dll`, `vcruntime140.dll`, and `vcruntime140_1.dll` (version 14.44.35211) are copied next to the conversion server so it runs on a PC without the Visual C++ Redistributable installed. They are Microsoft files, not open source, and are redistributed under the terms of the Microsoft Visual Studio license for distributable code.
+The Windows build selects the static Microsoft runtime. The package excludes separate Visual C++ runtime DLLs. Microsoft toolchain terms still apply.
 
-[PENDING: confirm the redistribution terms of the toolchain used to build the conversion server (portable MSVC 14.44, V2 decision 3), or link the C++ runtime statically so these files are no longer shipped.]
+[PENDING: verify the static MSVC build, imports and conversion tests on Windows before release.]
 
 ## 6. Optional components downloaded on request
 
@@ -2031,7 +2030,6 @@ TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布していま�
 | `mozc\mozc_zenz_scorer.exe` | Mozkey の Zenz スコアラー | 3節 | BSD-3-Clause |
 | `mozc\trimasel_mozc_launcher.exe` | 変換サーバーを起動する補助プログラム | 3節 | BSD-3-Clause |
 | `mozc\llama-server.exe` | llama.cpp の推論サーバー（ソースからビルド） | 4節 | MIT、BSD-2-Clause、パブリックドメインの部品 |
-| `mozc\msvcp140.dll`、`mozc\vcruntime140.dll`、`mozc\vcruntime140_1.dll` | Microsoft Visual C++ ランタイム | 5節 | Microsoft の再頒布可能ファイル |
 | `LICENSE`、`NOTICE.md` | ライセンスの文書 | このリポジトリ | — |
 
 配布物に含まれないもの:
@@ -2058,7 +2056,7 @@ llama.cpp `v0.7.0`（https://github.com/ggml-org/llama.cpp、コミット `620d2
 
 ## 5. Microsoft Visual C++ ランタイム
 
-`msvcp140.dll`、`vcruntime140.dll`、`vcruntime140_1.dll`（版 14.44.35211）は、Visual C++ 再頒布可能パッケージが入っていない PC でも変換サーバーが動くように同梱しています。これらはオープンソースではない Microsoft のファイルで、Microsoft Visual Studio のライセンスが定める再頒布可能コードの条件で再頒布します。ビルドに使ったツールチェーン（ポータブル MSVC 14.44、V2 の判断3）の再頒布条件を確認するか、C++ ランタイムを静的リンクしてこれらのファイルを同梱しない構成にする必要があります（確認待ち）。
+Windows 版は Microsoft ランタイムを静的リンクする設定です。Visual C++ ランタイム DLL は同梱しません。Microsoft のツールチェーンの条件は引き続き適用されます。公開前に Windows で MSVC の静的リンク、インポート、変換試験の確認が必要です。
 
 ## 6. 必要なときにダウンロードする任意の部品
 
