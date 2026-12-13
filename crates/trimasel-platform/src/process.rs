@@ -86,6 +86,15 @@ impl std::error::Error for SupervisorError {}
 /// by TRIMASEL exiting or crashing) ends every process in it. On Windows the
 /// group is a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
 pub trait ProcessSupervisor: Send {
+    /// Prepare the isolated profile before launching a conversion server.
+    /// The Windows sandbox needs a Low label. Failure must abort startup.
+    fn prepare_profile(&self, path: &std::path::Path) -> std::io::Result<()> {
+        #[cfg(windows)]
+        return crate::windows::ensure_low_integrity_dir(path);
+        #[cfg(not(windows))]
+        std::fs::create_dir_all(path)
+    }
+
     /// Ends any previous group, creates a fresh one, and starts `spec` in it.
     fn launch(&mut self, spec: &LaunchSpec) -> Result<Launched, SupervisorError>;
 

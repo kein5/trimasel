@@ -26,10 +26,21 @@ const SERVER_PID: u32 = 4242;
 #[derive(Debug, Default)]
 struct FakeSupervisor {
     running: bool,
+    deny_profile: bool,
 }
 
 impl ProcessSupervisor for FakeSupervisor {
+    fn prepare_profile(&self, path: &std::path::Path) -> std::io::Result<()> {
+        // No child process or sandbox in these wire tests. Require the
+        // fixture created by profile_dir instead of changing its ACL.
+        if self.deny_profile {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        std::fs::metadata(path.join("session.ipc")).map(|_| ())
+    }
+
     fn launch(&mut self, _: &LaunchSpec) -> Result<Launched, SupervisorError> {
+        assert!(!self.deny_profile, "launch after profile setup failed");
         self.running = true;
         Ok(Launched {
             main_pid: SERVER_PID,
@@ -625,4 +636,84 @@ fn conversion_choices_survive_server_restart_and_preserve_unowned_fields() {
         HistoryLearningLevel::NoHistory
     );
     assert_eq!(config.zenz_live_correction_delay_msec, Some(1234));
+}
+
+#[test]
+fn astarot_message_field_disables_history_and_releases_the_server() {
+    use trimasel_conversion::HistoryMode;
+    use trimasel_mozc::proto::mozc::config::config::HistoryLearningLevel;
+
+    let profile = profile_dir("astarot");
+    let server = profile.parent().unwrap().join("bundle");
+    let mut config = MozcBackendConfig::new(EngineFlavor::Mozkey, server, profile);
+    config.history_learning = false;
+    config.zenz.enabled = false;
+    let transport = FakeTransport::default();
+    let mut engine = MozcIpcBackend::new(config, FakeSupervisor::default(), transport.clone());
+    for _ in 0..2 {
+        engine.start().unwrap();
+        engine.start().unwrap();
+        transport.reply(Output {
+            id: Some(77),
+            ..Output::default()
+        });
+        let session = engine.create_session().unwrap();
+        engine.send_key(session, 'a'.into()).unwrap();
+        let extension = engine.zenz().unwrap();
+        extension
+            .apply_zenz_settings(&ZenzSettings {
+                feedback_learning: true,
+                ..ZenzSettings::default()
+            })
+            .unwrap();
+        assert_eq!(extension.zenz_settings().history, HistoryMode::Off);
+        engine.delete_session(session).unwrap();
+        engine.stop();
+        assert_eq!(engine.server_pid(), Option::None);
+        let inputs = transport.take();
+        use CommandType::*;
+        assert_eq!(
+            inputs.iter().map(Input::r#type).collect::<Vec<_>>(),
+            [
+                NoOperation,
+                GetConfig,
+                SetConfig,
+                CreateSession,
+                SendCommand,
+                SendKey,
+                GetConfig,
+                SetConfig,
+                DeleteSession
+            ]
+        );
+        for i in [2, 7] {
+            let c = inputs[i].config.as_ref().unwrap();
+            assert_eq!(
+                c.history_learning_level,
+                Some(HistoryLearningLevel::NoHistory as i32)
+            );
+            assert_eq!(c.use_live_conversion, Some(false));
+            assert_eq!(c.use_zenz_live_correction, Some(false));
+            assert_eq!(c.use_zenz_feedback_learning, Some(false));
+            assert_eq!(c.use_zenz_feedback_recording, Some(false));
+            assert_eq!(c.use_zenz_mozc_history_learning, Some(false));
+        }
+        assert_eq!(inputs[5].id, Some(77));
+        assert_eq!(inputs[8].id, Some(77));
+    }
+}
+
+#[test]
+fn profile_failure_prevents_launch_and_ipc() {
+    let config =
+        MozcBackendConfig::new(EngineFlavor::Mozkey, "bundle".into(), profile_dir("denied"));
+    let supervisor = FakeSupervisor {
+        deny_profile: true,
+        ..Default::default()
+    };
+    let transport = FakeTransport::default();
+    let mut engine = MozcIpcBackend::new(config, supervisor, transport.clone());
+    assert!(matches!(engine.start(), Err(EngineError::Unavailable(_))));
+    assert!(transport.take().is_empty());
+    assert_eq!(engine.server_pid(), None);
 }

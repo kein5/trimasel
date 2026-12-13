@@ -282,6 +282,8 @@ Fallible calls return `EngineResult<T>`; the diagram leaves that out.
 
 ### 4.5 ASTAROT protocol (local IPC)
 
+[ASTAROT PR #2203](https://github.com/kein5/astarot/pull/2203) uses only the conversion engine for a message field. The shipping UI and the overlay protocol below remain unconnected. Explicit selection on Windows supplies absolute server and private profile paths and disables history and Zenz. A host setting of `history_learning = false` keeps history off across settings changes. Switching back to system input or losing the connection releases the session and stops the server group.
+
 ASTAROT mode defines a small, versioned, local-only protocol so ASTAROT (and any other future VR application) keeps only a thin receiver. M5 implements version `v1` in `crates/trimasel-protocol`, and [m5-local-protocol.md](m5-local-protocol.md) is the wire reference with every field, limit, and error code. This section follows that implementation (updated 2026-12-02). Where the original section and [Issue #10](https://github.com/kein5/trimasel/issues/10) differed, M5 followed Issue #10 ([m5-local-protocol.md](m5-local-protocol.md) Section 5 lists the changes).
 
 #### Transport and framing
@@ -987,6 +989,8 @@ ConversionEngine（内部インターフェース、crates/trimasel-conversion�
 - **Mozkeyと上流Mozcの差分隔離**: 両者とも中核の`commands.proto`セッションプロトコルを共有します。Mozkey固有の機能（Zenzスコアラー管理、Zenz設定項目、スコアラー監視）はアダプター内の任意拡張（`ZenzExtension`）に閉じ込めます。上流`google/mozc`へ切り替える際は、同梱する`mozc_server.exe`を差し替えて`ZenzExtension`をオフにするだけで済みます。
 
 ### 4.5 ASTAROTプロトコル（ローカルIPC）
+
+ASTAROT の [PR #2203](https://github.com/kein5/astarot/pull/2203) はメッセージ欄用に変換エンジンだけを利用します。配布画面と以下のオーバーレイ通信には未接続です。Windows で明示的に選んだときだけ、サーバーと専用プロファイルの絶対パスを渡し、履歴と Zenz を無効にします。ホストが `history_learning = false` を指定すると設定変更後も履歴は無効です。OS 入力に戻すときや通信失敗時にはセッションを破棄してサーバー群を停止します。
 
 ASTAROT（および将来対応する他VRアプリ）が薄い受信側だけを持てば済むよう、小さく版管理されたローカル専用プロトコルを定義します。M5が`crates/trimasel-protocol`に版`v1`を実装しており、すべての項目、上限、エラーコードは通信仕様の正本である[m5-local-protocol.md](m5-local-protocol.md)にあります。この節はその実装に合わせています（2026-12-02更新）。当初のこの節と[Issue #10](https://github.com/kein5/trimasel/issues/10)が食い違っていた点では、M5はIssue #10に従いました（変更点は[m5-local-protocol.md](m5-local-protocol.md)の5節）。
 

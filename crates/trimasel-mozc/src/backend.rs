@@ -68,6 +68,9 @@ pub struct MozcBackendConfig {
     /// loads `models\zenz-v3.2-small-Q5_K_M.gguf` next to itself; see
     /// `docs/m6-beta-packaging.md`.
     pub zenz_model: Option<PathBuf>,
+    /// Host policy for the lifetime of this backend. False forces history
+    /// off even if a subsequent settings update requests learning.
+    pub history_learning: bool,
 }
 
 impl MozcBackendConfig {
@@ -83,6 +86,7 @@ impl MozcBackendConfig {
             zenz_threads: Some(2),
             zenz: ZenzSettings::default(),
             zenz_model: None,
+            history_learning: true,
         }
     }
 }
@@ -122,7 +126,11 @@ fn unavailable(e: impl std::fmt::Display) -> EngineError {
 }
 
 impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
-    pub fn new(config: MozcBackendConfig, supervisor: S, transport: T) -> Self {
+    pub fn new(mut config: MozcBackendConfig, supervisor: S, transport: T) -> Self {
+        if !config.history_learning {
+            config.zenz.history = trimasel_conversion::HistoryMode::Off;
+            config.zenz.feedback_learning = false;
+        }
         Self {
             config,
             supervisor,
@@ -406,11 +414,9 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
     }
 
     fn start_inner(&mut self) -> EngineResult<()> {
-        #[cfg(windows)]
-        trimasel_platform::windows::ensure_low_integrity_dir(&self.config.profile_dir)
+        self.supervisor
+            .prepare_profile(&self.config.profile_dir)
             .map_err(unavailable)?;
-        #[cfg(not(windows))]
-        std::fs::create_dir_all(&self.config.profile_dir).map_err(unavailable)?;
 
         let spec = self.launch_spec();
         let launched = self.supervisor.launch(&spec).map_err(|e| match e {
@@ -638,10 +644,15 @@ impl<S: ProcessSupervisor, T: IpcTransport> ZenzExtension for MozcIpcBackend<S, 
         if self.config.flavor != EngineFlavor::Mozkey {
             return Err(EngineError::Unsupported("Zenz needs the Mozkey backend"));
         }
-        if self.running.is_some() {
-            self.push_config(Some(settings))?;
+        let mut effective = settings.clone();
+        if !self.config.history_learning {
+            effective.history = trimasel_conversion::HistoryMode::Off;
+            effective.feedback_learning = false;
         }
-        self.config.zenz = settings.clone();
+        if self.running.is_some() {
+            self.push_config(Some(&effective))?;
+        }
+        self.config.zenz = effective;
         Ok(())
     }
 }
