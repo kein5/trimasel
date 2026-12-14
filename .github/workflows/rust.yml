@@ -1,0 +1,50 @@
+name: Rust
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo fmt --manifest-path tools/protogen/Cargo.toml --all --check
+      - run: cargo clippy --manifest-path tools/protogen/Cargo.toml --locked --all-targets -- -D warnings
+
+  cargo-deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Install cargo-deny
+        working-directory: ${{ runner.temp }}
+        env:
+          VERSION: '0.20.2'
+          SHA256: 9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
+        run: |
+          package="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+          curl -fsSL -o deny.tar.gz \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$package.tar.gz"
+          echo "$SHA256  deny.tar.gz" | sha256sum --check -
+          tar -xzf deny.tar.gz "$package/cargo-deny"
+          echo "$RUNNER_TEMP/$package" >> "$GITHUB_PATH"
+      - run: cargo deny --locked check
+      - run: cargo deny --locked --manifest-path tools/protogen/Cargo.toml check
