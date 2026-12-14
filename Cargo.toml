@@ -37,7 +37,7 @@ trimasel-overlay = { path = "crates/trimasel-overlay" }
 # Versions are pinned exactly; see docs/m1-conversion-core.md for release dates
 # and licenses (14-day rule in AGENTS.md).
 prost = { version = "=0.14.6", default-features = false, features = ["std", "derive"] }
-windows-sys = { version = "=0.61.2" }
+windows-sys = { version = "=0.101.0" }
 # Local protocol JSON (M5); release dates and licenses in docs/m5-local-protocol.md.
 serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
