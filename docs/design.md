@@ -398,6 +398,8 @@ Based on [koyasi777/mozkey](https://github.com/koyasi777/mozkey) documentation, 
 
 ## 6. Licence ledger
 
+The repository includes [Impeccable](https://github.com/pbakaus/impeccable) for development only. Keep its [Apache 2.0 license](../skills/impeccable/LICENSE) and the [MIT notices for platform-design-skills and modern-screenshot](../skills/impeccable/NOTICE.md) with the skill. The Windows package excludes it.
+
 Every third-party component named in this design is recorded below. No component is adopted or bundled until its "Still needs checking" items are resolved and written into `NOTICE.md`. Entries marked "(V1 verified 2026-11-29)" reflect primary-source findings from [Issue #2](https://github.com/kein5/trimasel/issues/2) (a reading of license texts and primary sources, not legal advice).
 
 | Component | Role in TRIMASEL | Known license | Source | Still needs checking |
@@ -1108,6 +1110,8 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
   - **利用者による消去**: 「学習履歴を消去」は、キーボードのメニューにある項目`変換の学習を消す`です（[3.9節](#39-メニュープライベート入力送出の通知)）。Mozcの学習データ（`CLEAR_USER_HISTORY`と`CLEAR_USER_PREDICTION`。[4.4節](#44-エンジン境界上流mozcへの差し替え可能性の確保)）とTRIMASELの切替学習ストアをまとめて消去します。メニューでの操作は2回です。項目を押すと確認の画面が開き、その画面の`消す`を押すと消去します。
 
 ## 6. ライセンス台帳
+
+リポジトリには開発専用の[Impeccable](https://github.com/pbakaus/impeccable)を含めます。[Apache 2.0ライセンス](../skills/impeccable/LICENSE)と[platform-design-skillsおよびmodern-screenshotのMIT表記](../skills/impeccable/NOTICE.md)をスキルと一緒に保持します。Windows配布物には含めません。
 
 この設計で挙げたすべてのサードパーティ製コンポーネントを以下に整理します。「要確認事項」が解消し`NOTICE.md`へ記録するまでは採用・同梱しません。「V1確認済み（2026-11-29）」と記した項目は[Issue #2](https://github.com/kein5/trimasel/issues/2)の一次情報監査に基づく記録です（ライセンス原文と一次情報の読み取りであり、法的助言ではありません）。
 
