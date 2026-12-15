@@ -1,5 +1,6 @@
 [advisories]
 yanked = "deny"
+unmaintained = "all"
 
 [licenses]
 allow = ["Apache-2.0", "MIT", "Unicode-3.0", "Zlib"]
@@ -10,9 +11,9 @@ multiple-versions = "deny"
 wildcards = "deny"
 skip = [
     # petgraph and indexmap use different hashbrown releases.
-    { crate = "hashbrown@=0.15.5" },
+    { crate = "hashbrown@0.15.5" },
     # prost-derive uses syn 2, while prost-build uses syn 3.
-    { crate = "syn@=2.0.119" },
+    { crate = "syn@2.0.119" },
 ]
 
 [sources]

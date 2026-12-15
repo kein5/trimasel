@@ -29,7 +29,7 @@ When the server exits or stops answering, the backend ends the whole job (V3 dec
 
 ## 3. Build and test
 
-Requirements on your PC: Windows 10 or later x64, Rust `1.100.0` (pinned in `rust-toolchain.toml`), and the MSVC linker (the V2 portable MSVC 14.44 setup works; run its `setup_x64.bat` first).
+Requirements on your PC: Windows 10 or later x64, Rust as specified in [mise.toml](../mise.toml) ([setup](../README.md#build-from-source)), and the MSVC linker (the V2 portable MSVC 14.44 setup works; run its `setup_x64.bat` first).
 
 ```bat
 cargo test --workspace
@@ -74,11 +74,11 @@ Branch `trimasel/v1.1.0` in `kein5/mozkey` starts at Mozkey tag `v1.1.0` (`7f8af
 
 The committed prebuilt `llama-server.exe` and GGUF model stay in the fork (Issue #5 decision ★5); `assemble-mozc-bundle.ps1` refuses every file inside the fork's source tree.
 
-## 5. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
+## 5. Pinned versions and licenses (14-day rule, checked on 2026-12-01, Rust updated on 2026-12-15)
 
 | Component | Version | Released | License | Use |
 |---|---|---|---|---|
-| Rust toolchain | 1.100.0 | 2026-11-12 | MIT OR Apache-2.0 | build |
+| Rust toolchain | 1.100.1 | 2026-11-27 | MIT OR Apache-2.0 | build |
 | `prost`, `prost-derive` | 0.14.6 | 2026-11-12 | Apache-2.0 | runtime / derive |
 | `bytes` | 1.12.1 | 2026-07-08 | MIT | runtime (via prost) |
 | `anyhow` | 1.0.104 | 2026-07-18 | MIT OR Apache-2.0 | build (prost-derive) |
@@ -129,7 +129,7 @@ Versions newer than the rule allowed at resolution time were pinned back: `bytes
 
 ## 3. ビルドと試験
 
-お使いの PC に必要なもの: Windows 10 以降の x64、Rust `1.100.0`（`rust-toolchain.toml` で固定）、MSVC のリンカー（V2 のポータブル MSVC 14.44 で動きます。先にその `setup_x64.bat` を実行します）。
+お使いの PC に必要なもの: Windows 10 以降の x64、[mise.toml](../mise.toml) で指定した Rust（[準備手順](../README.md#ソースからのビルド)）、MSVC のリンカー（V2 のポータブル MSVC 14.44 で動きます。先にその `setup_x64.bat` を実行します）。
 
 ```bat
 cargo test --workspace
@@ -174,11 +174,11 @@ ZIP にモデルは含めません（D2）。展開したバンドルの試験�
 
 フォークにコミット済みのビルド済み `llama-server.exe` と GGUF モデルは残します（Issue #5 の判断 ★5）。`assemble-mozc-bundle.ps1` はフォークのソースツリー内のファイルをすべて拒否します。
 
-## 5. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
+## 5. 固定した版とライセンス（14日ルール、2026-12-01 に確認、Rust は 2026-12-15 に更新）
 
 | 部品 | 版 | 公開日 | ライセンス | 用途 |
 |---|---|---|---|---|
-| Rust ツールチェーン | 1.100.0 | 2026-11-12 | MIT OR Apache-2.0 | ビルド |
+| Rust ツールチェーン | 1.100.1 | 2026-11-27 | MIT OR Apache-2.0 | ビルド |
 | `prost`、`prost-derive` | 0.14.6 | 2026-11-12 | Apache-2.0 | 実行時／derive |
 | `bytes` | 1.12.1 | 2026-07-08 | MIT | 実行時（prost 経由） |
 | `anyhow` | 1.0.104 | 2026-07-18 | MIT OR Apache-2.0 | ビルド（prost-derive） |
