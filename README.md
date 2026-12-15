@@ -1,10 +1,16 @@
-<h1 align="center"> <img src="docs/images/trimasel.svg" width="84" alt=""><br> TRIMASEL </h1>
+<h1 align="center">
+  <a name="trimasel"></a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-horizontal-dark.png">
+    <img src="docs/brand/logo-horizontal-light.png" width="600" alt="TRIMASEL">
+  </picture>
+</h1>
 
-<p align="center"> <strong>Type Japanese and English in SteamVR</strong><br> A standalone overlay keyboard for Windows </p>
-
-<p align="center"> <a href="#get-started"><img src="docs/images/platform.svg" alt="Windows 10 or later, x64, SteamVR"></a> <a href="LICENSE"><img src="docs/images/license.svg" alt="MIT License"></a> </p>
+<p align="center"> <strong>Type Japanese and English in SteamVR</strong> &nbsp;·&nbsp; A standalone overlay keyboard for Windows </p>
 
 <p align="center"> <a href="#日本語"><strong>日本語</strong></a> &nbsp;·&nbsp; <a href="#get-started">Get started</a> &nbsp;·&nbsp; <a href="#build-from-source">Build from source</a> &nbsp;·&nbsp; <a href="docs/user-guide.md">User guide</a> &nbsp;·&nbsp; <a href="docs/design.md">Design</a> </p>
+
+<p align="center"> <a href="#get-started"><img src="docs/images/platform.svg" alt="Windows 10 or later, x64, SteamVR"></a> <a href="LICENSE"><img src="docs/images/license.svg" alt="MIT License"></a> </p>
 
 [![Keyboard preview with 広場 selected in 駅前の広場で and seven conversion candidates above the QWERTY keys](docs/images/preedit_segments.png)](docs/images/preedit_segments.png)
 
