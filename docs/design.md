@@ -23,6 +23,8 @@ TRIMASEL is a standalone SteamVR overlay keyboard for Japanese text input on Win
 
 TRIMASEL lives in its own public repository ([kein5/trimasel](https://github.com/kein5/trimasel)). ASTAROT is its first consumer, not its owner. The name (`TRIMASEL` in display text, `trimasel` for the repository and identifiers) comes from the demon-naming table in [kein5/astarot#689](https://github.com/kein5/astarot/issues/689), chosen for the table's data-transformation (alchemy) association that matches kana-kanji conversion.
 
+TRIMASEL is a recursive acronym for **Trimasel's Romaji Input Method: Accurate Selection, Effortless Lines**.
+
 ## 2. Scope and non-goals
 
 ### In scope
@@ -735,6 +737,8 @@ TRIMASELは、Windows上のSteamVRで日本語を入力するための独立し�
 ### リポジトリの位置づけと名称
 
 TRIMASELは独立した公開リポジトリ（[kein5/trimasel](https://github.com/kein5/trimasel)）で開発します。ASTAROTは最初の利用者であり、所有者ではありません。名称（表示名`TRIMASEL`、リポジトリ名および識別子`trimasel`）は[kein5/astarot#689](https://github.com/kein5/astarot/issues/689)の悪魔名一覧に由来し、データ変換（錬金術）の連想がかな漢字変換に一致することから採用しました。
+
+TRIMASEL is a recursive acronym for **Trimasel's Romaji Input Method: Accurate Selection, Effortless Lines**.
 
 ## 2. 範囲と対象外（Non-goals）
 
