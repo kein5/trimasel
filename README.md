@@ -53,9 +53,11 @@ The [user guide](docs/user-guide.md) covers controls, privacy and troubleshootin
 
 ### Build from source
 
-Run these commands from the repository root with Rust `1.100.0`. You need the MSVC linker to build the Windows x64 executable. On Linux, you can run the tests and render the PNG preview without SteamVR or a conversion bundle.
+With [mise](https://mise.jdx.dev/) activated in your shell, run these commands from the repository root. [mise.toml](mise.toml) selects the Rust toolchain. You need the MSVC linker to build the Windows x64 executable. On Linux, you can run the tests and render the PNG preview without SteamVR or a conversion bundle.
 
 ```sh
+mise trust
+mise install rust
 cargo test --workspace
 cargo run -p trimasel-app -- --render-preview target/preview
 cargo build --release -p trimasel-app
@@ -157,9 +159,11 @@ Windows 10以降（x64）向けのテスト用ポータブルZIPを使う手順�
 
 ### ソースからのビルド
 
-Rust `1.100.0`を使ってリポジトリのルートで次のコマンドを実行します。Windows x64の実行ファイルを作るにはMSVCリンカーが必要です。LinuxではSteamVRや変換バンドルがなくてもテストを実行でき、PNGプレビューも出力できます。
+シェルで[mise](https://mise.jdx.dev/)を有効にし、リポジトリのルートで次のコマンドを実行します。Rustの版は[mise.toml](mise.toml)で指定しています。Windows x64の実行ファイルを作るにはMSVCリンカーが必要です。LinuxではSteamVRや変換バンドルがなくてもテストを実行でき、PNGプレビューも出力できます。
 
 ```sh
+mise trust
+mise install rust
 cargo test --workspace
 cargo run -p trimasel-app -- --render-preview target/preview
 cargo build --release -p trimasel-app

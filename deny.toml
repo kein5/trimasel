@@ -3,11 +3,12 @@ targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
 
 [advisories]
 yanked = "deny"
+unmaintained = "all"
 ignore = [
     # Existing locked releases were yanked. Remove on the next serde update.
-    { crate = "serde@=1.0.229", reason = "Pinned by the workspace." },
-    { crate = "serde_core@=1.0.229", reason = "Required by serde 1.0.229." },
-    { crate = "serde_derive@=1.0.229", reason = "Required by serde 1.0.229." },
+    { crate = "serde@1.0.229", reason = "Pinned by the workspace." },
+    { crate = "serde_core@1.0.229", reason = "Required by serde 1.0.229." },
+    { crate = "serde_derive@1.0.229", reason = "Required by serde 1.0.229." },
     # Remove these three exceptions when serde_json reaches 1.0.157.
     { id = "RUSTSEC-2026-0649", reason = "serde_json uses only std. RawValue is disabled." },
     { id = "RUSTSEC-2026-0650", reason = "Protocol and OpenVR parse Value, but the recursive RawValue path requires the disabled raw_value feature." },
@@ -25,11 +26,11 @@ wildcards = "deny"
 allow-wildcard-paths = true
 skip = [
     # cosmic-text and harfrust use older font crates than swash.
-    { crate = "font-types@=0.11.3" },
-    { crate = "read-fonts@=0.37.0" },
-    { crate = "skrifa@=0.40.0" },
+    { crate = "font-types@0.11.3" },
+    { crate = "read-fonts@0.37.0" },
+    { crate = "skrifa@0.40.0" },
     # prost-derive uses syn 2, while serde_derive uses syn 3.
-    { crate = "syn@=2.0.119" },
+    { crate = "syn@2.0.119" },
 ]
 
 [sources]
