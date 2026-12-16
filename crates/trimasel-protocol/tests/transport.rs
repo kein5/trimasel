@@ -158,6 +158,8 @@ fn malformed_frames_on_the_wire_are_rejected() {
     let client = connect(&rt, true);
     hello(&client, "astarot-test");
     for result in [
+        client.send_frame(""),
+        client.sender().send_frame(" \t\r"),
         client.send_frame("{}\n{}"),
         client.sender().send_frame("{}\r\n"),
     ] {

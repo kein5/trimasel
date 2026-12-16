@@ -254,6 +254,18 @@ mod tests {
     }
 
     #[test]
+    fn write_frame_rejects_lines_the_reader_would_skip() {
+        let mut out = Vec::new();
+        for frame in ["", " ", "\t\r", " \x0c "] {
+            let err = write_frame(&mut out, frame).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert!(out.is_empty());
+        }
+        write_frame(&mut out, " \t{} \r").unwrap();
+        assert_eq!(out, b" \t{} \r\n");
+    }
+
+    #[test]
     fn write_frame_appends_newline() {
         let mut out = Vec::new();
         write_frame(&mut out, "{}").unwrap();
