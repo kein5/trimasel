@@ -196,6 +196,19 @@ mod tests {
     }
 
     #[test]
+    fn rejects_embedded_nuls_before_passing_strings_to_windows() {
+        for url in [
+            "https://example.org\0.invalid/a",
+            "https://example.org/a\0b",
+            "https://example.org/a?q=x\0y",
+        ] {
+            assert_eq!(parse_https_url(url), None, "{url:?}");
+        }
+        let url = parse_https_url("https://example.org/a%00b").unwrap();
+        assert_eq!(url.path_and_query, "/a%00b");
+    }
+
+    #[test]
     fn unsupported_downloader_never_calls_the_sink() {
         struct Panics;
         impl DownloadSink for Panics {
