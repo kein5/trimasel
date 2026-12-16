@@ -593,6 +593,7 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
             ',' => Some('、'),
             '!' => Some('！'),
             '?' => Some('？'),
+            _ if syntax::is_sentence_punctuation(c) => Some(c),
             _ => None,
         };
         match mapped {
@@ -796,6 +797,24 @@ mod tests {
         assert_eq!(summary(&classify("trimaselde", &ctx)), "en:trimasel|ja:de");
         // ...but never tokens that do.
         assert_eq!(classify("keinde", &ctx).language, TokenLanguage::Japanese);
+    }
+
+    #[test]
+    fn mixed_preview_keeps_japanese_punctuation_between_kana_runs() {
+        for mark in ['、', '。', '！', '？'] {
+            let d = final_of(&format!("githubno{mark}kyouha"), None);
+            let shown: String = d
+                .runs
+                .iter()
+                .map(|r| display_text(r, Stage::Final))
+                .collect();
+            assert_eq!(shown, format!("githubの{mark}きょうは"));
+        }
+        let run = Run {
+            text: "kan、ky".into(),
+            language: Language::Japanese,
+        };
+        assert_eq!(display_text(&run, Stage::Typing), "かん、ky");
     }
 
     #[test]

@@ -51,7 +51,7 @@ Every key of the active token is also sent to the engine (letters in lowercase),
 | `Enter` | commits as typed | commits what the engine shows | like `Space`, but the last run is committed as shown |
 | `Backspace` | removes one character | removes one romaji unit (`sha`); while converting, returns to composition | removes one character; with nothing left, reopens the last split-off English word |
 | `英 / あ` | flips to Japanese | flips to English (while converting, returns to the typed word) | flips to "everything as typed"; pressed again, to Japanese |
-| Candidate strip | raw ASCII first, then the Japanese reading or Mozc's candidates | Mozc's candidates with the raw ASCII inserted second | the mixed reading, raw ASCII, Mozc's composition |
+| Candidate strip | raw ASCII first, then the Japanese reading or Mozc's candidates | Mozc's candidates with the raw ASCII inserted second | the mixed reading (e.g. `githubの、`), the original input (`githubno、`), Mozc's composition |
 | `Escape` | discards the composition | while converting, returns to composition; otherwise discards | discards |
 | Cursor keys | hand the token to the engine (no learning for that token) | same | same |
 
@@ -194,7 +194,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 | `Enter` | 打ったとおりに確定 | 変換エンジンの表示どおりに確定 | `Space` と同じですが、最後の区間は表示どおりに確定します |
 | `Backspace` | 1文字削除 | ローマ字1単位（`sha`）を削除。変換中は入力中の状態に戻ります | 1文字削除。何も残っていなければ、最後に切り分けた英単語を編集できる状態に戻します |
 | `英 / あ` | 日本語に切り替え | 英語に切り替え（変換中は打ったとおりの語に戻ります） | 「すべて打ったとおり」に切り替え、もう一度押すと日本語 |
-| 候補バー | 打ったとおりの ASCII が先頭、続いて日本語の読みまたは Mozc の候補 | Mozc の候補の2番目に打ったとおりの ASCII を挿入 | 混在の読み、打ったとおりの ASCII、Mozc の入力中文字列 |
+| 候補バー | 打ったとおりの ASCII が先頭、続いて日本語の読みまたは Mozc の候補 | Mozc の候補の2番目に打ったとおりの ASCII を挿入 | 混在の読み（例 `githubの、`）、入力どおりの文字列（`githubno、`）、Mozc の入力中文字列 |
 | `Escape` | 入力中の文字列を破棄 | 変換中は入力中の状態に戻り、それ以外は破棄 | 破棄 |
 | カーソルキー | トークンを変換エンジンに任せます（そのトークンは学習しません） | 同じ | 同じ |
 
