@@ -266,6 +266,12 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
         let valid_groups = number.split_once(',').is_none_or(|(first, groups)| {
             first.len() <= 3 && groups.split(',').all(|group| group.len() == 3)
         });
+        let rest = match rest.strip_prefix('.') {
+            Some(fraction) if fraction.starts_with(|c: char| c.is_ascii_digit()) => {
+                fraction.trim_start_matches(|c: char| c.is_ascii_digit())
+            }
+            _ => rest,
+        };
         let completion = completion_for(ctx.stage);
         return if valid_groups && !has_upper && romaji::read(rest, completion).is_some() {
             Decision::whole(raw, Language::Japanese, Reason::Romaji)

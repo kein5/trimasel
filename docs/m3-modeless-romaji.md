@@ -25,7 +25,7 @@ A token is the raw key sequence typed since the last commit or `Space`. Signals 
 1. **Field hint** `ascii_only`, `url`, or `password`: keys are typed directly (Section 5).
 2. **Your earlier choice** for this exact token (local learning, Section 4).
 3. **Field hint** `ascii_preferred`: English first; Japanese stays one press away.
-4. **Syntax**: URLs (`https://`, `www.`, `host.tld`), e-mail addresses, paths, `@mentions`, `#tags`, `snake_case`, `camelCase`, letters followed by digits (`user123`), versions (`v1.2`, `1.2.3`), number blocks (`123`, `1,000`, `10:30`, `50%`), and contractions (`let's`). A number followed by romaji (`3ji`, `100en`) is a Japanese counter.
+4. **Syntax**: URLs (`https://`, `www.`, `host.tld`), e-mail addresses, paths, `@mentions`, `#tags`, `snake_case`, `camelCase`, letters followed by digits (`user123`), versions (`v1.2`, `1.2.3`), number blocks (`123`, `1,000`, `10:30`, `50%`), and contractions (`let's`). A whole or decimal number followed by romaji (`3ji`, `100en`, `1.5jikan`) is a Japanese counter. Only the integer part accepts commas in groups of three digits.
 5. **Segmentation** of the letters into runs, choosing the cheapest explanation:
    - Japanese run: letters that read as natural romaji (`romaji.rs`). Spellings that only reach rare or small kana (`la`, `xtu`, `kwa`, `ca`, `wi`, `va`, `thu`) do not count as natural.
    - English run: a lexicon word, an English word you taught by learning, or letters that do not read as romaji (unknown English, more expensive).
@@ -165,7 +165,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 1. **入力欄の種類** `ascii_only`、`url`、`password`: キーをそのまま入力します（5節）。
 2. **そのトークンに対する以前の選択**（端末内学習、4節）。
 3. **入力欄の種類** `ascii_preferred`: 英語を優先し、日本語は1回の操作で選べるまま残します。
-4. **構文**: URL（`https://`、`www.`、`host.tld`）、メールアドレス、パス、`@メンション`、`#タグ`、`snake_case`、`camelCase`、英字に続く数字（`user123`）、版番号（`v1.2`、`1.2.3`）、数字のかたまり（`123`、`1,000`、`10:30`、`50%`）、短縮形（`let's`）。数字のあとにローマ字が続くもの（`3ji`、`100en`）は日本語の助数詞として扱います。
+4. **構文**: URL（`https://`、`www.`、`host.tld`）、メールアドレス、パス、`@メンション`、`#タグ`、`snake_case`、`camelCase`、英字に続く数字（`user123`）、版番号（`v1.2`、`1.2.3`）、数字のかたまり（`123`、`1,000`、`10:30`、`50%`）、短縮形（`let's`）。整数や小数のあとにローマ字が続くもの（`3ji`、`100en`、`1.5jikan`）は日本語の助数詞として扱います。整数部分は3桁ごとにコンマで区切れます。
 5. **分割**: 文字列を区間に分け、費用がもっとも小さい説明を選びます。
    - 日本語の区間: 自然なローマ字として読める文字列（`romaji.rs`）。まれな仮名や小さい仮名にしか使わない綴り（`la`、`xtu`、`kwa`、`ca`、`wi`、`va`、`thu`）は自然な読みに数えません。
    - 英語の区間: 英単語リストの語、学習で英語と覚えた語、またはローマ字として読めない文字列（未知の英語。費用が高い）。
