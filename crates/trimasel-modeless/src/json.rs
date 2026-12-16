@@ -159,15 +159,39 @@ impl Parser<'_> {
         }
     }
 
-    fn number(&mut self) -> Result<Value, String> {
+    fn digits(&mut self) -> Result<(), String> {
         let start = self.i;
-        while let Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') = self.s.get(self.i) {
+        while self.s.get(self.i).is_some_and(u8::is_ascii_digit) {
             self.i += 1;
         }
-        let text = std::str::from_utf8(&self.s[start..self.i]).map_err(|e| e.to_string())?;
-        if text.parse::<f64>().is_err() {
-            return self.err("invalid number");
+        if self.i == start {
+            return self.err("expected a digit");
         }
+        Ok(())
+    }
+
+    fn number(&mut self) -> Result<Value, String> {
+        let start = self.i;
+        if self.s.get(self.i) == Some(&b'-') {
+            self.i += 1;
+        }
+        if self.s.get(self.i) == Some(&b'0') {
+            self.i += 1;
+        } else {
+            self.digits()?;
+        }
+        if self.s.get(self.i) == Some(&b'.') {
+            self.i += 1;
+            self.digits()?;
+        }
+        if let Some(b'e' | b'E') = self.s.get(self.i) {
+            self.i += 1;
+            if let Some(b'+' | b'-') = self.s.get(self.i) {
+                self.i += 1;
+            }
+            self.digits()?;
+        }
+        let text = std::str::from_utf8(&self.s[start..self.i]).map_err(|e| e.to_string())?;
         Ok(Value::Number(text.to_owned()))
     }
 
@@ -285,6 +309,16 @@ mod tests {
         let a = v.get("a").and_then(Value::as_array).unwrap();
         assert_eq!(a[0].as_u64(), Some(1));
         assert_eq!(a[2], Value::Bool(true));
+    }
+
+    #[test]
+    fn numbers_follow_json_syntax_and_keep_their_spelling() {
+        for text in ["0", "-0", "0.25", "-12.30E+4", "1e-3", "9007199254740993"] {
+            assert_eq!(parse(text).unwrap(), Value::Number(text.to_owned()));
+        }
+        for bad in ["01", "-01", "-.5", "1.", "1.e2", "1e", "1e+", "-"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

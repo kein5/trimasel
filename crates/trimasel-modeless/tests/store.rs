@@ -39,6 +39,10 @@ fn damaged_files_are_reported_and_left_alone() {
             "signed-escape.json",
             r#"{"format": "\u+074rimasel-overrides", "version": 1, "entries": []}"#,
         ),
+        (
+            "leading-zero.json",
+            r#"{"format": "trimasel-overrides", "version": 01, "entries": []}"#,
+        ),
         ("garbage.json", "not json"),
         (
             "other.json",
