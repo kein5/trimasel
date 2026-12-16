@@ -328,6 +328,27 @@ fn the_pinned_model_is_requested_only_from_its_pinned_https_url() {
 }
 
 #[test]
+fn a_directory_at_the_model_path_blocks_download_before_network_use() {
+    let dir = scratch("blocked-destination");
+    let store = ModelStore::new(&dir);
+    let path = store.model_path(&TEST_SPEC);
+    fs::create_dir(&path).unwrap();
+    let server = FakeServer::serving(CONTENT);
+
+    let result = store.download(
+        store.consent_request(&TEST_SPEC).accept(),
+        &server,
+        &mut no_cancel(),
+    );
+
+    assert!(matches!(result, Err(InstallError::Io(_))));
+    assert!(server.urls.borrow().is_empty());
+    assert!(store.check(&TEST_SPEC).is_err());
+    assert!(path.is_dir());
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+}
+
+#[test]
 fn check_reports_a_damaged_model_and_leaves_it_in_place() {
     let dir = scratch("check-damaged");
     let store = ModelStore::new(&dir);
