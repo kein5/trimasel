@@ -1144,6 +1144,32 @@ fn commit_events_carry_the_field_text_before_the_cursor() {
 }
 
 #[test]
+fn late_acceptance_after_reopening_removes_only_the_matching_retry() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.client(2, "other");
+    h.open(1, "s1", "chat");
+    h.type_text("one");
+    h.key(Key::Enter);
+    h.type_text("two");
+    h.key(Key::Enter);
+    h.close(1, "s1");
+    h.open(1, "s2", "chat");
+    h.ack(2, "s1", 1, true);
+    assert_eq!(
+        h.server.active_session().unwrap().undelivered,
+        ["one", "two"]
+    );
+    h.ack(1, "s1", 2, false);
+    h.ack(1, "s1", 2, true);
+    h.ack(1, "s1", 1, true);
+    assert_eq!(h.server.active_session().unwrap().undelivered, ["two"]);
+    let retry = commits(&h.server.resend_undelivered());
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].text, "two");
+}
+
+#[test]
 fn late_acknowledgements_resolve_kept_commits() {
     let mut h = Harness::new();
     h.client(1, "astarot");

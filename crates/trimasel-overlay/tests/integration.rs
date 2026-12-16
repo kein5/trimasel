@@ -914,6 +914,41 @@ fn a_password_field_is_typed_directly_and_never_shown() {
 }
 
 #[test]
+fn late_acceptance_after_reopening_dismisses_the_retry_notice() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    w.type_keys("hello ");
+    let commit = next_commit(&client);
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s1".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    assert!(matches!(
+        next_event(&client),
+        ServerMessage::KeyboardClosed(_)
+    ));
+    open(&client, "s2", "chat", FieldHint::Chat, "hello ");
+    w.until("the retry notice", |w| w.view().panel.is_some());
+    ack(&client, &commit, true);
+    w.until("the late acceptance", |w| w.view().panel.is_none());
+    assert!(
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .unwrap()
+            .undelivered
+            .is_empty()
+    );
+}
+
+#[test]
 fn text_the_application_refuses_is_offered_again() {
     let mut w = Wired::with_server();
     let client = w.connect("astarot");
