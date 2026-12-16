@@ -69,11 +69,16 @@ fn opening_an_oversized_store_keeps_the_latest_choices_without_rewriting_it() {
     let text = format!(r#"{{"format":"trimasel-overrides","version":1,"entries":[{entries}]}}"#);
     std::fs::write(&path, &text).unwrap();
 
-    let store = OverrideStore::open(&path).unwrap();
+    let mut store = OverrideStore::open(&path).unwrap();
     assert_eq!(store.len(), DEFAULT_CAPACITY);
     assert!(store.get("item0").is_none());
     assert!(store.get("item1").is_none());
     assert!(store.get("item2").is_some());
+    store.set_capacity(1);
+    assert_eq!(store.len(), 1);
+    let newest = format!("item{}", DEFAULT_CAPACITY + 1);
+    assert!(store.get(&newest).is_some());
+    assert_eq!(store.writes(), 0);
     assert_eq!(std::fs::read_to_string(path).unwrap(), text);
 }
 
