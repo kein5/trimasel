@@ -4,7 +4,7 @@ This document defines the working rules for AI agents and contributors in `kein5
 
 [日本語](#日本語)
 
-See [Tools agents use](docs/agent-tools.md) for the external skills to fetch before using poteto-mode.
+See [Tools agents use](docs/agent-tools.md) for the pinned source to fetch at the start of every task that uses pstack skills, including poteto-mode.
 
 ## Project identity and scope
 
@@ -66,7 +66,7 @@ Every completion report must state these four items clearly:
 
 この文書は`kein5/trimasel`で作業するAIエージェントと開発者の規約を定めます。このリポジトリでは英語を正本とし、同じファイルの中に日本語を続けます。英語と日本語で内容が食い違った場合は英語を基準にして揃え、両方が同じ事実を示す状態に保ちます。
 
-poteto-modeを使う前に取得する外部スキルは[エージェント用のツール](docs/agent-tools.md)を参照してください。
+poteto-modeなどのpstackスキルを使う作業を始めるたびに取得する固定版は[エージェント用のツール](docs/agent-tools.md)を参照してください。
 
 ## プロジェクトの位置づけと範囲
 
