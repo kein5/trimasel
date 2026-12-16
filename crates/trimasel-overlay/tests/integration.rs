@@ -474,6 +474,16 @@ fn text_the_window_refuses_is_kept_and_can_be_sent_again() {
     assert_eq!(w.rig.app.controller().undelivered(), "今日は");
     assert_eq!(w.panel().title, "文字を送れませんでした");
 
+    *w.mode.lock().unwrap() = SinkMode::BlockAfter(1);
+    w.click(Target::PanelButton(0));
+    assert_eq!(w.sent(), "今");
+    assert_eq!(w.view().preview.context, "今");
+    assert_eq!(
+        w.panel().lines.last().unwrap(),
+        "まだ送れていない文字：日は"
+    );
+    assert_eq!(w.rig.app.controller().undelivered(), "日は");
+
     *w.mode.lock().unwrap() = SinkMode::Deliver;
     w.click(Target::PanelButton(0));
     assert_eq!(w.sent(), "今日は");
