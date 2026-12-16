@@ -55,6 +55,24 @@ fn start_host(endpoint: &str, script: &str) -> (std::process::Child, mpsc::Recei
 }
 
 #[test]
+fn invalid_client_commands_report_usage_errors_without_a_host() {
+    let endpoint = endpoint("no-host");
+    for (args, expected) in [
+        (&["pign"][..], "unknown command pign"),
+        (&["ping", "demo"][..], "unexpected argument demo"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+            .args(args)
+            .args(["--endpoint", &endpoint])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
 fn test_client_runs_a_full_session_against_the_headless_host() {
     let endpoint = endpoint("full");
     let (mut host, host_lines) = start_host(&endpoint, "hello{space}{enter}");
