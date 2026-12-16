@@ -439,6 +439,27 @@ fn check_restores_a_missing_attribution_file_and_removes_stale_partials() {
 }
 
 #[test]
+fn restoring_attribution_does_not_overwrite_a_linked_model() {
+    let dir = scratch("linked-attribution-temp");
+    let store = ModelStore::new(&dir);
+    let model = store.model_path(&TEST_SPEC);
+    let temp = dir.join("test-model.ATTRIBUTION.txt.tmp");
+    fs::write(&model, CONTENT).unwrap();
+    fs::hard_link(&model, &temp).unwrap();
+
+    assert!(matches!(
+        store.check(&TEST_SPEC).unwrap(),
+        ModelState::Ready(_)
+    ));
+    assert_eq!(fs::read(&model).unwrap(), CONTENT);
+    assert_eq!(
+        fs::read_to_string(store.attribution_path(&TEST_SPEC)).unwrap(),
+        TEST_SPEC.attribution_file_text()
+    );
+    assert!(!temp.exists());
+}
+
+#[test]
 fn install_from_a_file_elsewhere_copies_it() {
     let base = scratch("manual-copy");
     let source = base.join("Downloads").join("ggml-model-Q5_K_M.gguf");
