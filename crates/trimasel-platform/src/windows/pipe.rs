@@ -39,19 +39,34 @@ fn os(context: &'static str) -> TransportError {
     }
 }
 
-fn remaining_ms(deadline: Instant) -> Option<u32> {
-    let left = deadline.checked_duration_since(Instant::now())?;
-    if left.is_zero() {
-        return None;
+#[derive(Clone, Copy)]
+pub(super) struct Deadline {
+    start: Instant,
+    timeout: Duration,
+}
+
+impl Deadline {
+    pub(super) fn new(timeout: Duration) -> Self {
+        Self {
+            start: Instant::now(),
+            timeout,
+        }
     }
-    Some(left.as_millis().clamp(1, u128::from(u32::MAX - 1)) as u32)
+
+    fn remaining_ms(self) -> Option<u32> {
+        let left = self.timeout.saturating_sub(self.start.elapsed());
+        if left.is_zero() {
+            return None;
+        }
+        Some(left.as_millis().clamp(1, u128::from(u32::MAX - 1)) as u32)
+    }
 }
 
 /// Opens the client end of a pipe, waiting while every instance is busy.
 /// `flags` are the `CreateFileW` flags (overlapped I/O, security QoS).
 pub(super) fn open(
     name: &[u16],
-    deadline: Instant,
+    deadline: Deadline,
     flags: FILE_FLAGS_AND_ATTRIBUTES,
 ) -> Result<OwnedHandle, TransportError> {
     loop {
@@ -81,12 +96,12 @@ pub(super) fn open(
                 context: "CreateFileW",
             });
         }
-        let Some(ms) = remaining_ms(deadline) else {
+        let Some(ms) = deadline.remaining_ms() else {
             return Err(TransportError::Timeout);
         };
         // SAFETY: `name` is a NUL-terminated UTF-16 string.
         let ok = unsafe { WaitNamedPipeW(name.as_ptr(), ms) };
-        if ok == 0 && remaining_ms(deadline).is_none() {
+        if ok == 0 && deadline.remaining_ms().is_none() {
             return Err(TransportError::Timeout);
         }
     }
@@ -97,7 +112,7 @@ pub(super) fn open(
 /// whether the message continues (`ERROR_MORE_DATA`).
 fn overlapped<F>(
     pipe: &OwnedHandle,
-    deadline: Instant,
+    deadline: Deadline,
     context: &'static str,
     start: F,
 ) -> Result<(u32, bool), TransportError>
@@ -118,7 +133,7 @@ where
         } else if code != ERROR_IO_PENDING as i32 {
             return Err(TransportError::Io { code, context });
         } else {
-            let ms = remaining_ms(deadline).unwrap_or(0);
+            let ms = deadline.remaining_ms().unwrap_or(0);
             // SAFETY: `event` is a valid event handle.
             let wait = unsafe { WaitForSingleObject(event.raw(), ms) };
             if wait == WAIT_TIMEOUT {
@@ -160,7 +175,7 @@ impl IpcTransport for NamedPipeTransport {
         expected_server_pid: Option<u32>,
         timeout: Duration,
     ) -> Result<Vec<u8>, TransportError> {
-        let deadline = Instant::now() + timeout;
+        let deadline = Deadline::new(timeout);
         let name = wide(endpoint);
         let pipe = open(&name, deadline, FILE_FLAG_OVERLAPPED)?;
 
@@ -225,6 +240,15 @@ impl IpcTransport for NamedPipeTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_wait_stays_finite_even_for_the_longest_timeout() {
+        assert_eq!(Deadline::new(Duration::ZERO).remaining_ms(), None);
+        assert_eq!(
+            Deadline::new(Duration::MAX).remaining_ms(),
+            Some(u32::MAX - 1)
+        );
+    }
 
     #[test]
     fn missing_pipe_is_not_found() {
