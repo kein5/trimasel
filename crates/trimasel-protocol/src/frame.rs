@@ -114,11 +114,11 @@ impl<R: Read> FrameReader<R> {
     /// Turns one line (without `\n`) into a frame; `None` for blank lines.
     fn finish(&self, line: &[u8]) -> Option<Result<String, FrameError>> {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.iter().all(u8::is_ascii_whitespace) {
-            return None;
-        }
         if line.len() > self.max {
             return Some(Err(FrameError::TooLarge));
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
+            return None;
         }
         Some(String::from_utf8(line.to_vec()).map_err(|_| FrameError::InvalidUtf8))
     }
