@@ -18,9 +18,9 @@ use crate::types::{
 /// Restart limits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RestartPolicy {
-    /// Wait before restart attempt `n` (0-based). The number of entries is
-    /// the number of automatic restart attempts; after the last one fails,
-    /// the engine stays on ASCII input until [`ResilientEngine::restart_now`].
+    /// Wait before restart attempt `n` (0-based). If all attempts fail or
+    /// the clock cannot represent the next deadline, the engine stays on
+    /// ASCII input until [`ResilientEngine::restart_now`].
     pub backoff: Vec<Duration>,
 }
 
@@ -161,7 +161,7 @@ impl<C: Clock> ResilientEngine<C> {
             .policy
             .backoff
             .get(attempts_before)
-            .map(|wait| self.clock.now() + *wait);
+            .and_then(|wait| self.clock.now().checked_add(*wait));
         self.mode = Mode::Fallback {
             reason,
             attempts: attempts_before,
