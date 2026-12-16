@@ -1011,6 +1011,30 @@ fn late_acknowledgements_resolve_kept_commits() {
 }
 
 #[test]
+fn zero_draft_limit_reports_no_draft_and_releases_the_composition() {
+    let mut h = Harness::with(ServerConfig {
+        max_drafts: 0,
+        ..ServerConfig::default()
+    });
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("draft");
+    h.clear_log();
+    let out = h.server.dismiss();
+    assert_eq!(h.server.draft_count(), 0);
+    assert!(!closed(&out, 1).has_draft);
+    assert!(out.events.iter().any(|e| matches!(
+        e,
+        HostEvent::Closed {
+            has_draft: false,
+            ..
+        }
+    )));
+    assert_eq!(h.calls(), vec![EngineCall::DeleteSession(SessionHandle(1))]);
+    assert!(compositions(&h.open(1, "s2", "chat")).is_empty());
+}
+
+#[test]
 fn drafts_are_limited() {
     let mut h = Harness::with(ServerConfig {
         max_drafts: 1,
