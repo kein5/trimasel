@@ -99,6 +99,9 @@ impl<R: Read> FrameReader<R> {
                     self.discarding = false;
                     return Ok(None);
                 }
+                if rest.len() > self.max {
+                    return Ok(Some(Err(FrameError::TooLarge)));
+                }
                 return Ok(self.finish(&rest));
             }
             let mut chunk = [0u8; READ_CHUNK];
