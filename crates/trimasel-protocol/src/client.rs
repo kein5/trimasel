@@ -169,9 +169,9 @@ impl<S: IpcStream> ProtocolClient<S> {
     /// Next message that is not a `ping` (pings are answered automatically
     /// when `auto_pong` is set).
     pub fn recv_skipping_pings(&self, timeout: Duration) -> Result<ServerMessage, RecvError> {
-        let deadline = std::time::Instant::now() + timeout;
+        let start = std::time::Instant::now();
         loop {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let left = timeout.saturating_sub(start.elapsed());
             match self.recv(left)? {
                 ServerMessage::Ping(_) => {}
                 m => return Ok(m),
