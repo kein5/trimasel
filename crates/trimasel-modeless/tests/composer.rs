@@ -308,6 +308,15 @@ fn backspace_edits_romaji_units_and_reopens_split_words() {
     let st = press(&mut c, Key::Backspace);
     assert_eq!(st.preedit.text(), "き");
 
+    let last = press(&mut c, Key::Backspace);
+    assert!(last.consumed);
+    assert!(last.is_idle());
+    assert_eq!(last.committed, None);
+
+    let idle = press(&mut c, Key::Backspace);
+    assert!(!idle.consumed);
+    assert_eq!(idle.committed, None);
+
     let (mut c, _) = composer();
     type_keys(&mut c, "githubno");
     press(&mut c, Key::Backspace);
