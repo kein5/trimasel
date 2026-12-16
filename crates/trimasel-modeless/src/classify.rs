@@ -818,6 +818,22 @@ mod tests {
     }
 
     #[test]
+    fn mixed_preview_preserves_wrappers_around_kana() {
+        for (raw, expected) in [
+            ("「githubno」", "「githubの」"),
+            ("(githubno!)", "(githubの！)"),
+            ("『githubkan'i』", "『githubかんい』"),
+        ] {
+            for stage in [Stage::Typing, Stage::Final] {
+                let d = classify(raw, &Context::new(stage));
+                assert_eq!(d.language, TokenLanguage::Mixed, "{raw}");
+                let shown: String = d.runs.iter().map(|r| display_text(r, stage)).collect();
+                assert_eq!(shown, expected, "{raw}");
+            }
+        }
+    }
+
+    #[test]
     fn mixed_runs_display_as_kana_and_ascii() {
         let d = final_of("githubno", None);
         let shown: String = d
