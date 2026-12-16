@@ -168,6 +168,34 @@ mod tests {
     }
 
     #[test]
+    fn focus_tracks_only_candidates_with_ids() {
+        let mut window = CandidateWindow {
+            focused_index: Some(10),
+            size: 30,
+            candidate: vec![
+                candidate_window::Candidate {
+                    index: 9,
+                    ..Default::default()
+                },
+                candidate_window::Candidate {
+                    index: 10,
+                    id: Some(-3),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let page = candidate_list(&window);
+        assert_eq!(page.focused, Some(0));
+        assert_eq!(page.candidates.len(), 1);
+        assert_eq!(page.candidates[0].id, CandidateId(-3));
+        assert_eq!(page.total, 30);
+
+        window.focused_index = Some(9);
+        assert_eq!(candidate_list(&window).focused, None);
+    }
+
+    #[test]
     fn output_maps_to_state() {
         let out = Output {
             consumed: Some(true),
