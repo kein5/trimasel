@@ -135,6 +135,21 @@ fn clear_deletes_a_file_that_could_not_be_read() {
 }
 
 #[test]
+fn clear_reports_a_blocked_temporary_path_after_removing_history() {
+    let dir = fake::temp_dir("store-clear-tmp-refused");
+    let path = dir.join("overrides.json");
+    let tmp = dir.join("overrides.json.tmp");
+    let mut store = OverrideStore::open(&path).unwrap();
+    store.record("example", Language::English).unwrap();
+    std::fs::create_dir(&tmp).unwrap();
+
+    assert!(store.clear().is_err());
+    assert!(store.is_empty());
+    assert!(!path.exists());
+    assert!(tmp.is_dir());
+}
+
+#[test]
 fn clear_reports_an_unread_file_it_cannot_delete() {
     // A folder in the file's place can be neither read nor deleted as a
     // file.

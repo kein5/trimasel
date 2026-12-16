@@ -312,17 +312,19 @@ impl State {
         self.entries.clear();
         self.english_words.clear();
         self.next_seq = 1;
+        let mut result = Ok(());
         // The file of this store, or the one that could not be read.
         if let Some(path) = self.path.as_ref().or(self.unread.as_ref()) {
             for p in [path.clone(), temp_path(path)] {
-                match fs::remove_file(&p) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
+                if let Err(e) = fs::remove_file(&p)
+                    && e.kind() != io::ErrorKind::NotFound
+                    && result.is_ok()
+                {
+                    result = Err(e);
                 }
             }
         }
-        Ok(())
+        result
     }
 
     fn reindex(&mut self) {
