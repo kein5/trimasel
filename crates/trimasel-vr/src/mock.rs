@@ -272,6 +272,24 @@ mod tests {
     }
 
     #[test]
+    fn overlay_creation_rejects_nul_in_key_or_name() {
+        let mut vr = MockVrBackend::new();
+        for (key, name) in [("test\0key", "Test"), ("test", "Test\0name")] {
+            let invalid = OverlaySpec {
+                key: key.into(),
+                name: name.into(),
+                ..spec()
+            };
+            assert!(matches!(
+                vr.create_overlay(&invalid),
+                Err(VrError::Overlay(_))
+            ));
+            assert!(vr.overlay_by_key(key).is_none());
+        }
+        assert!(vr.create_overlay(&spec()).is_ok());
+    }
+
+    #[test]
     fn reused_key_never_revives_a_destroyed_handle() {
         let mut vr = MockVrBackend::new();
         let old = vr.create_overlay(&spec()).unwrap();
