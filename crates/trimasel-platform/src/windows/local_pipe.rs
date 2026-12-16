@@ -19,7 +19,7 @@
 
 use std::io;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_CONNECTED,
@@ -500,7 +500,7 @@ impl NamedPipeStream {
     /// `timeout` while every instance is busy. Refuses a pipe that is not
     /// owned by the current user ([`TransportError::UntrustedServer`]).
     pub fn connect(endpoint: &str, timeout: Duration) -> Result<Self, TransportError> {
-        let deadline = Instant::now() + timeout;
+        let deadline = super::pipe::Deadline::new(timeout);
         let name = wide(endpoint);
         let pipe = super::pipe::open(
             &name,
@@ -895,9 +895,11 @@ mod tests {
 
     #[test]
     fn missing_pipe_is_not_found() {
-        assert_eq!(
-            NamedPipeStream::connect(&unique("missing"), Duration::from_millis(200)).unwrap_err(),
-            TransportError::NotFound
-        );
+        for timeout in [Duration::ZERO, Duration::from_millis(200), Duration::MAX] {
+            assert_eq!(
+                NamedPipeStream::connect(&unique("missing"), timeout).unwrap_err(),
+                TransportError::NotFound
+            );
+        }
     }
 }
