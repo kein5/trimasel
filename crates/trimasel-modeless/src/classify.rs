@@ -772,6 +772,24 @@ mod tests {
     }
 
     #[test]
+    fn mixed_preview_keeps_japanese_punctuation_between_kana_runs() {
+        for mark in ['、', '。', '！', '？'] {
+            let d = final_of(&format!("githubno{mark}kyouha"), None);
+            let shown: String = d
+                .runs
+                .iter()
+                .map(|r| display_text(r, Stage::Final))
+                .collect();
+            assert_eq!(shown, format!("githubの{mark}きょうは"));
+        }
+        let run = Run {
+            text: "kan、ky".into(),
+            language: Language::Japanese,
+        };
+        assert_eq!(display_text(&run, Stage::Typing), "かん、ky");
+    }
+
+    #[test]
     fn mixed_runs_display_as_kana_and_ascii() {
         let d = final_of("githubno", None);
         let shown: String = d
