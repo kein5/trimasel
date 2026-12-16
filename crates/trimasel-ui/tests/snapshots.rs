@@ -189,8 +189,31 @@ fn expanded_candidate_tracks_the_laser_and_locked_press_above_the_grid() {
                 && text == &view.candidates[index].text)));
         view.pressed[0] = Some(Target::GridCell(0));
     }
-    view.grid_open = false;
     view.candidates.truncate(1);
+    for mark in ['\u{3099}', '\u{309a}'] {
+        let text = format!("{}は{mark}{}", "あ".repeat(29), "い".repeat(29));
+        view.candidates[0].text = text.clone();
+        let scene = build_scene(&layout, &view, &Theme::default(), &Strings::japanese());
+        let lines: Vec<_> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { rect, text, .. }
+                    if rect.y >= layout.strip.y
+                        && rect.bottom() <= layout.strip.bottom()
+                        && rect.x > layout.strip.x
+                        && rect.right() <= layout.more.x =>
+                {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(lines.len() > 1);
+        assert_eq!(lines.concat(), text);
+        assert!(lines.iter().all(|line| !line.starts_with(mark)));
+    }
+    view.grid_open = false;
     assert!(view.hit_context().more_enabled);
 }
 
