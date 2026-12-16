@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn uv_round_trips_flat_and_curved() {
-        for curvature in [0.0, 0.1, 0.25] {
+        for curvature in [0.0, 0.00011, 0.001, 0.005, 0.1, 0.25] {
             let g = geometry(curvature);
             let eye = g.pose.transform_point(Vec3::new(0.0, 0.1, 0.6));
             for uv in [[0.5, 0.5], [0.05, 0.1], [0.93, 0.88], [0.3, 0.7]] {
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn rays_at_the_boundary_hit_but_rays_beyond_it_miss() {
-        for curvature in [0.0, 0.1, 0.25] {
+        for curvature in [0.0, 0.00011, 0.001, 0.005, 0.1, 0.25] {
             let g = geometry(curvature);
             let eye = g.pose.transform_point(Vec3::new(0.0, 0.1, 0.6));
             for uv in [[0.0, 0.5], [1.0, 0.5], [0.5, 0.0], [0.5, 1.0]] {
