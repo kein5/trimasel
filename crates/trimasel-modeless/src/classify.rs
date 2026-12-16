@@ -261,9 +261,13 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     let has_upper = core.chars().any(|c| c.is_ascii_uppercase());
     if core.starts_with(|c: char| c.is_ascii_digit()) {
         // A number followed by romaji is a Japanese counter (`3ji`, `100en`).
-        let rest = core.trim_start_matches(|c: char| c.is_ascii_digit());
+        let rest = core.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',');
+        let number = &core[..core.len() - rest.len()];
+        let valid_groups = number.split_once(',').is_none_or(|(first, groups)| {
+            first.len() <= 3 && groups.split(',').all(|group| group.len() == 3)
+        });
         let completion = completion_for(ctx.stage);
-        return if !has_upper && romaji::read(rest, completion).is_some() {
+        return if valid_groups && !has_upper && romaji::read(rest, completion).is_some() {
             Decision::whole(raw, Language::Japanese, Reason::Romaji)
         } else {
             Decision::whole(raw, Language::English, Reason::NotRomaji)
@@ -691,6 +695,24 @@ mod tests {
     }
 
     #[test]
+    fn grouped_numbers_accept_romaji_counters() {
+        for raw in ["1000en", "1,000en", "12,345,678en"] {
+            assert_eq!(
+                final_of(raw, None).language,
+                TokenLanguage::Japanese,
+                "{raw}"
+            );
+        }
+        for raw in ["1,000", "1,00en", "1234,567en", "1,,000en", "1,000EN"] {
+            assert_eq!(
+                final_of(raw, None).language,
+                TokenLanguage::English,
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
     fn punctuation_follows_the_previous_word() {
         assert_eq!(
             final_of(".", Some(Language::Japanese)).language,
@@ -710,16 +732,6 @@ mod tests {
         let typing = Context::new(Stage::Typing);
         assert_eq!(classify("kak", &typing).language, TokenLanguage::Japanese);
         assert_eq!(final_of("kak", None).language, TokenLanguage::English);
-    }
-
-    #[test]
-    fn grouped_numbers_accept_romaji_counters() {
-        for raw in ["1000en", "1,000en", "12,345,678en"] {
-            assert_eq!(final_of(raw, None).language, TokenLanguage::Japanese, "{raw}");
-        }
-        for raw in ["1,000", "1,00en", "1234,567en", "1,,000en", "1,000EN"] {
-            assert_eq!(final_of(raw, None).language, TokenLanguage::English, "{raw}");
-        }
     }
 
     #[test]
