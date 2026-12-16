@@ -287,6 +287,34 @@ fn immediate_callback_is_sent_only_once() {
 }
 
 #[test]
+fn callbacks_use_the_latest_context_per_session_when_polled_in_reverse() {
+    let (mut engine, transport, a) = session("callback-context");
+    transport.reply(Output {
+        id: Some(92),
+        ..Output::default()
+    });
+    let b = engine.create_session().unwrap();
+    engine.set_context(a, "前", "後").unwrap();
+    engine.set_context(b, "左", "右").unwrap();
+    for s in [a, b] {
+        transport.reply(callback(0));
+        engine.send_key(s, 'a'.into()).unwrap();
+    }
+    transport.take();
+    engine.set_context(a, "更新後", "").unwrap();
+
+    for (s, id, before, after) in [(b, 92, "左", Some("右")), (a, 91, "更新後", None)] {
+        assert!(engine.poll_async(s).unwrap().is_some());
+        let inputs = transport.take();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].id, Some(id));
+        let context = inputs[0].context.as_ref().unwrap();
+        assert_eq!(context.preceding_text.as_deref(), Some(before));
+        assert_eq!(context.following_text.as_deref(), after);
+    }
+}
+
+#[test]
 fn new_output_cancels_a_deferred_callback() {
     let (mut engine, transport, s) = session("deferred");
     transport.reply(callback(u32::MAX));
