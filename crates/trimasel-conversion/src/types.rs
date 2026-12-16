@@ -233,7 +233,7 @@ impl Preedit {
 pub struct Candidate {
     pub id: CandidateId,
     pub text: String,
-    /// Short note such as "[全]" or "half-width", when the backend has one.
+    /// Optional note from the backend, such as `[全]` or `half-width`.
     pub annotation: Option<String>,
 }
 

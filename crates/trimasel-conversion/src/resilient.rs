@@ -124,8 +124,7 @@ impl<C: Clock> ResilientEngine<C> {
         matches!(self.mode, Mode::Primary)
     }
 
-    /// User-requested restart (the "[Restart]" action in design Section
-    /// 3.7). Resets the attempt counter and tries to start right away.
+    /// Resets the retry counter and tries to restart the primary engine immediately.
     pub fn restart_now(&mut self) -> EngineResult<()> {
         self.primary.stop();
         self.mode = Mode::Fallback {
