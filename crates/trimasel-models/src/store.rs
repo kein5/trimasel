@@ -7,8 +7,8 @@
 //!   PCs without network access.
 //!
 //! A file becomes active only after its size and SHA-256 match the pinned
-//! values. Downloads are written to `<name>.part` first; a mismatch, an
-//! error, or a cancel deletes that file. Every installed model gets its
+//! values. Downloads create `<name>.part` exclusively and try to remove
+//! it on failure or cancellation. Every installed model gets its
 //! attribution file next to it (design Section 6.2, place 3).
 
 use std::fmt;
@@ -88,8 +88,8 @@ pub struct Progress {
     pub total: u64,
 }
 
-/// Why a download or install did not complete. In every case the partly
-/// written file has been deleted.
+/// Why a download or install did not complete. The store tries to remove
+/// any partial file it created for this attempt.
 #[derive(Debug)]
 pub enum InstallError {
     /// You cancelled.
@@ -134,9 +134,9 @@ pub struct ModelStore {
     folder: PathBuf,
 }
 
-/// Partly written model file; deleted on drop unless committed.
 struct PartFile {
     path: PathBuf,
+    committed: bool,
     writer: Option<BufWriter<File>>,
     hasher: Sha256,
     written: u64,
@@ -145,9 +145,10 @@ struct PartFile {
 
 impl PartFile {
     fn create(path: PathBuf, limit: u64) -> io::Result<Self> {
-        let file = File::create(&path)?;
+        let file = File::create_new(&path)?;
         Ok(Self {
             path,
+            committed: false,
             writer: Some(BufWriter::with_capacity(CHUNK, file)),
             hasher: Sha256::new(),
             written: 0,
@@ -198,12 +199,16 @@ impl PartFile {
         file.sync_all()?;
         drop(file);
         fs::rename(&self.path, dest)?;
+        self.committed = true;
         Ok(())
     }
 }
 
 impl Drop for PartFile {
     fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
         // Close before deleting (Windows cannot delete an open file).
         drop(self.writer.take());
         let _ = fs::remove_file(&self.path);
