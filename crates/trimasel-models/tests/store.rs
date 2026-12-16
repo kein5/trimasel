@@ -132,7 +132,10 @@ fn consent_for_another_folder_is_rejected_before_download() {
     assert!(server.urls.borrow().is_empty());
     assert!(!other.folder().exists());
     assert!(!shown.folder().exists());
-    assert!(result.is_err());
+    assert!(matches!(
+        result,
+        Err(InstallError::Io(e)) if e.kind() == std::io::ErrorKind::InvalidInput
+    ));
 }
 
 #[test]
