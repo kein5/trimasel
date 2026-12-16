@@ -123,7 +123,9 @@ impl Parser<'_> {
             self.eat(":")?;
             self.ws();
             let v = self.value(depth + 1)?;
-            map.insert(key, v);
+            if map.insert(key, v).is_some() {
+                return self.err("duplicate object key");
+            }
             self.ws();
             match self.s.get(self.i) {
                 Some(b',') => self.i += 1,
