@@ -684,13 +684,29 @@ mod tests {
     #[test]
     fn a_setup_without_mozkey_offers_no_model() {
         let paths = StoragePaths::under(scratch("unavailable"));
+        let requests = Arc::new(AtomicU32::new(0));
         let services = AppServices::new(
             spec(),
-            paths,
-            Box::new(UnsupportedDownloader),
+            paths.clone(),
+            Box::new(FakeDownloader {
+                body: BODY.to_vec(),
+                requests: requests.clone(),
+                cancel: None,
+                fail: None,
+            }),
             false,
             Box::new(|| Ok(())),
         );
+        assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        assert!(services.check_at_startup().is_none());
+        assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        services.check_model_file();
+        services.wait_idle();
+        assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        services.accept_model_download();
+        services.wait_idle();
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
+        assert!(!paths.models.exists());
         assert_eq!(services.model_status(), ModelStatus::Unavailable);
     }
 
