@@ -179,6 +179,17 @@ mod tests {
     }
 
     #[test]
+    fn rejects_signed_ports_for_hosts_and_ipv6() {
+        for url in ["https://example.org:+443/a", "https://[::1]:+443/a"] {
+            assert_eq!(parse_https_url(url), None, "{url}");
+        }
+        assert_eq!(
+            parse_https_url("https://example.org:00443/a").unwrap().port,
+            443
+        );
+    }
+
+    #[test]
     fn refuses_non_https_and_odd_urls() {
         for url in [
             "http://huggingface.co/model.gguf",
