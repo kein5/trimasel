@@ -289,7 +289,8 @@ impl ConversionEngine for SharedEngine {
         let mut inner = self.lock();
         match inner.current(session) {
             Some(h) => inner.engine.poll_async(h),
-            None => Ok(None),
+            None if inner.sessions.contains_key(&session.0) => Ok(None),
+            None => Err(EngineError::UnknownSession(session)),
         }
     }
 

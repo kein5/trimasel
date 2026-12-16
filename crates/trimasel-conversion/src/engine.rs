@@ -20,7 +20,8 @@ pub trait ConversionEngine: Send {
     /// Starts the backend. Calling `start` on a running engine is a no-op.
     fn start(&mut self) -> EngineResult<()>;
 
-    /// Stops the backend and releases every session.
+    /// Stops the backend and releases its sessions. `SharedEngine` keeps
+    /// caller handles and reopens backend sessions on demand.
     fn stop(&mut self);
 
     /// Current health for the status indicator.
@@ -71,6 +72,7 @@ pub trait ConversionEngine: Send {
 
     /// Runs the pending asynchronous step if it is due. Returns the new state
     /// when the step changed something the UI shows, `None` otherwise.
+    /// A deleted handle returns [`EngineError::UnknownSession`].
     fn poll_async(&mut self, session: SessionHandle) -> EngineResult<Option<ConversionState>>;
 
     /// Optional Zenz capability. `None` for backends without Zenz.

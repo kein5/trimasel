@@ -392,6 +392,7 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
 
     fn poll_async(&mut self, session: SessionHandle) -> EngineResult<Option<ConversionState>> {
         if self.next_async_delay(session).is_none() {
+            self.outer(session)?;
             return Ok(None);
         }
         self.route(session, |e, h| e.poll_async(h), |_, _| Ok(None))
