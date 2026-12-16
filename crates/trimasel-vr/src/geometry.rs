@@ -58,6 +58,11 @@ impl OverlayGeometry {
 
     /// Intersects `ray` with the front side of the surface.
     pub fn intersect(&self, ray: &Ray) -> Option<Hit> {
+        let height = self.height_m();
+        if !self.width_m.is_finite() || self.width_m <= 0.0 || !height.is_finite() || height <= 0.0
+        {
+            return None;
+        }
         let inv = self.pose.inverse();
         let o = inv.transform_point(ray.origin);
         let d = inv.transform_vector(ray.direction);
@@ -109,7 +114,7 @@ impl OverlayGeometry {
             }
         };
         let (t, u, y, n) = hit;
-        let v = 0.5 - y / self.height_m();
+        let v = 0.5 - y / height;
         let bounds = -UV_EDGE_TOLERANCE..=1.0 + UV_EDGE_TOLERANCE;
         if !bounds.contains(&u) || !bounds.contains(&v) {
             return None;
