@@ -303,6 +303,20 @@ mod tests {
     }
 
     #[test]
+    fn normalization_preserves_large_finite_directions() {
+        let v = Vec3::new(f32::MAX, 0.0, -f32::MAX);
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(close(v.normalized().unwrap(), Vec3::new(d, 0.0, -d)));
+    }
+
+    #[test]
+    fn normalization_rejects_invalid_directions() {
+        for x in [0.0, 1e-7, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(Vec3::new(x, 0.0, 0.0).normalized(), None, "{x}");
+        }
+    }
+
+    #[test]
     fn inverse_undoes_pose() {
         let p = Pose::rotation_y(0.7)
             .then(&Pose::rotation_x(-0.3))
