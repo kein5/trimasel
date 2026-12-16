@@ -103,7 +103,11 @@ pub(crate) fn conversion_state(out: &Output) -> ConversionState {
         preedit,
         candidates,
         consumed: out.consumed.unwrap_or(false),
-        async_pending: out.callback.is_some() || out.zenz_live_correction_pending(),
+        async_pending: out
+            .callback
+            .as_ref()
+            .is_some_and(|cb| cb.session_command.is_some())
+            || out.zenz_live_correction_pending(),
         zenz_applied: out.zenz_live_correction_applied(),
     }
 }

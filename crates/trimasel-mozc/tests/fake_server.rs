@@ -293,7 +293,7 @@ fn a_callback_without_a_command_does_not_signal_pending_work() {
 fn immediate_callback_is_sent_only_once() {
     let (mut engine, transport, s) = session("callback");
     transport.reply(callback(0));
-    engine.send_key(s, 'a'.into()).unwrap();
+    assert!(engine.send_key(s, 'a'.into()).unwrap().async_pending);
     transport.take();
     assert_eq!(engine.next_async_delay(s), Some(Duration::ZERO));
     assert!(engine.poll_async(s).unwrap().is_some());
