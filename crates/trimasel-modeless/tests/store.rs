@@ -140,6 +140,8 @@ fn clear_reports_an_unread_file_it_cannot_delete() {
     // file.
     let dir = fake::temp_dir("store-clear-refused");
     let path = dir.join("overrides.json");
+    let tmp = dir.join("overrides.json.tmp");
+    std::fs::write(&tmp, "left by an interrupted save").unwrap();
     std::fs::create_dir(&path).unwrap();
     assert!(OverrideStore::open(&path).is_err());
 
@@ -151,4 +153,5 @@ fn clear_reports_an_unread_file_it_cannot_delete() {
         "the choices in memory are deleted all the same"
     );
     assert!(path.is_dir());
+    assert!(!tmp.exists());
 }
