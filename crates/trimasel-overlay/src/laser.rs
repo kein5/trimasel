@@ -187,7 +187,7 @@ impl LaserPointer {
         }
         let (rising, falling) = self.update_trigger(trigger);
         if !self.armed {
-            if !self.trigger_down {
+            if trigger <= self.config.release_threshold {
                 self.armed = true;
             }
             events.extend(self.update_hover(point, layout, ctx));
