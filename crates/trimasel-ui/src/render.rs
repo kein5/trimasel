@@ -600,13 +600,15 @@ pub fn pointer_image(color: Color, size: u32) -> RgbaImage {
 /// far end of the beam).
 pub fn beam_image(color: Color, width: u32, height: u32) -> RgbaImage {
     let mut data = Vec::with_capacity((width * height * 4) as usize);
+    let scale = |a: u8| ((u16::from(a) * u16::from(color.a) + 127) / 255) as u8;
     for y in 0..height {
-        // Opaque near the controller (bottom), faint at the far end (top).
         let t = y as f32 / (height.max(2) - 1) as f32;
         let alpha = (40.0 + 150.0 * t).round() as u8;
+        let center_alpha = scale(alpha);
+        let edge_alpha = scale(alpha / 3);
         for x in 0..width {
             let edge = (x == 0 || x + 1 == width) && width > 2;
-            let a = if edge { alpha / 3 } else { alpha };
+            let a = if edge { edge_alpha } else { center_alpha };
             data.extend_from_slice(&[color.r, color.g, color.b, a]);
         }
     }
