@@ -687,6 +687,11 @@ mod tests {
         engine.send_key(closed, 'a'.into()).unwrap();
         *sw.up.lock().unwrap() = false;
         engine.delete_session(closed).unwrap();
+        assert_eq!(
+            engine.poll_async(closed),
+            Err(EngineError::UnknownSession(closed))
+        );
+        assert_eq!(engine.poll_async(live), Ok(None));
         assert!(!engine.capabilities().kana_kanji);
         assert_eq!(
             engine.send_key(closed, 'x'.into()),
@@ -702,6 +707,11 @@ mod tests {
         );
         clock.advance(Duration::from_millis(250));
         engine.send_key(live, 'c'.into()).unwrap();
+        assert_eq!(
+            engine.poll_async(closed),
+            Err(EngineError::UnknownSession(closed))
+        );
+        assert_eq!(engine.poll_async(live), Ok(None));
         assert!(engine.capabilities().kana_kanji);
         assert_eq!(
             engine.delete_session(closed),
