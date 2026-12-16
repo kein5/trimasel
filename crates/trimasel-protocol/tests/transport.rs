@@ -93,6 +93,29 @@ fn wait_event(events: &Receiver<HostEvent>, pred: impl Fn(&HostEvent) -> bool) -
 }
 
 #[test]
+fn an_early_open_echoes_both_ids_and_can_be_retried_after_hello() {
+    let (rt, _events) = start(ServerConfig::default());
+    let client = connect(&rt, true);
+    let frame = r#"{"v":1,"type":"open_keyboard","session_id":"s1","request_id":"要求-42","field_id":"chat"}"#;
+    client.send_frame(frame).unwrap();
+    let ServerMessage::Error(error) = client.recv(WAIT).unwrap() else {
+        panic!("expected a handshake error");
+    };
+    assert_eq!(error.code, ErrorCode::HandshakeRequired);
+    assert_eq!(error.session_id.as_deref(), Some("s1"));
+    assert_eq!(error.request_id.as_deref(), Some("要求-42"));
+
+    hello(&client, "astarot-test");
+    client.send_frame(frame).unwrap();
+    let ServerMessage::KeyboardOpened(opened) = client.recv(WAIT).unwrap() else {
+        panic!("expected the keyboard to open");
+    };
+    assert_eq!(opened.session_id, "s1");
+    assert_eq!(opened.request_id, error.request_id);
+    rt.stop();
+}
+
+#[test]
 fn full_flow_over_the_local_endpoint() {
     let (rt, events) = start(ServerConfig::default());
     let host = rt.host();
