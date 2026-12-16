@@ -224,12 +224,24 @@ fn second_hello_and_bad_client_name_are_rejected() {
 fn messages_before_hello_need_the_handshake() {
     let mut h = Harness::new();
     h.connect(1);
-    let out = h.open(1, "s1", "chat");
-    let e = only(&out, 1);
-    let e = error_of(&e);
-    assert_eq!(e.code, ErrorCode::HandshakeRequired);
-    assert_eq!(e.session_id.as_deref(), Some("s1"));
-    assert!(e.recoverable);
+    for request_id in [Some("要求-42"), Some(""), None] {
+        let mut open = open_msg("s1", "chat");
+        open.request_id = request_id.map(str::to_owned);
+        let reply = only(&h.open_with(1, open), 1);
+        let error = error_of(&reply);
+        assert_eq!(error.code, ErrorCode::HandshakeRequired);
+        assert_eq!(error.session_id.as_deref(), Some("s1"));
+        assert_eq!(error.request_id.as_deref(), request_id);
+        assert!(error.recoverable);
+        assert!(h.server.active_session().is_none());
+    }
+    for out in [h.ack(1, "s1", 1, true), h.close(1, "s1")] {
+        let reply = only(&out, 1);
+        let error = error_of(&reply);
+        assert_eq!(error.code, ErrorCode::HandshakeRequired);
+        assert_eq!(error.session_id.as_deref(), Some("s1"));
+        assert!(error.request_id.is_none());
+    }
     // ping works without a handshake.
     let out = h.send(1, ClientMessage::Ping(Ping { ts_ms: 42 }));
     assert_eq!(only(&out, 1), ServerMessage::Pong(Ping { ts_ms: 42 }));
