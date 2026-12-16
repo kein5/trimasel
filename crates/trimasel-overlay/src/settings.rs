@@ -336,9 +336,20 @@ impl Settings {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("config.json");
-        let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+        let prefix = format!(".{name}.{}", std::process::id());
+        let mut tmp = dir.join(format!("{prefix}.tmp"));
+        let mut suffix = 0;
+        let mut f = loop {
+            match std::fs::File::create_new(&tmp) {
+                Ok(file) => break file,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && suffix < 32 => {
+                    suffix += 1;
+                    tmp = dir.join(format!("{prefix}.{suffix}.tmp"));
+                }
+                Err(e) => return Err(e),
+            }
+        };
         let result = (|| {
-            let mut f = std::fs::File::create(&tmp)?;
             f.write_all(self.to_json().as_bytes())?;
             f.write_all(b"\n")?;
             f.sync_all()?;
@@ -401,6 +412,12 @@ mod tests {
         std::fs::write(&occupied, b"other writer").unwrap();
 
         let settings = Settings::default();
+        std::fs::create_dir(&path).unwrap();
+        assert!(settings.save_atomic(&path).is_err());
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"other writer");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+        std::fs::remove_dir(&path).unwrap();
+
         settings.save_atomic(&path).unwrap();
 
         assert_eq!(Settings::load(&path).unwrap(), settings);
