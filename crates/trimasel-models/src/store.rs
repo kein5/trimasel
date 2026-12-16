@@ -387,6 +387,13 @@ impl ModelStore {
         downloader: &dyn Downloader,
         on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<VerifiedModel, InstallError> {
+        if consent.folder() != self.folder() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "download consent covers a different model folder",
+            )
+            .into());
+        }
         let spec = consent.spec();
         fs::create_dir_all(&self.folder)?;
         let mut receiver = Receiver {

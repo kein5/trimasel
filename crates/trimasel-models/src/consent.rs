@@ -22,9 +22,14 @@ pub struct ConsentRequest<'a> {
 #[derive(Debug)]
 pub struct Consent<'a> {
     spec: &'a ModelSpec,
+    folder: PathBuf,
 }
 
 impl<'a> Consent<'a> {
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// The model this consent covers.
     pub fn spec(&self) -> &'a ModelSpec {
         self.spec
@@ -186,7 +191,10 @@ impl<'a> ConsentRequest<'a> {
     /// Records your choice of the dialog's accept button. Call this only
     /// from that button's handler.
     pub fn accept(self) -> Consent<'a> {
-        Consent { spec: self.spec }
+        Consent {
+            spec: self.spec,
+            folder: self.folder,
+        }
     }
 }
 

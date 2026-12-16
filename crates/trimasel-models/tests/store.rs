@@ -120,6 +120,25 @@ fn first_start_without_a_model_needs_no_network_and_creates_nothing() {
 }
 
 #[test]
+fn consent_for_another_folder_is_rejected_before_download() {
+    let root = scratch("consent-folder");
+    let shown = ModelStore::new(root.join("shown"));
+    let other = ModelStore::new(root.join("other"));
+    let server = FakeServer::serving(CONTENT);
+    let consent = shown.consent_request(&TEST_SPEC).accept();
+
+    let result = other.download(consent, &server, &mut no_cancel());
+
+    assert!(server.urls.borrow().is_empty());
+    assert!(!other.folder().exists());
+    assert!(!shown.folder().exists());
+    assert!(matches!(
+        result,
+        Err(InstallError::Io(e)) if e.kind() == std::io::ErrorKind::InvalidInput
+    ));
+}
+
+#[test]
 fn download_with_consent_installs_the_model_and_its_attribution() {
     let dir = scratch("download-ok");
     let store = ModelStore::new(&dir);
