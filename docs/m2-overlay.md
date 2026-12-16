@@ -86,7 +86,7 @@ Issue #7 asked four questions to settle during M2. The table also records two ch
 | SteamVR Input action sets vs controller-state polling | Controller-state polling (`IVRSystem::GetControllerState` and device poses) for M2. Two-tier action sets are left for a maintainer decision (Section 7). | Polling needs no action manifest or per-controller binding files, and it reads input without binding the movement sticks, so locomotion keeps working. |
 | Windows font folders | Both `%WINDIR%\Fonts` and the per-user folder `%LOCALAPPDATA%\Microsoft\Windows\Fonts`. `font_family` in the settings puts your preferred family first. | Fonts installed "for this user only" live in the per-user folder. |
 | Desktop preview | Development only: `trimasel --render-preview <folder>` writes PNG files. No window. | A window could take keyboard focus from the target app in Generic mode and would add a windowing dependency. |
-| Texture upload | `SetOverlayRaw` with the CPU buffer. | Keeps the renderer free of Direct3D and works on Linux SteamVR; the cost is checked in the real-headset test. |
+| Texture upload | OpenVR uploads the CPU buffer with `SetOverlayRaw`. Both the mock and OpenVR backends require nonzero dimensions and an RGBA buffer of exactly four bytes per pixel. They reject byte counts that overflow. | Keeps the renderer free of Direct3D and works on Linux SteamVR; the cost is checked in the real-headset test. |
 | `openvr_api` source | Loaded from your SteamVR installation (or `TRIMASEL_OPENVR_API`, or next to `trimasel.exe`); not bundled. | No OpenVR binary is redistributed; SteamVR updates the library. |
 
 ## 5. Build and test
@@ -318,7 +318,7 @@ Issue #7 で M2 中に確認するとされた4項目と、実装に必要だっ
 | SteamVR Input のアクションセットかコントローラー状態の取得か | M2 はコントローラー状態の取得（`IVRSystem::GetControllerState` とデバイス姿勢）。2段階のアクションセットは保守担当者の判断待ちです（7節）。 | アクションマニフェストやコントローラーごとの割り当てファイルが要りません。移動用スティックを割り当てずに入力を読めるので、VR 内の移動も妨げません。 |
 | Windows のフォントの探索先 | `%WINDIR%\Fonts` と利用者別の `%LOCALAPPDATA%\Microsoft\Windows\Fonts` の両方。設定の `font_family` で好みのフォントを最優先にできます。 | 「このユーザーのみ」にインストールしたフォントは利用者別のフォルダーに入ります。 |
 | デスクトッププレビュー | 開発用のみ。`trimasel --render-preview <フォルダー>` で PNG を書き出します。ウィンドウは作りません。 | ウィンドウがあると汎用モードで入力先アプリのキーボードフォーカスを奪うおそれがあり、ウィンドウ用の依存も増えます。 |
-| テクスチャの送り方 | CPU のバッファを `SetOverlayRaw` で送ります。 | 描画側に Direct3D を持ち込まずに済み、Linux の SteamVR でも動きます。負荷は実機確認で調べます。 |
+| テクスチャの送り方 | OpenVR は CPU のバッファを `SetOverlayRaw` で送ります。模擬環境と OpenVR の両方で幅と高さが正で、RGBA バッファが1画素あたり正確に4バイトあることを確認し、バイト数が桁あふれする場合は拒否します。 | 描画側に Direct3D を持ち込まずに済み、Linux の SteamVR でも動きます。負荷は実機確認で調べます。 |
 | `openvr_api` の入手元 | お使いの SteamVR から読み込みます（`TRIMASEL_OPENVR_API` か `trimasel.exe` と同じフォルダーにあればそれを使います）。同梱しません。 | OpenVR のバイナリを再配布せずに済み、ライブラリは SteamVR の更新で新しくなります。 |
 
 ## 5. ビルドと試験

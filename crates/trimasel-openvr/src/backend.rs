@@ -476,13 +476,7 @@ impl VrBackend for OpenVrBackend {
 
     fn set_texture(&mut self, id: OverlayId, texture: &Texture<'_>) -> Result<(), VrError> {
         let h = self.handle(id)?;
-        let expected = texture.width as usize * texture.height as usize * 4;
-        if texture.rgba.len() != expected {
-            return Err(VrError::Overlay(format!(
-                "texture has {} bytes, expected {expected}",
-                texture.rgba.len()
-            )));
-        }
+        texture.validate()?;
         // SAFETY: the buffer holds width * height * 4 bytes and OpenVR
         // copies it before returning; it does not write through the
         // pointer despite the non-const parameter.

@@ -63,6 +63,28 @@ pub struct Texture<'a> {
     pub rgba: &'a [u8],
 }
 
+impl Texture<'_> {
+    /// Checks that both dimensions are nonzero and the RGBA buffer fits them exactly.
+    pub fn validate(&self) -> Result<(), VrError> {
+        if self.width == 0 || self.height == 0 {
+            return Err(VrError::Overlay(
+                "texture dimensions must be nonzero".into(),
+            ));
+        }
+        let expected = (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(|| VrError::Overlay("texture byte count overflow".into()))?;
+        if self.rgba.len() != expected {
+            return Err(VrError::Overlay(format!(
+                "texture has {} bytes, expected {expected}",
+                self.rgba.len()
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// State of one tracked controller in one frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ControllerSample {
