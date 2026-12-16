@@ -44,7 +44,8 @@ impl OverlayGeometry {
                 let (sin, cos) = theta.sin_cos();
                 // Center of the cylinder is at (0, y, r); the surface at
                 // theta = 0 is the overlay origin.
-                let p = Vec3::new(r * sin, y, r - r * cos);
+                let z = 2.0 * r * (0.5 * theta).sin().powi(2);
+                let p = Vec3::new(r * sin, y, z);
                 let n = Vec3::new(-sin, 0.0, cos);
                 (p, n)
             }
@@ -76,14 +77,13 @@ impl OverlayGeometry {
             }
             Some(r) => {
                 // (x)^2 + (z - r)^2 = r^2 with the ray o + t d.
-                let oc = Vec3::new(o.x, 0.0, o.z - r);
-                let dd = Vec3::new(d.x, 0.0, d.z);
-                let a = dd.dot(dd);
+                let [ox, oz, dx, dz, radius] = [o.x, o.z, d.x, d.z, r].map(f64::from);
+                let a = dx * dx + dz * dz;
                 if a < 1e-9 {
                     return None;
                 }
-                let b = 2.0 * oc.dot(dd);
-                let c = oc.dot(oc) - r * r;
+                let b = 2.0 * (ox * dx + (oz - radius) * dz);
+                let c = ox * ox + oz * (oz - 2.0 * radius);
                 let disc = b * b - 4.0 * a * c;
                 if disc < 0.0 {
                     return None;
@@ -91,6 +91,7 @@ impl OverlayGeometry {
                 let sq = disc.sqrt();
                 let mut best = None;
                 for t in [(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)] {
+                    let t = t as f32;
                     if t <= 0.0 {
                         continue;
                     }
@@ -147,7 +148,7 @@ mod tests {
 
     #[test]
     fn uv_round_trips_flat_and_curved() {
-        for curvature in [0.0, 0.1, 0.25] {
+        for curvature in [0.0, 0.00011, 0.001, 0.005, 0.1, 0.25] {
             let g = geometry(curvature);
             let eye = g.pose.transform_point(Vec3::new(0.0, 0.1, 0.6));
             for uv in [[0.5, 0.5], [0.05, 0.1], [0.93, 0.88], [0.3, 0.7]] {
@@ -168,7 +169,7 @@ mod tests {
 
     #[test]
     fn rays_at_the_boundary_hit_but_rays_beyond_it_miss() {
-        for curvature in [0.0, 0.1, 0.25] {
+        for curvature in [0.0, 0.00011, 0.001, 0.005, 0.1, 0.25] {
             let g = geometry(curvature);
             let eye = g.pose.transform_point(Vec3::new(0.0, 0.1, 0.6));
             for uv in [[0.0, 0.5], [1.0, 0.5], [0.5, 0.0], [0.5, 1.0]] {
