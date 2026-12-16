@@ -147,6 +147,31 @@ mod tests {
     }
 
     #[test]
+    fn invalid_dimensions_cannot_receive_center_hits() {
+        for curvature in [0.0, 0.15] {
+            let g = geometry(curvature);
+            let eye = g.pose.transform_point(Vec3::new(0.0, 0.0, 0.6));
+            let ray = g.ray_to_uv(eye, [0.5, 0.5]).unwrap();
+            assert!(g.intersect(&ray).is_some());
+
+            for (width_m, aspect) in [
+                (-1.0, 0.5),
+                (f32::INFINITY, 0.5),
+                (1.0, -0.5),
+                (1.0, f32::INFINITY),
+                (2.0, f32::MAX),
+            ] {
+                let invalid = OverlayGeometry {
+                    width_m,
+                    aspect,
+                    ..g
+                };
+                assert!(invalid.intersect(&ray).is_none(), "{invalid:?}");
+            }
+        }
+    }
+
+    #[test]
     fn uv_round_trips_flat_and_curved() {
         for curvature in [0.0, 0.00011, 0.001, 0.005, 0.1, 0.25] {
             let g = geometry(curvature);
