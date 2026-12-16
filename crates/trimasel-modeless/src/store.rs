@@ -243,12 +243,17 @@ impl State {
                 .entries
                 .insert(token.to_owned(), Entry { prefer, count, seq });
         }
+        store.evict();
         store.reindex();
         Ok(store)
     }
 
     fn set_capacity(&mut self, capacity: usize) {
         self.capacity = capacity.max(1);
+        if self.entries.len() > self.capacity {
+            self.evict();
+            self.reindex();
+        }
     }
 
     fn len(&self) -> usize {
@@ -337,19 +342,26 @@ impl State {
     }
 
     fn evict(&mut self) {
-        while self.entries.len() > self.capacity {
-            let oldest = self
-                .entries
-                .iter()
-                .min_by_key(|(_, e)| e.seq)
-                .map(|(k, _)| k.clone());
-            match oldest {
-                Some(k) => {
-                    self.entries.remove(&k);
-                }
-                None => break,
-            }
+        let excess = self.entries.len().saturating_sub(self.capacity);
+        if excess == 0 {
+            return;
         }
+        let ages = self
+            .entries
+            .iter()
+            .map(|(token, e)| (e.seq, token.as_str()));
+        if excess == 1 {
+            if let Some((_, token)) = ages.min() {
+                let oldest = token.to_owned();
+                self.entries.remove(&oldest);
+            }
+            return;
+        }
+        let mut ages: Vec<_> = ages.collect();
+        let (seq, token) = *ages.select_nth_unstable(excess).1;
+        let token = token.to_owned();
+        self.entries
+            .retain(|k, e| (e.seq, k.as_str()) >= (seq, token.as_str()));
     }
 
     fn to_json(&self) -> String {
@@ -480,6 +492,10 @@ mod tests {
         s.record("Kein", Language::English).unwrap();
         assert!(s.is_english_word("kein"));
         assert!(!s.is_english_word("kei"));
+        s.record("new", Language::English).unwrap();
+        s.set_capacity(1);
+        assert!(!s.is_english_word("kein"));
+        assert!(s.is_english_word("new"));
     }
 
     #[test]

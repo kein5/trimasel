@@ -57,6 +57,32 @@ fn recording_after_the_largest_sequence_preserves_eviction_order() {
 }
 
 #[test]
+fn opening_an_oversized_store_keeps_the_latest_choices_without_rewriting_it() {
+    use trimasel_modeless::store::DEFAULT_CAPACITY;
+
+    let path = fake::temp_dir("store-capacity").join("overrides.json");
+    let entries = (0..DEFAULT_CAPACITY + 2)
+        .rev()
+        .map(|i| format!(r#"{{"token":"item{i}","prefer":"english","seq":{i}}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let text = format!(r#"{{"format":"trimasel-overrides","version":1,"entries":[{entries}]}}"#);
+    std::fs::write(&path, &text).unwrap();
+
+    let mut store = OverrideStore::open(&path).unwrap();
+    assert_eq!(store.len(), DEFAULT_CAPACITY);
+    assert!(store.get("item0").is_none());
+    assert!(store.get("item1").is_none());
+    assert!(store.get("item2").is_some());
+    store.set_capacity(1);
+    assert_eq!(store.len(), 1);
+    let newest = format!("item{}", DEFAULT_CAPACITY + 1);
+    assert!(store.get(&newest).is_some());
+    assert_eq!(store.writes(), 0);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+}
+
+#[test]
 fn damaged_files_are_reported_and_left_alone() {
     let dir = fake::temp_dir("store-damaged");
     for (name, body) in [
