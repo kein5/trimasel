@@ -146,7 +146,7 @@ fn urls_identifiers_uppercase_and_numbers_stay_ascii() {
         assert!(st.is_idle(), "{input:?}");
     }
     // A number followed by romaji is a Japanese counter.
-    for input in ["3ji", "1,000en"] {
+    for input in ["3ji", "1,000en", "1.5jikan", "1,234.56en"] {
         let (mut c, _) = composer();
         let (_, st) = type_keys(&mut c, input);
         assert_eq!(st.language, Some(TokenLanguage::Japanese), "{input}");
