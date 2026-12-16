@@ -371,6 +371,10 @@ fn close_keeps_draft_and_launcher_reopens_it() {
         !rig.app.is_visible(),
         "a held trigger must not reopen the draft"
     );
+    rig.trigger(Hand::Right, 0.0);
+    rig.backend().frame.headset_active = false;
+    rig.tick();
+    rig.backend().frame.headset_active = true;
     rig.trigger(Hand::Right, 0.55);
     rig.trigger(Hand::Right, 1.0);
     assert!(
