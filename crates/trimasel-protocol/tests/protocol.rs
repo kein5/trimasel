@@ -558,6 +558,41 @@ fn selection_and_deletions_outside_a_composition() {
 }
 
 #[test]
+fn a_refusal_with_updated_text_restores_deletions_after_a_stale_field() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "abcd".into();
+    h.open_with(1, open);
+    let first = commits(&h.key(Key::Backspace))[0].commit_id;
+    let second = commits(&h.key(Key::Backspace))[0].commit_id;
+
+    h.ack(1, "s1", first, false);
+    assert!(commits(&h.key(Key::Backspace)).is_empty());
+    h.clear_log();
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: second,
+            accepted: false,
+            updated_text: Some("前🙂後".into()),
+            updated_cursor_pos: Some(2),
+        }),
+    );
+    assert!(h.calls().contains(&EngineCall::SetContext {
+        session: SessionHandle(1),
+        preceding: "前🙂".into(),
+        following: "後".into(),
+    }));
+    let edits = commits(&h.key(Key::Backspace));
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edits[0].text, "前後");
+    assert_eq!(edits[0].cursor_pos, Some(1));
+}
+
+#[test]
 fn both_delete_keys_collapse_a_reversed_selection_at_its_start() {
     for key in [Key::Backspace, Key::Delete] {
         let mut h = Harness::new();
