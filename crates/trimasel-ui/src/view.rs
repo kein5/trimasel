@@ -401,6 +401,10 @@ mod tests {
         );
         // Full-width characters take two columns each.
         assert_eq!(wrap_text("日本語の文章です", 8), ["日本語の", "文章です"]);
+        assert_eq!(wrap_text("か\u{3099}A", 2), ["か\u{3099}", "A"]);
+        assert_eq!(wrap_text("は\u{309a}ん", 2), ["は\u{309a}", "ん"]);
+        assert_eq!(text_columns("か\u{3099}は\u{309a}"), text_columns("がぱ"));
+        assert_eq!(text_columns("゛゜ﾞﾟ"), 6);
         // Line breaks and empty lines are kept; tabs become spaces.
         assert_eq!(wrap_text("a\n\n\tb", 10), ["a", "", "    b"]);
         assert_eq!(wrap_text("\tmodel", 6), [" model"]);
