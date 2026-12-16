@@ -1,0 +1,125 @@
+# Tools agents use
+
+[日本語](#日本語)
+
+## Recommended
+
+### External skills bundled from pstack
+
+A checkout of this repository includes the following skills in [skills/](../skills/). Both agent directories point there. Read the local copy of each skill. Its source is [backnotprop/pstack at `94ebba6275c36a116d99b2057deb94ae8123bcd4`](https://github.com/backnotprop/pstack/tree/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills) ([MIT license](pstack-LICENSE)).
+
+- Task planning and review: `poteto-mode`, `architect`, `arena`, `interrogate`, `blast-radius`.
+- Understanding and refining requests: `how`, `why`, `in-your-own-words`, `reframe`, `sharpen`.
+- Writing and maintaining verification steps: `create-verification-skill`, `maintain-verification-skill`.
+- Editing prose: `unslop`.
+
+### External pstack skills for poteto-mode
+
+At the start of each [poteto-mode](../skills/poteto-mode/SKILL.md) task, fetch the pinned pstack commit above into a separate directory. Check out that commit before reading the skills. The repository owner decides when to change the pinned commit.
+
+This repository does not bundle the following principle skills. Read each applicable `skills/<name>/SKILL.md` in full from that checkout. Use the `benchmark-checklist` skill from the same checkout when checking performance measurements.
+
+- `principle-attack-the-premise`
+- `principle-boundary-discipline`
+- `principle-build-the-lever`
+- `principle-encode-lessons-in-structure`
+- `principle-exhaust-the-design-space`
+- `principle-experience-first`
+- `principle-explain-the-number`
+- `principle-fix-root-causes`
+- `principle-foundational-thinking`
+- `principle-guard-the-context-window`
+- `principle-laziness-protocol`
+- `principle-make-operations-idempotent`
+- `principle-migrate-callers-then-delete-legacy-apis`
+- `principle-minimize-reader-load`
+- `principle-model-the-domain`
+- `principle-never-block-on-the-human`
+- `principle-outcome-oriented-execution`
+- `principle-prove-it-works`
+- `principle-redesign-from-first-principles`
+- `principle-separate-before-serializing-shared-state`
+- `principle-sequence-verifiable-units`
+- `principle-subtract-before-you-add`
+- `principle-test-behavior-not-implementation`
+- `principle-type-system-discipline`
+
+### Other skills that poteto-mode can call
+
+Use the following skills from the same pstack checkout when a playbook calls for them. They are separate from the bundled copies.
+
+- Planning, implementation and review: `figure-it-out`, `swarm`, `tdd`, `no-comments`, `typescript-best-practices`.
+- Writing and reporting: `technical-writing`, `show-me-your-work`, `ketchup`.
+- Setup and optional formal verification: `setup-pstack`, `create-formal-verification-skill`, `maintain-formal-verification-skill`.
+
+The [poteto-mode guide](../skills/poteto-mode/SKILL.md) also describes optional tools for specific hosts. These reference versions identify where to get them. The guide gives alternatives when they are absent.
+
+- Cursor Team Kit 1.2.0 provides `deslop`, `control-ui` and `control-cli`. Open the [cursor/plugins snapshot](https://github.com/cursor/plugins/tree/ddb8f8d2a0ba1b73f23431b5f03c80a3dfc6a108/cursor-team-kit) and load the `cursor-team-kit` plugin from that checkout.
+- For [skill authoring](../skills/poteto-mode/playbooks/authoring-a-skill.md), copy the linked [Anthropic skill-creator directory at `c82f95b`](https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/skill-creator) into your agent's skills directory. Cursor also has a built-in `create-skill` command.
+
+### Impeccable for UI design
+
+Use the [bundled Impeccable skill](../skills/impeccable/SKILL.md) from this checkout. TRIMASEL combines the agent metadata from [pbakaus/impeccable 4.13.11](https://github.com/pbakaus/impeccable/tree/d1820ca390ed5b71e9368bedfff946e2848848dd/.agents/skills/impeccable) for both agents. Keep its [license](../skills/impeccable/LICENSE) and [notices](../skills/impeccable/NOTICE.md) with the copy.
+
+---
+
+# 日本語
+
+## 推奨ツール
+
+### pstackから同梱した外部スキル
+
+リポジトリを取得すると、次のスキルが[skills/](../skills/)に入っています。両エージェントの参照先は同じです。手元のファイルを読んでください。配布元は[backnotprop/pstackの固定コミット`94ebba6275c36a116d99b2057deb94ae8123bcd4`](https://github.com/backnotprop/pstack/tree/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills)です（[MITライセンス](pstack-LICENSE)）。
+
+- 計画とレビューには`poteto-mode`、`architect`、`arena`、`interrogate`、`blast-radius`を使います。
+- 依頼の理解と整理には`how`、`why`、`in-your-own-words`、`reframe`、`sharpen`を使います。
+- 検証手順の作成と保守には`create-verification-skill`、`maintain-verification-skill`を使います。
+- 文章の推敲には`unslop`を使います。
+
+### poteto-modeで使うpstackの外部スキル
+
+[poteto-mode](../skills/poteto-mode/SKILL.md)を使う作業を始めるたびに、上記の固定コミットを別のディレクトリに取得し、その版をチェックアウトします。固定コミットを更新する時期はリポジトリのオーナーが判断します。
+
+このリポジトリには原則スキルを同梱していません。次の一覧から作業に必要な原則を選び、取得先の`skills/<名前>/SKILL.md`を全文読みます。性能の測定結果を確認するときは、同じ取得先の`skills/benchmark-checklist/SKILL.md`を使います。
+
+- `principle-attack-the-premise`
+- `principle-boundary-discipline`
+- `principle-build-the-lever`
+- `principle-encode-lessons-in-structure`
+- `principle-exhaust-the-design-space`
+- `principle-experience-first`
+- `principle-explain-the-number`
+- `principle-fix-root-causes`
+- `principle-foundational-thinking`
+- `principle-guard-the-context-window`
+- `principle-laziness-protocol`
+- `principle-make-operations-idempotent`
+- `principle-migrate-callers-then-delete-legacy-apis`
+- `principle-minimize-reader-load`
+- `principle-model-the-domain`
+- `principle-never-block-on-the-human`
+- `principle-outcome-oriented-execution`
+- `principle-prove-it-works`
+- `principle-redesign-from-first-principles`
+- `principle-separate-before-serializing-shared-state`
+- `principle-sequence-verifiable-units`
+- `principle-subtract-before-you-add`
+- `principle-test-behavior-not-implementation`
+- `principle-type-system-discipline`
+
+### poteto-modeから呼び出すその他のスキル
+
+手順に応じて次のスキルを同じpstackの取得先から使います。これらは同梱していません。
+
+- 計画、実装、レビューには`figure-it-out`、`swarm`、`tdd`、`no-comments`、`typescript-best-practices`を使います。
+- 執筆と報告には`technical-writing`、`show-me-your-work`、`ketchup`を使います。
+- 初期設定と任意の形式検証には`setup-pstack`、`create-formal-verification-skill`、`maintain-formal-verification-skill`を使います。
+
+[poteto-modeの手引き](../skills/poteto-mode/SKILL.md)には環境に応じて使える道具と、使えない場合の代替手順もあります。以下の版は取得先を示すための参照版です。
+
+- Cursor Team Kit 1.2.0には`deslop`、`control-ui`、`control-cli`があります。[cursor/pluginsの参照版](https://github.com/cursor/plugins/tree/ddb8f8d2a0ba1b73f23431b5f03c80a3dfc6a108/cursor-team-kit)を取得し、`cursor-team-kit`プラグインを読み込みます。
+- [スキルを作る](../skills/poteto-mode/playbooks/authoring-a-skill.md)ときは[Anthropicのskill-creator（`c82f95b`）](https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/skill-creator)のディレクトリをエージェントのスキル置き場にコピーします。Cursorには組み込みの`create-skill`もあります。
+
+### UI設計用のImpeccable
+
+[同梱版](../skills/impeccable/SKILL.md)を使います。TRIMASELは[pbakaus/impeccable 4.13.11](https://github.com/pbakaus/impeccable/tree/d1820ca390ed5b71e9368bedfff946e2848848dd/.agents/skills/impeccable)の両エージェント用のメタデータをまとめています。[ライセンス](../skills/impeccable/LICENSE)と[第三者の権利表記](../skills/impeccable/NOTICE.md)も一緒に保管します。
