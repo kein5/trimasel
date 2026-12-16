@@ -311,6 +311,15 @@ mod tests {
     }
 
     #[test]
+    fn length_preserves_large_and_small_representable_magnitudes() {
+        for scale in [1e-30_f32, 1e20] {
+            let v = Vec3::new(3.0 * scale, 0.0, -4.0 * scale);
+            let ratio = v.length() / scale;
+            assert!((ratio - 5.0).abs() < 1e-5, "{scale:e}: {ratio}");
+        }
+    }
+
+    #[test]
     fn normalization_preserves_large_finite_directions() {
         let v = Vec3::new(f32::MAX, 0.0, -f32::MAX);
         let d = std::f32::consts::FRAC_1_SQRT_2;
