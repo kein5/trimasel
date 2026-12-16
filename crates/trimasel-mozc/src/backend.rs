@@ -492,6 +492,11 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
         let id = out
             .id
             .ok_or_else(|| EngineError::Protocol("CREATE_SESSION returned no id".into()))?;
+        if self.sessions.values().any(|session| session.id == id) {
+            return Err(EngineError::Protocol(
+                "CREATE_SESSION returned an id already in use".into(),
+            ));
+        }
         self.next_handle += 1;
         let handle = SessionHandle(self.next_handle);
         self.sessions.insert(
