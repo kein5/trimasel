@@ -35,6 +35,10 @@ fn choices_survive_a_restart() {
 fn damaged_files_are_reported_and_left_alone() {
     let dir = fake::temp_dir("store-damaged");
     for (name, body) in [
+        (
+            "signed-escape.json",
+            r#"{"format": "\u+074rimasel-overrides", "version": 1, "entries": []}"#,
+        ),
         ("garbage.json", "not json"),
         (
             "other.json",
