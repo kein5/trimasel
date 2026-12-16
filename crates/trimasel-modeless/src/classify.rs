@@ -587,6 +587,7 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
             ',' => Some('、'),
             '!' => Some('！'),
             '?' => Some('？'),
+            _ if syntax::is_sentence_punctuation(c) => Some(c),
             _ => None,
         };
         match mapped {
