@@ -72,6 +72,16 @@ fn run() -> Result<(), String> {
     if let Some(bad) = args.names().find(|n| !known.contains(n)) {
         return Err(format!("unknown option --{bad} (see --help)"));
     }
+    type Handler = fn(&ProtocolClient<LocalStream>, &Args, Duration) -> Result<(), String>;
+    let handler: Handler = match args.positional[0].as_str() {
+        "demo" => demo,
+        "ping" => ping,
+        "repl" => |client, _, _| repl(client),
+        other => return Err(format!("unknown command {other} (see --help)")),
+    };
+    if let Some(extra) = args.positional.get(1) {
+        return Err(format!("unexpected argument {extra} (see --help)"));
+    }
     let endpoint = match args.value("endpoint") {
         Some(e) => e.to_owned(),
         None => local::default_endpoint().map_err(|e| format!("no default endpoint: {e}"))?,
@@ -85,12 +95,7 @@ fn run() -> Result<(), String> {
     let stream = local::connect(&endpoint, Duration::from_secs(5))
         .map_err(|e| format!("cannot connect to {endpoint}: {e}"))?;
     let client = ProtocolClient::new(stream, true).map_err(|e| e.to_string())?;
-    match args.positional[0].as_str() {
-        "demo" => demo(&client, &args, timeout),
-        "ping" => ping(&client, &args, timeout),
-        "repl" => repl(&client),
-        other => Err(format!("unknown command {other} (see --help)")),
-    }
+    handler(&client, &args, timeout)
 }
 
 fn send(client: &ProtocolClient<LocalStream>, m: ClientMessage) -> Result<(), String> {
