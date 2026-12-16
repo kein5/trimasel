@@ -196,6 +196,23 @@ mod tests {
     }
 
     #[test]
+    fn whitespace_lines_obey_the_same_limit_across_reads() {
+        let input = b"  \r\n   \r\n{}\n";
+        for piece in 1..=input.len() {
+            let mut reader = FrameReader::with_limit(Trickle(input, piece), 2);
+            assert!(
+                matches!(
+                    reader.next_frame().unwrap(),
+                    Some(Err(FrameError::TooLarge))
+                ),
+                "piece {piece}"
+            );
+            assert!(matches!(reader.next_frame().unwrap(), Some(Ok(line)) if line == "{}"));
+            assert!(reader.next_frame().unwrap().is_none());
+        }
+    }
+
+    #[test]
     fn oversized_frame_is_reported_once_and_skipped() {
         let mut input = vec![b'x'; 100];
         input.extend_from_slice(b"\n{\"ok\":1}\n");
