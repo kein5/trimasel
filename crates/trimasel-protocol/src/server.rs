@@ -447,7 +447,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             if c.ping_sent {
                 c.last_seen + self.config.peer_timeout
             } else {
-                c.last_seen + self.config.ping_interval
+                c.last_seen + self.config.ping_interval.min(self.config.peer_timeout)
             }
         });
         let engine = self
