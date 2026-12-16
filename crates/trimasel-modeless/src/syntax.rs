@@ -194,7 +194,7 @@ pub fn detect(core: &str) -> Option<Syntax> {
     if core.chars().count() > 1 && (core.starts_with('#') || core.starts_with('＃')) {
         return Some(Syntax::Tag);
     }
-    let host = core.split(['/', ':']).next().unwrap_or(core);
+    let host = core.split(['/', ':', '?', '#']).next().unwrap_or(core);
     if looks_like_host(host) {
         return Some(Syntax::Url);
     }
