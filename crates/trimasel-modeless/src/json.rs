@@ -175,6 +175,9 @@ impl Parser<'_> {
         let Some(digits) = self.s.get(self.i..self.i + 4) else {
             return self.err("short \\u escape");
         };
+        if !digits.iter().all(u8::is_ascii_hexdigit) {
+            return self.err("invalid \\u escape");
+        }
         let text = std::str::from_utf8(digits).map_err(|e| e.to_string())?;
         let v = u32::from_str_radix(text, 16).map_err(|e| e.to_string())?;
         self.i += 4;
