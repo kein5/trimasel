@@ -398,6 +398,10 @@ mod tests {
         assert_eq!(wrap_text("日本語の文章です", 8), ["日本語の", "文章です"]);
         // Line breaks and empty lines are kept; tabs become spaces.
         assert_eq!(wrap_text("a\n\n\tb", 10), ["a", "", "    b"]);
+        assert_eq!(wrap_text("\tmodel", 6), [" model"]);
+        assert_eq!(wrap_text("    license", 7), ["license"]);
+        assert_eq!(wrap_text("\t日本", 4), ["  日", "本"]);
+        assert_eq!(wrap_text("\tabcdef", 4), ["abcd", "ef"]);
         // A word longer than a line is cut, never dropped.
         assert_eq!(wrap_text("abcdefghij", 4), ["abcd", "efgh", "ij"]);
         assert_eq!(wrap_text("SHA-256 を確認", 9), ["SHA-256", "を確認"]);
