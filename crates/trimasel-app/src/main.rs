@@ -351,9 +351,12 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         None => run_vr(),
-        Some("--render-preview") => match args.get(1) {
-            Some(dir) => preview::render_preview(Path::new(dir)),
-            None => Err("--render-preview needs a folder".into()),
+        Some("--render-preview") => match &args[1..] {
+            [] => Err("--render-preview needs a folder".into()),
+            [dir] => preview::render_preview(Path::new(dir)),
+            [_, extra, ..] => Err(format!(
+                "unexpected argument {extra}. Quote folder paths that contain spaces."
+            )),
         },
         Some("--help" | "-h") => {
             print!("{HELP}");
