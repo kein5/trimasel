@@ -670,6 +670,15 @@ mod tests {
     }
 
     #[test]
+    fn startup_reports_a_blocked_model_source_without_network_access() {
+        let s = setup("blocked-source", BODY, false, None);
+        std::fs::create_dir_all(s.paths.models.join(spec().upstream_file_name)).unwrap();
+        assert!(s.services.check_at_startup().is_none());
+        assert!(matches!(s.services.model_status(), ModelStatus::Failed(_)));
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
     fn startup_finds_no_model_and_uses_no_network() {
         let s = setup("startup", BODY, false, None);
         assert_eq!(s.services.model_status(), ModelStatus::Checking);
