@@ -271,6 +271,15 @@ impl State {
         if !valid_token(token) {
             return Ok(());
         }
+        if self.next_seq == u64::MAX {
+            let mut items: Vec<_> = self.entries.iter_mut().collect();
+            items.sort_by(|a, b| a.1.seq.cmp(&b.1.seq).then_with(|| a.0.cmp(b.0)));
+            self.next_seq = 1;
+            for (_, entry) in items {
+                entry.seq = self.next_seq;
+                self.next_seq += 1;
+            }
+        }
         let seq = self.next_seq;
         self.next_seq += 1;
         let entry = self.entries.entry(token.to_owned()).or_insert(Entry {

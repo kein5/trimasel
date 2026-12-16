@@ -32,6 +32,31 @@ fn choices_survive_a_restart() {
 }
 
 #[test]
+fn recording_after_the_largest_sequence_preserves_eviction_order() {
+    let path = fake::temp_dir("store-sequence").join("overrides.json");
+    std::fs::write(
+        &path,
+        r#"{"format":"trimasel-overrides","version":1,"entries":[
+            {"token":"recent","prefer":"english","seq":18446744073709551615},
+            {"token":"old","prefer":"english","seq":1}
+        ]}"#,
+    )
+    .unwrap();
+    let mut store = OverrideStore::open(&path).unwrap();
+    store.set_capacity(2);
+    store.record("new", Language::Japanese).unwrap();
+    assert!(store.get("old").is_none());
+
+    let mut reopened = OverrideStore::open(&path).unwrap();
+    assert!(reopened.get("recent").unwrap().seq < reopened.get("new").unwrap().seq);
+    reopened.set_capacity(2);
+    reopened.record("latest", Language::English).unwrap();
+    assert!(reopened.get("recent").is_none());
+    assert_eq!(reopened.get("new").unwrap().prefer, Language::Japanese);
+    assert_eq!(reopened.get("latest").unwrap().prefer, Language::English);
+}
+
+#[test]
 fn damaged_files_are_reported_and_left_alone() {
     let dir = fake::temp_dir("store-damaged");
     for (name, body) in [
