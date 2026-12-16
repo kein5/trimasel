@@ -20,6 +20,7 @@ pub struct OverlayGeometry {
 }
 
 const MIN_CURVATURE: f32 = 1e-4;
+const UV_EDGE_TOLERANCE: f32 = 1e-6;
 
 impl OverlayGeometry {
     pub fn height_m(&self) -> f32 {
@@ -59,7 +60,6 @@ impl OverlayGeometry {
         let inv = self.pose.inverse();
         let o = inv.transform_point(ray.origin);
         let d = inv.transform_vector(ray.direction);
-        let half_h = self.height_m() / 2.0;
         let hit = match self.radius() {
             None => {
                 // Front side only: the ray must travel toward -Z.
@@ -89,7 +89,6 @@ impl OverlayGeometry {
                     return None;
                 }
                 let sq = disc.sqrt();
-                let half_angle = self.width_m / (2.0 * r);
                 let mut best = None;
                 for t in [(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)] {
                     if t <= 0.0 {
@@ -97,9 +96,6 @@ impl OverlayGeometry {
                     }
                     let p = o + d * t;
                     let theta = p.x.atan2(r - p.z);
-                    if theta.abs() > half_angle || p.y.abs() > half_h {
-                        continue;
-                    }
                     let n = Vec3::new(-theta.sin(), 0.0, theta.cos());
                     // The viewer side faces the cylinder axis.
                     if d.dot(n) >= 0.0 {
@@ -113,11 +109,12 @@ impl OverlayGeometry {
         };
         let (t, u, y, n) = hit;
         let v = 0.5 - y / self.height_m();
-        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+        let bounds = -UV_EDGE_TOLERANCE..=1.0 + UV_EDGE_TOLERANCE;
+        if !bounds.contains(&u) || !bounds.contains(&v) {
             return None;
         }
         Some(Hit {
-            uv: [u, v],
+            uv: [u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)],
             point: ray.at(t),
             normal: self.pose.transform_vector(n),
             distance: t,
