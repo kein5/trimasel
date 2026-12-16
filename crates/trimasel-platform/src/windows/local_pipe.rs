@@ -895,9 +895,11 @@ mod tests {
 
     #[test]
     fn missing_pipe_is_not_found() {
-        assert_eq!(
-            NamedPipeStream::connect(&unique("missing"), Duration::from_millis(200)).unwrap_err(),
-            TransportError::NotFound
-        );
+        for timeout in [Duration::ZERO, Duration::from_millis(200), Duration::MAX] {
+            assert_eq!(
+                NamedPipeStream::connect(&unique("missing"), timeout).unwrap_err(),
+                TransportError::NotFound
+            );
+        }
     }
 }

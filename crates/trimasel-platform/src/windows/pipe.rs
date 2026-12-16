@@ -228,12 +228,14 @@ mod tests {
 
     #[test]
     fn missing_pipe_is_not_found() {
-        let r = NamedPipeTransport.round_trip(
-            r"\\.\pipe\trimasel.test.does-not-exist",
-            b"x",
-            None,
-            Duration::from_millis(200),
-        );
-        assert_eq!(r, Err(TransportError::NotFound));
+        for timeout in [Duration::ZERO, Duration::from_millis(200), Duration::MAX] {
+            let r = NamedPipeTransport.round_trip(
+                r"\\.\pipe\trimasel.test.does-not-exist",
+                b"x",
+                None,
+                timeout,
+            );
+            assert_eq!(r, Err(TransportError::NotFound));
+        }
     }
 }
