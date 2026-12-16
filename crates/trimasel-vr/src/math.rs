@@ -41,11 +41,19 @@ impl Vec3 {
         self.dot(self).sqrt()
     }
 
-    /// Unit vector in the same direction, or `None` for a (near) zero
-    /// vector.
+    /// Unit vector in the same direction, or `None` for a near-zero vector
+    /// or one with non-finite components.
     pub fn normalized(self) -> Option<Self> {
         let len = self.length();
-        (len > 1e-6).then(|| self * (1.0 / len))
+        if len.is_finite() {
+            return (len > 1e-6).then(|| self * (1.0 / len));
+        }
+        if !self.is_finite() {
+            return None;
+        }
+        let scale = self.x.abs().max(self.y.abs()).max(self.z.abs());
+        let scaled = Self::new(self.x / scale, self.y / scale, self.z / scale);
+        Some(scaled * (1.0 / scaled.length()))
     }
 
     pub fn lerp(self, o: Self, t: f32) -> Self {
@@ -300,6 +308,20 @@ mod tests {
 
     fn close(a: Vec3, b: Vec3) -> bool {
         (a - b).length() < 1e-4
+    }
+
+    #[test]
+    fn normalization_preserves_large_finite_directions() {
+        let v = Vec3::new(f32::MAX, 0.0, -f32::MAX);
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(close(v.normalized().unwrap(), Vec3::new(d, 0.0, -d)));
+    }
+
+    #[test]
+    fn normalization_rejects_invalid_directions() {
+        for x in [0.0, 1e-7, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(Vec3::new(x, 0.0, 0.0).normalized(), None, "{x}");
+        }
     }
 
     #[test]
