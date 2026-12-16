@@ -379,6 +379,26 @@ fn dashboard_open_releases_presses_without_firing() {
 }
 
 #[test]
+fn a_held_trigger_must_be_released_after_reconnecting() {
+    let mut rig = Rig::new();
+    let hand = Hand::Right;
+    let g = rig.key('g');
+    rig.aim(hand, g);
+    rig.trigger(hand, 1.0);
+    rig.backend().frame.controllers[hand.index()].connected = false;
+    rig.trigger(hand, 0.0);
+    assert_eq!(rig.app.shown_view().unwrap().pressed[hand.index()], None);
+
+    rig.backend().frame.controllers[hand.index()].connected = true;
+    rig.trigger(hand, 1.0);
+    rig.trigger(hand, 0.0);
+    assert_eq!(rig.typed(), "", "reconnecting must not start a click");
+
+    rig.click(hand, g);
+    assert_eq!(rig.typed(), "g");
+}
+
+#[test]
 fn headset_standby_releases_presses_and_repeat() {
     let mut rig = Rig::new();
     let bs = rig.kind(KeyKind::Backspace);
