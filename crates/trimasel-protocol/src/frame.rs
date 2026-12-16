@@ -131,13 +131,20 @@ pub(crate) fn frame_bytes(frame: &str) -> io::Result<Vec<u8>> {
             "a frame cannot contain a raw newline",
         ));
     }
+    if frame.as_bytes().iter().all(u8::is_ascii_whitespace) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a frame cannot be empty or contain only ASCII whitespace",
+        ));
+    }
     let mut bytes = Vec::with_capacity(frame.len() + 1);
     bytes.extend_from_slice(frame.as_bytes());
     bytes.push(b'\n');
     Ok(bytes)
 }
 
-/// Writes and flushes one frame. A raw LF returns `InvalidInput` before any write.
+/// Writes and flushes one frame. Returns `InvalidInput` before writing if the
+/// frame is empty, contains only ASCII whitespace, or contains a raw LF.
 pub fn write_frame<W: Write>(out: &mut W, frame: &str) -> io::Result<()> {
     out.write_all(&frame_bytes(frame)?)?;
     out.flush()

@@ -134,7 +134,8 @@ impl<S: IpcStream> ProtocolClient<S> {
         self.send_frame(&message.encode())
     }
 
-    /// Sends one frame without validating JSON. A raw LF returns `InvalidInput`.
+    /// Sends one frame without validating JSON. Returns `InvalidInput` before writing
+    /// if the frame is empty, contains only ASCII whitespace, or contains a raw LF.
     pub fn send_frame(&self, frame: &str) -> io::Result<()> {
         self.shared.write_frame(frame)
     }
@@ -198,7 +199,8 @@ impl<S: IpcStream> Clone for ClientSender<S> {
 }
 
 impl<S: IpcStream> ClientSender<S> {
-    /// Sends one frame without validating JSON. A raw LF returns `InvalidInput`.
+    /// Sends one frame without validating JSON. Returns `InvalidInput` before writing
+    /// if the frame is empty, contains only ASCII whitespace, or contains a raw LF.
     pub fn send_frame(&self, frame: &str) -> io::Result<()> {
         self.shared.write_frame(frame)
     }
