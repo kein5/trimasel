@@ -355,6 +355,7 @@ mod tests {
         log: Arc<Mutex<Vec<String>>>,
         next: u64,
         buffers: HashMap<u64, String>,
+        delay: Option<AsyncDelay>,
     }
 
     impl Recorder {
@@ -445,16 +446,35 @@ mod tests {
             Ok(ConversionState::default())
         }
         fn next_async_delay(&self, _: SessionHandle) -> Option<AsyncDelay> {
-            None
+            self.delay
         }
         fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
-            Ok(None)
+            Ok(self.delay.take().map(|_| ConversionState::default()))
         }
     }
 
     fn shared() -> (SharedEngine, Arc<Mutex<Vec<String>>>) {
         let log = Arc::new(Mutex::new(Vec::new()));
         (SharedEngine::new(Box::new(Recorder::new(&log))), log)
+    }
+
+    #[test]
+    fn settling_an_idle_session_accepts_the_maximum_limit() {
+        let mut engine = Recorder::default();
+        let session = engine.create_session().unwrap();
+        assert_eq!(engine.settle_async(session, Duration::MAX), Ok(None));
+    }
+
+    #[test]
+    fn settling_skips_a_delay_that_exceeds_the_remaining_time() {
+        let mut engine = Recorder {
+            delay: Some(Duration::MAX),
+            ..Recorder::default()
+        };
+        let session = engine.create_session().unwrap();
+        let limit = Duration::from_millis(100);
+        assert_eq!(engine.settle_async(session, limit), Ok(None));
+        assert_eq!(engine.next_async_delay(session), Some(Duration::MAX));
     }
 
     #[test]

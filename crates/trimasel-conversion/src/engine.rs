@@ -123,11 +123,13 @@ pub trait ConversionEngine: Send {
         session: SessionHandle,
         limit: Duration,
     ) -> EngineResult<Option<ConversionState>> {
-        let deadline = std::time::Instant::now() + limit;
+        let start = std::time::Instant::now();
         let mut last = None;
         while let Some(delay) = self.next_async_delay(session) {
-            let now = std::time::Instant::now();
-            if now + delay > deadline {
+            if limit
+                .checked_sub(start.elapsed())
+                .is_none_or(|left| delay > left)
+            {
                 break;
             }
             std::thread::sleep(delay);
