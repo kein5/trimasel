@@ -124,13 +124,22 @@ impl<R: Read> FrameReader<R> {
     }
 }
 
-/// Writes one frame (`frame` must not contain a newline) in a single write.
-pub fn write_frame<W: Write>(out: &mut W, frame: &str) -> io::Result<()> {
-    debug_assert!(!frame.contains('\n'));
+pub(crate) fn frame_bytes(frame: &str) -> io::Result<Vec<u8>> {
+    if frame.contains('\n') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a frame cannot contain a raw newline",
+        ));
+    }
     let mut bytes = Vec::with_capacity(frame.len() + 1);
     bytes.extend_from_slice(frame.as_bytes());
     bytes.push(b'\n');
-    out.write_all(&bytes)?;
+    Ok(bytes)
+}
+
+/// Writes and flushes one frame. A raw LF returns `InvalidInput` before any write.
+pub fn write_frame<W: Write>(out: &mut W, frame: &str) -> io::Result<()> {
+    out.write_all(&frame_bytes(frame)?)?;
     out.flush()
 }
 
@@ -230,6 +239,18 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert!(got[0].is_err());
         assert_eq!(got[1], Ok("{}".to_owned()));
+    }
+
+    #[test]
+    fn write_frame_rejects_raw_newlines_before_writing() {
+        let mut out = Vec::new();
+        for frame in ["{}\n{}", "{}\r\n", "\n{}"] {
+            let err = write_frame(&mut out, frame).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert!(out.is_empty());
+        }
+        write_frame(&mut out, r#"{"text":"a\nb"}"#).unwrap();
+        assert_eq!(out, b"{\"text\":\"a\\nb\"}\n");
     }
 
     #[test]

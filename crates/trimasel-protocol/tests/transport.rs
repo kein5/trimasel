@@ -157,6 +157,12 @@ fn malformed_frames_on_the_wire_are_rejected() {
     let (rt, _events) = start(ServerConfig::default());
     let client = connect(&rt, true);
     hello(&client, "astarot-test");
+    for result in [
+        client.send_frame("{}\n{}"),
+        client.sender().send_frame("{}\r\n"),
+    ] {
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+    }
     client.send_bytes(b"\xff\xfe not utf-8\n").unwrap();
     client.send_frame("{ not json").unwrap();
     let mut huge = vec![b'x'; trimasel_protocol::frame::MAX_FRAME_BYTES + 10];

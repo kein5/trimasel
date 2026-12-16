@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use trimasel_platform::IpcStream;
 
-use crate::frame::FrameReader;
+use crate::frame::{FrameReader, frame_bytes};
 use crate::message::{ClientMessage, ServerMessage, WireMessage};
 
 /// What the client received.
@@ -65,10 +65,7 @@ impl<S: IpcStream> Shared<S> {
     }
 
     fn write_frame(&self, frame: &str) -> io::Result<()> {
-        let mut bytes = Vec::with_capacity(frame.len() + 1);
-        bytes.extend_from_slice(frame.as_bytes());
-        bytes.push(b'\n');
-        self.write(&bytes)
+        self.write(&frame_bytes(frame)?)
     }
 
     fn close(&self) {
@@ -137,7 +134,7 @@ impl<S: IpcStream> ProtocolClient<S> {
         self.send_frame(&message.encode())
     }
 
-    /// Sends one frame as given (for malformed-frame tests).
+    /// Sends one frame without validating JSON. A raw LF returns `InvalidInput`.
     pub fn send_frame(&self, frame: &str) -> io::Result<()> {
         self.shared.write_frame(frame)
     }
@@ -201,7 +198,7 @@ impl<S: IpcStream> Clone for ClientSender<S> {
 }
 
 impl<S: IpcStream> ClientSender<S> {
-    /// Sends one frame as given.
+    /// Sends one frame without validating JSON. A raw LF returns `InvalidInput`.
     pub fn send_frame(&self, frame: &str) -> io::Result<()> {
         self.shared.write_frame(frame)
     }
