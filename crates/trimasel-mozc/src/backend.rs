@@ -512,9 +512,16 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
     }
 
     fn delete_session(&mut self, handle: SessionHandle) -> EngineResult<()> {
-        let input = self.session_input(handle, input::CommandType::DeleteSession)?;
-        self.sessions.remove(&handle.0);
-        self.call(&input)?;
+        let id = self
+            .sessions
+            .remove(&handle.0)
+            .ok_or(EngineError::UnknownSession(handle))?
+            .id;
+        self.call(&Input {
+            r#type: input::CommandType::DeleteSession as i32,
+            id: Some(id),
+            ..Input::default()
+        })?;
         Ok(())
     }
 
