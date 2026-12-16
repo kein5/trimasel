@@ -393,12 +393,15 @@ impl State {
             fs::create_dir_all(dir)?;
         }
         let tmp = temp_path(path);
-        {
-            let mut f = fs::File::create(&tmp)?;
-            f.write_all(self.to_json().as_bytes())?;
-            f.sync_all()?;
+        let mut f = fs::File::create(&tmp)?;
+        let result = f
+            .write_all(self.to_json().as_bytes())
+            .and_then(|_| f.sync_all());
+        drop(f);
+        if let Err(e) = result.and_then(|_| fs::rename(&tmp, path)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
         }
-        fs::rename(&tmp, path)?;
         self.writes += 1;
         Ok(())
     }
