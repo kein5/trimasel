@@ -320,7 +320,7 @@ impl Settings {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("settings serialize to JSON")
+        serde_json::to_string_pretty(&self.clone().sanitized()).expect("settings serialize to JSON")
     }
 
     /// Writes the file atomically: a temporary file in the same folder is
