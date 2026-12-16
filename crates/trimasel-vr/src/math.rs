@@ -38,7 +38,10 @@ impl Vec3 {
     }
 
     pub fn length(self) -> f32 {
-        self.dot(self).sqrt()
+        let x = f64::from(self.x);
+        let y = f64::from(self.y);
+        let z = f64::from(self.z);
+        (x * x + y * y + z * z).sqrt() as f32
     }
 
     /// Unit vector in the same direction, or `None` for a near-zero vector
