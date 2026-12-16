@@ -233,6 +233,18 @@ mod tests {
     }
 
     #[test]
+    fn write_frame_rejects_raw_newlines_before_writing() {
+        let mut out = Vec::new();
+        for frame in ["{}\n{}", "{}\r\n", "\n{}"] {
+            let err = write_frame(&mut out, frame).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert!(out.is_empty());
+        }
+        write_frame(&mut out, r#"{"text":"a\nb"}"#).unwrap();
+        assert_eq!(out, b"{\"text\":\"a\\nb\"}\n");
+    }
+
+    #[test]
     fn write_frame_appends_newline() {
         let mut out = Vec::new();
         write_frame(&mut out, "{}").unwrap();
