@@ -461,11 +461,9 @@ impl Pages {
         let columns = PanelText::Small.columns();
         let mut pages = Self::new("", per_page);
         for line in text.split_inclusive('\n') {
-            let Some(start) = line
-                .find("https://")
-                .filter(|start| line[*start..].trim_end().len() > columns)
-            else {
-                pages.lines.extend(wrap_text(line, columns));
+            let wrapped = wrap_text(line, columns);
+            let Some(start) = line.find("https://").filter(|_| wrapped.len() > 1) else {
+                pages.lines.extend(wrapped);
                 continue;
             };
             let (label, url) = line.trim_end().split_at(start);
@@ -1300,6 +1298,8 @@ mod tests {
         let url = format!("https://example.org/{}/model.gguf", "a".repeat(100));
         for label in ["入手元：", "Source: "] {
             let prefix = "https://example.org/";
+            let short = format!("{label}{prefix}");
+            assert_eq!(Pages::consent(&short, 2).visible(), [short]);
             let address = format!(
                 "{prefix}{}",
                 "a".repeat(PanelText::Small.columns() - prefix.len())
