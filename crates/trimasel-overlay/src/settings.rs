@@ -393,6 +393,22 @@ mod tests {
     }
 
     #[test]
+    fn saving_nonfinite_placement_keeps_other_settings_readable() {
+        let d = temp_dir("nonfinite");
+        let path = d.join("config.json");
+        let mut s = Settings::default();
+        s.placement.distance_m = f32::NAN;
+        s.placement.width_m = f32::INFINITY;
+        s.placement.mode = PlacementMode::Controller;
+        s.save_atomic(&path).unwrap();
+
+        let mut expected = Settings::default();
+        expected.placement.mode = PlacementMode::Controller;
+        assert_eq!(Settings::load(&path).unwrap(), expected);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn verified_models_respect_explicit_choices_and_old_files_keep_defaults() {
         let old = Settings::from_json("{}").unwrap().conversion;
         assert_eq!(old.effective(false), ZenzSettings::default());
