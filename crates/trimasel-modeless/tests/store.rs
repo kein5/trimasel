@@ -32,30 +32,6 @@ fn choices_survive_a_restart() {
 }
 
 #[test]
-fn repeated_tokens_keep_the_latest_choice_before_eviction() {
-    let path = fake::temp_dir("store-repeated-token").join("overrides.json");
-    let text = r#"{"format":"trimasel-overrides","version":1,"entries":[
-        {"token":"make","prefer":"japanese","seq":8,"count":3},
-        {"token":"make","prefer":"english","seq":2,"count":7},
-        {"token":"Make","prefer":"english","seq":5},
-        {"token":"Make","prefer":"japanese","seq":5}
-    ]}"#;
-    std::fs::write(&path, text).unwrap();
-
-    let mut store = OverrideStore::open(&path).unwrap();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-    assert_eq!(store.len(), 2);
-    let choice = store.get("make").unwrap();
-    assert_eq!(
-        (choice.prefer, choice.seq, choice.count),
-        (Language::Japanese, 8, 3)
-    );
-    assert_eq!(store.get("Make").unwrap().prefer, Language::Japanese);
-    store.set_capacity(1);
-    assert!(store.get("make").is_some());
-}
-
-#[test]
 fn recording_after_the_largest_sequence_preserves_eviction_order() {
     let path = fake::temp_dir("store-sequence").join("overrides.json");
     std::fs::write(
@@ -78,6 +54,30 @@ fn recording_after_the_largest_sequence_preserves_eviction_order() {
     assert!(reopened.get("recent").is_none());
     assert_eq!(reopened.get("new").unwrap().prefer, Language::Japanese);
     assert_eq!(reopened.get("latest").unwrap().prefer, Language::English);
+}
+
+#[test]
+fn repeated_tokens_keep_the_latest_choice_before_eviction() {
+    let path = fake::temp_dir("store-repeated-token").join("overrides.json");
+    let text = r#"{"format":"trimasel-overrides","version":1,"entries":[
+        {"token":"make","prefer":"japanese","seq":8,"count":3},
+        {"token":"make","prefer":"english","seq":2,"count":7},
+        {"token":"Make","prefer":"english","seq":5},
+        {"token":"Make","prefer":"japanese","seq":5}
+    ]}"#;
+    std::fs::write(&path, text).unwrap();
+
+    let mut store = OverrideStore::open(&path).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(store.len(), 2);
+    let choice = store.get("make").unwrap();
+    assert_eq!(
+        (choice.prefer, choice.seq, choice.count),
+        (Language::Japanese, 8, 3)
+    );
+    assert_eq!(store.get("Make").unwrap().prefer, Language::Japanese);
+    store.set_capacity(1);
+    assert!(store.get("make").is_some());
 }
 
 #[test]
