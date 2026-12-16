@@ -581,9 +581,12 @@ impl Builder<'_> {
         }
         let height = strip.h / rows as f32;
         let size = self.theme.candidate_size.min(height * 0.75);
-        let mut chars = candidate.text.chars();
+        let mut chars = candidate.text.chars().peekable();
         for row in 0..rows {
-            let line: String = chars.by_ref().take(count.div_ceil(rows)).collect();
+            let mut line: String = chars.by_ref().take(count.div_ceil(rows)).collect();
+            while let Some(mark) = chars.next_if(|&c| matches!(c, '\u{3099}' | '\u{309a}')) {
+                line.push(mark);
+            }
             self.text(
                 Rect::new(x, strip.y + row as f32 * height, width, height),
                 &line,
