@@ -641,6 +641,22 @@ mod tests {
     }
 
     #[test]
+    fn unrepresentable_backoff_keeps_ascii_and_allows_manual_restart() {
+        let (mut engine, sw, clock) = setup();
+        engine.policy.backoff = vec![Duration::MAX];
+        *sw.allow_start.lock().unwrap() = false;
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        *sw.allow_start.lock().unwrap() = true;
+        clock.advance(Duration::from_secs(60));
+        let out = engine.send_key(s, 'x'.into()).unwrap();
+        assert_eq!(out.committed.as_deref(), Some("x"));
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 1);
+        engine.restart_now().unwrap();
+        assert!(engine.is_primary_active());
+    }
+
+    #[test]
     fn failed_initial_start_still_accepts_typing() {
         let (mut engine, sw, _clock) = setup();
         *sw.allow_start.lock().unwrap() = false;
