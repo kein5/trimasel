@@ -75,7 +75,8 @@ Install, upgrade, and uninstall follow from the layout:
 |---|---|
 | `zenz-v3.2-small-Q5_K_M.gguf` | `download` or `install_from_file` after verification. The name is the one Mozkey's scorer expects. |
 | `zenz-v3.2-small-gguf.ATTRIBUTION.txt` | Every successful install and every `check` that finds a verified model. |
-| `zenz-v3.2-small-Q5_K_M.gguf.part` | During a download only. |
+| `zenz-v3.2-small-gguf.ATTRIBUTION.txt.tmp` | `ModelStore` writes the attribution here before renaming it. Removing the model also deletes this file if a write was interrupted. |
+| `zenz-v3.2-small-Q5_K_M.gguf.part` | `download` and `install_from_file` use this temporary file for downloads and copies from other folders. |
 
 ### 3.4 Where the conversion server finds the model
 
@@ -215,7 +216,8 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 |---|---|
 | `zenz-v3.2-small-Q5_K_M.gguf` | 照合のあとに `download` または `install_from_file` が書きます。Mozkey のスコアラーが探す名前です。 |
 | `zenz-v3.2-small-gguf.ATTRIBUTION.txt` | 導入に成功したとき、および照合済みのモデルを見つけた `check` が書きます。 |
-| `zenz-v3.2-small-Q5_K_M.gguf.part` | ダウンロード中だけ存在します。 |
+| `zenz-v3.2-small-gguf.ATTRIBUTION.txt.tmp` | `ModelStore` は出典表記をこのファイルに書いてから名前を変更します。書き込みの中断で残った場合は、モデルの削除時にこのファイルも削除します。 |
+| `zenz-v3.2-small-Q5_K_M.gguf.part` | `download` によるダウンロードと、`install_from_file` による別のフォルダーからのコピーに使う一時ファイルです。 |
 
 ### 3.4 変換サーバーがモデルを見つける場所
 
