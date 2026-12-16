@@ -384,6 +384,19 @@ fn startup_ping_respects_the_endpoint_timeout() {
 }
 
 #[test]
+fn zero_startup_timeout_stops_after_one_failed_ping() {
+    let (mut engine, transport) = backend("ping-once");
+    transport
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(TransportError::NotFound));
+    assert!(matches!(engine.start(), Err(EngineError::Timeout)));
+    assert_eq!(transport.take().len(), 1);
+    assert!(engine.supervised_pids().is_empty());
+}
+
+#[test]
 fn startup_failure_releases_the_process_and_allows_retry() {
     let (mut engine, transport) = backend("retry");
     transport.reply(Output::default()); // ping

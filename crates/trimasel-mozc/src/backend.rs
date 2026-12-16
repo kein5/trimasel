@@ -215,7 +215,8 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
     }
 
     fn wait_for_endpoint(&self, server_pid: u32) -> EngineResult<String> {
-        let deadline = Instant::now() + self.config.startup_timeout;
+        let start = Instant::now();
+        let remaining = || self.config.startup_timeout.saturating_sub(start.elapsed());
         let ping = Input {
             r#type: input::CommandType::NoOperation as i32,
             ..Input::default()
@@ -241,7 +242,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
                     &endpoint,
                     &ping,
                     Some(server_pid),
-                    Duration::from_millis(500),
+                    remaining().min(Duration::from_millis(500)),
                 ) {
                     Ok(_) => return Ok(endpoint),
                     Err(TransportError::WrongServer { expected, actual }) => {
@@ -252,10 +253,14 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
                     Err(_) => {}
                 }
             }
-            if Instant::now() >= deadline {
+            let delay = remaining().min(Duration::from_millis(20));
+            if delay.is_zero() {
                 return Err(EngineError::Timeout);
             }
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(delay);
+            if remaining().is_zero() {
+                return Err(EngineError::Timeout);
+            }
         }
     }
 
