@@ -593,6 +593,62 @@ fn a_refusal_with_updated_text_restores_deletions_after_a_stale_field() {
 }
 
 #[test]
+fn older_acks_cannot_undo_a_newer_field_report() {
+    for accepted in [true, false] {
+        let mut h = Harness::new();
+        h.client(1, "astarot");
+        let mut open = open_msg("s1", "chat");
+        open.initial_text = "abcd".into();
+        h.open_with(1, open);
+        let first = commits(&h.key(Key::Backspace))[0].commit_id;
+        let second = commits(&h.key(Key::Backspace))[0].commit_id;
+        for (commit_id, accepted, text) in [
+            (second, true, Some("ab")),
+            (first, accepted, accepted.then_some("abc")),
+        ] {
+            let out = h.send(
+                1,
+                ClientMessage::CommitAck(CommitAck {
+                    session_id: "s1".into(),
+                    commit_id,
+                    accepted,
+                    updated_text: text.map(str::to_owned),
+                    updated_cursor_pos: None,
+                }),
+            );
+            assert!(out.messages.is_empty());
+        }
+        let edits = commits(&h.key(Key::Backspace));
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].text, "a");
+        assert_eq!(edits[0].cursor_pos, Some(1));
+    }
+}
+
+#[test]
+fn older_text_cannot_reenable_deletion_after_a_newer_refusal() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "abcd".into();
+    h.open_with(1, open);
+    let first = commits(&h.key(Key::Backspace))[0].commit_id;
+    let second = commits(&h.key(Key::Backspace))[0].commit_id;
+    h.ack(1, "s1", second, false);
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: first,
+            accepted: true,
+            updated_text: Some("abc".into()),
+            updated_cursor_pos: None,
+        }),
+    );
+    assert!(commits(&h.key(Key::Backspace)).is_empty());
+}
+
+#[test]
 fn both_delete_keys_collapse_a_reversed_selection_at_its_start() {
     for key in [Key::Backspace, Key::Delete] {
         let mut h = Harness::new();
