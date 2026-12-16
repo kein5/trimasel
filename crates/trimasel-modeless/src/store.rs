@@ -238,6 +238,9 @@ impl State {
                 .and_then(Value::as_u64)
                 .map_or(1, |c| u32::try_from(c).unwrap_or(u32::MAX));
             let seq = e.get("seq").and_then(Value::as_u64).unwrap_or(0);
+            if store.entries.get(token).is_some_and(|old| old.seq > seq) {
+                continue;
+            }
             store.next_seq = store.next_seq.max(seq.saturating_add(1));
             store
                 .entries

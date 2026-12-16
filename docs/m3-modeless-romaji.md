@@ -62,6 +62,7 @@ The composer appends committed text to the preceding context it sends to the eng
 ## 4. Local learning and "Clear learning history"
 
 - **What is stored**: the token (without edge punctuation, case kept, at most 64 characters) and the language you chose, with a count and a change order. Nothing else, and no time stamps.
+- If several entries name the same case-sensitive token, TRIMASEL keeps the language and count from the entry with the highest `seq` before applying the size limit. If the numbers tie, the last such entry wins.
 - **When it is written**: only when you commit a token whose language you chose yourself (`英 / あ`, or picking the other-language candidate). Choosing the default language again removes the entry. Typing alone never writes.
 - **Where**: `StoragePaths::overrides_file`, which is `%LOCALAPPDATA%\trimasel\profile\overrides.json` on Windows. The file is written atomically (temporary file, then rename). The default limit is 2,000 entries. Opening a larger file keeps the most recently changed entries in memory and leaves the file untouched until the next save. A damaged file is reported (`InvalidData`) and left untouched. `trimasel.exe` then keeps the choices of that run in memory only (`OverrideStore::in_memory_instead_of`).
 - **Effect**: a remembered token wins over every signal except the direct-input field hints. Remembered English words (letters only) also help segmentation, so after you teach `trimasel`, `trimaselde` splits as `trimasel` + `で`. A token that reads as romaji as a whole is still never split.
@@ -202,6 +203,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 ## 4. 端末内学習と「学習履歴を消去」
 
 - **保存する内容**: トークン（前後の記号を除き、大文字と小文字は区別、64文字まで）と、利用者が選んだ言語、選んだ回数、変更の順番。それ以外の内容や時刻は保存しません。
+- 同じトークンの記録が複数ある場合は大文字と小文字を区別し、件数の上限を適用する前に `seq` が最大の記録の言語と回数を残します。最大値が同じなら、ファイル内で最後にある記録を使います。
 - **書き込む時機**: 利用者が自分で言語を選んだトークン（`英 / あ`、またはもう一方の言語の候補を選択）を確定したときだけです。既定の言語を選び直すと記録を消します。打っただけでは書き込みません。
 - **保存場所**: `StoragePaths::overrides_file`。Windows では `%LOCALAPPDATA%\trimasel\profile\overrides.json` です。一時ファイルに書いてから名前を変える方法で、途中の状態を残さずに書き込みます。記録の上限は既定で 2,000 件です。上限を超えるファイルを開くと、変更の新しい記録から順にメモリーに残し、次の保存までファイルを書き換えません。壊れたファイルは `InvalidData` として報告し、書き換えません。このとき `trimasel.exe` は、その回の起動で選んだ内容をメモリー上だけに保持します（`OverrideStore::in_memory_instead_of`）。
 - **効果**: 記録したトークンは、直接入力の入力欄の種類を除くすべての手がかりより優先します。英語として覚えた語（英字だけのもの）は分割にも使うので、`trimasel` を英語と教えた後は、`trimaselde` を `trimasel` ＋ `で` に分けます。全体がローマ字として読めるトークンを分割しない点は変わりません。
