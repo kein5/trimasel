@@ -294,6 +294,18 @@ mod tests {
         };
         vr.set_texture(id, &image).unwrap();
         let before = vr.overlay(id).clone();
+        for (width, height) in [(1 << 31, 1 << 31), (0, 1), (1, 0)] {
+            let invalid = Texture {
+                width,
+                height,
+                rgba: &[],
+            };
+            assert!(matches!(
+                vr.set_texture(id, &invalid),
+                Err(VrError::Overlay(_))
+            ));
+            assert_eq!(vr.overlay(id), &before);
+        }
         for rgba in [&[1; 7][..], &[1; 9][..]] {
             assert!(vr.set_texture(id, &Texture { rgba, ..image }).is_err());
             assert_eq!(vr.overlay(id), &before);
