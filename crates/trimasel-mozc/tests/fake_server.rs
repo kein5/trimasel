@@ -64,6 +64,7 @@ impl ProcessSupervisor for FakeSupervisor {
 #[derive(Clone, Debug, Default)]
 struct FakeTransport {
     received: Arc<Mutex<Vec<Input>>>,
+    ping_timeout: Arc<Mutex<Option<Duration>>>,
     replies: Arc<Mutex<VecDeque<Reply>>>,
 }
 
@@ -88,11 +89,14 @@ impl IpcTransport for FakeTransport {
         _endpoint: &str,
         request: &[u8],
         expected_server_pid: Option<u32>,
-        _timeout: Duration,
+        timeout: Duration,
     ) -> Result<Vec<u8>, TransportError> {
         assert_eq!(expected_server_pid, Some(SERVER_PID));
         let input = Input::decode(request).expect("valid request");
         let kind = input.r#type();
+        if kind == CommandType::NoOperation {
+            *self.ping_timeout.lock().unwrap() = Some(timeout);
+        }
         self.received.lock().unwrap().push(input);
         if let Some(reply) = self.replies.lock().unwrap().pop_front() {
             return reply;
@@ -426,6 +430,41 @@ fn a_bad_reply_is_distinct_from_a_server_timeout() {
         Err(EngineError::Timeout)
     ));
     assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));
+}
+
+#[test]
+fn startup_ping_respects_the_endpoint_timeout() {
+    for limit in [Duration::MAX, Duration::ZERO, Duration::from_millis(50)] {
+        let mut config = MozcBackendConfig::new(
+            EngineFlavor::Mozkey,
+            "bundle".into(),
+            profile_dir("ping-timeout"),
+        );
+        config.startup_timeout = limit;
+        let transport = FakeTransport::default();
+        let mut engine = MozcIpcBackend::new(config, FakeSupervisor::default(), transport.clone());
+        engine.start().unwrap();
+        let timeout = transport.ping_timeout.lock().unwrap().unwrap();
+        if limit == Duration::MAX {
+            assert_eq!(timeout, Duration::from_millis(500));
+        } else {
+            assert!(timeout <= limit);
+        }
+        assert_eq!(engine.health(), EngineHealth::Ready);
+    }
+}
+
+#[test]
+fn zero_startup_timeout_stops_after_one_failed_ping() {
+    let (mut engine, transport) = backend("ping-once");
+    transport
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(TransportError::NotFound));
+    assert!(matches!(engine.start(), Err(EngineError::Timeout)));
+    assert_eq!(transport.take().len(), 1);
+    assert!(engine.supervised_pids().is_empty());
 }
 
 #[test]
