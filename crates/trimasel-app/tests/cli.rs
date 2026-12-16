@@ -30,3 +30,19 @@ fn invalid_arguments_report_the_problem_on_stderr() {
         assert!(String::from_utf8_lossy(&out.stderr).contains(reason));
     }
 }
+
+#[test]
+fn preview_rejects_extra_arguments_before_creating_the_folder() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("preview-{}", std::process::id()));
+    let out = Command::new(env!("CARGO_BIN_EXE_trimasel"))
+        .arg("--render-preview")
+        .arg(&dir)
+        .arg("screens")
+        .output()
+        .unwrap();
+    assert!(!dir.exists());
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unexpected argument screens"));
+}
