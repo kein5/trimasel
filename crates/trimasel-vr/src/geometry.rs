@@ -170,6 +170,28 @@ mod tests {
     }
 
     #[test]
+    fn rays_at_the_boundary_hit_but_rays_beyond_it_miss() {
+        for curvature in [0.0, 0.1, 0.25] {
+            let g = geometry(curvature);
+            let eye = g.pose.transform_point(Vec3::new(0.0, 0.1, 0.6));
+            for uv in [[0.0, 0.5], [1.0, 0.5], [0.5, 0.0], [0.5, 1.0]] {
+                let ray = g.ray_to_uv(eye, uv).unwrap();
+                let hit = g
+                    .intersect(&ray)
+                    .unwrap_or_else(|| panic!("{curvature} {uv:?}"));
+                for (actual, expected) in hit.uv.into_iter().zip(uv) {
+                    assert!((0.0..=1.0).contains(&actual));
+                    assert!((actual - expected).abs() < 1e-5);
+                }
+            }
+            for uv in [[-0.001, 0.5], [1.001, 0.5], [0.5, -0.001], [0.5, 1.001]] {
+                let ray = g.ray_to_uv(eye, uv).unwrap();
+                assert!(g.intersect(&ray).is_none(), "{curvature} {uv:?}");
+            }
+        }
+    }
+
+    #[test]
     fn misses_outside_and_from_behind() {
         let g = geometry(0.0);
         let eye = g.pose.transform_point(Vec3::new(0.0, 0.0, 0.6));
