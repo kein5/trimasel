@@ -33,6 +33,11 @@ impl StoragePaths {
         }
     }
 
+    #[cfg(windows)]
+    fn from_local_app_data(base: &Path) -> io::Result<Self> {
+        Ok(Self::under(base.join("trimasel")))
+    }
+
     /// Default layout for the current user: `%LOCALAPPDATA%\trimasel` on
     /// Windows, `$XDG_DATA_HOME/trimasel` (or `~/.local/share/trimasel`)
     /// elsewhere, with the config file under `$XDG_CONFIG_HOME/trimasel`.
@@ -42,7 +47,7 @@ impl StoragePaths {
             let base = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
                 io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is not set")
             })?;
-            Ok(Self::under(PathBuf::from(base).join("trimasel")))
+            Self::from_local_app_data(Path::new(&base))
         }
         #[cfg(not(windows))]
         {
@@ -201,6 +206,15 @@ mod tests {
         );
         assert_eq!(p.models, Path::new("r").join("models"));
         assert_eq!(p.config_file, Path::new("r").join("config.json"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_default_rejects_paths_relative_to_the_working_directory() {
+        for base in ["", "data", r"C:data", r"\data"] {
+            let err = StoragePaths::from_local_app_data(Path::new(base)).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{base:?}");
+        }
     }
 
     #[cfg(windows)]
