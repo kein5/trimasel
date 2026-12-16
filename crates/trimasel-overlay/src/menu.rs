@@ -1371,6 +1371,14 @@ mod tests {
             total: 100,
         });
         assert_eq!(panel(&m).items[ITEM_MODEL].detail, "ダウンロード中 42%");
+        for (received, total, expected) in [
+            (0, 0, "ダウンロード中 0%"),
+            (1 << 62, 1 << 63, "ダウンロード中 50%"),
+            (u64::MAX, u64::MAX, "ダウンロード中 100%"),
+        ] {
+            *fake.0.status.borrow_mut() = Some(ModelStatus::Downloading { received, total });
+            assert_eq!(panel(&m).items[ITEM_MODEL].detail, expected);
+        }
         *fake.0.status.borrow_mut() = Some(ModelStatus::Ready { active: true });
         let p = panel(&m);
         assert_eq!(p.items[ITEM_MODEL].detail, "モデル照合済み");
@@ -1411,6 +1419,7 @@ mod tests {
 
     #[test]
     fn a_download_starts_only_from_the_accept_button_after_the_last_page() {
+        assert_eq!(megabytes(u64::MAX), "18446744073709.6 MB");
         let (mut m, fake) = menu();
         m.toggle();
         m.click(Target::MenuItem(ITEM_MODEL));

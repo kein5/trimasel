@@ -233,6 +233,7 @@ mod tests {
 
     #[test]
     fn megabytes_rounds_to_one_decimal() {
+        assert_eq!(megabytes(u64::MAX), "18446744073709.6 MB");
         assert_eq!(megabytes(73_871_936), "73.9 MB");
         assert_eq!(megabytes(49_999), "0.0 MB");
         assert_eq!(megabytes(50_000), "0.1 MB");
