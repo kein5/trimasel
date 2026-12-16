@@ -449,7 +449,7 @@ mod tests {
             self.delay
         }
         fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
-            Ok(None)
+            Ok(self.delay.take().map(|_| ConversionState::default()))
         }
     }
 
@@ -472,7 +472,9 @@ mod tests {
             ..Recorder::default()
         };
         let session = engine.create_session().unwrap();
-        assert_eq!(engine.settle_async(session, Duration::ZERO), Ok(None));
+        let limit = Duration::from_millis(100);
+        assert_eq!(engine.settle_async(session, limit), Ok(None));
+        assert_eq!(engine.next_async_delay(session), Some(Duration::MAX));
     }
 
     #[test]
