@@ -41,11 +41,19 @@ impl Vec3 {
         self.dot(self).sqrt()
     }
 
-    /// Unit vector in the same direction, or `None` for a (near) zero
-    /// vector.
+    /// Unit vector in the same direction, or `None` for a near-zero vector
+    /// or one with non-finite components.
     pub fn normalized(self) -> Option<Self> {
         let len = self.length();
-        (len > 1e-6).then(|| self * (1.0 / len))
+        if len.is_finite() {
+            return (len > 1e-6).then(|| self * (1.0 / len));
+        }
+        if !self.is_finite() {
+            return None;
+        }
+        let scale = self.x.abs().max(self.y.abs()).max(self.z.abs());
+        let scaled = Self::new(self.x / scale, self.y / scale, self.z / scale);
+        Some(scaled * (1.0 / scaled.length()))
     }
 
     pub fn lerp(self, o: Self, t: f32) -> Self {
