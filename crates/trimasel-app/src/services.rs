@@ -228,7 +228,7 @@ impl AppServices {
             }
             Err(e) => {
                 eprintln!("trimasel: the model folder could not be checked: {e}");
-                (ModelStatus::Missing, None)
+                (ModelStatus::Failed(format!("file error: {e}")), None)
             }
         };
         inner.set_status(status);

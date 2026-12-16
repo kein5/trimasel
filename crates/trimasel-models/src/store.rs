@@ -283,7 +283,7 @@ fn model_file_exists(path: &Path) -> io::Result<bool> {
         Ok(meta) if meta.is_file() => Ok(true),
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "the model destination is not a regular file",
+            "the destination is not a regular file",
         )),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
@@ -374,7 +374,7 @@ impl ModelStore {
             });
         }
         let placed = self.folder.join(spec.upstream_file_name);
-        if placed.is_file() {
+        if model_file_exists(&placed)? {
             return Ok(match verify_file(spec, &placed)? {
                 Ok(()) => {
                     fs::rename(&placed, &path)?;
