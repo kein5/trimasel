@@ -64,6 +64,17 @@ fn sample(layout: &Layout, name: &str) -> KeyboardView {
 }
 
 #[test]
+fn beam_opacity_scales_the_fade_and_edges_without_changing_rgb() {
+    for (alpha, top, bottom, edge) in [(255, 40, 190, 63), (128, 20, 95, 32), (0, 0, 0, 0)] {
+        let beam = trimasel_ui::beam_image(trimasel_ui::Color::rgba(10, 20, 30, alpha), 3, 2);
+        assert_eq!(beam.pixel(1, 0), [10, 20, 30, top]);
+        assert_eq!(beam.pixel(1, 1), [10, 20, 30, bottom]);
+        assert_eq!(beam.pixel(0, 1), [10, 20, 30, edge]);
+        assert_eq!(beam.pixel(2, 1), [10, 20, 30, edge]);
+    }
+}
+
+#[test]
 fn scene_snapshots_match_golden_files() {
     let layout = Layout::standard();
     let (theme, strings) = (Theme::default(), Strings::japanese());
