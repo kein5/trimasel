@@ -202,7 +202,8 @@ impl State {
             Err(e) => return Err(e),
         };
         let invalid = |m: String| io::Error::new(io::ErrorKind::InvalidData, m);
-        let doc = json::parse(&text).map_err(|e| invalid(format!("{}: {e}", path.display())))?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let doc = json::parse(text).map_err(|e| invalid(format!("{}: {e}", path.display())))?;
         if doc.get("format").and_then(Value::as_str) != Some(FILE_FORMAT) {
             return Err(invalid(format!(
                 "{} is not an override file",

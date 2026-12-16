@@ -105,6 +105,27 @@ fn opening_an_oversized_store_keeps_the_latest_choices_without_rewriting_it() {
 }
 
 #[test]
+fn opening_a_bom_prefixed_store_preserves_choices_until_the_next_save() {
+    let path = fake::temp_dir("store-bom").join("overrides.json");
+    let mut store = OverrideStore::open(&path).unwrap();
+    store.record("kana", Language::English).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let marked = format!("\u{feff}{saved}");
+    std::fs::write(&path, &marked).unwrap();
+
+    let mut reopened = OverrideStore::open(&path).unwrap();
+    assert_eq!(reopened.get("kana").unwrap().prefer, Language::English);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), marked);
+    reopened.record("sora", Language::Japanese).unwrap();
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .starts_with('\u{feff}')
+    );
+    assert_eq!(OverrideStore::open(&path).unwrap().len(), 2);
+}
+
+#[test]
 fn damaged_files_are_reported_and_left_alone() {
     let dir = fake::temp_dir("store-damaged");
     for (name, body) in [
@@ -116,6 +137,11 @@ fn damaged_files_are_reported_and_left_alone() {
             "leading-zero.json",
             r#"{"format": "trimasel-overrides", "version": 01, "entries": []}"#,
         ),
+        (
+            "double-bom.json",
+            "\u{feff}\u{feff}{\"format\":\"trimasel-overrides\",\"version\":1,\"entries\":[]}",
+        ),
+        ("bom-garbage.json", "\u{feff}not json"),
         ("garbage.json", "not json"),
         (
             "other.json",
