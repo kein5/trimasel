@@ -194,7 +194,7 @@ pub fn detect(core: &str) -> Option<Syntax> {
     if core.chars().count() > 1 && (core.starts_with('#') || core.starts_with('＃')) {
         return Some(Syntax::Tag);
     }
-    let host = core.split(['/', ':']).next().unwrap_or(core);
+    let host = core.split(['/', ':', '?', '#']).next().unwrap_or(core);
     if looks_like_host(host) {
         return Some(Syntax::Url);
     }
@@ -239,6 +239,9 @@ mod tests {
             ("www.example.com", Some(Syntax::Url)),
             ("example.co.jp/path", Some(Syntax::Url)),
             ("github.com", Some(Syntax::Url)),
+            ("example.com?q=1", Some(Syntax::Url)),
+            ("example.jp#kana", Some(Syntax::Url)),
+            ("hai.sorede?demo", None),
             ("name@example.com", Some(Syntax::Email)),
             ("@kein", Some(Syntax::Mention)),
             ("#vrchat", Some(Syntax::Tag)),
