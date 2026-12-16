@@ -62,7 +62,7 @@ Install, upgrade, and uninstall follow from the layout:
 1. At startup with the Mozkey scorer present, the app calls `ModelStore::check(&ZENZ_V3_2_SMALL)` on `StoragePaths::models`. It reads local files only. `Missing` or `Invalid` keeps Zenz off; Japanese input works without it. `check` also deletes a leftover `.part` file, renames a file you placed under its source name (`ggml-model-Q5_K_M.gguf`), and restores a missing attribution file.
 2. When you open the Zenz setting, the app shows `ModelStore::consent_request(spec).dialog(lang)`: model name, author, exact size (`73,871,936` bytes), SHA-256, source URL pinned to revision `ef3e66e`, license with link, destination folder, and the full attribution text.
 3. Only the dialog's accept button calls `ConsentRequest::accept`, which returns the `Consent` that `ModelStore::download` requires. The consent covers the model and destination folder shown in the dialog. If the folder path differs, the store rejects the request before creating a folder or contacting the server.
-4. `download` writes to `zenz-v3.2-small-Q5_K_M.gguf.part`, stops early when the server announces another size or sends more bytes than pinned, and checks size and SHA-256 before renaming the file into place. A mismatch, an error, or a cancel deletes the partial file; a model that was installed before stays in place.
+4. `download` writes to `zenz-v3.2-small-Q5_K_M.gguf.part`, stops early when the server announces another size or sends more bytes than pinned, and checks size and SHA-256 before renaming the file into place. If verification fails, the transfer fails or you cancel before the rename, TRIMASEL tries to delete its own partial file and leaves the previous model in place.
 5. The attribution file `zenz-v3.2-small-gguf.ATTRIBUTION.txt` (English and Japanese) is written next to the model.
 
 ### 3.2 Without network access
@@ -76,7 +76,7 @@ Install, upgrade, and uninstall follow from the layout:
 | `zenz-v3.2-small-Q5_K_M.gguf` | `download` or `install_from_file` after verification. The name is the one Mozkey's scorer expects. |
 | `zenz-v3.2-small-gguf.ATTRIBUTION.txt` | Every successful install and every `check` that finds a verified model. |
 | `zenz-v3.2-small-gguf.ATTRIBUTION.txt.tmp` | `ModelStore` writes the attribution here before renaming it. Removing the model also deletes this file if a write was interrupted. |
-| `zenz-v3.2-small-Q5_K_M.gguf.part` | `download` and `install_from_file` use this temporary file for downloads and copies from other folders. |
+| `zenz-v3.2-small-Q5_K_M.gguf.part` | `download` and `install_from_file` create this file exclusively. If it exists, a new download or copy stops before overwriting it. After an interruption, run `check` when no transfer is active to remove the leftover file before retrying. |
 
 ### 3.4 Where the conversion server finds the model
 
@@ -203,7 +203,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 1. Mozkey のスコアラーがある場合、起動時にアプリは `StoragePaths::models` に対して `ModelStore::check(&ZENZ_V3_2_SMALL)` を呼びます。読むのはローカルのファイルだけです。`Missing` または `Invalid` のときは Zenz を無効のままにし、日本語入力は Zenz なしで動きます。`check` は、残っていた `.part` ファイルの削除、入手元の名前（`ggml-model-Q5_K_M.gguf`）で置かれたファイルの名前の変更、欠けた帰属表示ファイルの書き直しも行います。
 2. Zenz の設定を開くと、アプリは `ModelStore::consent_request(spec).dialog(lang)` を表示します。モデル名、作者、正確なサイズ（`73,871,936`バイト）、SHA-256、リビジョン `ef3e66e` に固定した入手元 URL、ライセンスとそのリンク、保存先、帰属表示の全文です。
 3. `ModelStore::download` に必要な `Consent` を返す `ConsentRequest::accept` は、ダイアログの承諾ボタンだけが呼びます。同意の対象は画面に表示したモデルと保存先です。保存先のパスが異なる場合は、フォルダーを作成したりサーバーに接続したりする前に処理を中止します。
-4. `download` は `zenz-v3.2-small-Q5_K_M.gguf.part` に書き込みます。サーバーが別のサイズを告げたときや、固定したサイズより多く送ってきたときは途中で止めます。サイズと SHA-256 を確かめてから正式な名前に変えます。一致しないとき、失敗したとき、取り消したときは途中のファイルを削除し、それまで導入していたモデルはそのまま残します。
+4. `download` は `zenz-v3.2-small-Q5_K_M.gguf.part` に書き込みます。サーバーが別のサイズを告げたときや、固定したサイズより多く送ってきたときは途中で止めます。サイズと SHA-256 を確かめてから正式な名前に変えます。名前を変える前に照合や転送に失敗した場合や取り消した場合、TRIMASEL はその転送で作った一時ファイルの削除を試み、それまで導入していたモデルはそのまま残します。
 5. モデルの隣に帰属表示ファイル `zenz-v3.2-small-gguf.ATTRIBUTION.txt`（英語と日本語）を書きます。
 
 ### 3.2 ネットワークにつながらない場合
@@ -217,7 +217,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 | `zenz-v3.2-small-Q5_K_M.gguf` | 照合のあとに `download` または `install_from_file` が書きます。Mozkey のスコアラーが探す名前です。 |
 | `zenz-v3.2-small-gguf.ATTRIBUTION.txt` | 導入に成功したとき、および照合済みのモデルを見つけた `check` が書きます。 |
 | `zenz-v3.2-small-gguf.ATTRIBUTION.txt.tmp` | `ModelStore` は出典表記をこのファイルに書いてから名前を変更します。書き込みの中断で残った場合は、モデルの削除時にこのファイルも削除します。 |
-| `zenz-v3.2-small-Q5_K_M.gguf.part` | `download` によるダウンロードと、`install_from_file` による別のフォルダーからのコピーに使う一時ファイルです。 |
+| `zenz-v3.2-small-Q5_K_M.gguf.part` | `download` と `install_from_file` はこの一時ファイルを排他的に作成します。既にある場合、新しいダウンロードやコピーは上書きせずに停止します。中断後は転送が行われていないことを確認し、`check` で残ったファイルを削除してから再試行します。 |
 
 ### 3.4 変換サーバーがモデルを見つける場所
 
