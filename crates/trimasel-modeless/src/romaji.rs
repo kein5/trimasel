@@ -318,7 +318,7 @@ fn steps(s: &[char], i: usize, completion: Completion) -> Vec<Step> {
     if completion == Completion::AllowPending {
         let rest = &s[i..];
         let doubled_start = rest.len() == 2 && SOKUON.contains(&rest[0]) && rest[0] == rest[1];
-        if is_syllable_start(rest) || doubled_start {
+        if is_syllable_start(rest) || doubled_start || rest == ['t', 'c'] {
             out.push(Step {
                 len: n - i,
                 kana: "",
@@ -379,6 +379,10 @@ mod tests {
         assert_eq!((r.morae, r.pending), (1, 1));
         let r = read("kitt", Completion::AllowPending).unwrap();
         assert_eq!(r.kana, "きっt");
+        assert_eq!(read("yatc", Completion::Complete), None);
+        let r = read("yatc", Completion::AllowPending).unwrap();
+        assert_eq!(r.kana, "やtc");
+        assert_eq!((r.morae, r.pending), (1, 2));
         let r = read("kan", Completion::AllowPending).unwrap();
         assert_eq!((r.morae, r.pending), (1, 1));
         assert_eq!(read("kan", Completion::Complete).unwrap().kana, "かん");
