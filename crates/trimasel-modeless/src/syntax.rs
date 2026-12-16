@@ -215,13 +215,9 @@ pub fn detect(core: &str) -> Option<Syntax> {
         || chars
             .windows(3)
             .any(|w| w[1] == ':' && w[0].is_ascii_alphanumeric() && w[2].is_ascii_alphanumeric())
-        || chars.windows(3).any(|w| {
-            // `a.b` between letters is a sentence end typed without a space
-            // only when both sides are lowercase words; `.` next to a digit
-            // or uppercase letter is code (`file.txt` is caught as a
-            // non-romaji word anyway).
-            w[1] == '.' && w[0].is_ascii_digit() && w[2].is_ascii_alphabetic()
-        });
+        || chars
+            .windows(3)
+            .any(|w| w[1] == '.' && w[0].is_ascii_digit() && w[2].is_ascii_alphabetic());
     if camel || letters_then_digits || code {
         return Some(Syntax::Identifier);
     }
@@ -250,6 +246,11 @@ mod tests {
             ("~/notes", Some(Syntax::Path)),
             ("foo_bar", Some(Syntax::Identifier)),
             ("fooBar", Some(Syntax::Identifier)),
+            ("3.txt", Some(Syntax::Identifier)),
+            ("3.TXT", Some(Syntax::Identifier)),
+            ("hai.3ji", None),
+            ("hai.Sorede", None),
+            ("VR.chat", None),
             ("user123", Some(Syntax::Identifier)),
             ("a=b", Some(Syntax::Identifier)),
             ("v1.2", Some(Syntax::Version)),
