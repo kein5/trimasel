@@ -95,6 +95,9 @@ pub fn parse_https_url(url: &str) -> Option<HttpsUrl<'_>> {
     }
     let rest = &url[scheme_end + 3..];
     let rest = rest.split('#').next().unwrap_or_default();
+    if rest.contains('\0') {
+        return None;
+    }
     let authority_end = rest.find(['/', '?']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(authority_end);
     if authority.is_empty() || authority.contains('@') {
