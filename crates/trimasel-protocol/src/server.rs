@@ -599,7 +599,8 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         if open.anchor_pose.is_some_and(|p| !p.is_valid()) {
             return reject(
                 out,
-                "anchor_pose has a non-finite number or a zero quaternion".into(),
+                "anchor_pose requires finite components and a quaternion squared norm above 1e-12"
+                    .into(),
             );
         }
         let field = match FieldText::new(&open.initial_text, open.cursor_pos, open.selection_end) {

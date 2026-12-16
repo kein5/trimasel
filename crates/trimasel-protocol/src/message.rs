@@ -138,7 +138,8 @@ pub struct AnchorPose {
 }
 
 impl AnchorPose {
-    /// `true` when every number is finite and the quaternion is not zero.
+    /// `true` when all components are finite and the quaternion's squared
+    /// norm exceeds `1e-12`. Clients should send a unit quaternion.
     pub fn is_valid(&self) -> bool {
         let finite = self
             .position
