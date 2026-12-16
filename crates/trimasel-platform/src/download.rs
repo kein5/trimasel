@@ -86,6 +86,13 @@ pub struct HttpsUrl<'a> {
     pub path_and_query: &'a str,
 }
 
+fn parse_port(port: &str) -> Option<u16> {
+    if !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    port.parse().ok()
+}
+
 /// Splits an absolute `https://` URL. Returns `None` for other schemes,
 /// URLs with user information, an empty host, or an invalid port.
 pub fn parse_https_url(url: &str) -> Option<HttpsUrl<'_>> {
@@ -105,14 +112,14 @@ pub fn parse_https_url(url: &str) -> Option<HttpsUrl<'_>> {
         let host = &v6[..close];
         let after = &v6[close + 1..];
         let port = match after.strip_prefix(':') {
-            Some(p) => p.parse().ok()?,
+            Some(p) => parse_port(p)?,
             None if after.is_empty() => 443,
             None => return None,
         };
         (host, port)
     } else {
         match authority.rsplit_once(':') {
-            Some((h, p)) => (h, p.parse().ok()?),
+            Some((h, p)) => (h, parse_port(p)?),
             None => (authority, 443),
         }
     };
