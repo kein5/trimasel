@@ -505,7 +505,11 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
         let mut on = Self::command(session_command::CommandType::TurnOnIme);
         on.composition_mode = Some(CompositionMode::Hiragana as i32);
         if let Err(e) = self.send_command(handle, on) {
-            self.sessions.remove(&handle.0);
+            if e.is_backend_failure() {
+                self.sessions.remove(&handle.0);
+            } else {
+                let _ = self.delete_session(handle);
+            }
             return Err(e);
         }
         Ok(handle)
