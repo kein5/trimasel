@@ -59,7 +59,7 @@ Install, upgrade, and uninstall follow from the layout:
 
 ### 3.1 Flow
 
-1. At startup with the Mozkey scorer present, the app calls `ModelStore::check(&ZENZ_V3_2_SMALL)` on `StoragePaths::models`. It reads local files only. `Missing` or `Invalid` keeps Zenz off; Japanese input works without it. `check` also deletes a leftover `.part` file, renames a file you placed under its source name (`ggml-model-Q5_K_M.gguf`), and restores a missing attribution file.
+1. At startup with the Mozkey scorer present, the app calls `ModelStore::check(&ZENZ_V3_2_SMALL)` on `StoragePaths::models`. It reads local files only. `Missing` or `Invalid` keeps Zenz off; Japanese input works without it. `check` also deletes a leftover `.part` file, renames a file you placed under its source name (`ggml-model-Q5_K_M.gguf`), and restores a missing attribution file. If a directory occupies the model file path, `check` reports a file error and `download` stops before contacting the server.
 2. When you open the Zenz setting, the app shows `ModelStore::consent_request(spec).dialog(lang)`: model name, author, exact size (`73,871,936` bytes), SHA-256, source URL pinned to revision `ef3e66e`, license with link, destination folder, and the full attribution text.
 3. Only the dialog's accept button calls `ConsentRequest::accept`, which returns the `Consent` that `ModelStore::download` requires. The consent covers the model and destination folder shown in the dialog. If the folder path differs, the store rejects the request before creating a folder or contacting the server.
 4. `download` writes to `zenz-v3.2-small-Q5_K_M.gguf.part`, stops early when the server announces another size or sends more bytes than pinned, and checks size and SHA-256 before renaming the file into place. A mismatch, an error, or a cancel deletes the partial file; a model that was installed before stays in place.
@@ -200,7 +200,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 ### 3.1 流れ
 
-1. Mozkey のスコアラーがある場合、起動時にアプリは `StoragePaths::models` に対して `ModelStore::check(&ZENZ_V3_2_SMALL)` を呼びます。読むのはローカルのファイルだけです。`Missing` または `Invalid` のときは Zenz を無効のままにし、日本語入力は Zenz なしで動きます。`check` は、残っていた `.part` ファイルの削除、入手元の名前（`ggml-model-Q5_K_M.gguf`）で置かれたファイルの名前の変更、欠けた帰属表示ファイルの書き直しも行います。
+1. Mozkey のスコアラーがある場合、起動時にアプリは `StoragePaths::models` に対して `ModelStore::check(&ZENZ_V3_2_SMALL)` を呼びます。読むのはローカルのファイルだけです。`Missing` または `Invalid` のときは Zenz を無効のままにし、日本語入力は Zenz なしで動きます。`check` は、残っていた `.part` ファイルの削除、入手元の名前（`ggml-model-Q5_K_M.gguf`）で置かれたファイルの名前の変更、欠けた帰属表示ファイルの書き直しも行います。保存先にモデルファイルと同名のフォルダーがあると、`check` はファイルエラーを返し、`download` はサーバーに接続する前に処理を中止します。
 2. Zenz の設定を開くと、アプリは `ModelStore::consent_request(spec).dialog(lang)` を表示します。モデル名、作者、正確なサイズ（`73,871,936`バイト）、SHA-256、リビジョン `ef3e66e` に固定した入手元 URL、ライセンスとそのリンク、保存先、帰属表示の全文です。
 3. `ModelStore::download` に必要な `Consent` を返す `ConsentRequest::accept` は、ダイアログの承諾ボタンだけが呼びます。同意の対象は画面に表示したモデルと保存先です。保存先のパスが異なる場合は、フォルダーを作成したりサーバーに接続したりする前に処理を中止します。
 4. `download` は `zenz-v3.2-small-Q5_K_M.gguf.part` に書き込みます。サーバーが別のサイズを告げたときや、固定したサイズより多く送ってきたときは途中で止めます。サイズと SHA-256 を確かめてから正式な名前に変えます。一致しないとき、失敗したとき、取り消したときは途中のファイルを削除し、それまで導入していたモデルはそのまま残します。

@@ -278,6 +278,18 @@ fn verify_file(spec: &ModelSpec, path: &Path) -> io::Result<Result<(), Mismatch>
     Ok(Ok(()))
 }
 
+fn model_file_exists(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(true),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the model destination is not a regular file",
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn same_folder(a: &Path, b: &Path) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
@@ -355,7 +367,7 @@ impl ModelStore {
             _ => {}
         }
         let path = self.model_path(spec);
-        if path.is_file() {
+        if model_file_exists(&path)? {
             return Ok(match verify_file(spec, &path)? {
                 Ok(()) => ModelState::Ready(self.ready(spec)?),
                 Err(mismatch) => ModelState::Invalid { path, mismatch },
@@ -396,6 +408,8 @@ impl ModelStore {
         }
         let spec = consent.spec();
         fs::create_dir_all(&self.folder)?;
+        let dest = self.model_path(spec);
+        model_file_exists(&dest)?;
         let mut receiver = Receiver {
             part: PartFile::create(self.partial_path(spec), spec.size)?,
             expected: spec.size,
@@ -411,7 +425,7 @@ impl ModelStore {
             return Err(e);
         }
         result.map_err(InstallError::Download)?;
-        receiver.part.commit(spec, &self.model_path(spec))?;
+        receiver.part.commit(spec, &dest)?;
         Ok(self.ready(spec)?)
     }
 
