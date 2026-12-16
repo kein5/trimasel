@@ -184,6 +184,26 @@ fn rejected_history_clear_still_requests_prediction_clear() {
 }
 
 #[test]
+fn prediction_timeout_after_rejected_history_clear_reaches_the_caller() {
+    let (mut engine, transport, _) = session("clear-prediction-timeout");
+    transport.take();
+    transport.reply(Output {
+        error_code: Some(output::ErrorCode::SessionFailure as i32),
+        ..Output::default()
+    });
+    transport
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(TransportError::Timeout));
+    assert!(matches!(
+        engine.clear_user_history(),
+        Err(EngineError::Timeout)
+    ));
+    assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));
+}
+
+#[test]
 fn clear_user_history_needs_a_running_server() {
     let profile = profile_dir("stopped");
     let config =
