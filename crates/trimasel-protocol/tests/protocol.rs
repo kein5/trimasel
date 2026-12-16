@@ -558,6 +558,25 @@ fn selection_and_deletions_outside_a_composition() {
 }
 
 #[test]
+fn both_delete_keys_collapse_a_reversed_selection_at_its_start() {
+    for key in [Key::Backspace, Key::Delete] {
+        let mut h = Harness::new();
+        h.client(1, "astarot");
+        let mut open = open_msg("s1", "f");
+        open.initial_text = "前😀あ🌸後".into();
+        open.cursor_pos = Some(4);
+        open.selection_end = Some(2);
+        h.open_with(1, open);
+
+        let edits = commits(&h.key(key));
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].edit_mode, EditMode::ReplaceAll);
+        assert_eq!(edits[0].text, "前😀後");
+        assert_eq!(edits[0].cursor_pos, Some(2));
+    }
+}
+
+#[test]
 fn invalid_field_descriptions_are_rejected() {
     let mut h = Harness::new();
     h.client(1, "astarot");
