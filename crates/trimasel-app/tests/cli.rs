@@ -46,3 +46,19 @@ fn preview_rejects_extra_arguments_before_creating_the_folder() {
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("unexpected argument screens"));
 }
+
+#[test]
+fn empty_preview_folder_does_not_write_to_the_working_directory() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("empty-preview-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_trimasel"))
+        .current_dir(&dir)
+        .args(["--render-preview", ""])
+        .output()
+        .unwrap();
+    std::fs::remove_dir(&dir).expect("the working directory should stay empty");
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--render-preview needs a folder"));
+}
