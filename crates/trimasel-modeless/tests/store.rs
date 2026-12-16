@@ -32,6 +32,28 @@ fn choices_survive_a_restart() {
 }
 
 #[test]
+fn failed_save_removes_temporary_history_and_allows_retry() {
+    let dir = fake::temp_dir("store-save-error");
+    let path = dir.join("overrides.json");
+    let tmp = dir.join("overrides.json.tmp");
+    let mut store = OverrideStore::open(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+
+    assert!(store.record("example", Language::English).is_err());
+    assert!(path.is_dir());
+    assert_eq!(store.writes(), 0);
+    assert!(!tmp.exists());
+
+    std::fs::remove_dir(&path).unwrap();
+    store.record("retry", Language::Japanese).unwrap();
+    assert_eq!(store.writes(), 1);
+    assert!(!tmp.exists());
+    let reopened = OverrideStore::open(path).unwrap();
+    assert_eq!(reopened.get("example").unwrap().prefer, Language::English);
+    assert_eq!(reopened.get("retry").unwrap().prefer, Language::Japanese);
+}
+
+#[test]
 fn recording_after_the_largest_sequence_preserves_eviction_order() {
     let path = fake::temp_dir("store-sequence").join("overrides.json");
     std::fs::write(
