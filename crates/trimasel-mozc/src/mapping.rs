@@ -109,24 +109,23 @@ pub(crate) fn conversion_state(out: &Output) -> ConversionState {
 }
 
 fn candidate_list(window: &commands::CandidateWindow) -> CandidateList {
-    let candidates: Vec<Candidate> = window
-        .candidate
-        .iter()
-        .filter_map(|c| {
-            Some(Candidate {
-                id: CandidateId(c.id?),
-                text: c.value.clone(),
-                annotation: c
-                    .annotation
-                    .as_ref()
-                    .and_then(|a| a.description.clone())
-                    .filter(|d| !d.is_empty()),
-            })
-        })
-        .collect();
-    let focused = window
-        .focused_index
-        .and_then(|f| window.candidate.iter().position(|c| c.index == f));
+    let mut focused = None;
+    let mut candidates = Vec::with_capacity(window.candidate.len());
+    for c in &window.candidate {
+        let Some(id) = c.id else { continue };
+        if window.focused_index == Some(c.index) {
+            focused = Some(candidates.len());
+        }
+        candidates.push(Candidate {
+            id: CandidateId(id),
+            text: c.value.clone(),
+            annotation: c
+                .annotation
+                .as_ref()
+                .and_then(|a| a.description.clone())
+                .filter(|d| !d.is_empty()),
+        });
+    }
     CandidateList {
         candidates,
         focused,
