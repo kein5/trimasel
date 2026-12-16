@@ -507,3 +507,32 @@ fn remove_deletes_model_attribution_and_partials() {
     // Removing twice is fine.
     store.remove(&TEST_SPEC).unwrap();
 }
+
+#[test]
+fn remove_cleans_partials_even_when_attribution_removal_fails() {
+    let dir = scratch("remove-blocked");
+    let store = ModelStore::new(&dir);
+    let attribution = dir.join("test-model.ATTRIBUTION.txt");
+    fs::create_dir(&attribution).unwrap();
+    fs::write(dir.join("test-model.gguf"), CONTENT).unwrap();
+    fs::write(dir.join("test-model.gguf.part"), b"x").unwrap();
+    fs::write(dir.join("test-model.ATTRIBUTION.txt.tmp"), b"partial").unwrap();
+
+    store.remove(&TEST_SPEC).unwrap_err();
+    assert!(attribution.is_dir());
+    fs::remove_dir(attribution).unwrap();
+    assert!(files_in(&dir).is_empty());
+    store.remove(&TEST_SPEC).unwrap();
+}
+
+#[test]
+fn remove_keeps_attribution_when_model_removal_fails() {
+    let dir = scratch("remove-blocked-model");
+    let store = ModelStore::new(&dir);
+    fs::create_dir(dir.join("test-model.gguf")).unwrap();
+    let attribution = dir.join("test-model.ATTRIBUTION.txt");
+    fs::write(&attribution, b"credit").unwrap();
+
+    store.remove(&TEST_SPEC).unwrap_err();
+    assert_eq!(fs::read(attribution).unwrap(), b"credit");
+}
