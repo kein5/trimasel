@@ -1130,6 +1130,9 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 self.discard_engine_session(d.engine);
             }
             false
+        } else if self.config.max_drafts == 0 {
+            self.discard_engine_session(a.engine);
+            false
         } else {
             for p in a.pending.drain(..) {
                 if p.mode != EditMode::ReplaceAll && !p.text.is_empty() {
