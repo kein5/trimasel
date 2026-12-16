@@ -310,6 +310,11 @@ impl ModelStore {
         self.folder.join(format!("{}.part", spec.local_file_name))
     }
 
+    fn attribution_temp_path(&self, spec: &ModelSpec) -> PathBuf {
+        self.folder
+            .join(format!("{}.tmp", spec.attribution_file_name))
+    }
+
     /// The consent dialog for downloading `spec` into this folder.
     pub fn consent_request<'a>(&self, spec: &'a ModelSpec) -> ConsentRequest<'a> {
         ConsentRequest::new(spec, &self.folder)
@@ -321,9 +326,7 @@ impl ModelStore {
         if fs::read_to_string(&path).is_ok_and(|current| current == text) {
             return Ok(path);
         }
-        let tmp = self
-            .folder
-            .join(format!("{}.tmp", spec.attribution_file_name));
+        let tmp = self.attribution_temp_path(spec);
         fs::write(&tmp, text)?;
         if let Err(e) = fs::rename(&tmp, &path) {
             let _ = fs::remove_file(&tmp);
@@ -439,12 +442,13 @@ impl ModelStore {
         Ok(self.ready(spec)?)
     }
 
-    /// Deletes the model, its attribution file, and any partial download.
+    /// Deletes the model, its attribution file, and their temporary files.
     /// Stop the conversion server first.
     pub fn remove(&self, spec: &ModelSpec) -> io::Result<()> {
         for path in [
             self.model_path(spec),
             self.attribution_path(spec),
+            self.attribution_temp_path(spec),
             self.partial_path(spec),
         ] {
             match fs::remove_file(&path) {

@@ -454,6 +454,7 @@ fn remove_deletes_model_attribution_and_partials() {
         )
         .unwrap();
     fs::write(dir.join("test-model.gguf.part"), b"x").unwrap();
+    fs::write(dir.join("test-model.ATTRIBUTION.txt.tmp"), b"partial").unwrap();
     fs::write(dir.join("unrelated.txt"), b"x").unwrap();
     store.remove(&TEST_SPEC).unwrap();
     assert_eq!(files_in(&dir), vec!["unrelated.txt"]);
