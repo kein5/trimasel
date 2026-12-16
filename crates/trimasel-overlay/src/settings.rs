@@ -320,7 +320,7 @@ impl Settings {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("settings serialize to JSON")
+        serde_json::to_string_pretty(&self.clone().sanitized()).expect("settings serialize to JSON")
     }
 
     /// Writes the file atomically: a temporary file in the same folder is
@@ -389,6 +389,22 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         assert_eq!(names, vec!["config.json".to_owned()]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn saving_nonfinite_placement_keeps_other_settings_readable() {
+        let d = temp_dir("nonfinite");
+        let path = d.join("config.json");
+        let mut s = Settings::default();
+        s.placement.distance_m = f32::NAN;
+        s.placement.width_m = f32::INFINITY;
+        s.placement.mode = PlacementMode::Controller;
+        s.save_atomic(&path).unwrap();
+
+        let mut expected = Settings::default();
+        expected.placement.mode = PlacementMode::Controller;
+        assert_eq!(Settings::load(&path).unwrap(), expected);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
