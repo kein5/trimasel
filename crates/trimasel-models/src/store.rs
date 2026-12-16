@@ -339,8 +339,14 @@ impl ModelStore {
             return Ok(path);
         }
         let tmp = self.attribution_temp_path(spec);
-        fs::write(&tmp, text)?;
-        if let Err(e) = fs::rename(&tmp, &path) {
+        match fs::remove_file(&tmp) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut file = File::create_new(&tmp)?;
+        let written = file.write_all(text.as_bytes());
+        drop(file);
+        if let Err(e) = written.and_then(|()| fs::rename(&tmp, &path)) {
             let _ = fs::remove_file(&tmp);
             return Err(e);
         }

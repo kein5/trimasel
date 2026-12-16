@@ -78,6 +78,8 @@ Install, upgrade, and uninstall follow from the layout:
 | `zenz-v3.2-small-gguf.ATTRIBUTION.txt.tmp` | `ModelStore` writes the attribution here before renaming it. Removing the model also deletes this file if a write was interrupted. |
 | `zenz-v3.2-small-Q5_K_M.gguf.part` | `download` and `install_from_file` use this temporary file for downloads and copies from other folders. |
 
+When restoring the attribution, TRIMASEL removes any leftover attribution temporary file and creates a new one exclusively. This keeps a hard link at the temporary path from redirecting the write to the verified model.
+
 ### 3.4 Where the conversion server finds the model
 
 Before building the scorer, run `pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src` once in a clean build checkout of `trimasel/v1.1.0` at `3177ca3`. This checks the source hash and changes model selection in `zenz_scorer/main.cc`. The release scorer reads only `TRIMASEL_MOZC_ZENZ_MODEL`. TRIMASEL removes inherited values, then sets the path after checking the file in `%LOCALAPPDATA%\trimasel\models`. Replacing the program folder preserves that file. The ZIP builder rejects scorers missing the variable name and apps missing the exact packaged notice. These checks detect stale builds. Confirm actual correction with the Windows conversion test.
@@ -218,6 +220,8 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 | `zenz-v3.2-small-gguf.ATTRIBUTION.txt` | 導入に成功したとき、および照合済みのモデルを見つけた `check` が書きます。 |
 | `zenz-v3.2-small-gguf.ATTRIBUTION.txt.tmp` | `ModelStore` は出典表記をこのファイルに書いてから名前を変更します。書き込みの中断で残った場合は、モデルの削除時にこのファイルも削除します。 |
 | `zenz-v3.2-small-Q5_K_M.gguf.part` | `download` によるダウンロードと、`install_from_file` による別のフォルダーからのコピーに使う一時ファイルです。 |
+
+帰属表示を復元するときは、前回残った帰属表示用の一時ファイルを削除し、同じ名前で新しいファイルを排他的に作成します。これにより、一時ファイルが検証済みモデルへのハードリンクでも、モデル本体に帰属表示を書き込まずに済みます。
 
 ### 3.4 変換サーバーがモデルを見つける場所
 
