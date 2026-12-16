@@ -376,6 +376,25 @@ mod tests {
     }
 
     #[test]
+    fn halfway_through_a_half_turn_still_has_a_rigid_inverse() {
+        let position = Vec3::new(0.2, 1.0, -0.4);
+        for target in [
+            Pose::from_axes(Vec3::Z, -Vec3::Y, Vec3::X, position),
+            Pose::from_axes(-Vec3::X, Vec3::Z, Vec3::Y, position),
+        ] {
+            let mid = Pose::IDENTITY.approach(&target, 0.5);
+            assert!(close(mid.position(), position * 0.5));
+            assert!(close(mid.x_axis().cross(mid.y_axis()), mid.z_axis()));
+            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                assert!(close(
+                    mid.inverse().transform_point(mid.transform_point(axis)),
+                    axis
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn approach_reaches_target() {
         let a = Pose::IDENTITY;
         let b = Pose::from_yaw(1.0, Vec3::new(1.0, 0.0, 0.0));
