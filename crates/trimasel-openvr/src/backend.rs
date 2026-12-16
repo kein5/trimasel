@@ -651,6 +651,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn relative_library_path_is_rejected_before_loading() {
+        let err = OpenVrBackend::connect_with(Path::new("missing-test-dir/openvr_api.dll"))
+            .expect_err("relative library path");
+        assert!(
+            matches!(err, VrError::RuntimeUnavailable(ref msg) if msg.contains("absolute")),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn tracking_matrix_keeps_translation_and_forward_axis() {
         let matrix = ffi::HmdMatrix34 {
             m: [

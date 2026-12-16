@@ -111,6 +111,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn relative_executable_directory_is_ignored() {
+        let paths = candidate_paths(&|_| None, Some(Path::new("app")), &|_| None);
+        assert!(paths.is_empty(), "{paths:?}");
+    }
+
+    #[test]
+    fn relative_config_roots_are_ignored() {
+        let env = |_: &str| Some(OsString::from("relative"));
+        assert_eq!(vrpath_file(&env), None);
+    }
+
+    #[test]
     fn parses_runtime_list() {
         let json = r#"{ "config": ["C:\\c"], "runtime": ["C:\\Steam\\steamapps\\common\\SteamVR", "D:\\VR"], "version": 1 }"#;
         assert_eq!(
