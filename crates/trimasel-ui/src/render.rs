@@ -618,3 +618,22 @@ pub fn beam_image(color: Color, width: u32, height: u32) -> RgbaImage {
         data,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "pixel out of bounds")]
+    fn pixel_cannot_cross_into_the_next_row() {
+        let image = beam_image(Color::rgb(1, 2, 3), 2, 2);
+        image.pixel(image.width, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "pixel out of bounds")]
+    fn pixel_checks_height_before_offset_arithmetic() {
+        let image = beam_image(Color::rgb(1, 2, 3), 2, 2);
+        image.pixel(0, 1 << 31);
+    }
+}
