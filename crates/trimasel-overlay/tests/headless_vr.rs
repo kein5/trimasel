@@ -156,6 +156,26 @@ fn backspace_and_arrows_repeat_letters_do_not() {
 }
 
 #[test]
+fn stalled_frame_caps_backspace_and_discards_missed_repeats() {
+    let mut rig = Rig::new();
+    let bs = rig.kind(KeyKind::Backspace);
+    rig.aim(Hand::Right, bs);
+    rig.trigger(Hand::Right, 1.0);
+
+    rig.now += Duration::from_secs(1);
+    rig.tick();
+    let delete = SinkEvent::Key(Key::Backspace.into());
+    assert_eq!(rig.sink(), vec![delete.clone(); 2]);
+
+    rig.tick();
+    assert_eq!(rig.sink().len(), 2);
+    rig.run_ms(70);
+    assert_eq!(rig.sink(), vec![delete; 3]);
+    rig.trigger(Hand::Right, 0.0);
+    assert_eq!(rig.sink().len(), 3);
+}
+
+#[test]
 fn placement_button_cycles_modes_and_saves_settings() {
     let dir = std::env::temp_dir().join(format!("trimasel-overlay-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
