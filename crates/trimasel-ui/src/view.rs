@@ -262,8 +262,13 @@ impl Wrapper {
     /// Adds a run that should stay on one line when it fits.
     fn word(&mut self, word: &str) {
         let width: usize = word.chars().map(columns_of).sum();
-        if self.width + width > self.columns && !self.line.trim().is_empty() {
-            self.end_line();
+        if self.width + width > self.columns {
+            if self.line.bytes().all(|b| b == b' ') {
+                self.width = self.columns.saturating_sub(width);
+                self.line.truncate(self.width);
+            } else {
+                self.end_line();
+            }
         }
         // A word longer than a line is cut.
         for c in word.chars() {
