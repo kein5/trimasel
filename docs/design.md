@@ -400,7 +400,7 @@ Based on [koyasi777/mozkey](https://github.com/koyasi777/mozkey) documentation, 
 
 ## 6. Licence ledger
 
-The repository includes 13 [pstack](https://github.com/backnotprop/pstack) skills, including poteto-mode, for development only. Keep the [MIT copyright and permission notice](pstack-LICENSE) with the skills. The Windows package excludes them.
+Fetch [pstack skills](agent-tools.md) separately for development. The Windows package excludes them.
 
 The repository includes [Impeccable](https://github.com/pbakaus/impeccable) for development only. Keep its [Apache 2.0 license](../skills/impeccable/LICENSE) and the [MIT notices for platform-design-skills and modern-screenshot](../skills/impeccable/NOTICE.md) with the skill. The Windows package excludes it.
 
@@ -1117,7 +1117,7 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
 
 ## 6. ライセンス台帳
 
-開発用にpoteto-modeを含む[pstack](https://github.com/backnotprop/pstack)の13スキルを収録します。[MITライセンスの著作権表示と許諾文](pstack-LICENSE)をスキルとともに保持します。Windows配布物には含めません。
+開発に使う[pstackのスキル](agent-tools.md)は別途取得します。Windows配布物には含めません。
 
 リポジトリには開発専用の[Impeccable](https://github.com/pbakaus/impeccable)を含めます。[Apache 2.0ライセンス](../skills/impeccable/LICENSE)と[platform-design-skillsおよびmodern-screenshotのMIT表記](../skills/impeccable/NOTICE.md)をスキルと一緒に保持します。Windows配布物には含めません。
 
