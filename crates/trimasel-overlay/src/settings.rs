@@ -393,6 +393,23 @@ mod tests {
     }
 
     #[test]
+    fn saving_preserves_an_existing_temporary_file() {
+        let d = temp_dir("occupied");
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("config.json");
+        let occupied = d.join(format!(".config.json.{}.tmp", std::process::id()));
+        std::fs::write(&occupied, b"other writer").unwrap();
+
+        let settings = Settings::default();
+        settings.save_atomic(&path).unwrap();
+
+        assert_eq!(Settings::load(&path).unwrap(), settings);
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"other writer");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn saving_nonfinite_placement_keeps_other_settings_readable() {
         let d = temp_dir("nonfinite");
         let path = d.join("config.json");
