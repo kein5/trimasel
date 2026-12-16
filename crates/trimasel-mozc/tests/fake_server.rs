@@ -329,6 +329,49 @@ fn new_output_cancels_a_deferred_callback() {
 }
 
 #[test]
+fn rejected_ime_setup_releases_the_server_session() {
+    let (mut engine, transport) = backend("rejected-ime");
+    engine.start().unwrap();
+    transport.take();
+    transport.reply(Output {
+        id: Some(91),
+        ..Default::default()
+    });
+    transport.reply(Output {
+        error_code: Some(output::ErrorCode::SessionFailure as i32),
+        ..Default::default()
+    });
+    transport.replies.lock().unwrap().push_back(Ok(vec![0xff]));
+
+    assert!(matches!(
+        engine.create_session(),
+        Err(EngineError::Rejected(_))
+    ));
+    let requests = transport.take();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[2].r#type(), CommandType::DeleteSession);
+    assert_eq!(requests[2].id, Some(91));
+}
+
+#[test]
+fn timed_out_ime_setup_does_not_wait_for_another_request() {
+    let (mut engine, transport) = backend("ime-timeout");
+    engine.start().unwrap();
+    transport.take();
+    transport.reply(Output {
+        id: Some(92),
+        ..Default::default()
+    });
+    transport
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(TransportError::Timeout));
+    assert!(matches!(engine.create_session(), Err(EngineError::Timeout)));
+    assert_eq!(transport.take().len(), 2);
+}
+
+#[test]
 fn deleted_and_stopped_sessions_cannot_reach_the_server() {
     let (mut engine, transport, s) = session("stop");
     transport.take();
