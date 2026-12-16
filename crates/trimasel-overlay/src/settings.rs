@@ -305,6 +305,7 @@ impl Settings {
     /// Parses settings JSON. Unknown fields are ignored and missing fields
     /// take their defaults, so older and newer files both load.
     pub fn from_json(text: &str) -> Result<Self, SettingsError> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         serde_json::from_str::<Self>(text)
             .map(Self::sanitized)
             .map_err(SettingsError::Parse)
