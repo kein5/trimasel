@@ -713,6 +713,16 @@ mod tests {
     }
 
     #[test]
+    fn grouped_numbers_accept_romaji_counters() {
+        for raw in ["1000en", "1,000en", "12,345,678en"] {
+            assert_eq!(final_of(raw, None).language, TokenLanguage::Japanese, "{raw}");
+        }
+        for raw in ["1,000", "1,00en", "1234,567en", "1,,000en", "1,000EN"] {
+            assert_eq!(final_of(raw, None).language, TokenLanguage::English, "{raw}");
+        }
+    }
+
+    #[test]
     fn learned_choice_wins_over_segmentation() {
         struct Learned;
         impl Preferences for Learned {
