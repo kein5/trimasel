@@ -288,6 +288,16 @@ mod tests {
     }
 
     #[test]
+    fn numbers_follow_json_syntax_and_keep_their_spelling() {
+        for text in ["0", "-0", "0.25", "-12.30E+4", "1e-3", "9007199254740993"] {
+            assert_eq!(parse(text).unwrap(), Value::Number(text.to_owned()));
+        }
+        for bad in ["01", "-01", "-.5", "1.", "1.e2", "1e", "1e+", "-"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn rejects_damaged_input() {
         for bad in [
             "",
