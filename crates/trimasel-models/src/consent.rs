@@ -64,7 +64,7 @@ pub struct ConsentDialog {
 
 /// Decimal megabytes with one decimal place (`73.9 MB`).
 fn megabytes(bytes: u64) -> String {
-    let tenths = (bytes + 50_000) / 100_000;
+    let tenths = (u128::from(bytes) + 50_000) / 100_000;
     format!("{}.{} MB", tenths / 10, tenths % 10)
 }
 
