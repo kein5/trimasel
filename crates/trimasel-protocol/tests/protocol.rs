@@ -598,9 +598,10 @@ fn older_acks_cannot_undo_a_newer_field_report() {
         let mut h = Harness::new();
         h.client(1, "astarot");
         let mut open = open_msg("s1", "chat");
-        open.initial_text = "abcd".into();
+        open.initial_text = "ab".into();
         h.open_with(1, open);
-        let first = commits(&h.key(Key::Backspace))[0].commit_id;
+        h.type_text("c");
+        let first = commits(&h.key(Key::Enter))[0].commit_id;
         let second = commits(&h.key(Key::Backspace))[0].commit_id;
         for (commit_id, accepted, text) in [
             (second, true, Some("ab")),
@@ -617,6 +618,9 @@ fn older_acks_cannot_undo_a_newer_field_report() {
                 }),
             );
             assert!(out.messages.is_empty());
+        }
+        if !accepted {
+            assert_eq!(h.server.active_session().unwrap().undelivered, vec!["c"]);
         }
         let edits = commits(&h.key(Key::Backspace));
         assert_eq!(edits.len(), 1);
