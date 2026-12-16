@@ -1448,6 +1448,7 @@ mod tests {
         assert_eq!(fake.0.accepted.get(), 1);
         let p = panel(&m);
         assert_eq!(p.title, "Zenzモデルをダウンロードしています");
+        assert_eq!(p.buttons[1].label, m.text().model_stop);
         assert_eq!(p.lines[0], "0.0 MB / 0.0 MB");
         // The download goes on while the user types.
         m.click(Target::PanelButton(0));
@@ -1497,6 +1498,13 @@ mod tests {
         m.click(Target::MenuItem(ITEM_MODEL));
         m.click(Target::PanelButton(1));
         assert_eq!(fake.0.file_checks.get(), 1);
+        let progress = panel(&m);
+        assert_eq!(progress.title, "Zenzモデルのファイルを確認しています");
+        assert_eq!(progress.buttons.len(), 1);
+        assert_eq!(progress.buttons[0].label, m.text().back_to_keyboard);
+        m.click(Target::PanelButton(1));
+        assert_eq!(fake.0.cancelled.get(), 1);
+        assert_eq!(panel(&m).title, progress.title);
         *fake.0.status.borrow_mut() = Some(ModelStatus::Missing);
         m.poll();
         let p = panel(&m);
