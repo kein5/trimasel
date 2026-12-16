@@ -18,9 +18,9 @@ use crate::types::{
 /// Restart limits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RestartPolicy {
-    /// Wait before restart attempt `n` (0-based). The number of entries is
-    /// the number of automatic restart attempts; after the last one fails,
-    /// the engine stays on ASCII input until [`ResilientEngine::restart_now`].
+    /// Wait before restart attempt `n` (0-based). If all attempts fail or
+    /// the clock cannot represent the next deadline, the engine stays on
+    /// ASCII input until [`ResilientEngine::restart_now`].
     pub backoff: Vec<Duration>,
 }
 
@@ -161,7 +161,7 @@ impl<C: Clock> ResilientEngine<C> {
             .policy
             .backoff
             .get(attempts_before)
-            .map(|wait| self.clock.now() + *wait);
+            .and_then(|wait| self.clock.now().checked_add(*wait));
         self.mode = Mode::Fallback {
             reason,
             attempts: attempts_before,
@@ -639,6 +639,22 @@ mod tests {
             out.committed.as_deref(),
             Some("新しい文。jp:Char('b')次の文。")
         );
+    }
+
+    #[test]
+    fn unrepresentable_backoff_keeps_ascii_and_allows_manual_restart() {
+        let (mut engine, sw, clock) = setup();
+        engine.policy.backoff = vec![Duration::MAX];
+        *sw.allow_start.lock().unwrap() = false;
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        *sw.allow_start.lock().unwrap() = true;
+        clock.advance(Duration::from_secs(60));
+        let out = engine.send_key(s, 'x'.into()).unwrap();
+        assert_eq!(out.committed.as_deref(), Some("x"));
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 1);
+        engine.restart_now().unwrap();
+        assert!(engine.is_primary_active());
     }
 
     #[test]
