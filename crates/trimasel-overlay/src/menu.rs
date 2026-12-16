@@ -1299,6 +1299,16 @@ mod tests {
     fn consent_keeps_source_and_filename_on_one_page() {
         let url = format!("https://example.org/{}/model.gguf", "a".repeat(100));
         for label in ["入手元：", "Source: "] {
+            let prefix = "https://example.org/";
+            let address = format!(
+                "{prefix}{}",
+                "a".repeat(PanelText::Small.columns() - prefix.len())
+            );
+            let mut pages = Pages::consent(&format!("first\n{label}{address}"), 2);
+            assert_eq!(pages.visible(), ["first", ""]);
+            pages.turn(true);
+            assert_eq!(pages.visible(), [label.trim_end(), address.as_str()]);
+
             let mut pages = Pages::consent(&format!("first\nsecond\n{label}{url}\nend"), 4);
             assert_eq!(pages.visible(), ["first", "second", "", ""]);
             pages.turn(true);
