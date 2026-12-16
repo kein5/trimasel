@@ -459,6 +459,7 @@ mod tests {
     struct FakePrimary {
         sw: Switch,
         next: u64,
+        contexts: HashMap<u64, (String, String)>,
     }
 
     impl ConversionEngine for FakePrimary {
@@ -494,13 +495,29 @@ mod tests {
         fn delete_session(&mut self, _: SessionHandle) -> EngineResult<()> {
             self.up()
         }
-        fn set_context(&mut self, _: SessionHandle, _: &str, _: &str) -> EngineResult<()> {
-            self.up()
-        }
-        fn send_key(&mut self, _: SessionHandle, key: KeyStroke) -> EngineResult<ConversionState> {
+        fn set_context(
+            &mut self,
+            session: SessionHandle,
+            preceding: &str,
+            following: &str,
+        ) -> EngineResult<()> {
             self.up()?;
+            self.contexts
+                .insert(session.0, (preceding.into(), following.into()));
+            Ok(())
+        }
+        fn send_key(
+            &mut self,
+            session: SessionHandle,
+            key: KeyStroke,
+        ) -> EngineResult<ConversionState> {
+            self.up()?;
+            let mut text = format!("jp:{:?}", key.key);
+            if let Some((before, after)) = self.contexts.get(&session.0) {
+                text = format!("{before}{text}{after}");
+            }
             Ok(ConversionState {
-                committed: Some(format!("jp:{:?}", key.key)),
+                committed: Some(text),
                 consumed: true,
                 ..Default::default()
             })
@@ -544,6 +561,7 @@ mod tests {
             Box::new(FakePrimary {
                 sw: sw.clone(),
                 next: 0,
+                contexts: HashMap::new(),
             }),
             RestartPolicy::default(),
             clock.clone(),
@@ -613,10 +631,14 @@ mod tests {
         *sw.up.lock().unwrap() = false;
         engine.send_key(s, 'a'.into()).unwrap();
         assert!(!engine.is_primary_active());
+        engine.set_context(s, "新しい文。", "次の文。").unwrap();
         clock.advance(Duration::from_millis(250));
         let out = engine.send_key(s, 'b'.into()).unwrap();
         assert!(engine.is_primary_active());
-        assert_eq!(out.committed.as_deref(), Some("jp:Char('b')"));
+        assert_eq!(
+            out.committed.as_deref(),
+            Some("新しい文。jp:Char('b')次の文。")
+        );
     }
 
     #[test]
