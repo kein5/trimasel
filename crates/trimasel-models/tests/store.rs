@@ -266,6 +266,56 @@ fn a_wrong_announced_length_stops_before_the_body() {
 }
 
 #[test]
+fn overlapping_download_cannot_take_over_the_partial_file() {
+    let store = ModelStore::new(scratch("overlapping"));
+    let second = FakeServer::serving(CONTENT);
+    let mut attempted = false;
+    let mut progress = |_: Progress| {
+        if !attempted {
+            attempted = true;
+            let result = store.download(
+                store.consent_request(&TEST_SPEC).accept(),
+                &second,
+                &mut no_cancel(),
+            );
+            assert!(
+                matches!(result, Err(InstallError::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists)
+            );
+        }
+        ControlFlow::Continue(())
+    };
+    let model = store
+        .download(
+            store.consent_request(&TEST_SPEC).accept(),
+            &FakeServer::serving(CONTENT),
+            &mut progress,
+        )
+        .unwrap();
+    assert!(attempted);
+    assert!(second.urls.borrow().is_empty());
+    assert_eq!(fs::read(model.path()).unwrap(), CONTENT);
+}
+
+#[test]
+fn manual_copy_preserves_an_existing_partial_until_check() {
+    let base = scratch("manual-partial");
+    let source = base.join("source.gguf");
+    fs::write(&source, CONTENT).unwrap();
+    let store = ModelStore::new(base.join("models"));
+    fs::create_dir_all(store.folder()).unwrap();
+    let part = store.folder().join("test-model.gguf.part");
+    fs::write(&part, b"unfinished").unwrap();
+    let result = store.install_from_file(&TEST_SPEC, &source);
+    assert!(
+        matches!(result, Err(InstallError::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(fs::read(&part).unwrap(), b"unfinished");
+    assert_eq!(store.check(&TEST_SPEC).unwrap(), ModelState::Missing);
+    assert!(!part.exists());
+    store.install_from_file(&TEST_SPEC, &source).unwrap();
+}
+
+#[test]
 fn cancel_deletes_the_partial_file() {
     let dir = scratch("download-cancel");
     let store = ModelStore::new(&dir);
