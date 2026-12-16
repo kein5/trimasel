@@ -612,6 +612,32 @@ fn both_delete_keys_collapse_a_reversed_selection_at_its_start() {
 }
 
 #[test]
+fn anchor_validation_reports_the_squared_norm_limit_and_preserves_accepted_poses() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    let pose = |w| AnchorPose {
+        position: [0.0, 1.0, 0.0],
+        orientation: [0.0, 0.0, 0.0, w],
+    };
+    for w in [1e-7, 1e-6] {
+        open.anchor_pose = Some(pose(w));
+        let reply = only(&h.open_with(1, open.clone()), 1);
+        let error = error_of(&reply);
+        assert_eq!(error.code, ErrorCode::InvalidField);
+        assert!(error.message.contains("1e-12"), "{}", error.message);
+        assert!(h.server.active_session().is_none());
+    }
+
+    open.anchor_pose = Some(pose(2.0));
+    let out = h.open_with(1, open);
+    let HostEvent::Opened(info) = &out.events[0] else {
+        panic!("{:?}", out.events);
+    };
+    assert_eq!(info.anchor_pose, Some(pose(2.0)));
+}
+
+#[test]
 fn invalid_field_descriptions_are_rejected() {
     let mut h = Harness::new();
     h.client(1, "astarot");
