@@ -208,6 +208,7 @@ struct Active {
     /// The field model may differ from the client's field (a refusal without
     /// `updated_text`); deletions outside a composition are not sent then.
     field_stale: bool,
+    last_field_ack: u64,
     /// `None` for password fields.
     engine: Option<SessionHandle>,
     state: ConversionState,
@@ -700,6 +701,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             info: info.clone(),
             field,
             field_stale: false,
+            last_field_ack: 0,
             engine,
             state: state.clone(),
             sent: empty_composition(&open.session_id),
@@ -742,11 +744,12 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 return;
             };
             let p = a.pending.remove(pos);
-            if let Some(text) = &ack.updated_text {
-                a.field.replace(text, ack.updated_cursor_pos);
-                a.field_stale = false;
-            } else if !ack.accepted {
-                a.field_stale = true;
+            if ack.commit_id > a.last_field_ack && (ack.updated_text.is_some() || !ack.accepted) {
+                a.last_field_ack = ack.commit_id;
+                a.field_stale = ack.updated_text.is_none();
+                if let Some(text) = &ack.updated_text {
+                    a.field.replace(text, ack.updated_cursor_pos);
+                }
             }
             if !ack.accepted
                 && !a.is_password()
