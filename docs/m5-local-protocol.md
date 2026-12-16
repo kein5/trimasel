@@ -45,6 +45,8 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 | `ping` / `pong` | `ts_ms` | `pong` echoes the `ts_ms` of the `ping`. Clients must answer TRIMASEL's `ping`. |
 | `error` | `code`, `message`, `session_id?`, `request_id?`, `recoverable` | Client-side problem report. TRIMASEL never answers an `error` with an `error`. |
 
+**Anchor pose.** Send a unit quaternion for `anchor_pose.orientation`. The v1 server checks that all position and orientation components are finite and that `x² + y² + z² + w² > 1e-12`. It returns `invalid_field` if either check fails. It forwards accepted values to the host unchanged, so normalize the orientation before sending it.
+
 ### TRIMASEL → client
 
 | Type | Fields | Meaning |
@@ -219,6 +221,8 @@ Release dates come from crates.io; licenses come from the `license` field and th
 | `close_keyboard` | `session_id`、`reason`（`field_closed`、`app_hidden`、`user_action`。知らない値でも閉じる） | 入力欄が閉じた。 |
 | `ping` / `pong` | `ts_ms` | `pong` は `ping` の `ts_ms` をそのまま返す。クライアントは TRIMASEL の `ping` に必ず応答する。 |
 | `error` | `code`、`message`、`session_id?`、`request_id?`、`recoverable` | クライアント側の問題の報告。TRIMASEL は `error` に `error` で応答しない。 |
+
+**アンカーの姿勢。** `anchor_pose.orientation` には単位四元数を指定します。v1 サーバーは位置と向きの全成分が有限で、かつ `x² + y² + z² + w² > 1e-12` を満たすことを確認します。どちらかの条件を満たさない場合は `invalid_field` を返します。受け付けた値はそのままホストに渡すため、送信前に四元数を正規化してください。
 
 ### TRIMASEL → クライアント
 
