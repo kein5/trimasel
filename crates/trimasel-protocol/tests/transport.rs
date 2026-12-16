@@ -310,6 +310,10 @@ fn stopping_the_server_closes_the_session_and_connections() {
         })
     ));
     assert!(matches!(client.next(WAIT), Some(Incoming::Closed)));
+    assert_eq!(
+        client.recv_skipping_pings(Duration::MAX),
+        Err(RecvError::Closed)
+    );
     drop(client);
     // The endpoint is free again once the server's handles are closed.
     let deadline = Instant::now() + WAIT;
