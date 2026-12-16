@@ -341,9 +341,15 @@ fn a_directory_at_the_model_path_blocks_download_before_network_use() {
         &mut no_cancel(),
     );
 
-    assert!(matches!(result, Err(InstallError::Io(_))));
+    assert!(matches!(
+        result,
+        Err(InstallError::Io(e)) if e.kind() == std::io::ErrorKind::InvalidInput
+    ));
     assert!(server.urls.borrow().is_empty());
-    assert!(store.check(&TEST_SPEC).is_err());
+    assert_eq!(
+        store.check(&TEST_SPEC).unwrap_err().kind(),
+        std::io::ErrorKind::InvalidInput
+    );
     assert!(path.is_dir());
     assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
 }
