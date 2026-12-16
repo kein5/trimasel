@@ -238,6 +238,36 @@ fn placement_button_cycles_modes_and_saves_settings() {
 }
 
 #[test]
+fn only_disconnecting_the_dragging_hand_cancels_a_held_grip() {
+    let mut rig = Rig::new();
+    let hand = Hand::Right;
+    rig.aim(hand, Target::DragBar);
+    rig.backend().set_grip(hand, true);
+    rig.tick();
+    assert_eq!(rig.app.placement().dragging(), Some(hand));
+
+    rig.backend().frame.controllers[Hand::Left.index()].connected = false;
+    rig.tick();
+    assert_eq!(rig.app.placement().dragging(), Some(hand));
+
+    rig.backend().frame.controllers[hand.index()].connected = false;
+    rig.tick();
+    assert_eq!(rig.app.placement().dragging(), None);
+
+    rig.backend().set_grip(hand, false);
+    rig.tick();
+    rig.backend().frame.controllers[hand.index()].connected = true;
+    rig.backend().set_grip(hand, true);
+    rig.tick();
+    assert_eq!(rig.app.placement().dragging(), None);
+    rig.backend().set_grip(hand, false);
+    rig.tick();
+    rig.backend().set_grip(hand, true);
+    rig.tick();
+    assert_eq!(rig.app.placement().dragging(), Some(hand));
+}
+
+#[test]
 fn grip_on_drag_bar_moves_keyboard_and_recenter_brings_it_back() {
     let mut rig = Rig::new();
     let kb = rig.app.keyboard_overlay();
