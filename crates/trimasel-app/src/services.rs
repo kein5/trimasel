@@ -217,6 +217,9 @@ impl AppServices {
     /// takes a moment, so call this off the UI thread. No network use.
     pub fn check_at_startup(&self) -> Option<VerifiedModel> {
         let inner = &self.inner;
+        if matches!(*inner.status(), ModelStatus::Unavailable) {
+            return None;
+        }
         let (status, model) = match inner.store.check(inner.spec) {
             Ok(ModelState::Ready(model)) => (ModelStatus::Ready { active: true }, Some(model)),
             Ok(ModelState::Missing) => (ModelStatus::Missing, None),
@@ -232,14 +235,14 @@ impl AppServices {
         model
     }
 
-    /// Marks a worker as running and shows `status`. `false` when a check
-    /// or a download is already running.
+    /// Marks a worker as running and shows `status`. Returns `false` when
+    /// Zenz is unavailable or a check or download is already running.
     fn begin(&self, status: ModelStatus) -> bool {
         let inner = &self.inner;
         let mut current = inner.status();
         if matches!(
             *current,
-            ModelStatus::Checking | ModelStatus::Downloading { .. }
+            ModelStatus::Unavailable | ModelStatus::Checking | ModelStatus::Downloading { .. }
         ) || inner.busy.swap(true, Ordering::SeqCst)
         {
             return false;
