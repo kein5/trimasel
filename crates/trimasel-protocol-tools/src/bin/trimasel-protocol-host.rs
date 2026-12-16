@@ -128,6 +128,9 @@ fn run() -> Result<(), String> {
                 println!("commit {text:?} submit={submit_field}");
             }
             HostEvent::CommitRefused { text } => println!("refused {text:?} (kept as draft)"),
+            HostEvent::RestoredCommitAccepted { index } => {
+                println!("late acceptance removed retry at index {index}");
+            }
             HostEvent::KeyUnhandled(k) => println!("unhandled key {:?}", k.key),
             HostEvent::Closed {
                 session_id,

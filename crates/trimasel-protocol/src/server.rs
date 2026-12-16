@@ -111,6 +111,8 @@ pub enum HostEvent {
     },
     /// The client refused a commit; its text is kept as undelivered.
     CommitRefused { text: String },
+    /// Remove the accepted entry at this index in the restored retry list.
+    RestoredCommitAccepted { index: usize },
     /// Hide the keyboard.
     Closed {
         session_id: String,
@@ -199,6 +201,18 @@ struct Undelivered {
     /// `true` once the client refused it; otherwise it was not acknowledged
     /// before the session ended and a late acceptance removes it.
     refused: bool,
+}
+
+fn resolve_late_ack(undelivered: &mut Vec<Undelivered>, ack: &CommitAck) -> Option<usize> {
+    let index = undelivered.iter().position(|u| {
+        u.session_id == ack.session_id && u.commit_id == ack.commit_id && !u.refused
+    })?;
+    if ack.accepted {
+        undelivered.remove(index);
+    } else {
+        undelivered[index].refused = true;
+    }
+    Some(index)
 }
 
 #[derive(Debug)]
@@ -797,16 +811,19 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         // A commit of a session that already ended, kept in a draft.
         let client = self.conns.get(&conn).and_then(|c| c.client_name.clone());
         if let Some(client) = client {
+            if let Some(a) = self.active.as_mut()
+                && a.info.client_name == client
+                && let Some(index) = resolve_late_ack(&mut a.undelivered, &ack)
+            {
+                if ack.accepted {
+                    a.sync_undelivered();
+                    out.events.push(HostEvent::RestoredCommitAccepted { index });
+                }
+                return;
+            }
             let mut found: Option<DraftKey> = None;
             for (key, draft) in self.drafts.iter_mut().filter(|(k, _)| k.0 == client) {
-                if let Some(pos) = draft.undelivered.iter().position(|u| {
-                    u.session_id == ack.session_id && u.commit_id == ack.commit_id && !u.refused
-                }) {
-                    if ack.accepted {
-                        draft.undelivered.remove(pos);
-                    } else {
-                        draft.undelivered[pos].refused = true;
-                    }
+                if resolve_late_ack(&mut draft.undelivered, &ack).is_some() {
                     found = Some(key.clone());
                     break;
                 }

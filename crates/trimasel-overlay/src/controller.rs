@@ -354,8 +354,6 @@ struct LocalView {
 struct RemoteSession {
     info: SessionInfo,
     local: LocalView,
-    /// Texts the application refused, kept by the server for this field.
-    undelivered: Vec<String>,
     /// A key was sent; its answer is expected until this time.
     answer_due: Option<Instant>,
 }
@@ -752,7 +750,7 @@ impl KeyboardController {
                     return;
                 };
                 if let Some(session) = remote.session.as_mut() {
-                    session.undelivered.clear();
+                    session.info.undelivered.clear();
                 }
                 if button == 0 {
                     // A second refusal comes back as a new event.
@@ -771,7 +769,7 @@ impl KeyboardController {
         match self.problem {
             Some(DeliveryProblem::Refused) => self
                 .remote_session()
-                .map(|s| s.undelivered.concat())
+                .map(|s| s.info.undelivered.concat())
                 .unwrap_or_default(),
             _ => self.undelivered.clone(),
         }
@@ -1018,7 +1016,7 @@ impl KeyboardController {
                             // application refused; the field stays open.
                             handle.clear();
                             if let Some(s) = self.remote.as_mut().and_then(|r| r.session.as_mut()) {
-                                s.undelivered.clear();
+                                s.info.undelivered.clear();
                             }
                         } else if self.has_draft() {
                             self.send_action(EngineAction::Revert, now);
@@ -1083,7 +1081,6 @@ impl KeyboardController {
                     self.problem = Some(DeliveryProblem::Refused);
                 }
                 let session = RemoteSession {
-                    undelivered: info.undelivered.clone(),
                     info,
                     local,
                     answer_due: None,
@@ -1133,8 +1130,20 @@ impl KeyboardController {
                 let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) else {
                     return;
                 };
-                session.undelivered.push(text);
+                session.info.undelivered.push(text);
                 self.problem = Some(DeliveryProblem::Refused);
+            }
+            HostEvent::RestoredCommitAccepted { index } => {
+                let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) else {
+                    return;
+                };
+                let texts = &mut session.info.undelivered;
+                if index < texts.len() {
+                    texts.remove(index);
+                }
+                if texts.is_empty() && self.problem == Some(DeliveryProblem::Refused) {
+                    self.problem = None;
+                }
             }
             HostEvent::Closed { .. } => {
                 if self.remote_session().is_some() {
