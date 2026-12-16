@@ -443,6 +443,32 @@ fn install_from_a_wrong_file_installs_nothing() {
 }
 
 #[test]
+fn a_bad_manual_replacement_keeps_the_verified_model() {
+    let base = scratch("manual-bad-replacement");
+    let source = base.join("replacement.gguf");
+    let store = ModelStore::new(base.join("models"));
+    fs::write(&source, CONTENT).unwrap();
+    let model = store.install_from_file(&TEST_SPEC, &source).unwrap();
+    let attribution = fs::read(model.attribution_path()).unwrap();
+
+    let mut tampered = CONTENT.to_vec();
+    tampered[0] ^= 1;
+    fs::write(&source, &tampered).unwrap();
+    let err = store.install_from_file(&TEST_SPEC, &source).unwrap_err();
+    assert!(
+        matches!(err, InstallError::Mismatch(Mismatch::Sha256 { .. })),
+        "{err}"
+    );
+    assert_eq!(fs::read(model.path()).unwrap(), CONTENT);
+    assert_eq!(fs::read(model.attribution_path()).unwrap(), attribution);
+    assert_eq!(fs::read(&source).unwrap(), tampered);
+    assert_eq!(
+        files_in(store.folder()),
+        vec!["test-model.ATTRIBUTION.txt", "test-model.gguf"]
+    );
+}
+
+#[test]
 fn remove_deletes_model_attribution_and_partials() {
     let dir = scratch("remove");
     let store = ModelStore::new(&dir);
