@@ -71,7 +71,7 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 | `unknown_commit` | `commit_ack` names no commit waiting for acknowledgement | kept |
 | `frame_too_large` | A frame exceeds 1 MiB | kept |
 
-`error` echoes `session_id` and `request_id` whenever they can be read from the rejected frame.
+`error` echoes `session_id` and `request_id` whenever they can be read from the rejected frame. If `open_keyboard` arrives before `hello`, the `handshake_required` error includes both IDs when supplied. Send `hello`, wait for `welcome`, then retry the request on the same connection.
 
 ### Example
 
@@ -246,7 +246,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 | `unknown_commit` | `commit_ack` が確認待ちの確定を指していない | 保つ |
 | `frame_too_large` | フレームが 1 MiB を超えた | 保つ |
 
-`error` は、拒否したフレームから読み取れた `session_id` と `request_id` を返します。
+`error` は、拒否したフレームから読み取れた `session_id` と `request_id` を返します。`hello` より前に `open_keyboard` を送った場合も、両方の ID を指定していれば `handshake_required` で両方が返ります。同じ接続で `hello` を送り、`welcome` を受け取ってから要求を再送してください。
 
 ### 例
 

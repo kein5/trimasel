@@ -493,18 +493,19 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             ClientMessage::Pong(_) | ClientMessage::Error(_) => {}
             ClientMessage::Hello(h) => self.on_hello(conn, h, out),
             other if !handshaken => {
-                let session_id = match &other {
-                    ClientMessage::OpenKeyboard(o) => Some(o.session_id.clone()),
-                    ClientMessage::CommitAck(a) => Some(a.session_id.clone()),
-                    ClientMessage::CloseKeyboard(c) => Some(c.session_id.clone()),
-                    _ => None,
+                let message_type = other.type_name();
+                let (session_id, request_id) = match other {
+                    ClientMessage::OpenKeyboard(o) => (Some(o.session_id), o.request_id),
+                    ClientMessage::CommitAck(a) => (Some(a.session_id), None),
+                    ClientMessage::CloseKeyboard(c) => (Some(c.session_id), None),
+                    _ => (None, None),
                 };
                 out.error(
                     conn,
                     ErrorCode::HandshakeRequired,
-                    format!("send hello before {}", other.type_name()),
+                    format!("send hello before {message_type}"),
                     session_id,
-                    None,
+                    request_id,
                     true,
                 );
             }
