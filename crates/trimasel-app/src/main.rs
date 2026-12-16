@@ -352,8 +352,8 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         None => run_vr(),
         Some("--render-preview") => match &args[1..] {
-            [] => Err("--render-preview needs a folder".into()),
-            [dir] => preview::render_preview(Path::new(dir)),
+            [dir] if !dir.is_empty() => preview::render_preview(Path::new(dir)),
+            [] | [_] => Err("--render-preview needs a folder".into()),
             [_, extra, ..] => Err(format!(
                 "unexpected argument {extra}. Quote folder paths that contain spaces."
             )),
