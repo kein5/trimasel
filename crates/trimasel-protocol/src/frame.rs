@@ -114,11 +114,11 @@ impl<R: Read> FrameReader<R> {
     /// Turns one line (without `\n`) into a frame; `None` for blank lines.
     fn finish(&self, line: &[u8]) -> Option<Result<String, FrameError>> {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.iter().all(u8::is_ascii_whitespace) {
-            return None;
-        }
         if line.len() > self.max {
             return Some(Err(FrameError::TooLarge));
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
+            return None;
         }
         Some(String::from_utf8(line.to_vec()).map_err(|_| FrameError::InvalidUtf8))
     }
@@ -192,6 +192,23 @@ mod tests {
             assert_eq!(got.len(), 2);
             assert!(got[0].is_err());
             assert_eq!(got[1], Ok("[]".into()));
+        }
+    }
+
+    #[test]
+    fn whitespace_lines_obey_the_same_limit_across_reads() {
+        let input = b"  \r\n   \r\n{}\n";
+        for piece in 1..=input.len() {
+            let mut reader = FrameReader::with_limit(Trickle(input, piece), 2);
+            assert!(
+                matches!(
+                    reader.next_frame().unwrap(),
+                    Some(Err(FrameError::TooLarge))
+                ),
+                "piece {piece}"
+            );
+            assert!(matches!(reader.next_frame().unwrap(), Some(Ok(line)) if line == "{}"));
+            assert!(reader.next_frame().unwrap().is_none());
         }
     }
 
