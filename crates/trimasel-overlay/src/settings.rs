@@ -305,6 +305,7 @@ impl Settings {
     /// Parses settings JSON. Unknown fields are ignored and missing fields
     /// take their defaults, so older and newer files both load.
     pub fn from_json(text: &str) -> Result<Self, SettingsError> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         serde_json::from_str::<Self>(text)
             .map(Self::sanitized)
             .map_err(SettingsError::Parse)
@@ -384,6 +385,10 @@ mod tests {
         s.placement.mode = PlacementMode::Controller;
         s.save_atomic(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), s);
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.starts_with('\u{feff}'));
+        std::fs::write(&path, format!("\u{feff}{saved}")).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), s);
         let names: Vec<_> = std::fs::read_dir(&d)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -451,6 +456,8 @@ mod tests {
 
     #[test]
     fn invalid_json_is_an_error() {
+        assert!(Settings::from_json("\u{feff}\u{feff}{}").is_err());
+        assert!(Settings::from_json("\u{feff}{ not json").is_err());
         assert!(matches!(
             Settings::from_json("{ not json"),
             Err(SettingsError::Parse(_))
