@@ -221,6 +221,52 @@ fn second_hello_and_bad_client_name_are_rejected() {
 }
 
 #[test]
+fn hello_counts_unicode_scalars_and_allows_retry_after_invalid_lengths() {
+    let mut h = Harness::new();
+    h.connect(1);
+    let hello = |name_len, version_len| {
+        ClientMessage::Hello(Hello {
+            client_name: "🦀".repeat(name_len),
+            client_version: Some("版".repeat(version_len)),
+            capabilities: vec![],
+        })
+    };
+    for invalid in [hello(129, 256), hello(128, 257)] {
+        let reply = only(&h.send(1, invalid), 1);
+        let error = error_of(&reply);
+        assert_eq!(error.code, ErrorCode::InvalidMessage);
+        assert!(error.recoverable);
+    }
+    assert!(matches!(
+        only(&h.send(1, hello(128, 256)), 1),
+        ServerMessage::Welcome(_)
+    ));
+}
+
+#[test]
+fn empty_optional_labels_preserve_the_empty_request_id() {
+    let mut h = Harness::new();
+    h.connect(1);
+    let hello = ClientMessage::Hello(Hello {
+        client_name: "client".into(),
+        client_version: Some(String::new()),
+        capabilities: vec![],
+    });
+    assert!(matches!(
+        only(&h.send(1, hello), 1),
+        ServerMessage::Welcome(_)
+    ));
+    let mut open = open_msg("session", "field");
+    open.request_id = Some(String::new());
+    open.purpose = Some(String::new());
+    let out = h.open_with(1, open);
+    assert!(matches!(
+        to(&out, 1).first(),
+        Some(ServerMessage::KeyboardOpened(msg)) if msg.request_id.as_deref() == Some("")
+    ));
+}
+
+#[test]
 fn messages_before_hello_need_the_handshake() {
     let mut h = Harness::new();
     h.connect(1);

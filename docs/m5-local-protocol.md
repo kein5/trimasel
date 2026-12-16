@@ -32,14 +32,14 @@ This document is the wire reference for TRIMASEL's local protocol (design Sectio
 
 Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ignored, so a later revision can add optional fields without breaking `v1` peers. A frame with another `v` gets `error` (`unsupported_version`, `recoverable: false`), and TRIMASEL then closes the connection.
 
-**Text positions** (`cursor_pos`, `selection_end`, `updated_cursor_pos`, `cursor`) count Unicode scalar values (code points), not UTF-16 code units or bytes. A JavaScript client counts with `[...text].length`, not `text.length`.
+**Text positions** (`cursor_pos`, `selection_end`, `updated_cursor_pos`, `cursor`) and the character limits below count Unicode scalar values. JavaScript clients can use `[...text].length` because `text.length` counts UTF-16 code units.
 
 ### Client → TRIMASEL
 
 | Type | Fields (`?` = optional) | Meaning |
 |---|---|---|
-| `hello` | `client_name` (1–128 chars), `client_version?`, `capabilities?` (string array; `v1` defines none) | First message on a connection. Only `hello`, `ping`, `pong`, and `error` are accepted before it. |
-| `open_keyboard` | `session_id` (1–128 chars, chosen by the client), `request_id?`, `field_id` (1–256 chars), `initial_text?` (default `""`), `cursor_pos?` (default: end of text), `selection_end?`, `field_hint?` (`chat` default, `search`, `multiline`, `ascii_preferred`, `ascii_only`, `url`, `password`), `purpose?` (label, ≤ 256 chars), `max_length?`, `anchor_pose?` | Show the keyboard for one field. `selection_end` marks a selection between it and `cursor_pos`; the first commit replaces it. `anchor_pose` is `{"position":[x,y,z],"orientation":[x,y,z,w]}` in SteamVR's standing tracking space (meters, unit quaternion). An unknown `field_hint` is rejected. |
+| `hello` | `client_name` (1–128 chars), `client_version?` (0–256 chars), `capabilities?` (string array; `v1` defines none) | After a length error, correct the field and retry `hello` on the same connection. Only `hello`, `ping`, `pong`, and `error` are accepted before a successful handshake. |
+| `open_keyboard` | `session_id` (1–128 chars, chosen by the client), `request_id?` (0–128 chars), `field_id` (1–256 chars), `initial_text?` (default `""`), `cursor_pos?` (default: end of text), `selection_end?`, `field_hint?` (`chat` default, `search`, `multiline`, `ascii_preferred`, `ascii_only`, `url`, `password`), `purpose?` (label, 0–256 chars), `max_length?`, `anchor_pose?` | Show the keyboard for one field. `selection_end` marks a selection between it and `cursor_pos`; the first commit replaces it. `anchor_pose` is `{"position":[x,y,z],"orientation":[x,y,z,w]}` in SteamVR's standing tracking space (meters, unit quaternion). An unknown `field_hint` is rejected. |
 | `commit_ack` | `session_id`, `commit_id`, `accepted`, `updated_text?`, `updated_cursor_pos?` | Result of applying a `commit`. Send `updated_text` and `updated_cursor_pos` every time; TRIMASEL uses them as the new conversion context and as its model of the field. |
 | `close_keyboard` | `session_id`, `reason` (`field_closed`, `app_hidden`, `user_action`; unknown values still close) | The field closed. |
 | `ping` / `pong` | `ts_ms` | `pong` echoes the `ts_ms` of the `ping`. Clients must answer TRIMASEL's `ping`. |
@@ -63,9 +63,9 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 |---|---|---|
 | `unsupported_version` | `v` is not 1 | closed |
 | `busy` | 8 connections are already open | closed |
-| `invalid_field` | `open_keyboard` has an empty or too long id, a cursor or selection beyond the text, or an invalid `anchor_pose` | kept |
+| `invalid_field` | `open_keyboard` has an empty `session_id` or `field_id`, an ID or `purpose` over its limit, a cursor or selection beyond the text, or an invalid `anchor_pose` | kept |
 | `engine_unavailable` | No conversion session could be created | kept |
-| `invalid_message` | Not JSON, not an object, missing `v` or `type`, unknown `type`, missing or mistyped field, invalid UTF-8, second `hello` | kept |
+| `invalid_message` | Not JSON, not an object, missing `v` or `type`, unknown `type`, missing or mistyped field, invalid UTF-8, empty `client_name`, oversized `client_name` or `client_version`, repeated `hello` after `welcome` | kept |
 | `handshake_required` | Another message came before `hello` | kept |
 | `unknown_session` | `close_keyboard` or `commit_ack` names no session of this connection | kept |
 | `unknown_commit` | `commit_ack` names no commit waiting for acknowledgement | kept |
@@ -207,14 +207,14 @@ Release dates come from crates.io; licenses come from the `license` field and th
 
 どのフレームも `"v": 1` と `"type"` を持ちます。受け手が知らない項目は無視するため、後の改訂で任意の項目を足しても `v1` の相手は動き続けます。`v` が 1 以外のフレームには `error`（`unsupported_version`、`recoverable: false`）を返し、TRIMASEL は接続を閉じます。
 
-**文字位置**（`cursor_pos`、`selection_end`、`updated_cursor_pos`、`cursor`）は Unicode のスカラー値（コードポイント）で数えます。UTF-16 のコード単位やバイト数ではありません。JavaScript のクライアントは `text.length` ではなく `[...text].length` で数えます。
+**文字位置**（`cursor_pos`、`selection_end`、`updated_cursor_pos`、`cursor`）と以下の文字数制限は Unicode のスカラー値で数えます。JavaScript の `text.length` は UTF-16 のコード単位を数えるため、`[...text].length` を使います。
 
 ### クライアント → TRIMASEL
 
 | 種別 | 項目（`?` は任意） | 意味 |
 |---|---|---|
-| `hello` | `client_name`（1〜128文字）、`client_version?`、`capabilities?`（文字列の配列。`v1` では定義なし） | 接続の最初のメッセージ。これより前に受け付けるのは `hello`、`ping`、`pong`、`error` だけ。 |
-| `open_keyboard` | `session_id`（1〜128文字、クライアントが決める）、`request_id?`、`field_id`（1〜256文字）、`initial_text?`（既定は `""`）、`cursor_pos?`（既定は文末）、`selection_end?`、`field_hint?`（既定の `chat`、`search`、`multiline`、`ascii_preferred`、`ascii_only`、`url`、`password`）、`purpose?`（表示用の名前、256文字以内）、`max_length?`、`anchor_pose?` | 1つの入力欄に対してキーボードを表示する。`selection_end` は `cursor_pos` との間の選択範囲を表し、最初の確定で置き換わる。`anchor_pose` は SteamVR の立位トラッキング空間での姿勢 `{"position":[x,y,z],"orientation":[x,y,z,w]}`（メートル、単位四元数）。知らない `field_hint` は拒否する。 |
+| `hello` | `client_name`（1〜128文字）、`client_version?`（0〜256文字）、`capabilities?`（文字列の配列。`v1` では定義なし） | 文字数のエラーは修正して同じ接続で `hello` を再送できる。接続の確立手続きが済むまで受け付けるのは `hello`、`ping`、`pong`、`error` だけ。 |
+| `open_keyboard` | `session_id`（1〜128文字、クライアントが決める）、`request_id?`（0〜128文字）、`field_id`（1〜256文字）、`initial_text?`（既定は `""`）、`cursor_pos?`（既定は文末）、`selection_end?`、`field_hint?`（既定の `chat`、`search`、`multiline`、`ascii_preferred`、`ascii_only`、`url`、`password`）、`purpose?`（表示用の名前、0〜256文字）、`max_length?`、`anchor_pose?` | 1つの入力欄に対してキーボードを表示する。`selection_end` は `cursor_pos` との間の選択範囲を表し、最初の確定で置き換わる。`anchor_pose` は SteamVR の立位トラッキング空間での姿勢 `{"position":[x,y,z],"orientation":[x,y,z,w]}`（メートル、単位四元数）。知らない `field_hint` は拒否する。 |
 | `commit_ack` | `session_id`、`commit_id`、`accepted`、`updated_text?`、`updated_cursor_pos?` | `commit` を反映した結果。`updated_text` と `updated_cursor_pos` は毎回送ること。TRIMASEL はこれを新しい変換文脈と入力欄のモデルに使う。 |
 | `close_keyboard` | `session_id`、`reason`（`field_closed`、`app_hidden`、`user_action`。知らない値でも閉じる） | 入力欄が閉じた。 |
 | `ping` / `pong` | `ts_ms` | `pong` は `ping` の `ts_ms` をそのまま返す。クライアントは TRIMASEL の `ping` に必ず応答する。 |
@@ -238,9 +238,9 @@ Release dates come from crates.io; licenses come from the `license` field and th
 |---|---|---|
 | `unsupported_version` | `v` が 1 でない | 閉じる |
 | `busy` | すでに8本の接続がある | 閉じる |
-| `invalid_field` | `open_keyboard` の id が空か長すぎる、カーソルや選択範囲が文字列の外、`anchor_pose` が不正 | 保つ |
+| `invalid_field` | `open_keyboard` の `session_id` か `field_id` が空、いずれかの ID または `purpose` が上限超過、カーソルや選択範囲が文字列の外、`anchor_pose` が不正 | 保つ |
 | `engine_unavailable` | 変換セッションを作れなかった | 保つ |
-| `invalid_message` | JSON でない、オブジェクトでない、`v` か `type` がない、知らない `type`、項目の欠落や型の誤り、UTF-8 として不正、2回目の `hello` | 保つ |
+| `invalid_message` | JSON でない、オブジェクトでない、`v` か `type` がない、知らない `type`、項目の欠落や型の誤り、UTF-8 として不正、空の `client_name`、`client_name` か `client_version` が上限超過、`welcome` 後の `hello` の再送 | 保つ |
 | `handshake_required` | `hello` より前に他のメッセージが来た | 保つ |
 | `unknown_session` | `close_keyboard` や `commit_ack` がこの接続のセッションを指していない | 保つ |
 | `unknown_commit` | `commit_ack` が確認待ちの確定を指していない | 保つ |
