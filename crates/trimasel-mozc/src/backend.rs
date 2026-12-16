@@ -279,7 +279,12 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
             })?;
         let out = Output::decode(response.as_slice())
             .map_err(|e| EngineError::Protocol(e.to_string()))?;
-        if out.error_code() == output::ErrorCode::SessionFailure {
+        let code = out
+            .error_code
+            .map(output::ErrorCode::try_from)
+            .transpose()
+            .map_err(|_| EngineError::Protocol("Mozc returned an unknown error code".into()))?;
+        if code == Some(output::ErrorCode::SessionFailure) {
             return Err(EngineError::Rejected(format!(
                 "Mozc returned SESSION_FAILURE for {:?}",
                 input.r#type()
