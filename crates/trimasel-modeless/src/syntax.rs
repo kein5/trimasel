@@ -83,8 +83,10 @@ pub fn trim_edges(token: &str) -> (&str, &str, &str) {
         .find(|&(_, c)| !is_edge_punctuation(c))
         .map_or(start, |(i, c)| i + c.len_utf8());
     let end = end.max(start);
-    // `n'` at the end is romaji for `ん`, not a closing quote.
-    let end = if token[end..].starts_with('\'') && token[start..end].ends_with('n') {
+    let has_unpaired_final_n_apostrophe = token[start..end].ends_with('n')
+        && token[end..].starts_with('\'')
+        && token[end..].matches('\'').count() > token[..start].matches('\'').count();
+    let end = if has_unpaired_final_n_apostrophe {
         end + 1
     } else {
         end
