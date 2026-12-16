@@ -576,7 +576,9 @@ impl<B: VrBackend> OverlayApp<B> {
                     None
                 }
             };
-            if !self.suspended && !dragging {
+            if !sample.connected {
+                self.lasers[i].suspend();
+            } else if !self.suspended && !dragging {
                 let layout = &self.layout;
                 let controller = &self.controller;
                 let events =
