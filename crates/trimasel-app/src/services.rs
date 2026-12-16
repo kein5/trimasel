@@ -217,6 +217,9 @@ impl AppServices {
     /// takes a moment, so call this off the UI thread. No network use.
     pub fn check_at_startup(&self) -> Option<VerifiedModel> {
         let inner = &self.inner;
+        if matches!(*inner.status(), ModelStatus::Unavailable) {
+            return None;
+        }
         let (status, model) = match inner.store.check(inner.spec) {
             Ok(ModelState::Ready(model)) => (ModelStatus::Ready { active: true }, Some(model)),
             Ok(ModelState::Missing) => (ModelStatus::Missing, None),
@@ -232,14 +235,14 @@ impl AppServices {
         model
     }
 
-    /// Marks a worker as running and shows `status`. `false` when a check
-    /// or a download is already running.
+    /// Marks a worker as running and shows `status`. Returns `false` when
+    /// Zenz is unavailable or a check or download is already running.
     fn begin(&self, status: ModelStatus) -> bool {
         let inner = &self.inner;
         let mut current = inner.status();
         if matches!(
             *current,
-            ModelStatus::Checking | ModelStatus::Downloading { .. }
+            ModelStatus::Unavailable | ModelStatus::Checking | ModelStatus::Downloading { .. }
         ) || inner.busy.swap(true, Ordering::SeqCst)
         {
             return false;
@@ -684,13 +687,29 @@ mod tests {
     #[test]
     fn a_setup_without_mozkey_offers_no_model() {
         let paths = StoragePaths::under(scratch("unavailable"));
+        let requests = Arc::new(AtomicU32::new(0));
         let services = AppServices::new(
             spec(),
-            paths,
-            Box::new(UnsupportedDownloader),
+            paths.clone(),
+            Box::new(FakeDownloader {
+                body: BODY.to_vec(),
+                requests: requests.clone(),
+                cancel: None,
+                fail: None,
+            }),
             false,
             Box::new(|| Ok(())),
         );
+        assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        assert!(services.check_at_startup().is_none());
+        assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        services.check_model_file();
+        services.wait_idle();
+        assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        services.accept_model_download();
+        services.wait_idle();
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
+        assert!(!paths.models.exists());
         assert_eq!(services.model_status(), ModelStatus::Unavailable);
     }
 
