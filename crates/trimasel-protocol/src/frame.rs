@@ -205,6 +205,24 @@ mod tests {
     }
 
     #[test]
+    fn final_cr_without_lf_counts_toward_the_frame_limit() {
+        for piece in 1..=4 {
+            for input in [b"{}\r", b"  \r"] {
+                let mut reader = FrameReader::with_limit(Trickle(input, piece), 2);
+                assert!(
+                    matches!(
+                        reader.next_frame().unwrap(),
+                        Some(Err(FrameError::TooLarge))
+                    ),
+                    "piece {piece}"
+                );
+                assert!(reader.next_frame().unwrap().is_none());
+            }
+            assert_eq!(frames(b"{}\r", 3, piece), [Ok("{}".into())]);
+        }
+    }
+
+    #[test]
     fn whitespace_lines_obey_the_same_limit_across_reads() {
         let input = b"  \r\n   \r\n{}\n";
         for piece in 1..=input.len() {
