@@ -480,6 +480,10 @@ mod tests {
         s.record("Kein", Language::English).unwrap();
         assert!(s.is_english_word("kein"));
         assert!(!s.is_english_word("kei"));
+        s.record("new", Language::English).unwrap();
+        s.set_capacity(1);
+        assert!(!s.is_english_word("kein"));
+        assert!(s.is_english_word("new"));
     }
 
     #[test]
