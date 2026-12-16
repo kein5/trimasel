@@ -29,7 +29,8 @@ pub struct RgbaImage {
 impl RgbaImage {
     /// Pixel at `(x, y)` as `[r, g, b, a]`.
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
-        let i = ((y * self.width + x) * 4) as usize;
+        assert!(x < self.width && y < self.height, "pixel out of bounds");
+        let i = (y as usize * self.width as usize + x as usize) * 4;
         [
             self.data[i],
             self.data[i + 1],
