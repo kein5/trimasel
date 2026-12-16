@@ -713,6 +713,20 @@ mod tests {
     }
 
     #[test]
+    fn typing_tch_keeps_the_japanese_reading_until_completion() {
+        let typing = Context::new(Stage::Typing);
+        for raw in ["yat", "yatc", "yatch", "yatcha", "yatchatta"] {
+            assert_eq!(
+                classify(raw, &typing).language,
+                TokenLanguage::Japanese,
+                "{raw}"
+            );
+        }
+        assert_eq!(final_of("yatc", None).language, TokenLanguage::English);
+        assert_eq!(final_of("match", None).language, TokenLanguage::English);
+    }
+
+    #[test]
     fn learned_choice_wins_over_segmentation() {
         struct Learned;
         impl Preferences for Learned {
