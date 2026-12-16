@@ -488,6 +488,7 @@ mod tests {
         a.install(Box::new(Recorder::new(&log)));
         // The context is stored even before the new session exists.
         a.set_context(s, "前の文と次", "").unwrap();
+        assert_eq!(a.poll_async(s), Ok(None));
         assert!(log.lock().unwrap().is_empty());
         let state = a.send_key(s, 'b'.into()).unwrap();
         assert_eq!(state.preedit.text(), "b", "the new engine starts empty");
@@ -501,6 +502,7 @@ mod tests {
         );
         a.delete_session(s).unwrap();
         assert_eq!(log.lock().unwrap().last().unwrap(), "delete 1");
+        assert_eq!(a.poll_async(s), Err(EngineError::UnknownSession(s)));
         assert_eq!(
             a.delete_session(s),
             Err(EngineError::UnknownSession(s)),
