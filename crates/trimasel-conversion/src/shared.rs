@@ -568,6 +568,19 @@ mod tests {
     }
 
     #[test]
+    fn reset_context_is_not_replayed_after_engine_swap() {
+        let (mut engine, _) = shared();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "before", "after").unwrap();
+        engine.send_action(s, EngineAction::ResetContext).unwrap();
+
+        let log = Arc::new(Mutex::new(Vec::new()));
+        engine.install(Box::new(Recorder::new(&log)));
+        engine.send_key(s, 'a'.into()).unwrap();
+        assert_eq!(*log.lock().unwrap(), ["create 1"]);
+    }
+
+    #[test]
     fn stop_releases_engine_sessions_but_keeps_the_owners_handles() {
         let (mut a, log) = shared();
         let s = a.create_session().unwrap();

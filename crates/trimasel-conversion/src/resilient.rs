@@ -660,6 +660,19 @@ mod tests {
     }
 
     #[test]
+    fn reset_context_is_not_replayed_after_restart() {
+        let (mut engine, _, _) = setup();
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "before", "after").unwrap();
+        engine.send_action(s, EngineAction::ResetContext).unwrap();
+
+        engine.restart_now().unwrap();
+        let out = engine.send_key(s, 'a'.into()).unwrap();
+        assert_eq!(out.committed.as_deref(), Some("jp:Char('a')"));
+    }
+
+    #[test]
     fn automatic_restart_recovers_and_recreates_sessions() {
         let (mut engine, sw, clock) = setup();
         engine.start().unwrap();
