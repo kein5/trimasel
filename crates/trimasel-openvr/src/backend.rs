@@ -416,7 +416,14 @@ impl OpenVrBackend {
                 size_of::<ffi::ControllerState>() as u32,
             )
         };
-        let (pressed, axis) = if ok {
+        Self::controller_sample(pose, ok.then_some(state))
+    }
+
+    fn controller_sample(
+        pose: ffi::TrackedDevicePose,
+        state: Option<ffi::ControllerState>,
+    ) -> ControllerSample {
+        let (pressed, axis) = if let Some(state) = state {
             // Copy out of a possibly packed struct before use.
             let pressed = state.button_pressed;
             let axis = state.axis;
@@ -643,6 +650,25 @@ impl Drop for OpenVrBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_controller_read_is_not_a_trigger_release() {
+        let pose = ffi::TrackedDevicePose {
+            device_is_connected: true,
+            pose_is_valid: true,
+            device_to_absolute_tracking: pose_to_mat(&Pose::IDENTITY),
+            ..Default::default()
+        };
+        let released =
+            OpenVrBackend::controller_sample(pose, Some(ffi::ControllerState::default()));
+        assert!(released.connected);
+        assert_eq!(released.aim, Some(Pose::IDENTITY));
+        assert_eq!(released.trigger, 0.0);
+        assert_eq!(
+            OpenVrBackend::controller_sample(pose, None),
+            ControllerSample::default()
+        );
+    }
 
     #[test]
     fn tracking_matrix_keeps_translation_and_forward_axis() {
