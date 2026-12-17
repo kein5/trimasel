@@ -44,8 +44,8 @@ use crate::settings::UiLanguage;
 pub enum DeliveryError {
     /// The window did not take the input (on Windows: an application that
     /// runs as administrator, a secure desktop, or blocked input).
-    /// `undelivered` is the part of the text that was not typed; it is
-    /// empty for a key.
+    /// `undelivered` holds the untyped suffix of committed text or a
+    /// forwarded printable character. It is empty for control keys.
     Blocked { undelivered: String },
 }
 
@@ -135,7 +135,11 @@ impl OutputSink for RecordingSink {
         let mode = *self.mode.lock().unwrap_or_else(|e| e.into_inner());
         if mode != SinkMode::Deliver {
             return Err(DeliveryError::Blocked {
-                undelivered: String::new(),
+                undelivered: match key.key {
+                    Key::Char(c) => c.to_string(),
+                    Key::Space => " ".to_owned(),
+                    _ => String::new(),
+                },
             });
         }
         self.record(SinkEvent::Key(key));
