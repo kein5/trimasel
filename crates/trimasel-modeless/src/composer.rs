@@ -596,6 +596,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             return step;
         }
         let text = match stroke.key {
+            Key::Char(c) if self.hint == FieldHint::AsciiOnly && !c.is_ascii() => return step,
             Key::Char(c) if !c.is_control() => c.to_string(),
             Key::Space => " ".to_owned(),
             _ => return step,
