@@ -80,6 +80,9 @@ impl std::fmt::Debug for OpenVrBackend {
 }
 
 fn prediction_seconds(frame_seconds: f32, since_vsync: f32, vsync_to_photons: f32) -> f32 {
+    if !since_vsync.is_finite() || since_vsync < 0.0 {
+        return 0.0;
+    }
     (frame_seconds - since_vsync + vsync_to_photons).clamp(0.0, 0.1)
 }
 
