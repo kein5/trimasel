@@ -720,6 +720,9 @@ impl KeyboardController {
             None => {
                 self.shown = self.state.candidates.clone();
                 self.frozen_since = None;
+                if self.shown.as_ref().is_none_or(|l| l.candidates.is_empty()) {
+                    self.grid_open = false;
+                }
             }
         }
     }

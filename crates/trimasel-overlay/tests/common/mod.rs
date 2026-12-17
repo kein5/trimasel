@@ -23,10 +23,8 @@ pub enum EngineCall {
     Action(EngineAction),
 }
 
-/// A scripted stand-in for the conversion engine. It is not a converter:
-/// it keeps typed characters as a composition, "converts" on Space into a
-/// fixed candidate list, and can deliver one asynchronous reordering
-/// (like Zenz rescoring) after a delay.
+/// Space produces a fixed candidate list. A delayed update can reorder
+/// or withdraw the candidates.
 pub struct FakeEngine {
     pub calls: Arc<Mutex<Vec<EngineCall>>>,
     buffer: String,
