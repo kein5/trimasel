@@ -739,6 +739,55 @@ fn settling_drains_chained_callbacks_and_returns_the_last_state() {
 }
 
 #[test]
+fn startup_reports_the_applied_debounce() {
+    let mut config = MozcBackendConfig::new(
+        EngineFlavor::Mozkey,
+        "bundle".into(),
+        profile_dir("zenz-startup-delay"),
+    );
+    config.zenz.debounce = Some(Duration::from_micros(999));
+    let mut engine =
+        MozcIpcBackend::new(config, FakeSupervisor::default(), FakeTransport::default());
+    engine.start().unwrap();
+    assert_eq!(
+        engine.zenz().unwrap().zenz_settings().debounce,
+        Some(Duration::ZERO)
+    );
+}
+
+#[test]
+fn reported_debounce_matches_the_milliseconds_sent_to_mozkey() {
+    let (mut engine, transport) = backend("zenz-debounce");
+    engine.start().unwrap();
+    transport.take();
+    for (requested, expected) in [
+        (Duration::from_micros(1_234_567), 1234),
+        (Duration::MAX, u32::MAX),
+    ] {
+        let zenz = engine.zenz().unwrap();
+        zenz.apply_zenz_settings(&ZenzSettings {
+            debounce: Some(requested),
+            ..Default::default()
+        })
+        .unwrap();
+        let sent = transport.take();
+        assert_eq!(sent[1].r#type(), CommandType::SetConfig);
+        assert_eq!(
+            sent[1]
+                .config
+                .as_ref()
+                .unwrap()
+                .zenz_live_correction_delay_msec,
+            Some(expected)
+        );
+        assert_eq!(
+            zenz.zenz_settings().debounce,
+            Some(Duration::from_millis(u64::from(expected)))
+        );
+    }
+}
+
+#[test]
 fn rejected_zenz_settings_leave_the_last_accepted_settings_in_effect() {
     let (mut engine, transport) = backend("zenz-rejected");
     engine.start().unwrap();

@@ -123,11 +123,22 @@ fn unavailable(e: impl std::fmt::Display) -> EngineError {
     EngineError::Unavailable(e.to_string())
 }
 
+fn debounce_millis(delay: Duration) -> u32 {
+    u32::try_from(delay.as_millis()).unwrap_or(u32::MAX)
+}
+
+fn applied_debounce(delay: Duration) -> Duration {
+    Duration::from_millis(u64::from(debounce_millis(delay)))
+}
+
 impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
     pub fn new(mut config: MozcBackendConfig, supervisor: S, transport: T) -> Self {
         if !config.history_learning {
             config.zenz.history = trimasel_conversion::HistoryMode::Off;
             config.zenz.feedback_learning = false;
+        }
+        if config.flavor == EngineFlavor::Mozkey {
+            config.zenz.debounce = config.zenz.debounce.map(applied_debounce);
         }
         Self {
             config,
@@ -409,8 +420,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
             config.use_zenz_feedback_reuse = Some(z.feedback_learning);
             config.use_zenz_mozc_history_learning = Some(z.feedback_learning);
             if let Some(d) = z.debounce {
-                config.zenz_live_correction_delay_msec =
-                    Some(u32::try_from(d.as_millis()).unwrap_or(u32::MAX));
+                config.zenz_live_correction_delay_msec = Some(debounce_millis(d));
             }
         }
     }
@@ -672,6 +682,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ZenzExtension for MozcIpcBackend<S, 
             return Err(EngineError::Unsupported("Zenz needs the Mozkey backend"));
         }
         let mut effective = settings.clone();
+        effective.debounce = effective.debounce.map(applied_debounce);
         if !self.config.history_learning {
             effective.history = trimasel_conversion::HistoryMode::Off;
             effective.feedback_learning = false;
