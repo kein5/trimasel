@@ -434,6 +434,39 @@ mod tests {
     }
 
     #[test]
+    fn unrepresentable_repeat_delay_preserves_the_release_click() {
+        let mut r = Rig::new();
+        r.laser.config.repeat_delay = Duration::MAX;
+        let bs = Target::Key(
+            r.layout
+                .find_key(Layer::Letters, KeyKind::Backspace)
+                .unwrap(),
+        );
+        let p = Some(r.center(bs));
+        r.step(0, p, 0.0);
+        assert_eq!(r.step(10, p, 1.0), vec![LaserEvent::Pressed(bs)]);
+        assert!(r.step(1000, p, 1.0).is_empty());
+        assert_eq!(r.step(1010, p, 0.0), vec![LaserEvent::Activate(bs)]);
+    }
+
+    #[test]
+    fn unrepresentable_repeat_interval_keeps_only_the_first_repeat() {
+        let mut r = Rig::new();
+        r.laser.config.repeat_interval = Duration::MAX;
+        let bs = Target::Key(
+            r.layout
+                .find_key(Layer::Letters, KeyKind::Backspace)
+                .unwrap(),
+        );
+        let p = Some(r.center(bs));
+        r.step(0, p, 0.0);
+        r.step(10, p, 1.0);
+        assert_eq!(r.step(410, p, 1.0), vec![LaserEvent::Activate(bs)]);
+        assert!(r.step(1000, p, 1.0).is_empty());
+        assert!(r.step(1010, p, 0.0).is_empty());
+    }
+
+    #[test]
     fn short_backspace_press_fires_once_on_release() {
         let mut r = Rig::new();
         let bs = Target::Key(
