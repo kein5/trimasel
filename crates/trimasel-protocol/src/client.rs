@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use trimasel_platform::IpcStream;
 
-use crate::frame::{FrameReader, frame_bytes};
+use crate::frame::{FrameError, FrameReader, MAX_FRAME_BYTES, frame_bytes};
 use crate::message::{ClientMessage, ServerMessage, WireMessage};
 
 /// What the client received.
@@ -65,6 +65,12 @@ impl<S: IpcStream> Shared<S> {
     }
 
     fn write_frame(&self, frame: &str) -> io::Result<()> {
+        if frame.strip_suffix('\r').unwrap_or(frame).len() > MAX_FRAME_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                FrameError::TooLarge,
+            ));
+        }
         self.write(&frame_bytes(frame)?)
     }
 
@@ -135,7 +141,8 @@ impl<S: IpcStream> ProtocolClient<S> {
     }
 
     /// Sends one frame without validating JSON. Returns `InvalidInput` before writing
-    /// if the frame is empty, contains only ASCII whitespace, or contains a raw LF.
+    /// if the frame is empty, contains only ASCII whitespace, contains a raw LF,
+    /// or exceeds [`MAX_FRAME_BYTES`] excluding one optional trailing CR.
     pub fn send_frame(&self, frame: &str) -> io::Result<()> {
         self.shared.write_frame(frame)
     }
@@ -200,7 +207,8 @@ impl<S: IpcStream> Clone for ClientSender<S> {
 
 impl<S: IpcStream> ClientSender<S> {
     /// Sends one frame without validating JSON. Returns `InvalidInput` before writing
-    /// if the frame is empty, contains only ASCII whitespace, or contains a raw LF.
+    /// if the frame is empty, contains only ASCII whitespace, contains a raw LF,
+    /// or exceeds [`MAX_FRAME_BYTES`] excluding one optional trailing CR.
     pub fn send_frame(&self, frame: &str) -> io::Result<()> {
         self.shared.write_frame(frame)
     }
