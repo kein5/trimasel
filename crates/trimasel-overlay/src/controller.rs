@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use trimasel_conversion::{
     AsciiFallbackEngine, CandidateList, ConversionEngine, ConversionState, EngineAction,
-    EngineHealth, EngineResult, Key, KeyStroke, SegmentStyle, SessionHandle,
+    EngineError, EngineHealth, EngineResult, Key, KeyStroke, SegmentStyle, SessionHandle,
 };
 use trimasel_modeless::{ModelessControl, TokenLanguage};
 use trimasel_protocol::message::FieldHint;
@@ -266,6 +266,7 @@ fn lost_session_clears_the_draft_and_allows_fresh_input() {
             Box::new(RecordingSink::new()),
         );
         let now = Instant::now();
+        controller.set_context("前");
         let session = controller.session().unwrap();
         controller.state.preedit.segments.push(PreeditSegment {
             text: "雨".into(),
@@ -297,7 +298,7 @@ fn lost_session_clears_the_draft_and_allows_fresh_input() {
         assert!(view.preview.segments.is_empty() && view.candidates.is_empty());
         assert!(!view.grid_open && !view.draft_kept);
         controller.send_key(Key::Char('a').into(), now);
-        assert_eq!(controller.view().preview.context, "a");
+        assert_eq!(controller.view().preview.context, "前a");
         assert!(controller.last_error().is_none());
     }
 }
@@ -585,14 +586,19 @@ impl KeyboardController {
                 }
                 self.last_error = None;
             }
-            Err(e) => {
-                // A stale session (for example after an engine swap) is
-                // recreated on the next key.
-                self.drop_session();
-                self.last_error = Some(e.to_string());
-            }
+            Err(e) => self.lose_active_session(e),
         }
         self.schedule_async(now);
+    }
+
+    fn lose_active_session(&mut self, error: EngineError) {
+        self.drop_session();
+        self.last_error = Some(error.to_string());
+        self.state = ConversionState::default();
+        self.shown = None;
+        self.frozen_since = None;
+        self.grid_open = false;
+        self.draft_kept = false;
     }
 
     /// Forgets the session after an error. The engine is told, so a layer
@@ -1115,10 +1121,7 @@ impl KeyboardController {
                     self.state = state;
                 }
                 Ok(None) => {}
-                Err(e) => {
-                    self.drop_session();
-                    self.last_error = Some(e.to_string());
-                }
+                Err(e) => self.lose_active_session(e),
             }
             self.schedule_async(now);
         }
