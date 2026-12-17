@@ -514,6 +514,9 @@ impl VrBackend for OpenVrBackend {
 
     fn set_transform(&mut self, id: OverlayId, pose: &Pose) -> Result<(), VrError> {
         let h = self.handle(id)?;
+        if !pose.is_finite() {
+            return Err(VrError::Overlay("overlay pose must be finite".into()));
+        }
         let m = pose_to_mat(pose);
         // SAFETY: valid handle and matrix pointer.
         let code = unsafe {

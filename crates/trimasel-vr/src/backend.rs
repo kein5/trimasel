@@ -205,7 +205,8 @@ pub trait VrBackend {
     /// `width / (2 * PI * curvature)`.
     fn set_curvature(&mut self, id: OverlayId, curvature: f32) -> Result<(), VrError>;
 
-    /// Absolute pose in tracking space.
+    /// Sets the absolute pose in tracking space. A non-finite pose returns
+    /// [`VrError::Overlay`] and leaves the previous transform unchanged.
     fn set_transform(&mut self, id: OverlayId, pose: &Pose) -> Result<(), VrError>;
 
     fn set_visible(&mut self, id: OverlayId, visible: bool) -> Result<(), VrError>;

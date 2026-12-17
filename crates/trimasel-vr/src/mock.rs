@@ -190,7 +190,11 @@ impl VrBackend for MockVrBackend {
     }
 
     fn set_transform(&mut self, id: OverlayId, pose: &Pose) -> Result<(), VrError> {
-        self.get(id)?.pose = Some(*pose);
+        let overlay = self.get(id)?;
+        if !pose.is_finite() {
+            return Err(VrError::Overlay("overlay pose must be finite".into()));
+        }
+        overlay.pose = Some(*pose);
         Ok(())
     }
 
