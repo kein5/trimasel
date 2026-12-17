@@ -346,7 +346,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         self.preceding = preceding.to_owned();
         self.following = following.to_owned();
         keep_last_chars(&mut self.preceding, self.config.context_limit);
-        self.previous = language_of_text(preceding);
+        self.previous = language_of_text(&self.preceding);
     }
 
     /// The current view without committing anything.
