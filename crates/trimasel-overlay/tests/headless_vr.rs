@@ -550,6 +550,28 @@ fn more_opens_the_grid_and_grid_cells_select() {
 }
 
 #[test]
+fn clicking_a_withdrawn_grid_candidate_restores_the_keys() {
+    let (engine, calls) = FakeEngine::new();
+    let engine = engine.with_async_withdrawal(Duration::from_millis(500));
+    let mut rig = Rig::with(Settings::default(), None, (engine, calls));
+    rig.click(Hand::Right, rig.key('x'));
+    rig.click(Hand::Right, rig.kind(KeyKind::Space));
+    rig.click(Hand::Right, Target::More);
+    rig.aim(Hand::Right, Target::GridCell(1));
+    rig.run_ms(600);
+    assert!(rig.app.controller().candidates_frozen());
+
+    rig.trigger(Hand::Right, 1.0);
+    rig.trigger(Hand::Right, 0.0);
+    let view = rig.app.shown_view().unwrap();
+    assert!(view.candidates.is_empty());
+    assert!(!view.grid_open);
+    assert!(rig.sink().is_empty());
+    rig.click(Hand::Right, rig.key('a'));
+    assert_eq!(rig.typed(), "xa");
+}
+
+#[test]
 fn shift_is_one_shot_and_double_press_locks() {
     let mut rig = Rig::new();
     let shift = rig.kind(KeyKind::Shift);
