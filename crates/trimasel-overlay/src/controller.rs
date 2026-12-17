@@ -269,6 +269,24 @@ fn context_tail(text: &str) -> String {
     text.chars().skip(n.saturating_sub(CONTEXT_CHARS)).collect()
 }
 
+#[test]
+fn preview_keeps_only_the_last_delivered_line() {
+    let sink = RecordingSink::new();
+    let mode = sink.mode();
+    let mut controller = KeyboardController::new(
+        EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+        Box::new(sink),
+    );
+    controller.deliver("前");
+    controller.deliver("行\r\n次\n末尾");
+    assert_eq!(controller.view().preview.context, "末尾");
+
+    *mode.lock().unwrap() = SinkMode::BlockAfter(1);
+    controller.deliver("字\n未送信");
+    assert_eq!(controller.view().preview.context, "末尾字");
+    assert_eq!(controller.undelivered(), "\n未送信");
+}
+
 /// What the keyboard showed in Generic mode, set aside while an
 /// application's field is open.
 #[derive(Debug, Default)]
@@ -342,24 +360,6 @@ fn candidate_texts(list: &Option<CandidateList>) -> Vec<&str> {
     list.as_ref()
         .map(|l| l.candidates.iter().map(|c| c.text.as_str()).collect())
         .unwrap_or_default()
-}
-
-#[test]
-fn preview_keeps_only_the_last_delivered_line() {
-    let sink = RecordingSink::new();
-    let mode = sink.mode();
-    let mut controller = KeyboardController::new(
-        EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
-        Box::new(sink),
-    );
-    controller.deliver("前");
-    controller.deliver("行\r\n次\n末尾");
-    assert_eq!(controller.view().preview.context, "末尾");
-
-    *mode.lock().unwrap() = SinkMode::BlockAfter(1);
-    controller.deliver("字\n未送信");
-    assert_eq!(controller.view().preview.context, "末尾字");
-    assert_eq!(controller.undelivered(), "\n未送信");
 }
 
 impl KeyboardController {
@@ -581,7 +581,12 @@ impl KeyboardController {
         if self.is_private() {
             return;
         }
-        self.context.push_str(text);
+        if let Some((_, line)) = text.rsplit_once('\n') {
+            self.context.clear();
+            self.context.push_str(line);
+        } else {
+            self.context.push_str(text);
+        }
         self.context = context_tail(&self.context);
     }
 
