@@ -338,12 +338,6 @@ impl std::fmt::Debug for SinkBox {
     }
 }
 
-fn candidate_texts(list: &Option<CandidateList>) -> Vec<&str> {
-    list.as_ref()
-        .map(|l| l.candidates.iter().map(|c| c.text.as_str()).collect())
-        .unwrap_or_default()
-}
-
 impl KeyboardController {
     pub fn new(host: EngineHost, sink: Box<dyn OutputSink>) -> Self {
         Self {
@@ -1077,10 +1071,7 @@ impl KeyboardController {
             self.schedule_async(now);
         }
         // Hover-lock: keep the list under the laser still.
-        if candidate_texts(&self.shown) != candidate_texts(&self.state.candidates)
-            || self.shown.as_ref().map(|l| l.focused)
-                != self.state.candidates.as_ref().map(|l| l.focused)
-        {
+        if self.shown != self.state.candidates {
             let since = *self.frozen_since.get_or_insert(now);
             let expired = now.saturating_duration_since(since) >= HOVER_LOCK_MAX;
             if !candidates_hovered || expired {
@@ -1172,5 +1163,47 @@ impl KeyboardController {
             panel,
             ..KeyboardView::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trimasel_conversion::{Candidate, CandidateId};
+
+    #[test]
+    fn same_text_candidates_refresh_ids_and_annotations() {
+        let mut controller = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        let now = Instant::now();
+        let mut list = CandidateList {
+            candidates: vec![Candidate {
+                id: CandidateId(1),
+                text: "かな".into(),
+                annotation: None,
+            }],
+            focused: Some(0),
+            total: 1,
+        };
+        controller.state.candidates = Some(list.clone());
+        controller.poll(now, false);
+
+        list.candidates[0].id = CandidateId(7);
+        controller.state.candidates = Some(list.clone());
+        controller.poll(now, false);
+        assert_eq!(controller.shown, controller.state.candidates);
+
+        list.candidates[0].annotation = Some("ひらがな".into());
+        controller.state.candidates = Some(list);
+        controller.poll(now, true);
+        assert!(controller.candidates_frozen());
+        assert_eq!(controller.view().candidates[0].annotation, None);
+        controller.poll(now, false);
+        assert_eq!(
+            controller.view().candidates[0].annotation.as_deref(),
+            Some("ひらがな")
+        );
     }
 }
