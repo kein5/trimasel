@@ -134,7 +134,7 @@ fn is_version(core: &str) -> bool {
 fn is_contraction(core: &str) -> bool {
     let chars: Vec<char> = core.chars().collect();
     chars.windows(3).any(|w| {
-        w[1] == '\''
+        matches!(w[1], '\'' | '\u{2019}')
             && w[0].is_ascii_alphabetic()
             && w[2].is_ascii_alphabetic()
             // `n'a` and `n'ya` are romaji (`んあ`, `んや`).
