@@ -344,6 +344,24 @@ fn candidate_texts(list: &Option<CandidateList>) -> Vec<&str> {
         .unwrap_or_default()
 }
 
+#[test]
+fn preview_keeps_only_the_last_delivered_line() {
+    let sink = RecordingSink::new();
+    let mode = sink.mode();
+    let mut controller = KeyboardController::new(
+        EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+        Box::new(sink),
+    );
+    controller.deliver("前");
+    controller.deliver("行\r\n次\n末尾");
+    assert_eq!(controller.view().preview.context, "末尾");
+
+    *mode.lock().unwrap() = SinkMode::BlockAfter(1);
+    controller.deliver("字\n未送信");
+    assert_eq!(controller.view().preview.context, "末尾字");
+    assert_eq!(controller.undelivered(), "\n未送信");
+}
+
 impl KeyboardController {
     pub fn new(host: EngineHost, sink: Box<dyn OutputSink>) -> Self {
         Self {
