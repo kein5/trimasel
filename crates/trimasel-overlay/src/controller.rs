@@ -664,7 +664,7 @@ impl KeyboardController {
         self.async_due = self
             .session
             .and_then(|s| self.host.engine().next_async_delay(s))
-            .map(|d| now + d);
+            .and_then(|d| now.checked_add(d));
     }
 
     fn send_key(&mut self, key: KeyStroke, now: Instant) {
