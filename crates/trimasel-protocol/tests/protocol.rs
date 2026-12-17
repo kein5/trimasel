@@ -655,6 +655,7 @@ fn a_refusal_with_updated_text_restores_deletions_after_a_stale_field() {
             updated_cursor_pos: Some(2),
         }),
     );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "前🙂");
     assert!(h.calls().contains(&EngineCall::SetContext {
         session: SessionHandle(1),
         preceding: "前🙂".into(),
@@ -999,15 +1000,29 @@ fn commit_events_carry_the_field_text_before_the_cursor() {
     h.open_with(1, open);
     h.type_text("de");
     assert_eq!(preceding(&h.key(Key::Enter)), ["abcde"]);
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "abcde");
     // A deletion replaces the whole field; the event still reports only
     // what is before the cursor.
     assert_eq!(preceding(&h.key(Key::Backspace)), ["abcd"]);
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "abcd");
 
     // Password text never reaches the overlay's preview.
     let mut open = open_msg("s2", "password");
     open.field_hint = FieldHint::Password;
     h.open_with(1, open);
     assert_eq!(preceding(&h.key('x')), [""]);
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s2".into(),
+            commit_id: 1,
+            accepted: true,
+            updated_text: Some("hidden".into()),
+            updated_cursor_pos: Some(6),
+        }),
+    );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
 }
 
 #[test]
