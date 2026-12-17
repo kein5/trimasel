@@ -773,6 +773,15 @@ impl KeyboardController {
             self.send_action(EngineAction::Revert, now);
             self.draft_kept = false;
         }
+        if on
+            && let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut())
+            && !session.local.state.preedit.segments.is_empty()
+        {
+            session.local.state = ConversionState::default();
+            session.local.shown = None;
+            session.local.draft_kept = false;
+            self.drop_session();
+        }
     }
 
     /// A press on a menu item or a button of a menu screen.
