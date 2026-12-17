@@ -976,7 +976,13 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         }
         let japanese_view = self.decide(&token, Stage::Typing).language == TokenLanguage::Japanese;
         let remove = if japanese_view {
-            romaji::last_unit_len(&token.raw.to_ascii_lowercase())
+            let raw = token.raw.as_str();
+            let suffix = if raw.starts_with(|c: char| c.is_ascii_digit()) {
+                raw.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, ',' | '.'))
+            } else {
+                raw
+            };
+            romaji::last_unit_len(&suffix.to_ascii_lowercase())
         } else {
             1
         };
