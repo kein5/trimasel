@@ -195,6 +195,7 @@ struct Undelivered {
     session_id: String,
     commit_id: u64,
     text: String,
+    restored: bool,
     /// `true` once the client refused it; otherwise it was not acknowledged
     /// before the session ended and a late acceptance removes it.
     refused: bool,
@@ -760,6 +761,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                     session_id: ack.session_id,
                     commit_id: p.commit_id,
                     text: p.text.clone(),
+                    restored: false,
                     refused: true,
                 });
                 a.sync_undelivered();
@@ -1145,9 +1147,16 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                         session_id: a.info.session_id.clone(),
                         commit_id: p.commit_id,
                         text: p.text,
+                        restored: false,
                         refused: false,
                     });
                 }
+            }
+            let first_new = a.undelivered.partition_point(|u| u.restored);
+            let new_entries = &mut a.undelivered[first_new..];
+            new_entries.sort_unstable_by_key(|u| u.commit_id);
+            for entry in new_entries {
+                entry.restored = true;
             }
             let engine = if a.state.is_idle() {
                 self.discard_engine_session(a.engine);
