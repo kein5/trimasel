@@ -210,8 +210,14 @@ impl Pose {
 
     /// Heading in radians: the angle of [`Self::forward`] projected on the
     /// floor, `0` for `-Z`, positive toward `-X` (as [`Self::rotation_y`]).
+    /// When the forward projection is nearly zero, use the horizontal
+    /// right axis to determine the heading.
     pub fn yaw(&self) -> f32 {
         let f = self.forward();
+        if f.x.hypot(f.z) <= 1e-6 {
+            let right = self.x_axis();
+            return (-right.z).atan2(right.x);
+        }
         (-f.x).atan2(-f.z)
     }
 
