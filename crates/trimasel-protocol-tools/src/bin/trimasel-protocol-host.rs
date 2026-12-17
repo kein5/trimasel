@@ -172,6 +172,9 @@ fn console(host: HostHandle) {
 
 fn build_engine(args: &Args) -> Result<ResilientEngine, String> {
     let primary: Box<dyn ConversionEngine> = match args.value("engine").unwrap_or("echo") {
+        "echo" | "ascii" if args.flag("zenz") => {
+            return Err("--zenz requires --engine mozkey".into());
+        }
         "echo" => Box::new(EchoEngine::new()),
         "ascii" => Box::new(AsciiFallbackEngine::new()),
         name @ ("mozkey" | "upstream") => mozc_engine(name, args)?,
