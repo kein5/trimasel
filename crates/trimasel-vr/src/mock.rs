@@ -290,6 +290,34 @@ mod tests {
     }
 
     #[test]
+    fn invalid_width_does_not_reserve_an_overlay_key() {
+        let mut vr = MockVrBackend::new();
+        for width_m in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let invalid = OverlaySpec { width_m, ..spec() };
+            assert!(matches!(
+                vr.create_overlay(&invalid),
+                Err(VrError::Overlay(_))
+            ));
+            assert!(vr.overlay_by_key(&invalid.key).is_none());
+        }
+        assert!(vr.create_overlay(&spec()).is_ok());
+    }
+
+    #[test]
+    fn invalid_width_preserves_the_last_valid_size() {
+        let mut vr = MockVrBackend::new();
+        let id = vr.create_overlay(&spec()).unwrap();
+        vr.set_width(id, 0.75).unwrap();
+        for width_m in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(matches!(
+                vr.set_width(id, width_m),
+                Err(VrError::Overlay(_))
+            ));
+            assert_eq!(vr.overlay(id).width_m, 0.75);
+        }
+    }
+
+    #[test]
     fn reused_key_never_revives_a_destroyed_handle() {
         let mut vr = MockVrBackend::new();
         let old = vr.create_overlay(&spec()).unwrap();
