@@ -533,7 +533,7 @@ impl<B: VrBackend> OverlayApp<B> {
         }
         for hand in Hand::ALL {
             let c = input.controller(hand);
-            self.prev_grip[hand.index()] = c.grip;
+            self.prev_grip[hand.index()] = !c.connected || c.grip;
             self.prev_trigger[hand.index()] = c.trigger >= self.settings.laser.press_threshold;
         }
         self.last_frame = input;
@@ -634,7 +634,9 @@ impl<B: VrBackend> OverlayApp<B> {
                     self.settings.haptics.press_amplitude,
                 );
             }
-            if dragging && !sample.grip {
+            if dragging && !sample.connected {
+                self.placement.cancel_drag();
+            } else if dragging && !sample.grip {
                 self.placement.end_drag(input);
             }
 
