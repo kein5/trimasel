@@ -31,7 +31,7 @@ use trimasel_conversion::{
 };
 
 use crate::field::FieldText;
-use crate::frame::FrameError;
+use crate::frame::{FrameError, MAX_FRAME_BYTES};
 use crate::message::{
     AnchorPose, ClientMessage, CloseKeyboard, CloseReason, Commit, CommitAck, CompositionUpdate,
     DecodeErrorKind, EditMode, EngineStatus, ErrorCode, ErrorMessage, FieldHint, Hello,
@@ -150,16 +150,27 @@ impl Output {
         request_id: Option<String>,
         recoverable: bool,
     ) {
-        self.send(
-            conn,
-            ServerMessage::Error(ErrorMessage {
-                code,
-                message: message.into(),
-                session_id,
-                request_id,
-                recoverable,
-            }),
-        );
+        let mut reply = ServerMessage::Error(ErrorMessage {
+            code,
+            message: message.into(),
+            session_id,
+            request_id,
+            recoverable,
+        });
+        if reply.encode().len() > MAX_FRAME_BYTES
+            && let ServerMessage::Error(error) = &mut reply
+        {
+            error.message = "Request rejected".into();
+            for id in [&mut error.session_id, &mut error.request_id] {
+                if id
+                    .as_ref()
+                    .is_some_and(|s| s.chars().count() > MAX_ID_CHARS)
+                {
+                    *id = None;
+                }
+            }
+        }
+        self.send(conn, reply);
     }
 }
 
