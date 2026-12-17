@@ -255,7 +255,7 @@ fn placement_button_cycles_modes_and_saves_settings() {
 }
 
 #[test]
-fn only_disconnecting_the_dragging_hand_cancels_a_held_grip() {
+fn losing_tracking_or_connection_on_the_dragging_hand_cancels_the_grip() {
     let mut rig = Rig::new();
     let hand = Hand::Right;
     rig.aim(hand, Target::DragBar);
@@ -264,6 +264,23 @@ fn only_disconnecting_the_dragging_hand_cancels_a_held_grip() {
     assert_eq!(rig.app.placement().dragging(), Some(hand));
 
     rig.backend().frame.controllers[Hand::Left.index()].connected = false;
+    rig.tick();
+    assert_eq!(rig.app.placement().dragging(), Some(hand));
+
+    let before = rig.app.placement().pose().unwrap();
+    let aim = rig.backend().frame.controllers[hand.index()]
+        .aim
+        .take()
+        .unwrap();
+    rig.tick();
+    rig.backend().frame.controllers[hand.index()].aim =
+        Some(Pose::translation(Vec3::new(0.5, 0.0, 0.0)).then(&aim));
+    rig.tick();
+    assert_eq!(rig.app.placement().pose(), Some(before));
+    assert_eq!(rig.app.placement().dragging(), None);
+    rig.backend().set_grip(hand, false);
+    rig.aim(hand, Target::DragBar);
+    rig.backend().set_grip(hand, true);
     rig.tick();
     assert_eq!(rig.app.placement().dragging(), Some(hand));
 
