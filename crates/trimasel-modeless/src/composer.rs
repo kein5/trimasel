@@ -979,7 +979,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         }
         let japanese_view = self.decide(&token, Stage::Typing).language == TokenLanguage::Japanese;
         let remove = if japanese_view {
-            let raw = token.raw.as_str();
+            let raw = token.raw.trim_start_matches(syntax::is_edge_punctuation);
             let suffix = if raw.starts_with(|c: char| c.is_ascii_digit()) {
                 raw.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, ',' | '.'))
             } else {
