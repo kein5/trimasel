@@ -611,6 +611,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             // Conversion is down: type the key as it is. The engine's
             // fallback commits it and gets the chance to restart.
             let s = self.session()?;
+            self.sync_context(s)?;
             let state = self.engine.send_key(s, plain(c))?;
             if self.engine_ready() && !state.preedit.segments.is_empty() {
                 self.token = Some(Token::new(c.to_string(), self.previous));
