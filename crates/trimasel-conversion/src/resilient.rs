@@ -218,8 +218,14 @@ impl<C: Clock> ResilientEngine<C> {
         }
         let (preceding, following) = (outer.preceding.clone(), outer.following.clone());
         let handle = self.primary.create_session()?;
-        if !preceding.is_empty() || !following.is_empty() {
-            self.primary.set_context(handle, &preceding, &following)?;
+        if (!preceding.is_empty() || !following.is_empty())
+            && let Err(e) = self.primary.set_context(handle, &preceding, &following)
+        {
+            // The handle is still untracked. On backend failure, route stops the primary.
+            if !e.is_backend_failure() {
+                let _ = self.primary.delete_session(handle);
+            }
+            return Err(e);
         }
         self.outer(session)?.primary = Some(handle);
         self.session_generation.insert(session.0, generation);
@@ -454,7 +460,7 @@ mod tests {
         starts: Arc<AtomicU32>,
         allow_start: Arc<Mutex<bool>>,
         clears: Arc<AtomicU32>,
-        reject_context: Arc<Mutex<bool>>,
+        context_error: Arc<Mutex<Option<EngineError>>>,
         deleted: Arc<Mutex<Vec<SessionHandle>>>,
     }
 
@@ -506,8 +512,8 @@ mod tests {
             following: &str,
         ) -> EngineResult<()> {
             self.up()?;
-            if *self.sw.reject_context.lock().unwrap() {
-                return Err(EngineError::Rejected("context".into()));
+            if let Some(error) = self.sw.context_error.lock().unwrap().take() {
+                return Err(error);
             }
             self.contexts
                 .insert(session.0, (preceding.into(), following.into()));
@@ -655,7 +661,7 @@ mod tests {
         let s = engine.create_session().unwrap();
         engine.set_context(s, "前", "後").unwrap();
         engine.restart_now().unwrap();
-        *sw.reject_context.lock().unwrap() = true;
+        *sw.context_error.lock().unwrap() = Some(EngineError::Rejected("context".into()));
         assert_eq!(
             engine.send_key(s, 'a'.into()),
             Err(EngineError::Rejected("context".into()))
@@ -663,7 +669,6 @@ mod tests {
         assert_eq!(*sw.deleted.lock().unwrap(), [SessionHandle(2)]);
         assert!(engine.is_primary_active());
 
-        *sw.reject_context.lock().unwrap() = false;
         let out = engine.send_key(s, 'b'.into()).unwrap();
         assert_eq!(out.committed.as_deref(), Some("前jp:Char('b')後"));
         engine.delete_session(s).unwrap();
@@ -671,6 +676,20 @@ mod tests {
             *sw.deleted.lock().unwrap(),
             [SessionHandle(2), SessionHandle(3)]
         );
+    }
+
+    #[test]
+    fn context_timeout_falls_back_without_another_backend_request() {
+        let (mut engine, sw, _) = setup();
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "前", "後").unwrap();
+        engine.restart_now().unwrap();
+        *sw.context_error.lock().unwrap() = Some(EngineError::Timeout);
+        let out = engine.send_key(s, 'a'.into()).unwrap();
+        assert_eq!(out.committed.as_deref(), Some("a"));
+        assert!(sw.deleted.lock().unwrap().is_empty());
+        assert!(!engine.is_primary_active());
     }
 
     #[test]
