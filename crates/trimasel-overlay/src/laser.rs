@@ -181,6 +181,10 @@ impl LaserPointer {
         repeats: impl Fn(Target) -> bool,
     ) -> Vec<LaserEvent> {
         let mut events = Vec::new();
+        if !trigger.is_finite() {
+            events.extend(self.suspend());
+            return events;
+        }
         let (rising, falling) = self.update_trigger(trigger);
         if !self.armed {
             if !self.trigger_down {
