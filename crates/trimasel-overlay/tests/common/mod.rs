@@ -34,6 +34,7 @@ pub struct FakeEngine {
     candidates: Vec<String>,
     focused: usize,
     async_after: Option<Duration>,
+    withdraw_candidates: bool,
     /// An asynchronous update is waiting. Timing comes from the
     /// controller's clock: it polls after `next_async_delay`.
     async_pending: bool,
@@ -50,6 +51,7 @@ impl FakeEngine {
                 candidates: Vec::new(),
                 focused: 0,
                 async_after: None,
+                withdraw_candidates: false,
                 async_pending: false,
             },
             calls,
@@ -59,6 +61,12 @@ impl FakeEngine {
     /// After a conversion, reorder the candidates asynchronously.
     pub fn with_async_reorder(mut self, after: Duration) -> Self {
         self.async_after = Some(after);
+        self
+    }
+
+    pub fn with_async_withdrawal(mut self, after: Duration) -> Self {
+        self.async_after = Some(after);
+        self.withdraw_candidates = true;
         self
     }
 
@@ -229,6 +237,10 @@ impl ConversionEngine for FakeEngine {
         match self.async_pending {
             true => {
                 self.async_pending = false;
+                if self.withdraw_candidates {
+                    self.converting = false;
+                    return Ok(Some(self.state(None, true)));
+                }
                 // "Rescoring" moves the last candidate to the front.
                 if let Some(last) = self.candidates.pop() {
                     self.candidates.insert(0, last);
