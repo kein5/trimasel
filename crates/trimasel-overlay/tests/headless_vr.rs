@@ -362,6 +362,26 @@ fn close_keeps_draft_and_launcher_reopens_it() {
     rig.backend().frame.hmd = None;
     let geometry_ok = rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]);
     assert!(geometry_ok);
+    rig.backend().frame.dashboard_visible = true;
+    rig.trigger(Hand::Right, 0.0);
+    assert!(!rig.backend().overlay(launcher).visible);
+    rig.backend().frame.dashboard_visible = false;
+    rig.trigger(Hand::Right, 1.0);
+    assert!(
+        !rig.app.is_visible(),
+        "a held trigger must not reopen the draft"
+    );
+    rig.trigger(Hand::Right, 0.0);
+    rig.backend().frame.headset_active = false;
+    rig.tick();
+    rig.backend().frame.headset_active = true;
+    rig.trigger(Hand::Right, 0.55);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(
+        !rig.app.is_visible(),
+        "a partial release must not rearm the launcher"
+    );
+    rig.trigger(Hand::Right, 0.40);
     rig.trigger(Hand::Right, 1.0);
     assert!(rig.app.is_visible());
     let recovered = Pose::from_yaw(-1.0, Vec3::new(-0.4, 1.6, 0.5));

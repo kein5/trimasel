@@ -49,7 +49,7 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 ### 3.3 Opening and closing (D6)
 
 - `閉じる ×` hides the keyboard and keeps the composition in the engine; nothing is committed or reverted.
-- While the keyboard is closed, a small `あ` button rides on the anchor controller (left by default). Pointing the other laser at it and pulling the trigger reopens the keyboard; the trigger still held from that click does not press a key.
+- While the keyboard is closed, a small `あ` button rides on the anchor controller (left by default). After closing the SteamVR dashboard or waking the headset, release the trigger before using this button. Point the other laser at the button and pull the trigger to reopen the keyboard. Holding the trigger after that click does not press a key.
 - In play-space mode each opening spawns in front of you. A `下書きを保持中` chip shows that a kept draft is waiting.
 
 ### 3.4 Placement (design Sections 3.2 and 3.8)
@@ -283,7 +283,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 ### 3.3 開く・閉じる（D6）
 
 - `閉じる ×` はキーボードを隠し、変換中文字列をエンジン内に残します。確定も取り消しもしません。
-- 閉じている間は、基準のコントローラー（既定は左手）に小さな `あ` ボタンが付きます。もう片方のレーザーで指してトリガーを引くとキーボードが再び開きます。そのときに引いたままのトリガーでキーが押されることはありません。
+- 閉じている間は、基準のコントローラー（既定は左手）に小さな `あ` ボタンが付きます。SteamVR ダッシュボードを閉じた後やヘッドセットのスタンバイから復帰した後は、トリガーを一度離してください。もう片方のレーザーでボタンを指してトリガーを引くとキーボードが再び開きます。そのときに引いたままのトリガーでキーが押されることはありません。
 - 空間固定モードでは、開くたびに正面に現れます。保持した下書きがあるときは `下書きを保持中` の表示が出ます。
 
 ### 3.4 配置（設計書 3.2節、3.8節）
