@@ -163,6 +163,21 @@ fn urls_identifiers_uppercase_and_numbers_stay_ascii() {
 }
 
 #[test]
+fn ambiguous_words_follow_the_word_before_context_punctuation() {
+    for (context, expected) in [
+        ("hello, ", TokenLanguage::English),
+        ("「hello」 ", TokenLanguage::English),
+        ("こんにちは。 ", TokenLanguage::Japanese),
+        ("... ", TokenLanguage::Japanese),
+    ] {
+        let (mut c, _) = composer();
+        c.set_context(context, "");
+        let (_, st) = type_keys(&mut c, "no");
+        assert_eq!(st.language, Some(expected), "{context}");
+    }
+}
+
+#[test]
 fn english_phrases_flow_word_by_word() {
     let (mut c, _) = composer();
     // `me` and `go` are ambiguous; after an English word they stay English.
