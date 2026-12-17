@@ -89,7 +89,7 @@ File format (version 1):
 ## 5. Private mode and direct fields
 
 - **Private mode** (`field_hint: "password"` or `set_private(true)`): every printable key is committed as typed, `Space` types a space, and other keys go to the field. The composer creates no engine session and sends no key, action, or context to the engine, so no keystroke reaches conversion or Zenz rescoring. It shows no candidates and writes nothing to the override store. Field context set while private is not kept.
-- **`ascii_only` and `url` fields**: keys are typed directly in the same way.
+- **`ascii_only` and `url` fields**: both use direct input. In `ascii_only`, the composer commits only printable ASCII, including spaces. It leaves other characters unhandled. URL fields also accept non-ASCII text such as `例.jp`.
 - **`ascii_preferred`**: composition stays on with English as the default for every token.
 - Entering private mode or a direct field discards any composition without committing it, so text from a previous field cannot leak into a password field.
 
@@ -228,7 +228,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 ## 5. プライベートモードと直接入力の入力欄
 
 - **プライベートモード**（`field_hint: "password"` または `set_private(true)`）: 印字できるキーは打ったとおりに確定し、`Space` はスペースを入力し、それ以外のキーは入力欄に任せます。コンポーザーは変換エンジンのセッションを作らず、キー、操作、文脈のいずれも変換エンジンへ送りません。そのため、打ったキーはかな漢字変換にも Zenz の補正にも渡りません。候補を表示せず、上書き記録にも書き込みません。プライベート中に渡された入力欄の文脈は保持しません。
-- **`ascii_only` と `url` の入力欄**: 同じようにキーをそのまま入力します。
+- **`ascii_only` と `url` の入力欄**: どちらも直接入力です。`ascii_only` では空白を含む印字可能な ASCII 文字だけを確定し、それ以外の文字は未処理として返します。URL 欄では `例.jp` のように ASCII 以外の文字も入力できます。
 - **`ascii_preferred`**: 入力中の表示は保ったまま、どのトークンも英語を既定にします。
 - プライベートモードまたは直接入力の入力欄に切り替えると、入力中の文字列は確定せずに破棄します。前の入力欄の文字列がパスワード欄に入ることはありません。
 
