@@ -367,7 +367,7 @@ impl<B: VrBackend> OverlayApp<B> {
     }
 
     fn haptic(&mut self, hand: Hand, us: u32, amplitude: f32) {
-        if self.settings.haptics.enabled && us > 0 {
+        if self.settings.haptics.enabled && us > 0 && amplitude > 0.0 {
             self.backend.haptic(
                 hand,
                 HapticPulse {
