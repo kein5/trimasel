@@ -228,7 +228,7 @@ fn demo(
                     println!("could not acknowledge commit {}: {e}", c.commit_id);
                 }
                 println!("field: {:?}", field.text());
-                if c.submit_field {
+                if !refuse && c.submit_field {
                     println!("submitted: {:?}", field.text());
                 }
                 if !c.text.is_empty() && c.edit_mode != EditMode::ReplaceAll {
