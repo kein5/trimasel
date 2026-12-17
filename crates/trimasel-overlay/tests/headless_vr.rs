@@ -374,6 +374,14 @@ fn click_outside_does_not_close_unless_enabled() {
     let mut rig = Rig::with(s, None, FakeEngine::new());
     rig.backend().aim_away(Hand::Right);
     rig.ticks(3);
+    rig.backend().frame.controllers[Hand::Right.index()].aim = None;
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible(), "no ray to establish an outside click");
+
+    rig.backend().aim_away(Hand::Right);
+    rig.ticks(2);
+    assert!(rig.app.is_visible(), "still holding the trigger");
+    rig.trigger(Hand::Right, 0.0);
     rig.trigger(Hand::Right, 1.0);
     assert!(!rig.app.is_visible());
 }
