@@ -534,7 +534,7 @@ impl<B: VrBackend> OverlayApp<B> {
         }
         for hand in Hand::ALL {
             let c = input.controller(hand);
-            self.prev_grip[hand.index()] = !c.connected || c.grip;
+            self.prev_grip[hand.index()] = suspended || !c.connected || c.grip;
             self.prev_trigger[hand.index()] = suspended
                 || c.trigger >= self.settings.laser.press_threshold
                 || (self.prev_trigger[hand.index()]
