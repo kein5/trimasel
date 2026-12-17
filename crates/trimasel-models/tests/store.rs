@@ -425,9 +425,14 @@ fn a_directory_at_the_model_path_blocks_download_before_network_use() {
 
 #[test]
 fn a_blocked_attribution_path_prevents_download_and_manual_replacement() {
-    let dir = scratch("blocked-attribution");
+    assert_blocked_attribution("blocked-attribution", "test-model.ATTRIBUTION.txt");
+    assert_blocked_attribution("blocked-attribution-temp", "test-model.ATTRIBUTION.txt.tmp");
+}
+
+fn assert_blocked_attribution(case: &str, blocked: &str) {
+    let dir = scratch(case);
     let store = ModelStore::new(&dir);
-    let attribution = store.attribution_path(&TEST_SPEC);
+    let attribution = dir.join(blocked);
     fs::create_dir(&attribution).unwrap();
     let server = FakeServer::serving(CONTENT);
     let dest = store.model_path(&TEST_SPEC);
@@ -438,9 +443,9 @@ fn a_blocked_attribution_path_prevents_download_and_manual_replacement() {
         &server,
         &mut no_cancel(),
     );
+    assert_eq!(fs::read(&dest).unwrap(), b"previous");
     assert!(server.urls.borrow().is_empty());
     assert!(matches!(result, Err(InstallError::Io(_))));
-    assert_eq!(fs::read(&dest).unwrap(), b"previous");
 
     let source = dir.join(TEST_SPEC.upstream_file_name);
     fs::write(&source, CONTENT).unwrap();
@@ -454,6 +459,26 @@ fn a_blocked_attribution_path_prevents_download_and_manual_replacement() {
     assert_eq!(fs::read(source).unwrap(), CONTENT);
     assert!(!dest.exists());
     assert!(attribution.is_dir());
+}
+
+#[test]
+fn blocked_temp_only_matters_when_attribution_needs_updating() {
+    let dir = scratch("attribution-up-to-date");
+    let store = ModelStore::new(&dir);
+    let source = dir.join(TEST_SPEC.upstream_file_name);
+    let attribution = store.attribution_path(&TEST_SPEC);
+    fs::create_dir(dir.join("test-model.ATTRIBUTION.txt.tmp")).unwrap();
+    fs::write(&source, CONTENT).unwrap();
+    fs::write(&attribution, "outdated").unwrap();
+    assert!(store.check(&TEST_SPEC).is_err());
+    assert!(source.exists());
+
+    fs::write(&attribution, TEST_SPEC.attribution_file_text()).unwrap();
+    assert!(matches!(
+        store.check(&TEST_SPEC).unwrap(),
+        ModelState::Ready(_)
+    ));
+    assert_eq!(fs::read(store.model_path(&TEST_SPEC)).unwrap(), CONTENT);
 }
 
 #[test]
