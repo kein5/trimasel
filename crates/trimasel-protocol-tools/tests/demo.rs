@@ -251,6 +251,38 @@ fn refusing_a_commit_keeps_the_field_unchanged_and_preserves_a_draft() {
 }
 
 #[test]
+fn refused_submit_does_not_report_the_field_as_submitted() {
+    let endpoint = endpoint("refuse-submit");
+    let (mut host, _lines) = start_host(&endpoint, "{submit}");
+    let client = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+        .args([
+            "demo",
+            "--endpoint",
+            &endpoint,
+            "--text",
+            "draft",
+            "--refuse",
+            "--timeout",
+            "10",
+        ])
+        .output()
+        .unwrap();
+    if !client.status.success() {
+        let _ = host.kill();
+    }
+    let status = host.wait().unwrap();
+    let out = String::from_utf8_lossy(&client.stdout);
+    assert!(client.status.success() && status.success(), "{out}");
+    assert!(out.contains(r#""submit_field":true"#), "{out}");
+    assert!(out.contains(r#""accepted":false"#), "{out}");
+    assert!(out.contains("reason=Submitted"), "{out}");
+    assert!(
+        !out.lines().any(|line| line.starts_with("submitted:")),
+        "{out}"
+    );
+}
+
+#[test]
 fn bad_host_arguments_fail_before_listening() {
     for (args, reason) in [
         (["--engine", "unknown"], "unknown engine"),
