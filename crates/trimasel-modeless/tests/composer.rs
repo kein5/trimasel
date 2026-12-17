@@ -126,6 +126,15 @@ fn mixed_preedit_and_candidate_keep_the_japanese_comma() {
 }
 
 #[test]
+fn quoted_mixed_preedit_keeps_the_raw_alternative() {
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "「githubno」");
+    assert_eq!(st.preedit.text(), "「githubの」");
+    assert_eq!(st.candidates[0].text, "「githubの」");
+    assert_eq!(st.candidates[1].text, "「githubno」");
+}
+
+#[test]
 fn english_word_before_a_particle_is_split_off() {
     let (mut c, _) = composer();
     let (_, st) = type_keys(&mut c, "githubnoprwomiru");

@@ -576,15 +576,18 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
         if letters.is_empty() {
             return;
         }
-        let completion = if last {
+        let (lead, core, trail) = syntax::trim_edges(letters);
+        out.push_str(lead);
+        let completion = if last && trail.is_empty() {
             completion_for(stage)
         } else {
             Completion::Complete
         };
-        match romaji::read(letters, completion) {
+        match romaji::read(core, completion) {
             Some(r) => out.push_str(&r.kana),
-            None => out.push_str(letters),
+            None => out.push_str(core),
         }
+        out.push_str(trail);
         letters.clear();
     };
     for c in run.text.chars() {
@@ -837,6 +840,22 @@ mod tests {
             language: Language::Japanese,
         };
         assert_eq!(display_text(&run, Stage::Typing), "かん、ky");
+    }
+
+    #[test]
+    fn mixed_preview_preserves_wrappers_around_kana() {
+        for (raw, expected) in [
+            ("「githubno」", "「githubの」"),
+            ("(githubno!)", "(githubの！)"),
+            ("『githubkan'i』", "『githubかんい』"),
+        ] {
+            for stage in [Stage::Typing, Stage::Final] {
+                let d = classify(raw, &Context::new(stage));
+                assert_eq!(d.language, TokenLanguage::Mixed, "{raw}");
+                let shown: String = d.runs.iter().map(|r| display_text(r, stage)).collect();
+                assert_eq!(shown, expected, "{raw}");
+            }
+        }
     }
 
     #[test]
