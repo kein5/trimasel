@@ -327,7 +327,7 @@ impl<B: VrBackend> OverlayApp<B> {
         self.visible = true;
         self.controller.on_open();
         // Each opening spawns in front of you (design Section 3.2).
-        if self.placement.mode() == PlacementMode::Playspace && self.last_frame.hmd.is_some() {
+        if self.placement.mode() == PlacementMode::Playspace {
             let frame = self.last_frame;
             self.placement.recenter(&frame, &self.settings.placement);
         }
@@ -503,6 +503,7 @@ impl<B: VrBackend> OverlayApp<B> {
             .unwrap_or(1.0 / 90.0)
             .min(0.25);
         self.last_tick = Some(now);
+        self.last_frame = input;
 
         // Dashboard open or headset in standby: release every press
         // without firing so no key sticks (design Section 3.3).
@@ -536,7 +537,6 @@ impl<B: VrBackend> OverlayApp<B> {
             self.prev_grip[hand.index()] = !c.connected || c.grip;
             self.prev_trigger[hand.index()] = c.trigger >= self.settings.laser.press_threshold;
         }
-        self.last_frame = input;
         Ok(TickOutcome::Continue)
     }
 

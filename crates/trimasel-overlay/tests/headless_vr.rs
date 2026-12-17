@@ -359,9 +359,9 @@ fn close_keeps_draft_and_launcher_reopens_it() {
     let lp = rig.backend().overlay(launcher).pose.unwrap();
     rig.backend().frame.controllers[1].aim =
         Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    rig.backend().frame.hmd = None;
     let geometry_ok = rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]);
     assert!(geometry_ok);
-    rig.backend().frame.hmd = None;
     rig.trigger(Hand::Right, 1.0);
     assert!(rig.app.is_visible());
     let recovered = Pose::from_yaw(-1.0, Vec3::new(-0.4, 1.6, 0.5));
