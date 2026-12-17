@@ -454,6 +454,8 @@ mod tests {
         starts: Arc<AtomicU32>,
         allow_start: Arc<Mutex<bool>>,
         clears: Arc<AtomicU32>,
+        reject_context: Arc<Mutex<bool>>,
+        deleted: Arc<Mutex<Vec<SessionHandle>>>,
     }
 
     struct FakePrimary {
@@ -492,8 +494,10 @@ mod tests {
             self.next += 1;
             Ok(SessionHandle(self.next))
         }
-        fn delete_session(&mut self, _: SessionHandle) -> EngineResult<()> {
-            self.up()
+        fn delete_session(&mut self, session: SessionHandle) -> EngineResult<()> {
+            self.up()?;
+            self.sw.deleted.lock().unwrap().push(session);
+            Ok(())
         }
         fn set_context(
             &mut self,
@@ -502,6 +506,9 @@ mod tests {
             following: &str,
         ) -> EngineResult<()> {
             self.up()?;
+            if *self.sw.reject_context.lock().unwrap() {
+                return Err(EngineError::Rejected("context".into()));
+            }
             self.contexts
                 .insert(session.0, (preceding.into(), following.into()));
             Ok(())
@@ -638,6 +645,31 @@ mod tests {
         assert_eq!(
             out.committed.as_deref(),
             Some("新しい文。jp:Char('b')次の文。")
+        );
+    }
+
+    #[test]
+    fn rejected_context_replay_releases_the_new_session_before_retry() {
+        let (mut engine, sw, _) = setup();
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "前", "後").unwrap();
+        engine.restart_now().unwrap();
+        *sw.reject_context.lock().unwrap() = true;
+        assert_eq!(
+            engine.send_key(s, 'a'.into()),
+            Err(EngineError::Rejected("context".into()))
+        );
+        assert_eq!(*sw.deleted.lock().unwrap(), [SessionHandle(2)]);
+        assert!(engine.is_primary_active());
+
+        *sw.reject_context.lock().unwrap() = false;
+        let out = engine.send_key(s, 'b'.into()).unwrap();
+        assert_eq!(out.committed.as_deref(), Some("前jp:Char('b')後"));
+        engine.delete_session(s).unwrap();
+        assert_eq!(
+            *sw.deleted.lock().unwrap(),
+            [SessionHandle(2), SessionHandle(3)]
         );
     }
 
