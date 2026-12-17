@@ -695,6 +695,9 @@ mod tests {
     fn syntax_numbers_and_hints() {
         let d = final_of("https://example.com", None);
         assert_eq!(d.reason, Reason::Syntax(Syntax::Url));
+        let contraction = final_of("don’t", None);
+        assert_eq!(contraction.reason, Reason::Syntax(Syntax::Contraction));
+        assert_eq!(contraction.runs[0].text, "don’t");
         assert_eq!(final_of("123", None).language, TokenLanguage::English);
         assert_eq!(final_of("3ji", None).language, TokenLanguage::Japanese);
         assert_eq!(final_of("Tokyo", None).reason, Reason::Uppercase);
