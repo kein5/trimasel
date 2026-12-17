@@ -93,11 +93,17 @@ fn intersection_hit(results: &ffi::IntersectionResults, flip_v: bool) -> Option<
     if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
         return None;
     }
+    let point = vec3(&results.point);
+    let normal = vec3(&results.normal);
+    let distance = results.distance;
+    if !point.is_finite() || !normal.is_finite() || !distance.is_finite() || distance < 0.0 {
+        return None;
+    }
     Some(Hit {
         uv: [u, v],
-        point: vec3(&results.point),
-        normal: vec3(&results.normal),
-        distance: results.distance,
+        point,
+        normal,
+        distance,
     })
 }
 
@@ -644,6 +650,34 @@ impl Drop for OpenVrBackend {
     }
 }
 
+#[test]
+fn invalid_intersection_geometry_is_a_miss_even_with_valid_uvs() {
+    let valid = ffi::IntersectionResults {
+        point: ffi::HmdVector3 {
+            v: [0.0, 0.0, -1.0],
+        },
+        normal: ffi::HmdVector3 { v: [0.0, 0.0, 1.0] },
+        uvs: ffi::HmdVector2 { v: [0.25, 0.75] },
+        distance: 1.0,
+    };
+    assert_eq!(intersection_hit(&valid, true).unwrap().uv, [0.25, 0.25]);
+    assert_eq!(intersection_hit(&valid, false).unwrap().uv, [0.25, 0.75]);
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut invalid = valid;
+        invalid.point.v[1] = bad;
+        assert!(intersection_hit(&invalid, false).is_none());
+        let mut invalid = valid;
+        invalid.normal.v[2] = bad;
+        assert!(intersection_hit(&invalid, false).is_none());
+        let mut invalid = valid;
+        invalid.distance = bad;
+        assert!(intersection_hit(&invalid, false).is_none());
+    }
+    let mut behind = valid;
+    behind.distance = -1.0;
+    assert!(intersection_hit(&behind, false).is_none());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -661,33 +695,5 @@ mod tests {
         assert_eq!(pose.position(), Vec3::new(0.5, 1.6, -2.0));
         assert_eq!(pose.forward(), Vec3::new(-1.0, 0.0, 0.0));
         assert_eq!(pose_to_mat(&pose).m, matrix.m);
-    }
-
-    #[test]
-    fn invalid_intersection_geometry_is_a_miss_even_with_valid_uvs() {
-        let valid = ffi::IntersectionResults {
-            point: ffi::HmdVector3 {
-                v: [0.0, 0.0, -1.0],
-            },
-            normal: ffi::HmdVector3 { v: [0.0, 0.0, 1.0] },
-            uvs: ffi::HmdVector2 { v: [0.25, 0.75] },
-            distance: 1.0,
-        };
-        assert_eq!(intersection_hit(&valid, true).unwrap().uv, [0.25, 0.25]);
-        assert_eq!(intersection_hit(&valid, false).unwrap().uv, [0.25, 0.75]);
-        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            let mut invalid = valid;
-            invalid.point.v[1] = bad;
-            assert!(intersection_hit(&invalid, false).is_none());
-            let mut invalid = valid;
-            invalid.normal.v[2] = bad;
-            assert!(intersection_hit(&invalid, false).is_none());
-            let mut invalid = valid;
-            invalid.distance = bad;
-            assert!(intersection_hit(&invalid, false).is_none());
-        }
-        let mut behind = valid;
-        behind.distance = -1.0;
-        assert!(intersection_hit(&behind, false).is_none());
     }
 }
