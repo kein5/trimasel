@@ -495,6 +495,19 @@ fn candidates_freeze_under_the_laser_until_it_leaves() {
 }
 
 #[test]
+fn unrepresentable_async_delay_keeps_candidates_selectable() {
+    let (engine, calls) = FakeEngine::new();
+    let engine = engine.with_async_reorder(Duration::MAX);
+    let mut rig = Rig::with(Settings::default(), None, (engine, calls));
+    rig.click(Hand::Right, rig.key('a'));
+    rig.click(Hand::Right, rig.kind(KeyKind::Space));
+    rig.run_ms(300);
+    assert_eq!(rig.app.shown_view().unwrap().candidates[0].text, "a0");
+    rig.click(Hand::Right, Target::Candidate(0));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("a0".into())));
+}
+
+#[test]
 fn frozen_candidates_update_when_the_laser_leaves_or_time_runs_out() {
     let (engine, calls) = FakeEngine::new();
     let engine = engine.with_async_reorder(Duration::from_millis(50));
