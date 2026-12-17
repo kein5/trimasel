@@ -1267,14 +1267,14 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         let Some(s) = self.session else {
             return Ok(None);
         };
-        let Some(state) = self.engine.poll_async(s)? else {
-            return Ok(None);
-        };
+        let state = self.engine.poll_async(s)?;
         let mut step = Step::used();
         if !self.engine_ready() {
             self.flush_degraded(&mut step);
-        } else {
+        } else if let Some(state) = state {
             self.engine_state = state;
+        } else {
+            return Ok(None);
         }
         Ok(Some(self.view(step)))
     }
