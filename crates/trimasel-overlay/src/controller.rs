@@ -466,9 +466,14 @@ impl KeyboardController {
         !self.state.preedit.segments.is_empty()
     }
 
-    /// Sets the dimmed context text before the cursor.
+    /// Shows up to the last 24 characters before the cursor as dimmed text.
+    /// In private mode, clears the context and ignores the supplied text.
     pub fn set_context(&mut self, text: &str) {
-        self.context = text.to_owned();
+        if self.is_private() {
+            self.context.clear();
+        } else {
+            self.context = context_tail(text);
+        }
     }
 
     fn session(&mut self) -> EngineResult<SessionHandle> {
