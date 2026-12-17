@@ -331,6 +331,35 @@ fn grip_on_drag_bar_moves_keyboard_and_recenter_brings_it_back() {
 }
 
 #[test]
+fn a_held_grip_cannot_restart_a_drag_after_suspension() {
+    for dashboard in [true, false] {
+        let mut rig = Rig::new();
+        rig.aim(Hand::Right, Target::DragBar);
+        rig.backend().set_grip(Hand::Right, true);
+        rig.tick();
+        assert_eq!(rig.app.placement().dragging(), Some(Hand::Right));
+
+        rig.backend().frame.dashboard_visible = dashboard;
+        rig.backend().frame.headset_active = dashboard;
+        rig.backend().set_grip(Hand::Right, false);
+        rig.ticks(2);
+        assert_eq!(rig.app.placement().dragging(), None);
+
+        rig.backend().frame.dashboard_visible = false;
+        rig.backend().frame.headset_active = true;
+        rig.backend().set_grip(Hand::Right, true);
+        rig.ticks(2);
+        assert_eq!(rig.app.placement().dragging(), None);
+
+        rig.backend().set_grip(Hand::Right, false);
+        rig.tick();
+        rig.backend().set_grip(Hand::Right, true);
+        rig.tick();
+        assert_eq!(rig.app.placement().dragging(), Some(Hand::Right));
+    }
+}
+
+#[test]
 fn close_keeps_draft_and_launcher_reopens_it() {
     let mut rig = Rig::new();
     rig.click(Hand::Right, rig.key('k'));
