@@ -97,7 +97,7 @@ cargo test --workspace
 
 | Tests | What they check |
 |---|---|
-| `trimasel-vr` (13) | Direction normalization, pose math, flat and curved intersection round trips including edges at shallow curvature, front-side-only hits, the mock backend. |
+| `trimasel-vr` (14) | You can run `cargo test --locked -p trimasel-vr` without a headset. The tests cover direction normalization, poses, and UV round trips on flat and curved surfaces, including edges at shallow curvature. Rays must miss from behind and when overlay dimensions are invalid. Mock backend tests check controller aim and confirm that destroyed handles stay invalid and rejected uploads leave the previous texture intact. |
 | `trimasel-ui` unit (12) | Layout: permanent number row, no overlapping keys, every required key, all 32 ASCII symbols on the `記号` layer, hit priority, an open panel taking every hit below the top bar, UV mapping; disabled panel buttons; wrapping indented text; font folders; PNG checksums. |
 | `trimasel-ui` snapshots (9) | Scene snapshots of fourteen states (idle, hover by both hands, press-locked, multi-segment preedit with the candidate strip, expanded grid, symbol layer, caps lock, kept draft with direct input, warm-up with context, a word on the English side, private typing, the menu, a text panel, a notice) against `tests/snapshots/*.scene.txt`; bit-exact raster fingerprints without fonts (produced on x86_64; debug and release builds give the same values); key-state pixels; identical output when rendering twice with the system fonts, and legend ink. |
 | `trimasel-overlay` unit (37) | Laser state machine, One Euro Filter, placement modes and grip drag, settings load, clamp, and atomic save, the menu screens, and delivery through a `TextEmitter`. |
@@ -329,7 +329,7 @@ cargo test --workspace
 
 | 試験 | 確かめること |
 |---|---|
-| `trimasel-vr`（13件） | 方向ベクトルの正規化、姿勢の計算、平面と湾曲面の交差判定の往復（曲率が小さい場合の端を含む）、表側だけの当たり、モックバックエンド。 |
+| `trimasel-vr`（14件） | `cargo test --locked -p trimasel-vr` はヘッドセットなしで実行できます。方向ベクトルの正規化、姿勢の計算、平面と湾曲面での UV 座標の往復を検証します。曲率が小さい場合の端も対象です。裏側からのレーザーや寸法が不正なオーバーレイでは、交点が返らないことを確認します。モックバックエンドではコントローラーの照準、破棄したハンドルが無効なままであること、アップロードを拒否しても前のテクスチャが残ることを検証します。 |
 | `trimasel-ui` 単体（12件） | 配列（常設の数字行、キーの重なりなし、必須キーの存在、`記号` レイヤーに ASCII 記号32種、当たり判定の優先順位、開いたパネルが上部バーより下の当たりをすべて受けること、UV 変換）、押せないパネルのボタン、字下げした文章の折り返し、フォントの探索先、PNG のチェックサム。 |
 | `trimasel-ui` スナップショット（9件） | 14状態（待機、両手のホバー、押下ロック、複数文節の変換中文字列と候補バー、展開グリッド、記号レイヤー、Shift 固定、直接入力中の保持した下書き、文脈付きの起動待ち、英語側の語、プライベート入力、メニュー、文章のパネル、通知）の表示リストを `tests/snapshots/*.scene.txt` と比較。フォントなしのラスタの指紋がビット単位で一致すること（x86_64 で作成。debug と release のビルドで同じ値になります）。キーの状態が画素に出ること。お使いの PC のフォントで2回描いても同じ結果になり、凡例の文字が描かれること。 |
 | `trimasel-overlay` 単体（37件） | レーザーの状態機械、One Euro Filter、配置モードとグリップ移動、設定の読み込み・丸め・原子的な保存、メニューの各画面、`TextEmitter` への送出。 |
