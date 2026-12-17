@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString, c_void};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use libloading::Library;
 use trimasel_vr::{
@@ -626,13 +626,26 @@ impl VrBackend for OpenVrBackend {
     }
 
     fn wait_frame(&mut self, timeout: Duration) {
-        let ms = timeout.as_millis().clamp(1, 1000) as u32;
+        let start = Instant::now();
+        let ms = frame_wait_ms(timeout);
         // SAFETY: plain value call.
         let code = unsafe { (self.overlay.wait_frame_sync)(ms) };
         if code != ffi::OVERLAY_ERROR_NONE {
-            std::thread::sleep(Duration::from_secs_f32(self.frame_seconds));
+            std::thread::sleep(fallback_delay(
+                Duration::from_secs_f32(self.frame_seconds),
+                timeout,
+                start.elapsed(),
+            ));
         }
     }
+}
+
+fn frame_wait_ms(timeout: Duration) -> u32 {
+    timeout.as_millis().clamp(1, 1000) as u32
+}
+
+fn fallback_delay(frame: Duration, _timeout: Duration, _elapsed: Duration) -> Duration {
+    frame
 }
 
 impl Drop for OpenVrBackend {
@@ -658,6 +671,24 @@ mod tests {
             matches!(err, VrError::RuntimeUnavailable(ref msg) if msg.contains("absolute")),
             "{err}"
         );
+    }
+
+    #[test]
+    fn frame_wait_never_rounds_timeout_up() {
+        assert_eq!(frame_wait_ms(Duration::ZERO), 0);
+        assert_eq!(frame_wait_ms(Duration::from_micros(999)), 0);
+        assert_eq!(frame_wait_ms(Duration::from_millis(50)), 50);
+        assert_eq!(frame_wait_ms(Duration::MAX), 1000);
+    }
+
+    #[test]
+    fn frame_wait_fallback_accounts_for_time_already_spent() {
+        let ms = Duration::from_millis;
+        assert_eq!(fallback_delay(ms(11), ms(50), ms(50)), Duration::ZERO);
+        assert_eq!(fallback_delay(ms(11), ms(5), ms(6)), Duration::ZERO);
+        assert_eq!(fallback_delay(ms(11), ms(5), ms(3)), ms(2));
+        assert_eq!(fallback_delay(ms(11), ms(50), ms(3)), ms(8));
+        assert_eq!(fallback_delay(ms(11), ms(50), Duration::ZERO), ms(11));
     }
 
     #[test]
