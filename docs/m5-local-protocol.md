@@ -30,6 +30,8 @@ This document is the wire reference for TRIMASEL's local protocol (design Sectio
 
 `write_frame` and `send_frame` also return `InvalidInput` before writing an empty string or a line containing only ASCII whitespace. The reader would skip that line. Spaces and tabs around a JSON object are preserved.
 
+The Rust client returns `InvalidInput` before sending a frame larger than 1 MiB through `send` or `send_frame`. It counts UTF-8 bytes, excluding one trailing `\r` that forms a CRLF with the appended newline. The raw `send_bytes` method bypasses this check.
+
 ## 3. Messages (`v1`)
 
 Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ignored, so a later revision can add optional fields without breaking `v1` peers. A frame with another `v` gets `error` (`unsupported_version`, `recoverable: false`), and TRIMASEL then closes the connection.
@@ -208,6 +210,8 @@ Release dates come from crates.io; licenses come from the `license` field and th
 **フレーミング。** 1フレームは UTF-8 の JSON オブジェクト1つと、その後ろの `\n` です（改行区切り JSON）。JSON は文字列内の改行をエスケープするため、フレームに生の改行は入りません。Rust の `write_frame` と `send_frame` は、入力に生の LF が含まれていると書き込み前に `InvalidInput` を返します。1フレームの上限は末尾の `\n` または `\r\n` を除いて 1 MiB（1,048,576 バイト）です。上限を確認してから、空行と ASCII の空白文字だけの行を読み飛ばします。不正なフレームはそのフレームだけに影響します。TRIMASEL は `error` を返し、次の改行から読み直します。
 
 `write_frame` と `send_frame` は、空文字列や ASCII の空白文字だけの行を渡した場合も、書き込み前に `InvalidInput` を返します。受信側がこうした行を読み飛ばすためです。JSON オブジェクトの前後のスペースやタブはそのまま送ります。
+
+Rust クライアントの `send` と `send_frame` は、1 MiB を超えるフレームを送信する前に `InvalidInput` を返します。長さは UTF-8 のバイト数で数え、追加する改行と組み合わせて CRLF になる末尾の `\r` 1つは除きます。バイト列を直接送る `send_bytes` ではこの確認を行いません。
 
 ## 3. メッセージ（`v1`）
 
