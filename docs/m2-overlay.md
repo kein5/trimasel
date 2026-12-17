@@ -17,7 +17,7 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 ## 2. One frame
 
 1. `VrBackend::poll` returns the headset pose, both controllers (aim pose, trigger pull, grip), dashboard visibility, headset activity, and a quit request.
-2. While the SteamVR dashboard is open or the headset is in standby, every press is cancelled without firing and the trigger is ignored until it has been released once. If OpenVR cannot read the button state of a controller, that hand counts as disconnected for the frame. If a controller disconnects while the keyboard is open, only the press or grip drag from that hand is cancelled. After reconnecting, release the trigger before pressing another key and release the grip before starting another drag.
+2. While the SteamVR dashboard is open or the headset is in standby, every press is cancelled without firing and the trigger is ignored until it has been released once. If OpenVR cannot read the button state of a controller, that hand counts as disconnected for the frame. If a controller disconnects while the keyboard is open, only the press or grip drag from that hand is cancelled. After reconnecting, release the trigger before pressing another key and release the grip before starting another drag. If tracking of the dragging hand is lost, the drag stops. Release the grip and squeeze it again over the drag bar to resume.
 3. The placement mode computes the keyboard pose (Section 3.4).
 4. For each hand: a ray along the controller's `-Z` axis (tilted by `ray_pitch_deg`) is intersected with the keyboard (`ComputeOverlayIntersection` on OpenVR). The hit's texture coordinates become a canvas point, which the One Euro Filter smooths and the layout hit-tests. The laser state machine turns hover changes, trigger pulls, and releases into events.
 5. Activated keys go to `KeyboardController`, which sends `KeyStroke`s or `EngineAction`s across the `ConversionEngine` boundary. Committed text and keys the engine did not use go to an `OutputSink`. Since 2026-12-09 `trimasel.exe` gives the controller an `EmitterSink` over the M4 `TextEmitter` for Generic mode; in ASTAROT mode the keys go to the M5 server and the sink is not used (Section 8).
@@ -251,7 +251,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 ## 2. 1フレームの流れ
 
 1. `VrBackend::poll` が、ヘッドセットの姿勢、両手のコントローラー（照準の姿勢、トリガーの引き量、グリップ）、ダッシュボードの表示状態、ヘッドセットの活動状態、終了要求を返します。
-2. SteamVR ダッシュボードの表示中やヘッドセットのスタンバイ中は、押下中のキーを発火させずに取り消し、トリガーを一度離すまで入力を受け付けません。OpenVR がボタン状態を取得できない場合、そのフレームでは該当する手のコントローラーを未接続として扱います。キーボードの表示中にコントローラーの接続が切れると、その手のキー押下やグリップによる移動だけを取り消します。再接続後は次のキーを押す前にトリガーを、再び移動する前にグリップを一度離してください。
+2. SteamVR ダッシュボードの表示中やヘッドセットのスタンバイ中は、押下中のキーを発火させずに取り消し、トリガーを一度離すまで入力を受け付けません。OpenVR がボタン状態を取得できない場合、そのフレームでは該当する手のコントローラーを未接続として扱います。キーボードの表示中にコントローラーの接続が切れると、その手のキー押下やグリップによる移動だけを取り消します。再接続後は次のキーを押す前にトリガーを、再び移動する前にグリップを一度離してください。移動中の手の追跡が途切れると、ドラッグを取り消します。再び移動するには、グリップを一度離し、移動バーを指して握り直してください。
 3. 配置モードがキーボードの姿勢を決めます（3.4節）。
 4. 手ごとに、コントローラーの `-Z` 軸方向（`ray_pitch_deg` で傾けられます）のレイとキーボードの交点を求めます（OpenVR では `ComputeOverlayIntersection`）。交点のテクスチャ座標をキャンバス上の点に直し、One Euro Filter で平滑化してから当たり判定にかけます。レーザーの状態機械が、ホバーの変化、トリガーの引き、離しをイベントに変えます。
 5. 発火したキーは `KeyboardController` へ渡り、`ConversionEngine` 境界越しに `KeyStroke` か `EngineAction` として送られます。確定した文字と、エンジンが使わなかったキーは `OutputSink` へ渡ります。2026-12-09 以降、`trimasel.exe` は汎用モード用に、M4 の `TextEmitter` へ送る `EmitterSink` をコントローラーに渡します。ASTAROT モードではキーを M5 のサーバーへ送り、`OutputSink` は使いません（8節）。

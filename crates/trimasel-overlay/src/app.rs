@@ -637,7 +637,7 @@ impl<B: VrBackend> OverlayApp<B> {
                     self.settings.haptics.press_amplitude,
                 );
             }
-            if dragging && !sample.connected {
+            if dragging && (!sample.connected || sample.aim.is_none()) {
                 self.placement.cancel_drag();
             } else if dragging && !sample.grip {
                 self.placement.end_drag(input);
