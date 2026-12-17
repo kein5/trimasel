@@ -222,7 +222,7 @@ impl LaserPointer {
                     rect.h * self.config.cancel_margin,
                 );
                 let inside = point.is_some_and(|p| zone.contains(p));
-                if !inside {
+                if !inside || layout.hit(rect.center(), ctx) != Some(target) {
                     events.push(LaserEvent::Cancelled(target));
                     self.state = if self.trigger_down {
                         State::Cancelled
@@ -445,6 +445,33 @@ mod tests {
             "release after suspend does not click"
         );
         assert_eq!(r.step(50, Some(p), 1.0), vec![LaserEvent::Pressed(g)]);
+    }
+
+    #[test]
+    fn disappearing_candidate_cancels_a_held_press_until_release() {
+        let mut r = Rig::new();
+        let target = Target::Candidate(0);
+        let point = Some(r.center(target));
+        let mut step = |ms, trigger, strip_candidates| {
+            r.laser.update(
+                r.t0 + Duration::from_millis(ms),
+                point,
+                trigger,
+                &r.layout,
+                &HitContext {
+                    strip_candidates,
+                    ..HitContext::default()
+                },
+                |_| false,
+            )
+        };
+        assert_eq!(step(0, 0.0, 1), vec![LaserEvent::HoverEnter(target)]);
+        assert_eq!(step(10, 0.9, 1), vec![LaserEvent::Pressed(target)]);
+        assert_eq!(step(20, 0.9, 0), vec![LaserEvent::Cancelled(target)]);
+        assert_eq!(step(30, 0.9, 1), vec![LaserEvent::HoverEnter(target)]);
+        assert!(step(40, 0.0, 1).is_empty());
+        assert_eq!(step(50, 0.9, 1), vec![LaserEvent::Pressed(target)]);
+        assert_eq!(step(60, 0.0, 1), vec![LaserEvent::Activate(target)]);
     }
 
     #[test]
