@@ -452,6 +452,7 @@ mod tests {
     struct Switch {
         up: Arc<Mutex<bool>>,
         starts: Arc<AtomicU32>,
+        context_calls: Arc<AtomicU32>,
         allow_start: Arc<Mutex<bool>>,
         clears: Arc<AtomicU32>,
     }
@@ -502,6 +503,7 @@ mod tests {
             following: &str,
         ) -> EngineResult<()> {
             self.up()?;
+            self.sw.context_calls.fetch_add(1, Ordering::SeqCst);
             self.contexts
                 .insert(session.0, (preceding.into(), following.into()));
             Ok(())
@@ -620,6 +622,23 @@ mod tests {
             engine.send_key(s, 'e'.into()).unwrap().committed.as_deref(),
             Some("jp:Char('e')")
         );
+    }
+
+    #[test]
+    fn each_context_update_reaches_the_primary_once() {
+        let (mut engine, sw, _) = setup();
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "前", "").unwrap();
+        assert_eq!(sw.context_calls.load(Ordering::SeqCst), 1);
+        engine.set_context(s, "", "").unwrap();
+        assert_eq!(sw.context_calls.load(Ordering::SeqCst), 2);
+
+        engine.restart_now().unwrap();
+        engine.set_context(s, "", "後").unwrap();
+        let out = engine.send_key(s, 'a'.into()).unwrap();
+        assert_eq!(out.committed.as_deref(), Some("jp:Char('a')後"));
+        assert_eq!(sw.context_calls.load(Ordering::SeqCst), 3);
     }
 
     #[test]
