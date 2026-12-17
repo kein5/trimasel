@@ -36,13 +36,19 @@ struct Inner {
     engine: Box<dyn ConversionEngine>,
     /// Counts engine swaps and stops; older sessions are opened again.
     generation: u64,
-    /// The real engine is still starting on a background thread.
+    /// The background thread may still install its engine.
     starting: bool,
     sessions: HashMap<u64, Outer>,
     next_session: u64,
 }
 
 impl Inner {
+    fn replace_engine(&mut self, engine: Box<dyn ConversionEngine>) -> Box<dyn ConversionEngine> {
+        self.generation += 1;
+        self.starting = false;
+        std::mem::replace(&mut self.engine, engine)
+    }
+
     /// The current engine's session for `session`, opened when missing.
     fn resolve(&mut self, session: SessionHandle) -> EngineResult<SessionHandle> {
         let generation = self.generation;
@@ -117,10 +123,12 @@ impl SharedEngine {
         }
     }
 
-    /// Runs `make()` and the engine's `start` on a background thread. Until
-    /// that finishes, keys are typed directly and [`ConversionEngine::health`]
+    /// Runs `make()` and the engine's `start` on a background thread. During
+    /// warm-up, keys are typed directly and [`ConversionEngine::health`]
     /// reports `Starting`, so the keyboard opens at once and no key is
     /// dropped (design Section 3.7).
+    /// If [`ConversionEngine::stop`] or [`Self::install`] cancels warm-up,
+    /// the thread stops its engine when startup finishes without installing it.
     pub fn start_in_background<F>(make: F) -> Self
     where
         F: FnOnce() -> Box<dyn ConversionEngine> + Send + 'static,
@@ -136,7 +144,15 @@ impl SharedEngine {
                 // ResilientEngine::start never fails; other engines report
                 // their state through health().
                 let _ = engine.start();
-                handle.install(engine);
+                let mut unused = {
+                    let mut inner = handle.lock();
+                    if inner.starting {
+                        inner.replace_engine(engine)
+                    } else {
+                        engine
+                    }
+                };
+                unused.stop();
             });
         if spawned.is_err() {
             // No thread could be created: stay on direct input.
@@ -149,15 +165,11 @@ impl SharedEngine {
     /// the new engine on its next use. Call this only while no composition
     /// is open (direct input during warm-up never keeps one).
     pub fn install(&self, engine: Box<dyn ConversionEngine>) {
-        let mut inner = self.lock();
-        let mut old = std::mem::replace(&mut inner.engine, engine);
-        inner.generation += 1;
-        inner.starting = false;
-        drop(inner);
+        let mut old = self.lock().replace_engine(engine);
         old.stop();
     }
 
-    /// `true` while the engine started in the background is not ready yet.
+    /// `true` until warm-up finishes or is cancelled.
     pub fn is_starting(&self) -> bool {
         self.lock().starting
     }
@@ -187,6 +199,7 @@ impl ConversionEngine for SharedEngine {
 
     fn stop(&mut self) {
         let mut inner = self.lock();
+        inner.starting = false;
         inner.engine.stop();
         // The engine released its sessions; open them again on demand.
         inner.generation += 1;
@@ -576,6 +589,39 @@ mod tests {
         let state = a.send_key(s, 'b'.into()).unwrap();
         assert_eq!(state.preedit.text(), "b");
         assert_eq!(*log.lock().unwrap(), ["create 1", "stop", "create 2"]);
+    }
+
+    #[test]
+    fn late_warm_up_cannot_undo_a_stop_or_replacement() {
+        for replace in [false, true] {
+            let (release, wait) = mpsc::channel::<()>();
+            let late = Arc::new(Mutex::new(Vec::new()));
+            let worker_log = late.clone();
+            let mut engine = SharedEngine::start_in_background(move || {
+                wait.recv().unwrap();
+                Box::new(Recorder::new(&worker_log))
+            });
+            assert!(engine.is_starting());
+            let replacement = Arc::new(Mutex::new(Vec::new()));
+            if replace {
+                engine.install(Box::new(Recorder::new(&replacement)));
+            } else {
+                engine.stop();
+            }
+            assert!(!engine.is_starting());
+            release.send(()).unwrap();
+            for _ in 0..500 {
+                if Arc::strong_count(&engine.inner) == 1 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(Arc::strong_count(&engine.inner), 1);
+            assert!(!engine.is_starting());
+            assert_eq!(*late.lock().unwrap(), ["stop"]);
+            assert!(replacement.lock().unwrap().is_empty());
+            assert_eq!(engine.capabilities().kana_kanji, replace);
+        }
     }
 
     #[test]
