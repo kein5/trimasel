@@ -480,17 +480,16 @@ impl ModelStore {
     /// Deletes the model, its attribution file, and their temporary files.
     /// Stop the conversion server first.
     pub fn remove(&self, spec: &ModelSpec) -> io::Result<()> {
-        for path in [
-            self.model_path(spec),
-            self.attribution_path(spec),
-            self.attribution_temp_path(spec),
-            self.partial_path(spec),
-        ] {
-            match fs::remove_file(&path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
+        fn remove_if_present(path: PathBuf) -> io::Result<()> {
+            match fs::remove_file(path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
             }
         }
-        Ok(())
+
+        remove_if_present(self.model_path(spec))?;
+        remove_if_present(self.attribution_path(spec))
+            .and(remove_if_present(self.attribution_temp_path(spec)))
+            .and(remove_if_present(self.partial_path(spec)))
     }
 }
