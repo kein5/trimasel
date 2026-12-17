@@ -1191,6 +1191,35 @@ fn password_fields_never_reach_the_engine() {
 }
 
 #[test]
+fn reopened_draft_retries_pending_and_refused_text_in_typing_order() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    for (session, text) in [("s1", "abc"), ("s2", "def")] {
+        let mut open = open_msg(session, "address");
+        open.field_hint = FieldHint::Url;
+        h.open_with(1, open);
+        h.type_text(text);
+        h.ack(1, session, 3, false);
+        h.ack(1, session, 2, false);
+        h.close(1, session);
+    }
+
+    h.open(1, "s3", "address");
+    assert_eq!(
+        h.server.active_session().unwrap().undelivered.concat(),
+        "abcdef"
+    );
+    let out = h.server.resend_undelivered();
+    assert_eq!(
+        commits(&out)
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect::<String>(),
+        "abcdef"
+    );
+}
+
+#[test]
 fn ascii_only_and_url_fields_are_typed_directly_but_keep_drafts() {
     let mut h = Harness::new();
     h.client(1, "astarot");
