@@ -352,6 +352,39 @@ fn silent_clients_are_pinged_and_dead_ones_dropped() {
 }
 
 #[test]
+fn errors_for_full_size_requests_fit_in_one_frame() {
+    use trimasel_protocol::frame::MAX_FRAME_BYTES;
+
+    let (rt, _events) = start(ServerConfig::default());
+    let client = connect(&rt, true);
+    hello(&client, "test");
+    for template in [
+        r#"{"v":1,"type":"X","request_id":"r"}"#,
+        r#"{"v":1,"type":"open_keyboard","field_id":"f","session_id":"X","request_id":"r"}"#,
+    ] {
+        let frame = template.replace('X', &"x".repeat(MAX_FRAME_BYTES - template.len() + 1));
+        client.send_frame(&frame).unwrap();
+    }
+    client
+        .send(&ClientMessage::Ping(Ping { ts_ms: 7 }))
+        .unwrap();
+    for code in [ErrorCode::InvalidMessage, ErrorCode::InvalidField] {
+        let ServerMessage::Error(error) = client.recv(WAIT).unwrap() else {
+            panic!("expected an error");
+        };
+        assert_eq!(error.code, code);
+        assert!(error.recoverable);
+        assert_eq!(error.request_id.as_deref(), Some("r"));
+        assert!(error.session_id.is_none());
+    }
+    assert_eq!(
+        client.recv(WAIT).unwrap(),
+        ServerMessage::Pong(Ping { ts_ms: 7 })
+    );
+    rt.stop();
+}
+
+#[test]
 fn stopping_the_server_closes_the_session_and_connections() {
     let (rt, _events) = start(ServerConfig::default());
     let client = connect(&rt, true);
