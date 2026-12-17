@@ -99,6 +99,9 @@ impl<R: Read> FrameReader<R> {
                     self.discarding = false;
                     return Ok(None);
                 }
+                if rest.len() > self.max {
+                    return Ok(Some(Err(FrameError::TooLarge)));
+                }
                 return Ok(self.finish(&rest));
             }
             let mut chunk = [0u8; READ_CHUNK];
@@ -208,6 +211,24 @@ mod tests {
             assert_eq!(got.len(), 2);
             assert!(got[0].is_err());
             assert_eq!(got[1], Ok("[]".into()));
+        }
+    }
+
+    #[test]
+    fn final_cr_without_lf_counts_toward_the_frame_limit() {
+        for piece in 1..=4 {
+            for input in [b"{}\r", b"  \r"] {
+                let mut reader = FrameReader::with_limit(Trickle(input, piece), 2);
+                assert!(
+                    matches!(
+                        reader.next_frame().unwrap(),
+                        Some(Err(FrameError::TooLarge))
+                    ),
+                    "piece {piece}"
+                );
+                assert!(reader.next_frame().unwrap().is_none());
+            }
+            assert_eq!(frames(b"{}\r", 3, piece), [Ok("{}".into())]);
         }
     }
 
