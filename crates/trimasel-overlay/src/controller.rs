@@ -135,7 +135,11 @@ impl OutputSink for RecordingSink {
         let mode = *self.mode.lock().unwrap_or_else(|e| e.into_inner());
         if mode != SinkMode::Deliver {
             return Err(DeliveryError::Blocked {
-                undelivered: String::new(),
+                undelivered: match key.key {
+                    Key::Char(c) => c.to_string(),
+                    Key::Space => " ".to_owned(),
+                    _ => String::new(),
+                },
             });
         }
         self.record(SinkEvent::Key(key));
