@@ -215,7 +215,13 @@ impl Placement {
                     } else {
                         1.0 - (-dt.max(0.0) / settings.follow_time_s).exp()
                     };
-                    self.pose = Some(current.approach(&target, t));
+                    // Opposite axes stall linear interpolation during a half turn.
+                    let yaw = target.then(&current.inverse()).yaw();
+                    let mut from = Pose::rotation_y(yaw * t).then(&current);
+                    let mut to = Pose::rotation_y(yaw * (t - 1.0)).then(&target);
+                    from.set_position(current.position());
+                    to.set_position(target.position());
+                    self.pose = Some(from.approach(&to, t));
                 }
             }
             PlacementMode::Controller => {
@@ -303,6 +309,36 @@ mod tests {
             last = p.update(&f, 0.011, &s).unwrap();
         }
         assert!(close(last.position(), target.position(), 1e-3));
+    }
+
+    #[test]
+    fn head_follow_turns_the_keyboard_after_a_half_turn() {
+        let s = PlacementSettings::default();
+        let mut p = Placement::new(&s);
+        let mut f = input();
+        let start = p.update(&f, 0.011, &s).unwrap();
+        p.set_mode(PlacementMode::Head, &f, &s);
+        let head = f.hmd.unwrap().then(&Pose::rotation_y(std::f32::consts::PI));
+        f.hmd = Some(head);
+        let target = level_head(&head).then(&default_head_offset(&s));
+        let step = p.update(&f, 0.011, &s).unwrap();
+        assert!(!close(step.x_axis(), start.x_axis(), 1e-3));
+        assert!(!close(step.x_axis(), target.x_axis(), 1e-3));
+
+        for _ in 0..200 {
+            p.update(&f, 0.011, &s);
+        }
+        let end = p.pose().unwrap();
+        assert!(close(end.position(), target.position(), 1e-3));
+        assert!(close(end.forward(), target.forward(), 1e-3));
+
+        assert!(p.begin_drag(Hand::Right, &Pose::IDENTITY));
+        f.controllers[Hand::Right.index()].aim = Some(Pose::rotation_x(0.3));
+        let tilted = p.update(&f, 0.011, &s).unwrap();
+        p.end_drag(&f);
+        f.hmd = input().hmd;
+        let turning = p.update(&f, 0.011, &s).unwrap();
+        assert!((turning.forward().y - tilted.forward().y).abs() < 1e-5);
     }
 
     #[test]
