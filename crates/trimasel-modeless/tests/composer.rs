@@ -322,6 +322,28 @@ fn ascii_only_and_url_fields_type_directly() {
 }
 
 #[test]
+fn backspace_removes_a_romaji_unit_after_a_number() {
+    for (raw, number) in [("3ji", "3"), ("1,000ko", "1,000"), ("1.5ji", "1.5")] {
+        let (mut c, _) = composer();
+        let (_, st) = type_keys(&mut c, raw);
+        assert_eq!(st.language, Some(TokenLanguage::Japanese), "{raw}");
+        let st = press(&mut c, Key::Backspace);
+        assert_eq!(st.preedit.text(), number, "{raw}");
+        assert_eq!(st.language, Some(TokenLanguage::English), "{raw}");
+    }
+
+    let (mut c, _) = composer();
+    type_keys(&mut c, "3jika");
+    let st = press(&mut c, Key::Backspace);
+    assert!(
+        st.candidates
+            .iter()
+            .any(|candidate| candidate.text == "3ji")
+    );
+    assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "3");
+}
+
+#[test]
 fn backspace_edits_romaji_units_and_reopens_split_words() {
     let (mut c, _) = composer();
     let (_, st) = type_keys(&mut c, "kisha");
