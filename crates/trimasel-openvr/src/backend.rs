@@ -628,24 +628,30 @@ impl VrBackend for OpenVrBackend {
     fn wait_frame(&mut self, timeout: Duration) {
         let start = Instant::now();
         let ms = frame_wait_ms(timeout);
+        if ms == 0 {
+            return;
+        }
         // SAFETY: plain value call.
         let code = unsafe { (self.overlay.wait_frame_sync)(ms) };
         if code != ffi::OVERLAY_ERROR_NONE {
-            std::thread::sleep(fallback_delay(
+            let delay = fallback_delay(
                 Duration::from_secs_f32(self.frame_seconds),
                 timeout,
                 start.elapsed(),
-            ));
+            );
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
         }
     }
 }
 
 fn frame_wait_ms(timeout: Duration) -> u32 {
-    timeout.as_millis().clamp(1, 1000) as u32
+    timeout.as_millis().min(1000) as u32
 }
 
-fn fallback_delay(frame: Duration, _timeout: Duration, _elapsed: Duration) -> Duration {
-    frame
+fn fallback_delay(frame: Duration, timeout: Duration, elapsed: Duration) -> Duration {
+    frame.min(timeout).saturating_sub(elapsed)
 }
 
 impl Drop for OpenVrBackend {
