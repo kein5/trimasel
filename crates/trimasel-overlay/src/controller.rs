@@ -352,6 +352,40 @@ pub struct KeyboardController {
     commands: Vec<AppCommand>,
 }
 
+#[test]
+fn empty_candidates_close_the_grid_after_hover_lock() {
+    use trimasel_conversion::{Candidate, CandidateId};
+
+    let mut controller = KeyboardController::new(
+        EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+        Box::new(RecordingSink::new()),
+    );
+    let layout = Layout::standard();
+    let now = Instant::now();
+    controller.state.candidates = Some(CandidateList {
+        candidates: vec![Candidate {
+            id: CandidateId(1),
+            text: "雨".into(),
+            annotation: None,
+        }],
+        focused: Some(0),
+        total: 1,
+    });
+    controller.poll(now, false);
+    controller.activate(&layout, Target::More, now);
+    assert!(controller.view().grid_open);
+
+    controller.state.candidates = Some(CandidateList::default());
+    controller.poll(now, true);
+    assert!(controller.view().grid_open);
+    let expired = now + HOVER_LOCK_MAX;
+    controller.poll(expired, true);
+    assert!(controller.view().candidates.is_empty());
+    assert!(!controller.view().grid_open);
+    controller.activate(&layout, Target::More, expired);
+    assert!(!controller.view().grid_open);
+}
+
 struct SinkBox(Box<dyn OutputSink>);
 
 impl std::fmt::Debug for SinkBox {
@@ -522,14 +556,24 @@ impl KeyboardController {
         self.draft_kept = self.has_draft();
     }
 
+    fn has_shown_candidates(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|list| !list.candidates.is_empty())
+    }
+
+    fn refresh_shown_candidates(&mut self) {
+        self.shown = self.state.candidates.clone();
+        self.frozen_since = None;
+        if !self.has_shown_candidates() {
+            self.grid_open = false;
+        }
+    }
+
     /// `true` when digit keys pick candidates: a conversion with a focused
     /// segment is showing candidates.
     fn digits_select(&self) -> bool {
-        self.state.preedit.focused_segment().is_some()
-            && self
-                .shown
-                .as_ref()
-                .is_some_and(|l| !l.candidates.is_empty())
+        self.state.preedit.focused_segment().is_some() && self.has_shown_candidates()
     }
 
     fn apply(
@@ -550,11 +594,7 @@ impl KeyboardController {
                 }
                 self.state = state;
                 // A user action always shows the fresh candidates.
-                self.shown = self.state.candidates.clone();
-                self.frozen_since = None;
-                if self.shown.is_none() {
-                    self.grid_open = false;
-                }
+                self.refresh_shown_candidates();
                 if !self.has_draft() {
                     self.draft_kept = false;
                 }
@@ -941,7 +981,7 @@ impl KeyboardController {
                 None
             }
             Target::More => {
-                self.grid_open = !self.grid_open && self.shown.is_some();
+                self.grid_open = !self.grid_open && self.has_shown_candidates();
                 None
             }
             Target::DragBar | Target::Menu | Target::MenuItem(_) | Target::PanelButton(_) => None,
@@ -1017,11 +1057,7 @@ impl KeyboardController {
                 };
                 if answered {
                     // A user action always shows the fresh candidates.
-                    self.shown = self.state.candidates.clone();
-                    self.frozen_since = None;
-                    if self.shown.is_none() {
-                        self.grid_open = false;
-                    }
+                    self.refresh_shown_candidates();
                 }
                 if !self.has_draft() {
                     self.draft_kept = false;
@@ -1130,11 +1166,7 @@ impl KeyboardController {
             let since = *self.frozen_since.get_or_insert(now);
             let expired = now.saturating_duration_since(since) >= HOVER_LOCK_MAX;
             if !candidates_hovered || expired {
-                self.shown = self.state.candidates.clone();
-                self.frozen_since = None;
-                if self.shown.is_none() {
-                    self.grid_open = false;
-                }
+                self.refresh_shown_candidates();
             }
         } else {
             self.frozen_since = None;
