@@ -442,21 +442,24 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         out
     }
 
-    /// When [`Self::poll`] should run next, if anything is scheduled.
+    /// Returns the earliest deadline for [`Self::poll`], skipping peer and
+    /// engine deadlines beyond the range of [`Instant`]. Returns `None` if
+    /// no representable deadline remains.
     pub fn next_wakeup(&self, now: Instant) -> Option<Instant> {
-        let conns = self.conns.values().map(|c| {
-            if c.ping_sent {
-                c.last_seen + self.config.peer_timeout
+        let conns = self.conns.values().filter_map(|c| {
+            let delay = if c.ping_sent {
+                self.config.peer_timeout
             } else {
-                c.last_seen + self.config.ping_interval.min(self.config.peer_timeout)
-            }
+                self.config.ping_interval.min(self.config.peer_timeout)
+            };
+            c.last_seen.checked_add(delay)
         });
         let engine = self
             .active
             .as_ref()
             .and_then(|a| a.engine)
             .and_then(|h| self.engine.next_async_delay(h))
-            .map(|d| now + d);
+            .and_then(|d| now.checked_add(d));
         conns.chain(engine).min()
     }
 
