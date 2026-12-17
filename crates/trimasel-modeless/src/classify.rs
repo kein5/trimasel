@@ -801,6 +801,15 @@ mod tests {
             }
         }
         let ctx = Context::new(Stage::Final).with_preferences(&Learned);
+        for (raw, key) in [
+            ("'kein'", "kein"),
+            ("('kein')!", "kein"),
+            ("'kan''", "kan'"),
+            ("kan'", "kan'"),
+        ] {
+            assert_eq!(learning_key(raw), key);
+        }
+        assert_eq!(classify("'kein'", &ctx).reason, Reason::Learned);
         let d = classify("kein", &ctx);
         assert_eq!(
             (d.language, d.reason),
