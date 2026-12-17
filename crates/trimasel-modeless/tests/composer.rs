@@ -321,6 +321,21 @@ fn private_mode_sends_nothing_and_learns_nothing() {
 }
 
 #[test]
+fn ascii_only_leaves_non_ascii_unhandled_but_urls_accept_it() {
+    let (mut c, engine) = composer();
+    c.set_field_hint(FieldHint::AsciiOnly).unwrap();
+    for ch in ['あ', 'Ａ', '🦀', '\u{7f}'] {
+        let state = press(&mut c, Key::Char(ch));
+        assert_eq!(state.committed, None, "{ch:?}");
+        assert!(!state.consumed);
+    }
+    assert_eq!(type_keys(&mut c, " !A~").0, " !A~");
+    c.set_field_hint(FieldHint::Url).unwrap();
+    assert_eq!(type_keys(&mut c, "例.jp").0, "例.jp");
+    assert_eq!(engine.log.lock().unwrap().text_calls(), 0);
+}
+
+#[test]
 fn ascii_only_and_url_fields_type_directly() {
     for hint in [FieldHint::AsciiOnly, FieldHint::Url] {
         let (mut c, engine) = composer();
