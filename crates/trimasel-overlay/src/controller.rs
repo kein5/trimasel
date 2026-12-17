@@ -764,6 +764,9 @@ impl KeyboardController {
             // What was typed before stays in its window, but the keyboard
             // stops showing it next to a secret.
             self.context.clear();
+            if let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) {
+                session.local.context.clear();
+            }
         }
         if had_draft {
             // The layer applies the switch with its next call and drops a
