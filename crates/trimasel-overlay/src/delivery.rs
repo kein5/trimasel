@@ -224,18 +224,23 @@ mod tests {
         );
         assert_eq!(sink.emitter().sent, [text("日本")]);
 
-        // The text went through but the line break did not.
-        let mut sink = EmitterSink::new(Fake {
-            keys_blocked: true,
-            ..Fake::default()
-        });
-        assert_eq!(
-            sink.commit_text("ab\ncd"),
-            Err(DeliveryError::Blocked {
-                undelivered: "\ncd".into()
-            })
-        );
-        assert_eq!(sink.emitter().sent, [text("ab")]);
+        for suffix in ["\ncd", "\r\ncd"] {
+            let mut sink = EmitterSink::new(Fake {
+                keys_blocked: true,
+                ..Fake::default()
+            });
+            let DeliveryError::Blocked { undelivered } =
+                sink.commit_text(&format!("ab{suffix}")).unwrap_err();
+            assert_eq!(undelivered, suffix);
+            assert_eq!(sink.emitter().sent, [text("ab")]);
+
+            sink.emitter.keys_blocked = false;
+            sink.commit_text(&undelivered).unwrap();
+            assert_eq!(
+                sink.emitter().sent,
+                [text("ab"), Sent::Key(ControlKey::Enter), text("cd")]
+            );
+        }
     }
 
     #[test]
