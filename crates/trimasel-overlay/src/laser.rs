@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 use trimasel_ui::{HitContext, Layout, Point, Target};
 
 /// Tuning of one laser.
+///
+/// If a repeat deadline exceeds the range of [`Instant`], repeats stop for
+/// that press. Releasing inside the key fires it only if no repeat fired.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LaserConfig {
     pub press_threshold: f32,
@@ -202,8 +205,11 @@ impl LaserPointer {
                         Some(target) => {
                             self.state = State::Locked {
                                 target,
-                                next_repeat: repeats(target)
-                                    .then(|| now + self.config.repeat_delay),
+                                next_repeat: if repeats(target) {
+                                    now.checked_add(self.config.repeat_delay)
+                                } else {
+                                    None
+                                },
                                 repeated: false,
                             };
                             events.push(LaserEvent::Pressed(target));
@@ -217,7 +223,7 @@ impl LaserPointer {
             }
             State::Locked {
                 target,
-                next_repeat,
+                mut next_repeat,
                 repeated,
             } => {
                 let rect = layout.target_rect(target);
@@ -241,20 +247,21 @@ impl LaserPointer {
                     }
                     self.state = State::Idle;
                     events.extend(self.update_hover(point, layout, ctx));
-                } else if let Some(mut due) = next_repeat {
+                } else {
                     let mut fired = 0;
-                    while now >= due && fired < MAX_REPEATS_PER_UPDATE {
+                    while let Some(due) = next_repeat.filter(|&due| now >= due) {
+                        if fired == MAX_REPEATS_PER_UPDATE {
+                            // Drop the backlog instead of bursting later.
+                            next_repeat = now.checked_add(self.config.repeat_interval);
+                            break;
+                        }
                         events.push(LaserEvent::Activate(target));
-                        due += self.config.repeat_interval;
+                        next_repeat = due.checked_add(self.config.repeat_interval);
                         fired += 1;
-                    }
-                    if now >= due {
-                        // Drop the backlog instead of bursting later.
-                        due = now + self.config.repeat_interval;
                     }
                     self.state = State::Locked {
                         target,
-                        next_repeat: Some(due),
+                        next_repeat,
                         repeated: repeated || fired > 0,
                     };
                 }
