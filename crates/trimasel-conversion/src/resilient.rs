@@ -387,6 +387,11 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
         session: SessionHandle,
         action: EngineAction,
     ) -> EngineResult<ConversionState> {
+        if matches!(action, EngineAction::ResetContext) {
+            let outer = self.outer(session)?;
+            outer.preceding.clear();
+            outer.following.clear();
+        }
         let fallback_action = action.clone();
         self.route(
             session,
@@ -670,6 +675,19 @@ mod tests {
         let out = engine.send_key(s, 'c'.into()).unwrap();
         assert_eq!(out.committed.as_deref(), Some("復帰jp:Char('c')"));
         assert_eq!(sw.context_calls.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn reset_context_is_not_replayed_after_restart() {
+        let (mut engine, _, _) = setup();
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "before", "after").unwrap();
+        engine.send_action(s, EngineAction::ResetContext).unwrap();
+
+        engine.restart_now().unwrap();
+        let out = engine.send_key(s, 'a'.into()).unwrap();
+        assert_eq!(out.committed.as_deref(), Some("jp:Char('a')"));
     }
 
     #[test]
