@@ -181,6 +181,10 @@ impl LaserPointer {
         repeats: impl Fn(Target) -> bool,
     ) -> Vec<LaserEvent> {
         let mut events = Vec::new();
+        if !trigger.is_finite() {
+            events.extend(self.suspend());
+            return events;
+        }
         let (rising, falling) = self.update_trigger(trigger);
         if !self.armed {
             if !self.trigger_down {
@@ -319,6 +323,22 @@ mod tests {
         assert_eq!(r.step(10, Some(p), 0.9), vec![LaserEvent::Pressed(g)]);
         assert_eq!(r.step(20, Some(p), 0.5), vec![], "hysteresis keeps it held");
         assert_eq!(r.step(30, Some(p), 0.1), vec![LaserEvent::Activate(g)]);
+    }
+
+    #[test]
+    fn nonfinite_trigger_cancels_without_typing_until_release() {
+        for invalid in [f32::NAN, f32::NEG_INFINITY, f32::INFINITY] {
+            let mut r = Rig::new();
+            let g = r.key('g');
+            let p = Some(r.center(g));
+            r.step(0, p, 0.0);
+            assert_eq!(r.step(10, p, 1.0), vec![LaserEvent::Pressed(g)]);
+            assert_eq!(r.step(20, p, invalid), vec![LaserEvent::Cancelled(g)]);
+            assert_eq!(r.step(30, p, 1.0), vec![LaserEvent::HoverEnter(g)]);
+            assert!(r.step(40, p, 0.0).is_empty());
+            assert_eq!(r.step(50, p, 1.0), vec![LaserEvent::Pressed(g)]);
+            assert_eq!(r.step(60, p, 0.0), vec![LaserEvent::Activate(g)]);
+        }
     }
 
     #[test]
