@@ -92,7 +92,8 @@ pub(crate) fn conversion_state(out: &Output) -> ConversionState {
                     style: style(s.annotation),
                 })
                 .collect(),
-            cursor: p.cursor as usize,
+            cursor: (p.cursor as usize)
+                .min(p.segment.iter().map(|s| s.value.chars().count()).sum()),
         })
         .unwrap_or_default();
 
