@@ -695,6 +695,7 @@ fn older_acks_cannot_undo_a_newer_field_report() {
             );
             assert!(out.messages.is_empty());
         }
+        assert_eq!(h.server.active_session().unwrap().preceding_text, "ab");
         if !accepted {
             assert_eq!(h.server.active_session().unwrap().undelivered, vec!["c"]);
         }
@@ -1128,6 +1129,9 @@ fn long_context_is_trimmed_to_the_configured_length() {
         preceding: "1234".into(),
         following: "5678".into(),
     }));
+    h.type_text("x");
+    h.key(Key::Enter);
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "234x");
 }
 
 #[test]

@@ -228,6 +228,12 @@ impl Active {
         self.engine.is_none()
     }
 
+    fn sync_preceding_text(&mut self, n: usize) {
+        if !self.is_password() {
+            self.info.preceding_text = self.field.preceding(n);
+        }
+    }
+
     fn sync_undelivered(&mut self) {
         self.info.undelivered = self.undelivered.iter().map(|u| u.text.clone()).collect();
     }
@@ -671,6 +677,11 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             }
         };
         let n = self.config.context_chars;
+        let preceding_text = if password {
+            String::new()
+        } else {
+            field.preceding(n)
+        };
         if let Some(h) = engine {
             // Only fields with conversion (never password, ascii_only, or
             // url) reach this point. The field kind goes to the layer above
@@ -678,7 +689,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             let _ = self.engine.set_field_hint(h, open.field_hint.into());
             let _ = self
                 .engine
-                .set_context(h, &field.preceding(n), &field.following(n));
+                .set_context(h, &preceding_text, &field.following(n));
         }
         let info = SessionInfo {
             session_id: open.session_id.clone(),
@@ -688,11 +699,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             purpose: open.purpose,
             max_length: open.max_length,
             anchor_pose: open.anchor_pose,
-            preceding_text: if password {
-                String::new()
-            } else {
-                field.preceding(n)
-            },
+            preceding_text,
             undelivered: undelivered.iter().map(|u| u.text.clone()).collect(),
         };
         let restored = !state.is_idle();
@@ -749,6 +756,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 a.field_stale = ack.updated_text.is_none();
                 if let Some(text) = &ack.updated_text {
                     a.field.replace(text, ack.updated_cursor_pos);
+                    a.sync_preceding_text(n);
                 }
             }
             if !ack.accepted
@@ -768,7 +776,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             if let Some(h) = a.engine {
                 let _ = self
                     .engine
-                    .set_context(h, &a.field.preceding(n), &a.field.following(n));
+                    .set_context(h, &a.info.preceding_text, &a.field.following(n));
             }
             return;
         }
@@ -1086,20 +1094,16 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 cursor_pos,
             }),
         );
-        let preceding_text = if a.is_password() {
-            String::new()
-        } else {
-            a.field.preceding(n)
-        };
+        a.sync_preceding_text(n);
         out.events.push(HostEvent::Committed {
             text,
             submit_field,
-            preceding_text,
+            preceding_text: a.info.preceding_text.clone(),
         });
         if let Some(h) = a.engine {
             let _ = self
                 .engine
-                .set_context(h, &a.field.preceding(n), &a.field.following(n));
+                .set_context(h, &a.info.preceding_text, &a.field.following(n));
         }
     }
 
