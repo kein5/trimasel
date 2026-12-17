@@ -569,7 +569,7 @@ impl std::fmt::Debug for Menu {
 }
 
 fn megabytes(bytes: u64) -> String {
-    let tenths = (bytes + 50_000) / 100_000;
+    let tenths = (u128::from(bytes) + 50_000) / 100_000;
     format!("{}.{} MB", tenths / 10, tenths % 10)
 }
 
@@ -690,7 +690,7 @@ impl Menu {
                 let percent = if *total == 0 {
                     0
                 } else {
-                    received.saturating_mul(100) / total
+                    u128::from(*received) * 100 / u128::from(*total)
                 };
                 format!("{} {percent}%", t.model_downloading)
             }
@@ -1392,6 +1392,14 @@ mod tests {
             total: 100,
         });
         assert_eq!(panel(&m).items[ITEM_MODEL].detail, "ダウンロード中 42%");
+        for (received, total, expected) in [
+            (0, 0, "ダウンロード中 0%"),
+            (1 << 62, 1 << 63, "ダウンロード中 50%"),
+            (u64::MAX, u64::MAX, "ダウンロード中 100%"),
+        ] {
+            *fake.0.status.borrow_mut() = Some(ModelStatus::Downloading { received, total });
+            assert_eq!(panel(&m).items[ITEM_MODEL].detail, expected);
+        }
         *fake.0.status.borrow_mut() = Some(ModelStatus::Ready { active: true });
         let p = panel(&m);
         assert_eq!(p.items[ITEM_MODEL].detail, "モデル照合済み");
@@ -1477,6 +1485,14 @@ mod tests {
         m.toggle();
         m.click(Target::MenuItem(ITEM_MODEL));
         assert_eq!(panel(&m).title, "Zenzモデルをダウンロードしています");
+        *fake.0.status.borrow_mut() = Some(ModelStatus::Downloading {
+            received: u64::MAX,
+            total: u64::MAX,
+        });
+        assert_eq!(
+            panel(&m).lines[0],
+            "18446744073709.6 MB / 18446744073709.6 MB"
+        );
         *fake.0.status.borrow_mut() = Some(ModelStatus::Ready { active: false });
         m.poll();
         let p = panel(&m);

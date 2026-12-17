@@ -64,7 +64,7 @@ pub struct ConsentDialog {
 
 /// Decimal megabytes with one decimal place (`73.9 MB`).
 fn megabytes(bytes: u64) -> String {
-    let tenths = (bytes + 50_000) / 100_000;
+    let tenths = (u128::from(bytes) + 50_000) / 100_000;
     format!("{}.{} MB", tenths / 10, tenths % 10)
 }
 
@@ -233,6 +233,7 @@ mod tests {
 
     #[test]
     fn megabytes_rounds_to_one_decimal() {
+        assert_eq!(megabytes(u64::MAX), "18446744073709.6 MB");
         assert_eq!(megabytes(73_871_936), "73.9 MB");
         assert_eq!(megabytes(49_999), "0.0 MB");
         assert_eq!(megabytes(50_000), "0.1 MB");
