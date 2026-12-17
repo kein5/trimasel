@@ -248,6 +248,27 @@ fn sessions_keep_separate_drafts_and_unknown_sessions_are_refused() {
 }
 
 #[test]
+fn stopping_releases_active_and_unused_sessions_across_restart() {
+    let (mut e, _) = engine();
+    let active = e.create_session().unwrap();
+    let unused = e.create_session().unwrap();
+    e.set_context(active, "before", "after").unwrap();
+    type_keys(&mut e, active, "kyouha");
+
+    e.stop();
+    e.start().unwrap();
+    let fresh = e.create_session().unwrap();
+    for old in [active, unused] {
+        assert_eq!(
+            e.send_key(old, KeyStroke::plain(Key::Char('a'))),
+            Err(EngineError::UnknownSession(old))
+        );
+        assert_eq!(e.delete_session(old), Err(EngineError::UnknownSession(old)));
+    }
+    assert_eq!(type_keys(&mut e, fresh, "ame").1.preedit.text(), "あめ");
+}
+
+#[test]
 fn clearing_learning_deletes_the_store_and_the_engine_history() {
     let dir = fake::temp_dir("engine-clear");
     let path = dir.join("overrides.json");

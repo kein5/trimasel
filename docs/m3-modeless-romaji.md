@@ -101,6 +101,7 @@ The field hints accepted are the design's `chat`, `search`, `multiline`, `ascii_
 - If Mozc explicitly rejects the history deletion, TRIMASEL still requests prediction deletion. It reports the rejection if that succeeds or the prediction error if it fails. If the first request times out or its reply cannot be decoded, TRIMASEL stops there.
 - `StoragePaths::overrides_file` (new field): `<root>/profile/overrides.json`.
 - Added on 2026-12-09 to connect this layer to `trimasel.exe`: `ModelessEngine` (`src/engine.rs`), which wraps a `ConversionEngine` and is one itself, so the keyboard and the local protocol server use the composer through the engine boundary. `TransliterateHalfAscii` calls `toggle_language`, `set_field_hint` sets the field kind, and `clear_user_history` deletes the override store and then the engine's learning data. `ModelessControl` is the handle of the private-typing switch and reports which language the word being typed has. `OverrideStore` became a handle that several engines share. `tests/engine.rs` covers this.
+- Calling `ModelessEngine::stop` releases all sessions owned by that instance, including their field context. After restarting, create a new session. Old handles return `UnknownSession` on input.
 
 ## 7. Evaluation suite
 
@@ -239,6 +240,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 - Mozc が変換履歴の削除を明示的に拒否した場合も、予測履歴の削除を依頼します。予測履歴を削除できれば変換履歴の拒否を、削除できなければ予測履歴のエラーを返します。最初の依頼がタイムアウトした場合や応答を読み取れない場合は、そこで処理を終了します。
 - `StoragePaths::overrides_file`（新しいフィールド）: `<root>/profile/overrides.json`。
 - この層を `trimasel.exe` につなぐために 2026-12-09 に追加したもの: `ModelessEngine`（`src/engine.rs`）。`ConversionEngine` を包み、自身も `ConversionEngine` として振る舞うため、キーボードとローカルプロトコルのサーバーはエンジン境界越しにコンポーザーを使えます。`TransliterateHalfAscii` は `toggle_language` を呼び、`set_field_hint` は入力欄の種類を設定し、`clear_user_history` は切替学習ストアを消去してからエンジンの学習データを消去します。`ModelessControl` はプライベート入力のスイッチを操作するハンドルで、入力中の語の言語も返します。`OverrideStore` は、複数のエンジンが共有できるハンドルになりました。試験は `tests/engine.rs` です。
+- `ModelessEngine::stop` は、そのインスタンスが持つすべてのセッションを入力欄の文脈とともに解放します。再起動後は新しいセッションを作成してください。古いハンドルで入力すると `UnknownSession` が返ります。
 
 ## 7. 評価スイート
 

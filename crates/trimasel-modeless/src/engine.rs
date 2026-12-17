@@ -235,7 +235,7 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
     }
 
     fn stop(&mut self) {
-        for composer in self.sessions.values_mut() {
+        for (_, mut composer) in self.sessions.drain() {
             let _ = composer.close();
         }
         self.engine.stop();
