@@ -907,7 +907,18 @@ impl Menu {
                 ],
                 ..PanelView::default()
             },
-            Screen::ModelProgress { .. } => {
+            Screen::ModelProgress { file_check: true } => PanelView {
+                title: self
+                    .words(
+                        "Zenzモデルのファイルを確認しています",
+                        "Checking the Zenz model file",
+                    )
+                    .to_owned(),
+                lines: wrap_lines(t.model_progress_lines, &[]),
+                buttons: vec![PanelButton::new(t.back_to_keyboard)],
+                ..PanelView::default()
+            },
+            Screen::ModelProgress { file_check: false } => {
                 let mut lines = Vec::new();
                 match self.services.model_status() {
                     ModelStatus::Downloading { received, total } => {
@@ -1112,7 +1123,7 @@ impl Menu {
                 _ => {}
             },
             (Screen::ModelProgress { .. }, Target::PanelButton(0)) => self.screen = None,
-            (Screen::ModelProgress { .. }, Target::PanelButton(1)) => {
+            (Screen::ModelProgress { file_check: false }, Target::PanelButton(1)) => {
                 self.services.cancel_model_download();
                 self.screen = Some(Screen::Menu);
             }
@@ -1458,6 +1469,7 @@ mod tests {
         assert_eq!(fake.0.accepted.get(), 1);
         let p = panel(&m);
         assert_eq!(p.title, "Zenzモデルをダウンロードしています");
+        assert_eq!(p.buttons[1].label, m.text().model_stop);
         assert_eq!(p.lines[0], "0.0 MB / 0.0 MB");
         // The download goes on while the user types.
         m.click(Target::PanelButton(0));
@@ -1507,6 +1519,13 @@ mod tests {
         m.click(Target::MenuItem(ITEM_MODEL));
         m.click(Target::PanelButton(1));
         assert_eq!(fake.0.file_checks.get(), 1);
+        let progress = panel(&m);
+        assert_eq!(progress.title, "Zenzモデルのファイルを確認しています");
+        assert_eq!(progress.buttons.len(), 1);
+        assert_eq!(progress.buttons[0].label, m.text().back_to_keyboard);
+        m.click(Target::PanelButton(1));
+        assert_eq!(fake.0.cancelled.get(), 1);
+        assert_eq!(panel(&m).title, progress.title);
         *fake.0.status.borrow_mut() = Some(ModelStatus::Missing);
         m.poll();
         let p = panel(&m);
@@ -1530,6 +1549,17 @@ mod tests {
             panel(&m).items[ITEM_MODEL].detail,
             "ファイルが合いません：入れ直せます"
         );
+
+        let (mut m, fake) = menu();
+        m.configure(UiLanguage::English, 510.0);
+        m.toggle();
+        m.click(Target::MenuItem(ITEM_MODEL));
+        m.click(Target::PanelButton(1));
+        assert_eq!(panel(&m).title, "Checking the Zenz model file");
+        m.click(Target::PanelButton(0));
+        assert!(!m.is_open());
+        assert_eq!(fake.0.accepted.get(), 0);
+        assert_eq!(fake.0.cancelled.get(), 0);
     }
 
     #[test]

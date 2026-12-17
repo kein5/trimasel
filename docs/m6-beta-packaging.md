@@ -95,7 +95,7 @@ Connected on 2026-12-09 in `crates/trimasel-app` (design Section 4.1):
 - `make_engine` in `src/main.rs` runs on the thread that starts the conversion server. For a Mozkey bundle it calls `AppServices::check_at_startup`, which calls `ModelStore::check(&ZENZ_V3_2_SMALL)`, and sets `config.zenz.enabled` and `config.zenz_model` from the verified model. Other bundles and a missing model leave Zenz off.
 - `AppServices` in `src/services.rs` implements the menu's `MenuServices`: the model state, the consent text from `ConsentRequest::dialog`, the download on a worker thread, the file check, the license sections, and erasing saved data. `ConsentRequest::accept` is called in one place, the handler of the consent screen's `ダウンロード` button.
 - On restart the app passes the verified path to Mozkey. The menu reports file verification only.
-- `ファイルから追加…` calls `ModelStore::check`, which finds a file you copied into the model folder (Section 3.2). `ModelStore::install_from_file` is not reachable from the keyboard, because the overlay has no file picker.
+- `ファイルから追加…` calls `ModelStore::check`, which finds a file you copied into the model folder (Section 3.2). `ModelStore::install_from_file` is not reachable from the keyboard, because the overlay has no file picker. You can return to the keyboard during the local check. Only downloads have a Stop button.
 - `保存データを消して終了` stops the conversion server before `StoragePaths::remove_user_data` and tries the deletion again for up to 2 s, because Windows releases the files of a stopped process a moment after it ends. How long Windows needs is not verified (a Windows PC was not available). The menu has no action that removes only the model.
 
 Stop the conversion server before `ModelStore::remove` or before replacing a model it has open; Windows cannot delete an open file.
@@ -242,7 +242,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 - `src/main.rs` の `make_engine` は、変換サーバーを起動するスレッドで動きます。Mozkey のバンドルでは `AppServices::check_at_startup` を呼び、その中で `ModelStore::check(&ZENZ_V3_2_SMALL)` を実行して、照合済みのモデルから `config.zenz.enabled` と `config.zenz_model` を設定します。ほかのバンドルのときと、モデルがないときは、Zenz を無効のままにします。
 - `src/services.rs` の `AppServices` は、メニューが使う `MenuServices` を実装します。モデルの状態、`ConsentRequest::dialog` から作る同意文、別スレッドでのダウンロード、ファイルの確認、ライセンスの項目、保存データの削除です。`ConsentRequest::accept` を呼ぶのは、同意画面の `ダウンロード` ボタンの処理の1か所だけです。
 - 再起動時に照合したファイルの場所を Mozkey に渡します。メニューはファイルの照合結果だけを示します。
-- `ファイルから追加…` は `ModelStore::check` を呼び、利用者がモデルフォルダーにコピーしたファイルを見つけます（3.2節）。オーバーレイにはファイルを選ぶ画面がないため、キーボードから `ModelStore::install_from_file` を呼ぶ経路はありません。
+- `ファイルから追加…` は `ModelStore::check` を呼び、利用者がモデルフォルダーにコピーしたファイルを見つけます（3.2節）。オーバーレイにはファイルを選ぶ画面がないため、キーボードから `ModelStore::install_from_file` を呼ぶ経路はありません。ファイルの確認中もキーボードに戻れます。「中止する」ボタンはダウンロード中だけ表示されます。
 - `保存データを消して終了` は、`StoragePaths::remove_user_data` の前に変換サーバーを止め、削除を最大2秒間やり直します。Windows は、止めたプロセスのファイルを終了の少し後に解放するためです。Windows で実際にかかる時間は未検証です（Windows の PC を使えなかったため）。メニューには、モデルだけを削除する操作はありません。
 
 `ModelStore::remove` を呼ぶ前や、変換サーバーが開いているモデルを置き換える前には、変換サーバーを止めてください。Windows は開いているファイルを削除できません。
