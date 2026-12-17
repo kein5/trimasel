@@ -53,7 +53,7 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), String> {
     let args = Args::parse(std::env::args().skip(1), &["refuse", "help"])?;
-    if args.flag("help") || args.positional.is_empty() {
+    if args.flag("help") || (args.positional.is_empty() && args.names().next().is_none()) {
         print!("{HELP}");
         return Ok(());
     }
@@ -72,8 +72,11 @@ fn run() -> Result<(), String> {
     if let Some(bad) = args.names().find(|n| !known.contains(n)) {
         return Err(format!("unknown option --{bad} (see --help)"));
     }
+    let Some(command) = args.positional.first() else {
+        return Err("missing command (see --help)".into());
+    };
     type Handler = fn(&ProtocolClient<LocalStream>, &Args, Duration) -> Result<(), String>;
-    let handler: Handler = match args.positional[0].as_str() {
+    let handler: Handler = match command.as_str() {
         "demo" => demo,
         "ping" => ping,
         "repl" => |client, _, _| repl(client),
