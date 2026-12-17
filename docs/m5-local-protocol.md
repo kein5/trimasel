@@ -28,6 +28,8 @@ This document is the wire reference for TRIMASEL's local protocol (design Sectio
 
 **Framing.** Each frame is one UTF-8 JSON object followed by `\n` (newline-delimited JSON). JSON escapes newlines inside strings, so a frame never contains a raw newline. The Rust functions `write_frame` and `send_frame` return `InvalidInput` before writing if the input contains a raw LF. The frame limit is 1 MiB (1,048,576 bytes), excluding the final `\n` or `\r\n`. The reader checks this limit before skipping empty lines and lines containing only ASCII whitespace. A malformed frame affects only itself: TRIMASEL answers with `error` and continues reading at the next newline.
 
+`write_frame` and `send_frame` also return `InvalidInput` before writing an empty string or a line containing only ASCII whitespace. The reader would skip that line. Spaces and tabs around a JSON object are preserved.
+
 ## 3. Messages (`v1`)
 
 Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ignored, so a later revision can add optional fields without breaking `v1` peers. A frame with another `v` gets `error` (`unsupported_version`, `recoverable: false`), and TRIMASEL then closes the connection.
@@ -204,6 +206,8 @@ Release dates come from crates.io; licenses come from the `license` field and th
 **Linux などの Unix。** 待ち受け口はソケットファイル `$XDG_RUNTIME_DIR/trimasel/ipc-v1.sock` です。`trimasel` フォルダーはモード `0700`、ソケットはモード `0600` で作ります。異常終了したプロセスが残した古いソケットファイルは置き換えます。応答するソケットがすでにある場合、2つ目のサーバーは `AddressInUse` で失敗します。
 
 **フレーミング。** 1フレームは UTF-8 の JSON オブジェクト1つと、その後ろの `\n` です（改行区切り JSON）。JSON は文字列内の改行をエスケープするため、フレームに生の改行は入りません。Rust の `write_frame` と `send_frame` は、入力に生の LF が含まれていると書き込み前に `InvalidInput` を返します。1フレームの上限は末尾の `\n` または `\r\n` を除いて 1 MiB（1,048,576 バイト）です。上限を確認してから、空行と ASCII の空白文字だけの行を読み飛ばします。不正なフレームはそのフレームだけに影響します。TRIMASEL は `error` を返し、次の改行から読み直します。
+
+`write_frame` と `send_frame` は、空文字列や ASCII の空白文字だけの行を渡した場合も、書き込み前に `InvalidInput` を返します。受信側がこうした行を読み飛ばすためです。JSON オブジェクトの前後のスペースやタブはそのまま送ります。
 
 ## 3. メッセージ（`v1`）
 
