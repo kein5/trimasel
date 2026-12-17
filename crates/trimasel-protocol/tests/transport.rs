@@ -176,6 +176,32 @@ fn full_flow_over_the_local_endpoint() {
 }
 
 #[test]
+fn client_checks_frame_bytes_before_sending() {
+    use trimasel_protocol::frame::MAX_FRAME_BYTES;
+
+    let (rt, _events) = start(ServerConfig::default());
+    let client = connect(&rt, true);
+    hello(&client, "astarot-test");
+    let ping = r#"{"v":1,"type":"ping","ts_ms":9,"extra":"あ"}"#;
+    let limit = format!("{ping}{}", " ".repeat(MAX_FRAME_BYTES - ping.len()));
+    let oversized = format!("{limit} ");
+    for result in [
+        client.send_frame(&oversized),
+        client.sender().send_frame(&format!("{oversized}\r")),
+    ] {
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+    }
+    for ending in ["", "\r"] {
+        client.send_frame(&format!("{limit}{ending}")).unwrap();
+        assert_eq!(
+            client.recv(WAIT).unwrap(),
+            ServerMessage::Pong(Ping { ts_ms: 9 })
+        );
+    }
+    rt.stop();
+}
+
+#[test]
 fn malformed_frames_on_the_wire_are_rejected() {
     let (rt, _events) = start(ServerConfig::default());
     let client = connect(&rt, true);
