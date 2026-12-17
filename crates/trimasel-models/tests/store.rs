@@ -627,6 +627,32 @@ fn install_from_a_file_in_the_model_folder_renames_it() {
 }
 
 #[test]
+fn bare_filename_in_the_model_folder_is_renamed() {
+    const CHILD: &str = "TRIMASEL_TEST_BARE_FILENAME";
+    if std::env::var_os(CHILD).is_some() {
+        ModelStore::new(".")
+            .install_from_file(&TEST_SPEC, Path::new("local.gguf"))
+            .unwrap();
+        return;
+    }
+
+    let dir = scratch("bare-filename");
+    fs::write(dir.join("local.gguf"), CONTENT).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .current_dir(&dir)
+        .env(CHILD, "1")
+        .args(["--exact", "bare_filename_in_the_model_folder_is_renamed"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        fs::read(dir.join(TEST_SPEC.local_file_name)).unwrap(),
+        CONTENT
+    );
+    assert!(!dir.join("local.gguf").exists());
+}
+
+#[test]
 fn install_from_a_wrong_file_installs_nothing() {
     let base = scratch("manual-wrong");
     let source = base.join("other.gguf");
