@@ -879,8 +879,8 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         out
     }
 
-    /// The overlay's send key: commits the composition, if any, then sends
-    /// `commit` with `submit_field: true`.
+    /// The overlay's send key submits the field only after any pending
+    /// composition has been fully committed.
     pub fn submit(&mut self) -> Output {
         let mut out = Output::default();
         let Some(a) = self.active.as_ref() else {
@@ -888,9 +888,18 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         };
         if let Some(h) = a.engine
             && !a.state.is_idle()
-            && let Ok(state) = self.engine.send_action(h, EngineAction::Submit)
         {
+            let Ok(state) = self.engine.send_action(h, EngineAction::Submit) else {
+                return out;
+            };
+            if state.committed.as_ref().is_none_or(String::is_empty) {
+                return out;
+            }
+            let complete = state.is_idle();
             self.apply_state(state, &mut out);
+            if !complete {
+                return out;
+            }
         }
         self.submit_field(&mut out);
         out
