@@ -87,6 +87,26 @@ fn pose_to_mat(p: &Pose) -> ffi::HmdMatrix34 {
     ffi::HmdMatrix34 { m: p.m }
 }
 
+fn intersection_hit(results: &ffi::IntersectionResults, flip_v: bool) -> Option<Hit> {
+    let [u, v] = results.uvs.v;
+    let v = if flip_v { 1.0 - v } else { v };
+    if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+        return None;
+    }
+    let point = vec3(&results.point);
+    let normal = vec3(&results.normal);
+    let distance = results.distance;
+    if !point.is_finite() || !normal.is_finite() || !distance.is_finite() || distance < 0.0 {
+        return None;
+    }
+    Some(Hit {
+        uv: [u, v],
+        point,
+        normal,
+        distance,
+    })
+}
+
 fn vec3(v: &ffi::HmdVector3) -> Vec3 {
     Vec3::new(v.v[0], v.v[1], v.v[2])
 }
@@ -604,17 +624,7 @@ impl VrBackend for OpenVrBackend {
         if !hit {
             return None;
         }
-        let [u, v] = results.uvs.v;
-        let v = if self.flip_v { 1.0 - v } else { v };
-        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
-            return None;
-        }
-        Some(Hit {
-            uv: [u, v],
-            point: vec3(&results.point),
-            normal: vec3(&results.normal),
-            distance: results.distance,
-        })
+        intersection_hit(&results, self.flip_v)
     }
 
     fn haptic(&mut self, hand: Hand, pulse: HapticPulse) {
@@ -649,6 +659,34 @@ impl Drop for OpenVrBackend {
         // SAFETY: init succeeded in connect_with; called once.
         unsafe { (self.shutdown)() };
     }
+}
+
+#[test]
+fn invalid_intersection_geometry_is_a_miss_even_with_valid_uvs() {
+    let valid = ffi::IntersectionResults {
+        point: ffi::HmdVector3 {
+            v: [0.0, 0.0, -1.0],
+        },
+        normal: ffi::HmdVector3 { v: [0.0, 0.0, 1.0] },
+        uvs: ffi::HmdVector2 { v: [0.25, 0.75] },
+        distance: 1.0,
+    };
+    assert_eq!(intersection_hit(&valid, true).unwrap().uv, [0.25, 0.25]);
+    assert_eq!(intersection_hit(&valid, false).unwrap().uv, [0.25, 0.75]);
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut invalid = valid;
+        invalid.point.v[1] = bad;
+        assert!(intersection_hit(&invalid, false).is_none());
+        let mut invalid = valid;
+        invalid.normal.v[2] = bad;
+        assert!(intersection_hit(&invalid, false).is_none());
+        let mut invalid = valid;
+        invalid.distance = bad;
+        assert!(intersection_hit(&invalid, false).is_none());
+    }
+    let mut behind = valid;
+    behind.distance = -1.0;
+    assert!(intersection_hit(&behind, false).is_none());
 }
 
 #[cfg(test)]
