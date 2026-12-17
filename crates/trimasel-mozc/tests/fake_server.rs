@@ -490,6 +490,26 @@ fn deleted_and_stopped_sessions_cannot_reach_the_server() {
 }
 
 #[test]
+fn an_unknown_error_code_is_not_a_successful_key_response() {
+    let (mut engine, transport, s) = session("unknown-error-code");
+    transport.reply(Output {
+        error_code: Some(999),
+        ..Default::default()
+    });
+    assert!(matches!(
+        engine.send_key(s, 'a'.into()),
+        Err(EngineError::Protocol(_))
+    ));
+    assert_eq!(engine.health(), EngineHealth::Ready);
+
+    transport.reply(Output {
+        error_code: Some(output::ErrorCode::SessionSuccess as i32),
+        ..Default::default()
+    });
+    engine.send_key(s, 'b'.into()).unwrap();
+}
+
+#[test]
 fn a_bad_reply_is_distinct_from_a_server_timeout() {
     let (mut engine, transport, s) = session("errors");
     transport.replies.lock().unwrap().push_back(Ok(vec![0xff]));
