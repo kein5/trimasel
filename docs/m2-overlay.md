@@ -44,7 +44,7 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 - Hover-lock: when the candidate list changes without your action (for example after Zenz rescoring) while a laser points at the strip, the grid, or `More`, the list on screen stays still for up to 1.5 s or until the laser leaves. Clicking a held candidate selects the candidate with the same text in the new list; if it is gone, the click only refreshes the list.
 - `英 / あ` sends `TransliterateHalfAscii` while composing. The two-way override with local learning belongs to M3's decision layer. Since 2026-12-09 the engine behind the keyboard is M3's `ModelessEngine`, which answers this action by switching the word between English and Japanese and learning the choice (Section 8).
 - `取消` sends `Revert` and discards the draft.
-- Committed text is shown dimmed before the composition (last 24 characters) until `Enter` is sent with no composition.
+- The preview dims the last 24 characters before the composition. In Generic mode this includes spaces and printable characters sent directly to the focused window. Sending `Enter` with no composition clears this text.
 
 ### 3.3 Opening and closing (D6)
 
@@ -276,7 +276,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 - ホバーロック: レーザーが候補バー、グリッド、`他の候補` を指している間に、操作なしで候補が変わった場合（Zenz の再評価など）、画面上の候補を最大 1.5 秒、またはレーザーが離れるまで動かしません。固定中の候補を押すと、新しい候補一覧から同じ文字列の候補を選びます。見つからない場合は一覧を更新するだけです。
 - `英 / あ` は変換中に `TransliterateHalfAscii` を送ります。学習付きの双方向の切り替えは M3 の判定層の担当です。2026-12-09 以降、キーボードの後ろにあるエンジンは M3 の `ModelessEngine` で、この操作を受けると語を英語と日本語の間で切り替え、選択を学習します（8節）。
 - `取消` は `Revert` を送り、下書きを捨てます。
-- 確定した文字は、変換中文字列の前に薄く表示します（最大24文字）。変換中文字列がない状態で `Enter` を送ると消えます。
+- プレビューでは変換中文字列の前に直近の最大24文字を薄く表示します。汎用モードでは、入力先に直接送った空白や文字も含みます。変換中文字列がない状態で `Enter` を送ると消えます。
 
 ### 3.3 開く・閉じる（D6）
 
