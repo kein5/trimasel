@@ -71,6 +71,8 @@ If a folder occupies the attribution file path, TRIMASEL stops before contacting
 
 `ModelStore::install_from_file` takes a file you copied yourself (for example downloaded on another device from the pinned URL), checks size and SHA-256, and copies it into the model folder. A file already in the model folder is renamed instead of copied. Placing `ggml-model-Q5_K_M.gguf` in the model folder by hand also works; `check` picks it up.
 
+The installed model takes precedence. If it is absent and the source name refers to a directory or cannot be checked, startup reports a file error and leaves Zenz off. A missing source file still means no model is installed.
+
 ### 3.3 Files
 
 | File in `%LOCALAPPDATA%\trimasel\models\` | Written by |
@@ -215,6 +217,8 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 ### 3.2 ネットワークにつながらない場合
 
 `ModelStore::install_from_file` は、利用者が自分で用意したファイル（たとえば別の端末で固定 URL からダウンロードしたもの）を受け取り、サイズと SHA-256 を確かめてからモデルフォルダーにコピーします。すでにモデルフォルダーにあるファイルは、コピーせずに名前を変えます。`ggml-model-Q5_K_M.gguf` を手でモデルフォルダーに置いた場合も、`check` が取り込みます。
+
+導入済みのモデルを優先します。導入済みモデルがなく、取り込み元の名前がフォルダーを指す場合や取り込み元を確認できない場合は、起動時にファイルエラーを報告し、Zenz を無効のままにします。取り込み元も存在しない場合は、従来どおり未導入として扱います。
 
 ### 3.3 ファイル
 

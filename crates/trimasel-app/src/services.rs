@@ -228,7 +228,7 @@ impl AppServices {
             }
             Err(e) => {
                 eprintln!("trimasel: the model folder could not be checked: {e}");
-                (ModelStatus::Missing, None)
+                (ModelStatus::Failed(format!("file error: {e}")), None)
             }
         };
         inner.set_status(status);
@@ -667,6 +667,15 @@ mod tests {
         assert_eq!(requests.load(Ordering::SeqCst), 1);
         app.remove_user_data().unwrap();
         assert!(!paths.root.exists());
+    }
+
+    #[test]
+    fn startup_reports_a_blocked_model_source_without_network_access() {
+        let s = setup("blocked-source", BODY, false, None);
+        std::fs::create_dir_all(s.paths.models.join(spec().upstream_file_name)).unwrap();
+        assert!(s.services.check_at_startup().is_none());
+        assert!(matches!(s.services.model_status(), ModelStatus::Failed(_)));
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
     }
 
     #[test]

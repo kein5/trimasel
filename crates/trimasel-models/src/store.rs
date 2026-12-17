@@ -385,7 +385,7 @@ impl ModelStore {
             });
         }
         let placed = self.folder.join(spec.upstream_file_name);
-        if placed.is_file() {
+        if model_file_exists(&placed)? {
             return Ok(match verify_file(spec, &placed)? {
                 Ok(()) => {
                     model_file_exists(&self.attribution_path(spec))?;

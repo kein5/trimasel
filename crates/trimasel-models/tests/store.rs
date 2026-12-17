@@ -487,6 +487,29 @@ fn check_reports_a_damaged_model_and_leaves_it_in_place() {
 }
 
 #[test]
+fn check_distinguishes_a_blocked_source_path_from_a_missing_model() {
+    let dir = scratch("blocked-source-name");
+    let store = ModelStore::new(&dir);
+    let source = dir.join(TEST_SPEC.upstream_file_name);
+    fs::create_dir(&source).unwrap();
+
+    assert_eq!(
+        store.check(&TEST_SPEC).unwrap_err().kind(),
+        std::io::ErrorKind::InvalidInput
+    );
+    assert!(source.is_dir());
+    assert!(!store.model_path(&TEST_SPEC).exists());
+    assert!(!store.attribution_path(&TEST_SPEC).exists());
+
+    fs::write(store.model_path(&TEST_SPEC), CONTENT).unwrap();
+    assert!(matches!(
+        store.check(&TEST_SPEC).unwrap(),
+        ModelState::Ready(_)
+    ));
+    assert!(source.is_dir());
+}
+
+#[test]
 fn check_adopts_a_file_placed_under_its_source_name() {
     let dir = scratch("check-adopt");
     let store = ModelStore::new(&dir);
