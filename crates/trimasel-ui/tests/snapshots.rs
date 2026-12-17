@@ -201,8 +201,8 @@ fn expanded_candidate_tracks_the_laser_and_locked_press_above_the_grid() {
         view.pressed[0] = Some(Target::GridCell(0));
     }
     view.candidates.truncate(1);
-    for mark in ['\u{3099}', '\u{309a}'] {
-        let text = format!("{}は{mark}{}", "あ".repeat(29), "い".repeat(29));
+    for (base, mark) in [('は', '\u{3099}'), ('は', '\u{309a}'), ('ﾊ', 'ﾞ'), ('ﾊ', 'ﾟ')] {
+        let text = format!("{}{base}{mark}{}", "あ".repeat(29), "い".repeat(29));
         view.candidates[0].text = text.clone();
         let scene = build_scene(&layout, &view, &Theme::default(), &Strings::japanese());
         let lines: Vec<_> = scene
