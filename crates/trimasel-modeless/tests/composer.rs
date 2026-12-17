@@ -176,6 +176,8 @@ fn ambiguous_words_follow_the_word_before_context_punctuation() {
     for (context, expected) in [
         ("hello, ", TokenLanguage::English),
         ("「hello」 ", TokenLanguage::English),
+        ("“hello” ", TokenLanguage::English),
+        ("‘hello’ ", TokenLanguage::English),
         ("こんにちは。 ", TokenLanguage::Japanese),
         ("... ", TokenLanguage::Japanese),
     ] {

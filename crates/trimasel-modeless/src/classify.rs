@@ -747,6 +747,17 @@ mod tests {
     }
 
     #[test]
+    fn curly_quotes_are_ignored_only_at_word_edges() {
+        for raw in ["“wakatta”", "‘wakatta’"] {
+            assert_eq!(learning_key(raw), "wakatta");
+            let decision = final_of(raw, None);
+            assert_eq!(decision.language, TokenLanguage::Japanese);
+            assert_eq!(decision.runs[0].text, raw);
+        }
+        assert_eq!(learning_key("“don’t”"), "don’t");
+    }
+
+    #[test]
     fn japanese_brackets_stay_out_of_learning_keys_and_language_detection() {
         assert_eq!(final_of("【wakatta】", None).runs[0].text, "【wakatta】");
         assert_eq!(learning_key("【VRChat】"), "VRChat");
