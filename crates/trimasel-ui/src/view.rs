@@ -240,6 +240,7 @@ fn enabled_mask(buttons: &[PanelButton], limit: usize) -> u8 {
 /// Display width of `c` in half-width columns.
 fn columns_of(c: char) -> usize {
     match c {
+        '\u{3099}' | '\u{309a}' => 0,
         '\u{0}'..='\u{7f}' | '\u{ff61}'..='\u{ff9f}' => 1,
         _ => 2,
     }
@@ -309,13 +310,12 @@ pub fn wrap_text(text: &str, columns: usize) -> Vec<String> {
         let paragraph = paragraph.trim_end().replace('\t', "    ");
         let mut word = String::new();
         for c in paragraph.chars() {
-            if c == ' ' || columns_of(c) == 2 {
+            if c == ' ' || columns_of(c) != 1 {
                 wrapper.word(&word);
                 word.clear();
                 if c == ' ' {
                     wrapper.space();
                 } else {
-                    // A full-width character is a word of its own.
                     wrapper.word(c.encode_utf8(&mut [0; 4]));
                 }
             } else {
@@ -401,6 +401,10 @@ mod tests {
         );
         // Full-width characters take two columns each.
         assert_eq!(wrap_text("日本語の文章です", 8), ["日本語の", "文章です"]);
+        assert_eq!(wrap_text("か\u{3099}A", 2), ["か\u{3099}", "A"]);
+        assert_eq!(wrap_text("は\u{309a}ん", 2), ["は\u{309a}", "ん"]);
+        assert_eq!(text_columns("か\u{3099}は\u{309a}"), text_columns("がぱ"));
+        assert_eq!(text_columns("゛゜ﾞﾟ"), 6);
         // Line breaks and empty lines are kept; tabs become spaces.
         assert_eq!(wrap_text("a\n\n\tb", 10), ["a", "", "    b"]);
         assert_eq!(wrap_text("\tmodel", 6), [" model"]);
