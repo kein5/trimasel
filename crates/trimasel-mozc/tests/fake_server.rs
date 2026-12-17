@@ -432,8 +432,15 @@ fn timed_out_ime_setup_does_not_wait_for_another_request() {
 fn deleted_and_stopped_sessions_cannot_reach_the_server() {
     let (mut engine, transport, s) = session("stop");
     transport.take();
+    engine.set_context(s, "前文", "後文").unwrap();
     engine.delete_session(s).unwrap();
     let requests = transport.take();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].context.is_none());
+    assert!(matches!(
+        engine.delete_session(s),
+        Err(EngineError::UnknownSession(h)) if h == s
+    ));
     assert_eq!(requests[0].r#type(), CommandType::DeleteSession);
     assert_eq!(requests[0].id, Some(91));
     assert!(

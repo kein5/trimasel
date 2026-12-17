@@ -37,7 +37,7 @@ pub trait ConversionEngine: Send {
     fn delete_session(&mut self, session: SessionHandle) -> EngineResult<()>;
 
     /// Sets the text around the cursor of the target field. The engine sends
-    /// it with every later request of this session (Mozc
+    /// it with subsequent key and command requests in this session (Mozc
     /// `Input.context.preceding_text` / `following_text`), so Mozc's context
     /// converter and Zenz can use it. Pass empty strings to clear it.
     fn set_context(

@@ -232,7 +232,7 @@ TRIMASEL communicates with `mozc_server.exe` using Mozc's native Protocol Buffer
 
 - **Session lifecycle**:
   - `CREATE_SESSION`: creates an isolated conversion session; returns `Output.id` (`session_id`).
-  - `DELETE_SESSION`: releases the session when TRIMASEL shuts down or resets.
+  - `DELETE_SESSION`: releases the session using the session ID assigned by Mozc. The request omits the text around the cursor. Resetting the context uses `RESET_CONTEXT` within the session.
 - **Key and command flow**:
   - `SEND_KEY`: sends `Input.key` (`KeyEvent`: `key_code`, `special_key`, `modifier_keys`) and optional `Input.context` (`preceding_text`, `following_text`) so Mozkey's Zenz scorer and Mozc's context converter can use surrounding text provided by ASTAROT.
   - `SEND_COMMAND`: sends explicit UI commands via `SessionCommand`: `SELECT_CANDIDATE`, `HIGHLIGHT_CANDIDATE`, `SUBMIT`, `REVERT`, `RESET_CONTEXT`, `TURN_ON_IME` (in Hiragana mode, right after `CREATE_SESSION`), and the command that Mozc requests in `Output.callback` (for example Zenz rescoring), sent after the requested delay ([Section 4.4](#44-engine-boundary-keeping-upstream-mozc-swappable)). Segment moves and resizes, conversion, and transliteration are sent as `SEND_KEY` key events instead (arrow keys, `Shift` + arrow keys of the MS-IME keymap, `Space`, `F10`, `F7`).
@@ -949,7 +949,7 @@ TRIMASELはWindowsの名前付きパイプ越しにMozcのProtocol Buffersセッ
 
 - **セッション管理**:
   - `CREATE_SESSION`: 変換セッションを作成し、`Output.id`（`session_id`）を受け取ります。
-  - `DELETE_SESSION`: 終了またはリセット時にセッションを解放します。
+  - `DELETE_SESSION`: Mozcが発行したセッションIDでセッションを解放します。カーソル前後の文字列は送りません。文脈をリセットするときは同じセッション内で`RESET_CONTEXT`を使います。
 - **キー送信とセッション操作**:
   - `SEND_KEY`: `Input.key`（`KeyEvent`: `key_code`、`special_key`、`modifier_keys`）とともに、ASTAROTから受け取った周辺文脈を`Input.context`（`preceding_text`、`following_text`）として渡し、Zenz文脈補正やMozcの文脈変換に活かします。
   - `SEND_COMMAND`: `SessionCommand`で明示的な操作を送ります。送るのは`SELECT_CANDIDATE`、`HIGHLIGHT_CANDIDATE`、`SUBMIT`、`REVERT`、`RESET_CONTEXT`、`TURN_ON_IME`（`CREATE_SESSION`の直後に、ひらがなモードで送ります）と、Mozcが`Output.callback`で求めたコマンド（Zenz補正など。指定された待ち時間の後に送ります。[4.4節](#44-エンジン境界上流mozcへの差し替え可能性の確保)）です。文節の移動と長さ変更、変換、文字種変換は、`SEND_KEY`のキーイベント（矢印キー、MS-IMEキー配列の`Shift`＋矢印キー、`Space`、`F10`、`F7`）で送ります。
