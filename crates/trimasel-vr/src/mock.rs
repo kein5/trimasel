@@ -272,6 +272,28 @@ mod tests {
     }
 
     #[test]
+    fn nonfinite_transform_preserves_the_previous_pose() {
+        let mut vr = MockVrBackend::new();
+        let id = vr.create_overlay(&spec()).unwrap();
+        let pose = Pose::translation(Vec3::new(0.0, 1.2, -0.7));
+        vr.set_transform(id, &pose).unwrap();
+
+        for (row, col, value) in [
+            (0, 1, f32::NAN),
+            (1, 3, f32::INFINITY),
+            (2, 3, f32::NEG_INFINITY),
+        ] {
+            let mut invalid = pose;
+            invalid.m[row][col] = value;
+            assert!(matches!(
+                vr.set_transform(id, &invalid),
+                Err(VrError::Overlay(_))
+            ));
+            assert_eq!(vr.overlay(id).pose, Some(pose));
+        }
+    }
+
+    #[test]
     fn overlay_creation_rejects_nul_in_key_or_name() {
         let mut vr = MockVrBackend::new();
         for (key, name) in [("test\0key", "Test"), ("test", "Test\0name")] {
