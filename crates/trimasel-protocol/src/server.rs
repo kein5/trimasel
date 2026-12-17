@@ -460,10 +460,13 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         conns.chain(engine).min()
     }
 
-    /// Ends the session and forgets every connection (TRIMASEL is quitting).
+    /// Releases the active session and all drafts, then disconnects every client.
     pub fn shutdown(&mut self) -> Output {
         let mut out = Output::default();
-        self.end_session(CloseReason::UserDismissed, true, &mut out);
+        self.finish_session(CloseReason::UserDismissed, true, false, &mut out);
+        for draft in std::mem::take(&mut self.drafts).into_values() {
+            self.discard_engine_session(draft.engine);
+        }
         let mut ids: Vec<ConnId> = self.conns.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {
@@ -1122,6 +1125,16 @@ impl<E: ConversionEngine> ProtocolServer<E> {
     /// Ends the open session, if any. `notify` sends `keyboard_closed` to
     /// its client (not done when the client is gone).
     fn end_session(&mut self, reason: CloseReason, notify: bool, out: &mut Output) {
+        self.finish_session(reason, notify, self.config.max_drafts > 0, out);
+    }
+
+    fn finish_session(
+        &mut self,
+        reason: CloseReason,
+        notify: bool,
+        allow_draft: bool,
+        out: &mut Output,
+    ) {
         let Some(mut a) = self.active.take() else {
             return;
         };
@@ -1135,7 +1148,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 self.discard_engine_session(d.engine);
             }
             false
-        } else if self.config.max_drafts == 0 {
+        } else if !allow_draft {
             self.discard_engine_session(a.engine);
             false
         } else {
