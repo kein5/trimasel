@@ -222,7 +222,7 @@ impl LaserPointer {
                     rect.h * self.config.cancel_margin,
                 );
                 let inside = point.is_some_and(|p| zone.contains(p));
-                if !inside {
+                if !inside || layout.hit(rect.center(), ctx) != Some(target) {
                     events.push(LaserEvent::Cancelled(target));
                     self.state = if self.trigger_down {
                         State::Cancelled

@@ -29,7 +29,7 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 ### 3.1 Laser input (design Section 3.3)
 
 - A trigger pull of 0.70 or more presses; the press is released below 0.40 (hysteresis).
-- Pressing locks the hovered element; releasing fires it. While the trigger is held, the laser may move up to 40 % of the element's width or height outside it. Moving farther, or off the keyboard, cancels the press; the neighboring key never fires.
+- Pressing locks the hovered element; releasing fires it. While the trigger is held, the laser may move up to 40 % of the element's width or height outside it. Moving farther, or off the keyboard, cancels the press; the neighboring key never fires. If the pressed element disappears or becomes unavailable, the press is cancelled even if the laser stays still. Release the trigger before pressing again.
 - Hover is sticky for 12 px around the hovered element, so the highlight does not flicker on a boundary.
 - `Backspace`, `←`, and `→` repeat after 400 ms, then every 70 ms (at most two repeats per frame, so a stalled frame cannot delete a burst). A short press fires once on release. Letter keys never repeat.
 - Haptics: 300 µs on hover enter, 1500 µs on press. The OpenVR legacy pulse has no amplitude control; the amplitude setting is kept for backends that have one.
@@ -261,7 +261,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 ### 3.1 レーザー入力（設計書 3.3節）
 
 - トリガーを 0.70 以上引くと押下、0.40 未満に戻すと解除です（ヒステリシス）。
-- 押下するとホバー中の要素に固定し、離すと発火します。トリガーを引いている間は、要素の幅または高さの 40 % まで外へずれても固定が続きます。それ以上ずれるか、キーボードから外れると押下を取り消し、隣のキーは発火しません。
+- 押下するとホバー中の要素に固定し、離すと発火します。トリガーを引いている間は、要素の幅または高さの 40 % まで外へずれても固定が続きます。それ以上ずれるか、キーボードから外れると押下を取り消し、隣のキーは発火しません。押している要素が消えたり操作できなくなったりすると、レーザーを動かさなくても押下を取り消します。トリガーをいったん離してから押し直してください。
 - ホバーは要素の周囲 12 px まで維持するので、境界で強調表示がちらつきません。
 - `Backspace`、`←`、`→` は 400 ms 後から 70 ms ごとにリピートします（1フレームに最大2回。フレームが詰まっても一気に削除しません）。短い押下は離したときに1回だけ発火します。文字キーはリピートしません。
 - 触覚振動はホバー時 300 µs、押下時 1500 µs です。OpenVR の従来方式の振動は強さを指定できないため、強さの設定は対応するバックエンド向けに残しています。
