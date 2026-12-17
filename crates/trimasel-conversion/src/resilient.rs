@@ -810,6 +810,12 @@ mod tests {
             Some("b")
         );
         clock.advance(Duration::from_millis(250));
+        let starts = sw.starts.load(Ordering::SeqCst);
+        assert_eq!(
+            engine.send_key(closed, 'x'.into()),
+            Err(EngineError::UnknownSession(closed))
+        );
+        assert_eq!(sw.starts.load(Ordering::SeqCst), starts);
         engine.send_key(live, 'c'.into()).unwrap();
         assert_eq!(
             engine.poll_async(closed),
