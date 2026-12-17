@@ -139,6 +139,12 @@ impl VrBackend for MockVrBackend {
     }
 
     fn create_overlay(&mut self, spec: &OverlaySpec) -> Result<OverlayId, VrError> {
+        if spec.key.contains('\0') {
+            return Err(VrError::Overlay("overlay key contains NUL".into()));
+        }
+        if spec.name.contains('\0') {
+            return Err(VrError::Overlay("overlay name contains NUL".into()));
+        }
         if self.overlays.values().any(|o| o.spec.key == spec.key) {
             return Err(VrError::Overlay(format!("duplicate key {}", spec.key)));
         }
@@ -263,6 +269,24 @@ mod tests {
             width_m: 1.0,
             sort_order: 0,
         }
+    }
+
+    #[test]
+    fn overlay_creation_rejects_nul_in_key_or_name() {
+        let mut vr = MockVrBackend::new();
+        for (key, name) in [("test\0key", "Test"), ("test", "Test\0name")] {
+            let invalid = OverlaySpec {
+                key: key.into(),
+                name: name.into(),
+                ..spec()
+            };
+            assert!(matches!(
+                vr.create_overlay(&invalid),
+                Err(VrError::Overlay(_))
+            ));
+            assert!(vr.overlay_by_key(key).is_none());
+        }
+        assert!(vr.create_overlay(&spec()).is_ok());
     }
 
     #[test]
