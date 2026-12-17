@@ -44,8 +44,8 @@ use crate::settings::UiLanguage;
 pub enum DeliveryError {
     /// The window did not take the input (on Windows: an application that
     /// runs as administrator, a secure desktop, or blocked input).
-    /// `undelivered` is the part of the text that was not typed; it is
-    /// empty for a key.
+    /// `undelivered` holds the untyped suffix of committed text or a
+    /// forwarded printable character. It is empty for control keys.
     Blocked { undelivered: String },
 }
 
@@ -594,7 +594,10 @@ impl KeyboardController {
                     self.context.clear();
                 }
             }
-            Err(DeliveryError::Blocked { .. }) => self.problem = Some(DeliveryProblem::Blocked),
+            Err(DeliveryError::Blocked { undelivered }) => {
+                self.undelivered.push_str(&undelivered);
+                self.problem = Some(DeliveryProblem::Blocked);
+            }
         }
     }
 
