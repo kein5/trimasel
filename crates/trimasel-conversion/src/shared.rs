@@ -357,6 +357,8 @@ mod tests {
         next: u64,
         buffers: HashMap<u64, String>,
         delay: Option<AsyncDelay>,
+        hint_error: Option<EngineError>,
+        context_error: Option<EngineError>,
     }
 
     impl Recorder {
@@ -407,11 +409,11 @@ mod tests {
         }
         fn set_context(&mut self, session: SessionHandle, p: &str, f: &str) -> EngineResult<()> {
             self.note(format!("context {} {p:?} {f:?}", session.0));
-            Ok(())
+            self.context_error.take().map_or(Ok(()), Err)
         }
         fn set_field_hint(&mut self, session: SessionHandle, hint: FieldHint) -> EngineResult<()> {
             self.note(format!("hint {} {}", session.0, hint.wire_name()));
-            Ok(())
+            self.hint_error.take().map_or(Ok(()), Err)
         }
         fn send_key(
             &mut self,
@@ -495,6 +497,40 @@ mod tests {
             a.send_key(SessionHandle(99), 'a'.into()),
             Err(EngineError::UnknownSession(SessionHandle(99)))
         );
+    }
+
+    #[test]
+    fn failed_session_setup_is_reported_and_retried_before_input() {
+        for fail_hint in [true, false] {
+            let mut backend = Recorder::default();
+            let log = backend.log.clone();
+            let error = EngineError::Unavailable("setup failed".into());
+            if fail_hint {
+                backend.hint_error = Some(error.clone());
+            } else {
+                backend.context_error = Some(error.clone());
+            }
+            let mut engine = SharedEngine::new(Box::new(backend));
+            let s = engine.create_session().unwrap();
+            engine.set_field_hint(s, FieldHint::AsciiPreferred).unwrap();
+            engine.set_context(s, "before", "after").unwrap();
+
+            assert_eq!(engine.send_key(s, 'a'.into()), Err(error));
+            let mut expected = vec!["create 1", "hint 1 ascii_preferred"];
+            if !fail_hint {
+                expected.push("context 1 \"before\" \"after\"");
+            }
+            expected.push("delete 1");
+            assert_eq!(*log.lock().unwrap(), expected);
+
+            assert_eq!(engine.send_key(s, 'b'.into()).unwrap().preedit.text(), "b");
+            expected.extend([
+                "create 2",
+                "hint 2 ascii_preferred",
+                "context 2 \"before\" \"after\"",
+            ]);
+            assert_eq!(*log.lock().unwrap(), expected);
+        }
     }
 
     #[test]
