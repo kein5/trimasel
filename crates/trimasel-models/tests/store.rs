@@ -462,6 +462,26 @@ fn assert_blocked_attribution(case: &str, blocked: &str) {
 }
 
 #[test]
+fn blocked_temp_only_matters_when_attribution_needs_updating() {
+    let dir = scratch("attribution-up-to-date");
+    let store = ModelStore::new(&dir);
+    let source = dir.join(TEST_SPEC.upstream_file_name);
+    let attribution = store.attribution_path(&TEST_SPEC);
+    fs::create_dir(dir.join("test-model.ATTRIBUTION.txt.tmp")).unwrap();
+    fs::write(&source, CONTENT).unwrap();
+    fs::write(&attribution, "outdated").unwrap();
+    assert!(store.check(&TEST_SPEC).is_err());
+    assert!(source.exists());
+
+    fs::write(&attribution, TEST_SPEC.attribution_file_text()).unwrap();
+    assert!(matches!(
+        store.check(&TEST_SPEC).unwrap(),
+        ModelState::Ready(_)
+    ));
+    assert_eq!(fs::read(store.model_path(&TEST_SPEC)).unwrap(), CONTENT);
+}
+
+#[test]
 fn check_reports_a_damaged_model_and_leaves_it_in_place() {
     let dir = scratch("check-damaged");
     let store = ModelStore::new(&dir);

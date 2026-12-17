@@ -337,6 +337,21 @@ impl ModelStore {
         ConsentRequest::new(spec, &self.folder)
     }
 
+    fn preflight_attribution(&self, spec: &ModelSpec) -> io::Result<()> {
+        let path = self.attribution_path(spec);
+        let exists = model_file_exists(&path)?;
+        let Err(error) = model_file_exists(&self.attribution_temp_path(spec)) else {
+            return Ok(());
+        };
+        if exists
+            && fs::read_to_string(&path)
+                .is_ok_and(|current| current == spec.attribution_file_text())
+        {
+            return Ok(());
+        }
+        Err(error)
+    }
+
     fn write_attribution(&self, spec: &ModelSpec) -> io::Result<PathBuf> {
         let path = self.attribution_path(spec);
         let text = spec.attribution_file_text();
@@ -388,7 +403,7 @@ impl ModelStore {
         if model_file_exists(&placed)? {
             return Ok(match verify_file(spec, &placed)? {
                 Ok(()) => {
-                    model_file_exists(&self.attribution_path(spec))?;
+                    self.preflight_attribution(spec)?;
                     fs::rename(&placed, &path)?;
                     ModelState::Ready(self.ready(spec)?)
                 }
@@ -422,7 +437,7 @@ impl ModelStore {
         fs::create_dir_all(&self.folder)?;
         let dest = self.model_path(spec);
         model_file_exists(&dest)?;
-        model_file_exists(&self.attribution_path(spec))?;
+        self.preflight_attribution(spec)?;
         let mut receiver = Receiver {
             part: PartFile::create(self.partial_path(spec), spec.size)?,
             expected: spec.size,
@@ -451,7 +466,7 @@ impl ModelStore {
         source: &Path,
     ) -> Result<VerifiedModel, InstallError> {
         let dest = self.model_path(spec);
-        model_file_exists(&self.attribution_path(spec))?;
+        self.preflight_attribution(spec)?;
         fs::create_dir_all(&self.folder)?;
         let in_folder = source
             .parent()
