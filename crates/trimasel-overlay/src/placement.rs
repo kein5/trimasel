@@ -103,11 +103,14 @@ impl Placement {
         self.drag = None;
         self.head_offset = default_head_offset(settings);
         self.hand_offset = default_hand_offset();
-        self.pose = match self.mode {
+        let target = match self.mode {
             PlacementMode::Controller => self.anchor_pose(input).map(|a| a.then(&self.hand_offset)),
             _ => input.hmd.map(|h| level_head(&h).then(&self.head_offset)),
-        }
-        .or(self.pose);
+        };
+        self.pose = match self.mode {
+            PlacementMode::Playspace => target,
+            PlacementMode::Head | PlacementMode::Controller => target.or(self.pose),
+        };
     }
 
     /// Switches mode, keeping the keyboard where it is when that makes

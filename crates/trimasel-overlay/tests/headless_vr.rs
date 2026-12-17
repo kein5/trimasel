@@ -34,6 +34,23 @@ fn keyboard_appears_in_front_with_texture_and_pointer_overlays() {
     assert!((0.65..=0.85).contains(&d));
     let launcher = rig.app.launcher_overlay();
     assert!(!rig.backend().overlay(launcher).visible);
+
+    rig.app.close().unwrap();
+    rig.backend().frame.hmd = None;
+    rig.tick();
+    rig.app.open().unwrap();
+    rig.tick();
+    let recovered = Pose::from_yaw(1.2, Vec3::new(0.5, 1.6, 0.5));
+    rig.backend().frame.hmd = Some(recovered);
+    rig.tick();
+    let reopened = rig.backend().overlay(kb).pose.unwrap();
+    let local = level_head(&recovered)
+        .inverse()
+        .transform_point(reopened.position());
+    assert!(local.z < -0.6 && local.x.abs() < 1e-3, "{local:?}");
+    rig.backend().frame.hmd = Some(Pose::IDENTITY);
+    rig.tick();
+    assert_eq!(rig.backend().overlay(kb).pose, Some(reopened));
 }
 
 #[test]
@@ -342,12 +359,20 @@ fn close_keeps_draft_and_launcher_reopens_it() {
     let lp = rig.backend().overlay(launcher).pose.unwrap();
     rig.backend().frame.controllers[1].aim =
         Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    rig.backend().frame.hmd = None;
     let geometry_ok = rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]);
     assert!(geometry_ok);
     rig.trigger(Hand::Right, 1.0);
     assert!(rig.app.is_visible());
+    let recovered = Pose::from_yaw(-1.0, Vec3::new(-0.4, 1.6, 0.5));
+    rig.backend().frame.hmd = Some(recovered);
     rig.trigger(Hand::Right, 0.0);
     rig.ticks(2);
+    let pose = rig.backend().overlay(kb).pose.unwrap();
+    let local = level_head(&recovered)
+        .inverse()
+        .transform_point(pose.position());
+    assert!(local.z < -0.6 && local.x.abs() < 1e-3, "{local:?}");
     let view = rig.app.shown_view().unwrap().clone();
     assert!(view.draft_kept, "draft chip shows");
     assert_eq!(rig.preedit(), "ka");
