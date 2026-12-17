@@ -210,8 +210,14 @@ impl Pose {
 
     /// Heading in radians: the angle of [`Self::forward`] projected on the
     /// floor, `0` for `-Z`, positive toward `-X` (as [`Self::rotation_y`]).
+    /// When the forward projection is nearly zero, use the horizontal
+    /// right axis to determine the heading.
     pub fn yaw(&self) -> f32 {
         let f = self.forward();
+        if f.x.hypot(f.z) <= 1e-6 {
+            let right = self.x_axis();
+            return (-right.z).atan2(right.x);
+        }
         (-f.x).atan2(-f.z)
     }
 
@@ -348,9 +354,15 @@ mod tests {
 
     #[test]
     fn yaw_round_trips() {
+        use std::f32::consts::FRAC_PI_2;
+
         for yaw in [-2.5f32, -1.0, 0.0, 0.4, 3.0] {
             let p = Pose::from_yaw(yaw, Vec3::ZERO);
             assert!((p.yaw() - yaw).abs() < 1e-5, "{yaw}");
+            for pitch in [-1.0, -FRAC_PI_2, FRAC_PI_2, 1.0] {
+                let tilted = p.then(&Pose::rotation_x(pitch));
+                assert!((tilted.yaw() - yaw).abs() < 1e-5, "{yaw} at pitch {pitch}");
+            }
         }
     }
 
