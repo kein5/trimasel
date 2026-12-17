@@ -130,6 +130,7 @@ fn test_client_runs_a_full_session_against_the_headless_host() {
         r#"<- {"v":1,"type":"welcome","protocol_version":1"#,
         r#"-> {"v":1,"type":"open_keyboard""#,
         r#"<- {"v":1,"type":"keyboard_opened""#,
+        "type on TRIMASEL",
         r#"<- {"v":1,"type":"composition_update""#,
         r#"<- {"v":1,"type":"commit""#,
         r#"-> {"v":1,"type":"commit_ack""#,
