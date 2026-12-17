@@ -761,7 +761,12 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             if ack.commit_id > a.last_field_ack && (ack.updated_text.is_some() || !ack.accepted) {
                 a.last_field_ack = ack.commit_id;
                 a.field_stale = ack.updated_text.is_none();
-                if let Some(text) = &ack.updated_text {
+                let later_commits = &a.pending[pos..];
+                if let Some(text) = &ack.updated_text
+                    && !later_commits
+                        .iter()
+                        .any(|later| later.mode == EditMode::ReplaceAll)
+                {
                     a.field.replace(text, ack.updated_cursor_pos);
                     a.sync_preceding_text(n);
                 }

@@ -766,6 +766,34 @@ fn older_acks_cannot_undo_a_newer_field_report() {
 }
 
 #[test]
+fn an_earlier_field_report_cannot_undo_a_pending_replacement() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "abcd".into();
+    h.open_with(1, open);
+    let first = commits(&h.key(Key::Backspace))[0].commit_id;
+    let second = commits(&h.key(Key::Backspace))[0].commit_id;
+    let mut report_then_backspace = |commit_id, text: &str| {
+        h.send(
+            1,
+            ClientMessage::CommitAck(CommitAck {
+                session_id: "s1".into(),
+                commit_id,
+                accepted: true,
+                updated_text: Some(text.into()),
+                updated_cursor_pos: None,
+            }),
+        );
+        commits(&h.key(Key::Backspace)).remove(0)
+    };
+    assert_eq!(report_then_backspace(first, "abc").text, "a");
+    let fourth = report_then_backspace(second, "ab");
+    assert_eq!(fourth.text, "");
+    assert_eq!(report_then_backspace(fourth.commit_id, "前🙂").text, "前");
+}
+
+#[test]
 fn older_text_cannot_reenable_deletion_after_a_newer_refusal() {
     let mut h = Harness::new();
     h.client(1, "astarot");
