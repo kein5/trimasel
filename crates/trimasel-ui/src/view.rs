@@ -271,10 +271,12 @@ impl Wrapper {
                 self.end_line();
             }
         }
-        // A word longer than a line is cut.
-        for c in word.chars() {
+        let mut chars = word.chars().peekable();
+        while let Some(c) = chars.next() {
             let w = columns_of(c);
-            if self.width + w > self.columns {
+            let has_mark = matches!(c, '\u{ff66}'..='\u{ff9d}')
+                && matches!(chars.peek(), Some('\u{ff9e}' | '\u{ff9f}'));
+            if self.width + w + usize::from(has_mark) > self.columns {
                 self.end_line();
             }
             self.line.push(c);
@@ -394,14 +396,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wrapping_keeps_halfwidth_kana_with_their_voicing_marks() {
-        assert_eq!(wrap_text("ｱｶﾞｲ", 2), ["ｱ", "ｶﾞ", "ｲ"]);
-        assert_eq!(wrap_text("ｱｲﾊﾟﾝ", 3), ["ｱｲ", "ﾊﾟﾝ"]);
-        assert_eq!(wrap_text("ｶﾞﾊﾟ", 2), ["ｶﾞ", "ﾊﾟ"]);
-        assert_eq!(text_columns("ｶﾞﾊﾟ"), 4);
-    }
-
-    #[test]
     fn wrapping_keeps_words_and_breaks_japanese_between_characters() {
         assert_eq!(
             wrap_text("the quick brown fox", 10),
@@ -413,6 +407,17 @@ mod tests {
         assert_eq!(wrap_text("は\u{309a}ん", 2), ["は\u{309a}", "ん"]);
         assert_eq!(text_columns("か\u{3099}は\u{309a}"), text_columns("がぱ"));
         assert_eq!(text_columns("゛゜ﾞﾟ"), 6);
+        assert_eq!(wrap_text("ｱｶﾞｲ", 2), ["ｱ", "ｶﾞ", "ｲ"]);
+        assert_eq!(wrap_text("ｱｲﾊﾟﾝ", 3), ["ｱｲ", "ﾊﾟﾝ"]);
+        assert_eq!(wrap_text("ｶﾞﾊﾟ", 2), ["ｶﾞ", "ﾊﾟ"]);
+        assert_eq!(text_columns("ｶﾞﾊﾟ"), 4);
+        for columns in [PanelText::Large.columns(), PanelText::Small.columns()] {
+            let prefix = "ｱ".repeat(columns - 1);
+            assert_eq!(
+                wrap_text(&format!("{prefix}ｶﾞ"), columns),
+                [prefix, "ｶﾞ".into()]
+            );
+        }
         // Line breaks and empty lines are kept; tabs become spaces.
         assert_eq!(wrap_text("a\n\n\tb", 10), ["a", "", "    b"]);
         assert_eq!(wrap_text("\tmodel", 6), [" model"]);
