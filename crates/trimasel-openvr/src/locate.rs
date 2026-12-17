@@ -54,15 +54,14 @@ pub fn runtime_dirs_from_vrpath(json: &str) -> Vec<PathBuf> {
 
 /// Location of `openvrpaths.vrpath` for the current user.
 pub fn vrpath_file(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    if cfg!(windows) {
-        env("LOCALAPPDATA").map(|l| PathBuf::from(l).join("openvr").join("openvrpaths.vrpath"))
+    let absolute_dir = |key: &str| env(key).map(PathBuf::from).filter(|p| p.is_absolute());
+    let config = if cfg!(windows) {
+        absolute_dir("LOCALAPPDATA")?
     } else {
-        let config = env("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-        Some(config.join("openvr").join("openvrpaths.vrpath"))
-    }
+        absolute_dir("XDG_CONFIG_HOME")
+            .or_else(|| absolute_dir("HOME").map(|h| h.join(".config")))?
+    };
+    Some(config.join("openvr").join("openvrpaths.vrpath"))
 }
 
 /// Candidate library paths in search order.
@@ -78,7 +77,7 @@ pub fn candidate_paths(
     {
         out.push(p);
     }
-    if let Some(dir) = exe_dir {
+    if let Some(dir) = exe_dir.filter(|dir| dir.is_absolute()) {
         out.push(dir.join(LIBRARY_NAME));
     }
     if let Some(text) = vrpath_file(env).and_then(|f| read(&f)) {
@@ -109,6 +108,18 @@ pub fn default_candidates() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_executable_directory_is_ignored() {
+        let paths = candidate_paths(&|_| None, Some(Path::new("app")), &|_| None);
+        assert!(paths.is_empty(), "{paths:?}");
+    }
+
+    #[test]
+    fn relative_config_roots_are_ignored() {
+        let env = |_: &str| Some(OsString::from("relative"));
+        assert_eq!(vrpath_file(&env), None);
+    }
 
     #[test]
     fn parses_runtime_list() {
