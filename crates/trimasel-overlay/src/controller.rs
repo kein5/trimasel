@@ -256,6 +256,52 @@ impl EngineHost {
 pub const HOVER_LOCK_MAX: Duration = Duration::from_millis(1500);
 /// Window for a double press of Shift (caps lock).
 const SHIFT_DOUBLE_PRESS: Duration = Duration::from_millis(450);
+#[test]
+fn lost_session_clears_the_draft_and_allows_fresh_input() {
+    use trimasel_conversion::{Candidate, CandidateId, PreeditSegment};
+
+    for asynchronous in [false, true] {
+        let mut controller = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        let now = Instant::now();
+        let session = controller.session().unwrap();
+        controller.state.preedit.segments.push(PreeditSegment {
+            text: "雨".into(),
+            reading: None,
+            style: SegmentStyle::Highlight,
+        });
+        controller.state.candidates = Some(CandidateList {
+            candidates: vec![Candidate {
+                id: CandidateId(1),
+                text: "雨".into(),
+                annotation: None,
+            }],
+            focused: Some(0),
+            total: 1,
+        });
+        controller.on_close();
+        controller.on_open();
+        controller.activate(&Layout::standard(), Target::More, now);
+        assert!(controller.view().grid_open && controller.view().draft_kept);
+        controller.host.engine().delete_session(session).unwrap();
+        if asynchronous {
+            controller.async_due = Some(now);
+            controller.poll(now, true);
+        } else {
+            controller.send_key(Key::Space.into(), now);
+        }
+        assert!(controller.last_error().is_some());
+        let view = controller.view();
+        assert!(view.preview.segments.is_empty() && view.candidates.is_empty());
+        assert!(!view.grid_open && !view.draft_kept);
+        controller.send_key(Key::Char('a').into(), now);
+        assert_eq!(controller.view().preview.context, "a");
+        assert!(controller.last_error().is_none());
+    }
+}
+
 /// Characters of text before the cursor kept as dimmed context.
 const CONTEXT_CHARS: usize = 24;
 /// A state report that arrives this soon after a key sent to the protocol
