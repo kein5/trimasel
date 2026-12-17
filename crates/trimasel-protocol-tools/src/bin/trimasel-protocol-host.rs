@@ -258,3 +258,23 @@ fn instance_lock(
 fn instance_lock(_args: &Args) -> Result<Option<()>, String> {
     Ok(None)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zenz_requires_mozkey_even_with_the_default_engine() {
+        for options in [
+            &["--zenz"][..],
+            &["--zenz", "--engine", "echo"],
+            &["--zenz", "--engine", "ascii"],
+        ] {
+            let args = Args::parse(options.iter().map(|s| s.to_string()), &["zenz"]).unwrap();
+            assert_eq!(
+                build_engine(&args).err().as_deref(),
+                Some("--zenz requires --engine mozkey")
+            );
+        }
+    }
+}
