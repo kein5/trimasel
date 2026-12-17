@@ -445,6 +445,29 @@ fn degraded_engine_never_drops_keys() {
 }
 
 #[test]
+fn crash_during_async_poll_commits_the_pending_keys_once() {
+    let mut primary = FakeEngine::default();
+    primary.async_delay = Some(Duration::ZERO);
+    let resilient =
+        ResilientEngine::new(Box::new(primary.clone()), RestartPolicy { backoff: vec![] });
+    let mut c = ModelessComposer::new(resilient, OverrideStore::in_memory());
+    c.engine_mut().start().unwrap();
+    type_keys(&mut c, "kyou");
+    assert!(c.poll_async().unwrap().is_none());
+    assert_eq!(c.state().preedit.text(), "きょう");
+
+    primary.up.store(false, std::sync::atomic::Ordering::SeqCst);
+    let state = c
+        .poll_async()
+        .unwrap()
+        .expect("fallback must update the view");
+    assert_eq!(state.committed.as_deref(), Some("kyou"));
+    assert!(state.is_idle());
+    assert!(c.poll_async().unwrap().is_none());
+    assert_eq!(type_keys(&mut c, "a").0, "a");
+}
+
+#[test]
 fn degraded_engine_during_a_mixed_token_commits_keys_once() {
     let primary = FakeEngine::default();
     let resilient = ResilientEngine::new(
