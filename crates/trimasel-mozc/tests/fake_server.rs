@@ -612,6 +612,23 @@ fn settling_drains_chained_callbacks_and_returns_the_last_state() {
 }
 
 #[test]
+fn startup_reports_the_applied_debounce() {
+    let mut config = MozcBackendConfig::new(
+        EngineFlavor::Mozkey,
+        "bundle".into(),
+        profile_dir("zenz-startup-delay"),
+    );
+    config.zenz.debounce = Some(Duration::from_micros(999));
+    let mut engine =
+        MozcIpcBackend::new(config, FakeSupervisor::default(), FakeTransport::default());
+    engine.start().unwrap();
+    assert_eq!(
+        engine.zenz().unwrap().zenz_settings().debounce,
+        Some(Duration::ZERO)
+    );
+}
+
+#[test]
 fn reported_debounce_matches_the_milliseconds_sent_to_mozkey() {
     let (mut engine, transport) = backend("zenz-debounce");
     engine.start().unwrap();
