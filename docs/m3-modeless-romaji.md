@@ -74,6 +74,8 @@ Before saving, TRIMASEL removes any leftover `overrides.json.tmp` and creates a 
 
 If writing, flushing, or renaming the temporary file fails, TRIMASEL tries to delete `overrides.json.tmp` and returns the original error to the caller. The choices stay in memory and are included in the next successful save.
 
+Each JSON object must have unique keys after escape sequences are decoded. If a key occurs twice in one object, TRIMASEL reports a damaged file and leaves it untouched.
+
 File format (version 1):
 
 ```json
@@ -222,6 +224,8 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 保存時に `overrides.json.tmp` が残っていれば削除し、同名のファイルが存在しない場合だけ新規作成します。これにより、一時ファイルとリンクしている別のファイルへの上書きを防ぎます。
 
 一時ファイルへの書き込み、ディスクへの同期、名前の変更に失敗した場合は、`overrides.json.tmp` の削除を試み、元のエラーを呼び出し元に返します。言語選択の記録はメモリーに残り、次に保存が成功したときに一緒に書き込まれます。
+
+JSON の各オブジェクト内で、エスケープを展開した後のキーが重複してはいけません。同じキーが複数ある場合、TRIMASEL はファイルの破損を報告し、元のファイルをそのまま残します。
 
 ファイルの形式（版 1）は英語版の例のとおりです。
 

@@ -211,6 +211,14 @@ fn damaged_files_are_reported_and_left_alone() {
             "entry.json",
             r#"{"format": "trimasel-overrides", "version": 1, "entries": [{"token": "a"}]}"#,
         ),
+        (
+            "duplicate-entries.json",
+            r#"{"format":"trimasel-overrides","version":1,"entries":[{"token":"make","prefer":"english"}],"entries":[]}"#,
+        ),
+        (
+            "duplicate-preference.json",
+            r#"{"format":"trimasel-overrides","version":1,"entries":[{"token":"make","prefer":"english","pr\u0065fer":"japanese"}]}"#,
+        ),
     ] {
         let path = dir.join(name);
         std::fs::write(&path, body).unwrap();
