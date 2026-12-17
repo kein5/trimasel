@@ -424,6 +424,31 @@ fn a_directory_at_the_model_path_blocks_download_before_network_use() {
 }
 
 #[test]
+fn a_blocked_model_destination_is_reported_before_checking_manual_sources() {
+    let base = scratch("blocked-manual-destination");
+    let store = ModelStore::new(base.join("models"));
+    let dest = store.model_path(&TEST_SPEC);
+    fs::create_dir_all(&dest).unwrap();
+
+    for source in [
+        base.join("external.gguf"),
+        store.folder().join("local.gguf"),
+    ] {
+        for bytes in [CONTENT, b"short"] {
+            fs::write(&source, bytes).unwrap();
+            let err = store.install_from_file(&TEST_SPEC, &source).unwrap_err();
+            assert!(
+                matches!(&err, InstallError::Io(e) if e.kind() == std::io::ErrorKind::InvalidInput),
+                "{err:?}"
+            );
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+        }
+    }
+    assert!(dest.is_dir());
+    assert!(!store.folder().join("test-model.gguf.part").exists());
+}
+
+#[test]
 fn a_blocked_attribution_path_prevents_download_and_manual_replacement() {
     assert_blocked_attribution("blocked-attribution", "test-model.ATTRIBUTION.txt");
     assert_blocked_attribution("blocked-attribution-temp", "test-model.ATTRIBUTION.txt.tmp");
