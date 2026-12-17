@@ -135,7 +135,7 @@ cargo run -p trimasel-protocol-tools --bin trimasel-protocol-host
 cargo run -p trimasel-protocol-tools --bin trimasel-protocol-client -- demo --text "今日は" --close-after 1
 ```
 
-Type in the host console: characters are typed one by one, `{space}` converts, `{enter}` commits, and `{enter}` again submits. `--type "<keys>"` types a script each time a keyboard opens. The default `echo` engine does no kana-kanji conversion (it upper-cases on `{space}`). On Windows, `--engine mozkey --bundle <folder>` (or `upstream`) uses the M1 conversion bundle, and `--zenz` turns on Zenz. `trimasel-protocol-client ping` checks the connection, and `repl` sends JSON lines typed by hand. Both tools print `--help`.
+Type in the host console: characters are typed one by one, `{space}` converts, `{enter}` commits, and `{enter}` again submits. `--type "<keys>"` types a script each time a keyboard opens. The default `echo` engine does no kana-kanji conversion (it upper-cases on `{space}`). On Windows, `--engine mozkey --bundle <folder>` (or `upstream`) uses the M1 conversion bundle. To enable Zenz, use `--zenz` with `--engine mozkey` and a verified Zenz model. `trimasel-protocol-client ping` checks the connection, and `repl` sends JSON lines typed by hand. Both tools print `--help`.
 
 ```text
 cargo test --workspace
@@ -316,7 +316,7 @@ cargo run -p trimasel-protocol-tools --bin trimasel-protocol-host
 cargo run -p trimasel-protocol-tools --bin trimasel-protocol-client -- demo --text "今日は" --close-after 1
 ```
 
-ホストのコンソールに入力すると1文字ずつ打たれます。`{space}` で変換、`{enter}` で確定、もう一度 `{enter}` で送信です。`--type "<キー>"` を付けると、キーボードが開くたびにそのキー列を打ちます。既定の `echo` エンジンはかな漢字変換をしません（`{space}` で大文字にするだけです）。Windows では `--engine mozkey --bundle <フォルダー>`（または `upstream`）で M1 の変換バンドルを使い、`--zenz` で Zenz を有効にします。`trimasel-protocol-client ping` は接続を確かめ、`repl` は手で打った JSON の行を送ります。どちらのツールも `--help` で使い方を表示します。
+ホストのコンソールに入力すると1文字ずつ打たれます。`{space}` で変換、`{enter}` で確定、もう一度 `{enter}` で送信です。`--type "<キー>"` を付けると、キーボードが開くたびにそのキー列を打ちます。既定の `echo` エンジンはかな漢字変換をしません（`{space}` で大文字にするだけです）。Windows では `--engine mozkey --bundle <フォルダー>`（または `upstream`）で M1 の変換バンドルを使います。Zenz を有効にするには、検証済みの Zenz モデルを用意し、`--engine mozkey` と `--zenz` を指定します。`trimasel-protocol-client ping` は接続を確かめ、`repl` は手で打った JSON の行を送ります。どちらのツールも `--help` で使い方を表示します。
 
 ```text
 cargo test --workspace
