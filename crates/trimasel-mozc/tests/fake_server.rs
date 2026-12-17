@@ -214,7 +214,11 @@ fn clear_user_history_needs_a_running_server() {
         MozcBackendConfig::new(EngineFlavor::UpstreamMozc, PathBuf::from("bundle"), profile);
     let mut engine =
         MozcIpcBackend::new(config, FakeSupervisor::default(), FakeTransport::default());
-    assert!(engine.clear_user_history().is_err());
+    assert!(matches!(
+        engine.clear_user_history(),
+        Err(EngineError::Unavailable(_))
+    ));
+    assert_eq!(engine.health(), EngineHealth::Stopped);
 }
 
 type Backend = MozcIpcBackend<FakeSupervisor, FakeTransport>;
@@ -603,6 +607,12 @@ fn startup_failure_releases_the_process_and_allows_retry() {
     assert!(engine.supervised_pids().is_empty());
     assert_eq!(engine.server_pid(), None);
     assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));
+    let failure = engine.health();
+    assert!(matches!(
+        engine.create_session(),
+        Err(EngineError::Unavailable(_))
+    ));
+    assert_eq!(engine.health(), failure);
     engine.start().unwrap();
     assert_eq!(engine.server_pid(), Some(SERVER_PID));
     assert_eq!(engine.health(), EngineHealth::Ready);

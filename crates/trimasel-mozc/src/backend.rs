@@ -309,10 +309,10 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         Ok(out)
     }
 
-    /// Sends `input`; on a backend failure marks the engine degraded.
     fn call(&mut self, input: &Input) -> EngineResult<Output> {
         let result = self.raw_call(input);
         if let Err(e) = &result
+            && self.running.is_some()
             && e.is_backend_failure()
         {
             self.health = EngineHealth::Degraded {
