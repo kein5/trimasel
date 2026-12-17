@@ -38,7 +38,10 @@ impl Vec3 {
     }
 
     pub fn length(self) -> f32 {
-        self.dot(self).sqrt()
+        let x = f64::from(self.x);
+        let y = f64::from(self.y);
+        let z = f64::from(self.z);
+        (x * x + y * y + z * z).sqrt() as f32
     }
 
     /// Unit vector in the same direction, or `None` for a near-zero vector
@@ -308,6 +311,15 @@ mod tests {
 
     fn close(a: Vec3, b: Vec3) -> bool {
         (a - b).length() < 1e-4
+    }
+
+    #[test]
+    fn length_preserves_large_and_small_representable_magnitudes() {
+        for scale in [1e-30_f32, 1e20] {
+            let v = Vec3::new(3.0 * scale, 0.0, -4.0 * scale);
+            let ratio = v.length() / scale;
+            assert!((ratio - 5.0).abs() < 1e-5, "{scale:e}: {ratio}");
+        }
     }
 
     #[test]
