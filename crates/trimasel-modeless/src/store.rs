@@ -411,7 +411,12 @@ impl State {
             fs::create_dir_all(dir)?;
         }
         let tmp = temp_path(path);
-        let mut f = fs::File::create(&tmp)?;
+        if let Err(e) = fs::remove_file(&tmp)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e);
+        }
+        let mut f = fs::File::create_new(&tmp)?;
         let result = f
             .write_all(self.to_json().as_bytes())
             .and_then(|_| f.sync_all());

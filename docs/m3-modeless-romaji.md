@@ -69,6 +69,8 @@ The composer appends committed text to the preceding context it sends to the eng
 - **Effect**: a remembered token wins over every signal except the direct-input field hints. Remembered English words (letters only) also help segmentation, so after you teach `trimasel`, `trimaselde` splits as `trimasel` + `で`. A token that reads as romaji as a whole is still never split.
 - **Clear learning history** (`ModelessEngine::clear_learning_history`): deletes every entry and the file, and asks the engine to delete its own learning data (Mozc `CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION` in the isolated profile). Since 2026-12-09 it also deletes a file that could not be read at startup; before that date the file stayed on your PC. TRIMASEL tries to remove both `overrides.json` and `overrides.json.tmp` even if one removal fails. The report gives separate results for local choices and Mozc learning data. If the conversion server is down, the Mozc result is `Unavailable`. `trimasel.exe` reaches it from the menu item `変換の学習を消す` through `ConversionEngine::clear_user_history()`, which `ModelessEngine` implements and which returns the first failure. `ModelessComposer::clear_learning_history` does the same two steps through a composer's store and engine; as of 2026-12-09 only the tests call it.
 
+Before saving, TRIMASEL removes any leftover `overrides.json.tmp` and creates a new file exclusively. This keeps a save from overwriting another file linked to the temporary path.
+
 If writing, flushing, or renaming the temporary file fails, TRIMASEL tries to delete `overrides.json.tmp` and returns the original error to the caller. The choices stay in memory and are included in the next successful save.
 
 File format (version 1):
@@ -213,6 +215,8 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 - UTF-8 のファイルは先頭のバイト順マーク（BOM）の有無にかかわらず読み込めます。保存時は BOM を付けません。
 - **効果**: 記録したトークンは、直接入力の入力欄の種類を除くすべての手がかりより優先します。英語として覚えた語（英字だけのもの）は分割にも使うので、`trimasel` を英語と教えた後は、`trimaselde` を `trimasel` ＋ `で` に分けます。全体がローマ字として読めるトークンを分割しない点は変わりません。
 - **学習履歴を消去**（`ModelessEngine::clear_learning_history`）: すべての記録とファイルを削除し、変換エンジンにも学習データの削除を求めます（隔離したプロファイルに対する Mozc の `CLEAR_USER_HISTORY` と `CLEAR_USER_PREDICTION`）。2026-12-09 以降は、起動時に読み込めなかったファイルも削除します。それまでは、このファイルがお使いの PC に残っていました。`overrides.json` と `overrides.json.tmp` は、一方を削除できなくても、もう一方の削除を試みます。言語選択の記録と Mozc の学習データについて、それぞれ消去の結果を報告します。変換サーバーが止まっている間は、Mozc 側は `Unavailable` を返します。`trimasel.exe` は、メニューの項目 `変換の学習を消す` から `ConversionEngine::clear_user_history()` を通してこの処理を呼びます。このメソッドは `ModelessEngine` が実装しており、最初の失敗を返します。`ModelessComposer::clear_learning_history` は、コンポーザーが持つストアとエンジンに対して同じ2つの処理を行います。2026-12-09 の時点で、これを呼ぶのは試験だけです。
+
+保存時に `overrides.json.tmp` が残っていれば削除し、同名のファイルが存在しない場合だけ新規作成します。これにより、一時ファイルとリンクしている別のファイルへの上書きを防ぎます。
 
 一時ファイルへの書き込み、ディスクへの同期、名前の変更に失敗した場合は、`overrides.json.tmp` の削除を試み、元のエラーを呼び出し元に返します。言語選択の記録はメモリーに残り、次に保存が成功したときに一緒に書き込まれます。
 
