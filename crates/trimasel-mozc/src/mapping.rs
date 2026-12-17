@@ -92,7 +92,8 @@ pub(crate) fn conversion_state(out: &Output) -> ConversionState {
                     style: style(s.annotation),
                 })
                 .collect(),
-            cursor: p.cursor as usize,
+            cursor: (p.cursor as usize)
+                .min(p.segment.iter().map(|s| s.value.chars().count()).sum()),
         })
         .unwrap_or_default();
 
@@ -258,5 +259,29 @@ mod tests {
         assert_eq!(c.candidates[1].id, CandidateId(-3));
         assert!(s.consumed);
         assert!(!s.async_pending);
+    }
+
+    #[test]
+    fn preedit_cursor_stays_within_the_displayed_text() {
+        let mut out = Output {
+            preedit: Some(MozcPreedit {
+                cursor: 1,
+                segment: ["🦀", "かな"]
+                    .into_iter()
+                    .map(|value| Segment {
+                        value: value.into(),
+                        value_length: value.chars().count() as u32,
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(conversion_state(&out).preedit.cursor, 1);
+        out.preedit.as_mut().unwrap().cursor = u32::MAX;
+        assert_eq!(conversion_state(&out).preedit.cursor, 3);
+        out.preedit.as_mut().unwrap().segment.clear();
+        assert_eq!(conversion_state(&out).preedit.cursor, 0);
     }
 }
