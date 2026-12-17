@@ -530,6 +530,28 @@ fn manual_privacy_and_password_fields_are_independent() {
 }
 
 #[test]
+fn ambiguous_words_use_only_retained_field_context() {
+    for (limit, expected) in [
+        (0, TokenLanguage::Japanese),
+        (2, TokenLanguage::Japanese),
+        (3, TokenLanguage::English),
+    ] {
+        let config = trimasel_modeless::ComposerConfig {
+            context_limit: limit,
+            ..Default::default()
+        };
+        let mut c = ModelessComposer::with_config(
+            FakeEngine::default(),
+            OverrideStore::in_memory(),
+            config,
+        );
+        c.set_context("I, ", "");
+        let (_, state) = type_keys(&mut c, "no");
+        assert_eq!(state.language, Some(expected), "limit {limit}");
+    }
+}
+
+#[test]
 fn context_limit_keeps_whole_scalars_and_sends_only_changed_context() {
     for (limit, expected) in [(0, ""), (2, "🦀文"), (3, "前🦀文")] {
         let engine = FakeEngine::default();
