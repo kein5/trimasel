@@ -100,6 +100,23 @@ mod tests {
     }
 
     #[test]
+    fn nonfinite_points_reset_smoothing_without_reusing_the_last_hit() {
+        let t = Instant::now();
+        let next = Point::new(500.0, 300.0);
+        for bad in [
+            Point::new(f32::NAN, 50.0),
+            Point::new(50.0, f32::INFINITY),
+            Point::new(f32::NEG_INFINITY, 50.0),
+        ] {
+            let mut filter = PointFilter::new(params());
+            filter.filter(Point::new(10.0, 20.0), t);
+            let out = filter.filter(bad, t + Duration::from_millis(10));
+            assert!(!out.x.is_finite() || !out.y.is_finite());
+            assert_eq!(filter.filter(next, t + Duration::from_millis(20)), next);
+        }
+    }
+
+    #[test]
     fn tremor_is_damped() {
         let mut f = PointFilter::new(params());
         let t0 = Instant::now();
