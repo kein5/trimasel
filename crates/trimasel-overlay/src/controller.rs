@@ -590,8 +590,13 @@ impl KeyboardController {
         match self.sink.0.forward_key(key) {
             Ok(()) => {
                 if key.key == Key::Enter {
-                    // The field was submitted; its context is gone.
                     self.context.clear();
+                } else if key.key == Key::Space {
+                    self.remember(" ");
+                } else if let Key::Char(c) = key.key
+                    && !c.is_control()
+                {
+                    self.remember(c.encode_utf8(&mut [0; 4]));
                 }
             }
             Err(DeliveryError::Blocked { undelivered }) => {

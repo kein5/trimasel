@@ -647,11 +647,15 @@ fn enter_without_composition_goes_to_the_target_field() {
     let mut rig = Rig::new();
     rig.click(Hand::Right, rig.key('h'));
     rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+    rig.click(Hand::Right, rig.kind(KeyKind::Space));
+    assert_eq!(rig.app.shown_view().unwrap().preview.context, "h ");
     rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+    assert!(rig.app.shown_view().unwrap().preview.context.is_empty());
     assert_eq!(
         rig.sink(),
         vec![
             SinkEvent::Text("h".into()),
+            SinkEvent::Key(Key::Space.into()),
             SinkEvent::Key(Key::Enter.into())
         ]
     );
