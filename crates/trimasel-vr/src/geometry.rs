@@ -159,6 +159,11 @@ mod tests {
             let ray = g.ray_to_uv(eye, [0.5, 0.5]).unwrap();
             assert!(g.intersect(&ray).is_some());
 
+            for curvature in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let invalid = OverlayGeometry { curvature, ..g };
+                assert!(invalid.intersect(&ray).is_none(), "{invalid:?}");
+            }
+
             for (width_m, aspect) in [
                 (-1.0, 0.5),
                 (f32::INFINITY, 0.5),
