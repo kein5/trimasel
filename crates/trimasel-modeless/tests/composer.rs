@@ -354,6 +354,20 @@ fn ascii_only_and_url_fields_type_directly() {
 }
 
 #[test]
+fn backspace_keeps_opening_marks_when_deleting_a_romaji_unit() {
+    for (raw, expected) in [("(kisha", "(ki"), ("「kisha", "「ki"), ("(3ji", "(3")] {
+        let (mut c, _) = composer();
+        let (_, st) = type_keys(&mut c, raw);
+        assert_eq!(st.language, Some(TokenLanguage::Japanese), "{raw}");
+        assert_eq!(
+            press(&mut c, Key::Backspace).preedit.text(),
+            type_keys(&mut composer().0, expected).1.preedit.text(),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
 fn backspace_removes_a_romaji_unit_after_a_number() {
     for (raw, number) in [("3ji", "3"), ("1,000ko", "1,000"), ("1.5ji", "1.5")] {
         let (mut c, _) = composer();
