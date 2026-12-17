@@ -234,11 +234,14 @@ impl State {
             if !valid_token(token) {
                 continue;
             }
-            let count = e
-                .get("count")
-                .and_then(Value::as_u64)
-                .map_or(1, |c| u32::try_from(c).unwrap_or(u32::MAX));
-            let seq = e.get("seq").and_then(Value::as_u64).unwrap_or(0);
+            let number = |field: &str, default| match e.get(field) {
+                None => Ok(default),
+                Some(value) => value
+                    .as_u64()
+                    .ok_or_else(|| invalid(format!("{}: invalid {field}", path.display()))),
+            };
+            let count = u32::try_from(number("count", 1)?).unwrap_or(u32::MAX);
+            let seq = number("seq", 0)?;
             if store.entries.get(token).is_some_and(|old| old.seq > seq) {
                 continue;
             }

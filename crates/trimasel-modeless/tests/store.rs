@@ -65,6 +65,11 @@ fn saved_choice_numbers_default_only_when_absent() {
     let entry = OverrideStore::open(&path).unwrap().get("kana").unwrap();
     assert_eq!((entry.count, entry.seq), (1, 0));
 
+    let largest = document(r#","count":18446744073709551615,"seq":18446744073709551615"#);
+    std::fs::write(&path, largest).unwrap();
+    let entry = OverrideStore::open(&path).unwrap().get("kana").unwrap();
+    assert_eq!((entry.count, entry.seq), (u32::MAX, u64::MAX));
+
     for field in ["count", "seq"] {
         for value in ["-1", "1.5", "null", r#""2""#, "18446744073709551616"] {
             let body = document(&format!(r#","{field}":{value}"#));
