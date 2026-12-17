@@ -29,7 +29,8 @@ pub struct RgbaImage {
 impl RgbaImage {
     /// Pixel at `(x, y)` as `[r, g, b, a]`.
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
-        let i = ((y * self.width + x) * 4) as usize;
+        assert!(x < self.width && y < self.height, "pixel out of bounds");
+        let i = (y as usize * self.width as usize + x as usize) * 4;
         [
             self.data[i],
             self.data[i + 1],
@@ -616,5 +617,24 @@ pub fn beam_image(color: Color, width: u32, height: u32) -> RgbaImage {
         width,
         height,
         data,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "pixel out of bounds")]
+    fn pixel_cannot_cross_into_the_next_row() {
+        let image = beam_image(Color::rgb(1, 2, 3), 2, 2);
+        image.pixel(image.width, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "pixel out of bounds")]
+    fn pixel_checks_height_before_offset_arithmetic() {
+        let image = beam_image(Color::rgb(1, 2, 3), 2, 2);
+        image.pixel(0, 1 << 31);
     }
 }
