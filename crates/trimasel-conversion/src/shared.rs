@@ -543,6 +543,38 @@ mod tests {
     }
 
     #[test]
+    fn late_warm_up_cannot_undo_a_stop_or_replacement() {
+        for replace in [false, true] {
+            let (release, wait) = mpsc::channel::<()>();
+            let late = Arc::new(Mutex::new(Vec::new()));
+            let worker_log = late.clone();
+            let mut engine = SharedEngine::start_in_background(move || {
+                wait.recv().unwrap();
+                Box::new(Recorder::new(&worker_log))
+            });
+            assert!(engine.is_starting());
+            let replacement = Arc::new(Mutex::new(Vec::new()));
+            if replace {
+                engine.install(Box::new(Recorder::new(&replacement)));
+            } else {
+                engine.stop();
+            }
+            release.send(()).unwrap();
+            for _ in 0..500 {
+                if Arc::strong_count(&engine.inner) == 1 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(Arc::strong_count(&engine.inner), 1);
+            assert!(!engine.is_starting());
+            assert_eq!(*late.lock().unwrap(), ["stop"]);
+            assert!(replacement.lock().unwrap().is_empty());
+            assert_eq!(engine.capabilities().kana_kanji, replace);
+        }
+    }
+
+    #[test]
     fn warm_up_types_directly_and_then_uses_the_started_engine() {
         let (release, wait) = mpsc::channel::<()>();
         let log = Arc::new(Mutex::new(Vec::new()));
