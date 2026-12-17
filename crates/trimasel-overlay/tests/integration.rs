@@ -883,7 +883,15 @@ fn closing_the_keyboard_tells_the_application_and_keeps_its_draft() {
 
     // The same field opens again with its draft.
     open(&client, "s2", "chat", FieldHint::Chat, "");
-    w.until("the draft", |w| w.preedit() == "あめ");
+    // The hidden texture still shows the draft from s1 until the overlay handles s2.
+    w.until("the draft in s2", |w| {
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .is_some_and(|field| field.session_id == "s2")
+            && w.preedit() == "あめ"
+    });
     assert!(w.rig.app.is_visible());
 }
 
