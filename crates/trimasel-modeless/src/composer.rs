@@ -641,17 +641,19 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             return self.after_engine(state, step);
         };
 
-        if managed {
-            let state = self.engine.send_key(s, plain(c))?;
-            return self.after_managed(state, step);
-        }
-        if converting {
-            // The engine commits the conversion and starts a new
-            // composition with this key.
-            let state = self.send_char(s, c)?;
+        if managed || converting {
+            let state = if managed {
+                self.engine.send_key(s, plain(c))?
+            } else {
+                self.send_char(s, c)?
+            };
             if !self.engine_ready() {
                 self.flush_degraded(&mut step);
+                self.push_committed(&mut step, &c.to_string());
                 return Ok(step);
+            }
+            if managed {
+                return self.after_managed(state, step);
             }
             let converted = state.committed.clone().unwrap_or_default();
             self.finish(&mut step, &converted, Language::Japanese);

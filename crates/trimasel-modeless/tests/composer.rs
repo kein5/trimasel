@@ -648,3 +648,22 @@ fn navigation_hands_english_text_to_the_engine_once() {
     );
     assert!(press(&mut c, Key::Escape).is_idle());
 }
+
+#[test]
+fn fallback_keeps_the_key_typed_during_conversion_or_cursor_editing() {
+    for key in [Key::End, Key::Space] {
+        let primary = FakeEngine::default();
+        let resilient =
+            ResilientEngine::new(Box::new(primary.clone()), RestartPolicy { backoff: vec![] });
+        let mut c = ModelessComposer::new(resilient, OverrideStore::in_memory());
+        c.engine_mut().start().unwrap();
+        type_keys(&mut c, "kyouha");
+        press(&mut c, key);
+        primary.up.store(false, std::sync::atomic::Ordering::SeqCst);
+
+        let (committed, state) = type_keys(&mut c, "X");
+        assert_eq!(committed, "kyouhaX", "{key:?}");
+        assert!(state.is_idle());
+        assert_eq!(type_keys(&mut c, "a").0, "a");
+    }
+}
