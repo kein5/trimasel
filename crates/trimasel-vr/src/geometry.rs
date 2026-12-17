@@ -58,6 +58,11 @@ impl OverlayGeometry {
 
     /// Intersects `ray` with the front side of the surface.
     pub fn intersect(&self, ray: &Ray) -> Option<Hit> {
+        let height = self.height_m();
+        if !self.width_m.is_finite() || self.width_m <= 0.0 || !height.is_finite() || height <= 0.0
+        {
+            return None;
+        }
         let inv = self.pose.inverse();
         let o = inv.transform_point(ray.origin);
         let d = inv.transform_vector(ray.direction);
@@ -109,7 +114,7 @@ impl OverlayGeometry {
             }
         };
         let (t, u, y, n) = hit;
-        let v = 0.5 - y / self.height_m();
+        let v = 0.5 - y / height;
         let bounds = -UV_EDGE_TOLERANCE..=1.0 + UV_EDGE_TOLERANCE;
         if !bounds.contains(&u) || !bounds.contains(&v) {
             return None;
@@ -143,6 +148,31 @@ mod tests {
             width_m: 0.62,
             aspect: 0.5,
             curvature,
+        }
+    }
+
+    #[test]
+    fn invalid_dimensions_cannot_receive_center_hits() {
+        for curvature in [0.0, 0.15] {
+            let g = geometry(curvature);
+            let eye = g.pose.transform_point(Vec3::new(0.0, 0.0, 0.6));
+            let ray = g.ray_to_uv(eye, [0.5, 0.5]).unwrap();
+            assert!(g.intersect(&ray).is_some());
+
+            for (width_m, aspect) in [
+                (-1.0, 0.5),
+                (f32::INFINITY, 0.5),
+                (1.0, -0.5),
+                (1.0, f32::INFINITY),
+                (2.0, f32::MAX),
+            ] {
+                let invalid = OverlayGeometry {
+                    width_m,
+                    aspect,
+                    ..g
+                };
+                assert!(invalid.intersect(&ray).is_none(), "{invalid:?}");
+            }
         }
     }
 
