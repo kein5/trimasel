@@ -65,6 +65,8 @@ Install, upgrade, and uninstall follow from the layout:
 4. `download` writes to `zenz-v3.2-small-Q5_K_M.gguf.part`, stops early when the server announces another size or sends more bytes than pinned, and checks size and SHA-256 before renaming the file into place. If verification fails, the transfer fails or you cancel before the rename, TRIMASEL tries to delete its own partial file and leaves the previous model in place.
 5. The attribution file `zenz-v3.2-small-gguf.ATTRIBUTION.txt` (English and Japanese) is written next to the model.
 
+If a folder occupies the attribution file path, TRIMASEL stops before contacting the download server, replacing an existing model or renaming a manually placed file. If writing the attribution fails after the model has been renamed into place, the new model remains on disk.
+
 ### 3.2 Without network access
 
 `ModelStore::install_from_file` takes a file you copied yourself (for example downloaded on another device from the pinned URL), checks size and SHA-256, and copies it into the model folder. A file already in the model folder is renamed instead of copied. Placing `ggml-model-Q5_K_M.gguf` in the model folder by hand also works; `check` picks it up.
@@ -205,6 +207,8 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 3. `ModelStore::download` に必要な `Consent` を返す `ConsentRequest::accept` は、ダイアログの承諾ボタンだけが呼びます。同意の対象は画面に表示したモデルと保存先です。保存先のパスが異なる場合は、フォルダーを作成したりサーバーに接続したりする前に処理を中止します。
 4. `download` は `zenz-v3.2-small-Q5_K_M.gguf.part` に書き込みます。サーバーが別のサイズを告げたときや、固定したサイズより多く送ってきたときは途中で止めます。サイズと SHA-256 を確かめてから正式な名前に変えます。名前を変える前に照合や転送に失敗した場合や取り消した場合、TRIMASEL はその転送で作った一時ファイルの削除を試み、それまで導入していたモデルはそのまま残します。
 5. モデルの隣に帰属表示ファイル `zenz-v3.2-small-gguf.ATTRIBUTION.txt`（英語と日本語）を書きます。
+
+帰属表示ファイルと同じ場所に同名のフォルダーがある場合、TRIMASEL はダウンロード先への接続、既存モデルの置き換え、手動で置いたファイルの名前変更を行う前に処理を中止します。モデルの配置後に帰属表示の書き込みが失敗した場合は、新しいモデルがディスクに残ります。
 
 ### 3.2 ネットワークにつながらない場合
 

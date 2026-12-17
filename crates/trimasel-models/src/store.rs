@@ -288,7 +288,7 @@ fn model_file_exists(path: &Path) -> io::Result<bool> {
         Ok(meta) if meta.is_file() => Ok(true),
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "the model destination is not a regular file",
+            "the destination is not a regular file",
         )),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
@@ -382,6 +382,7 @@ impl ModelStore {
         if placed.is_file() {
             return Ok(match verify_file(spec, &placed)? {
                 Ok(()) => {
+                    model_file_exists(&self.attribution_path(spec))?;
                     fs::rename(&placed, &path)?;
                     ModelState::Ready(self.ready(spec)?)
                 }
@@ -415,6 +416,7 @@ impl ModelStore {
         fs::create_dir_all(&self.folder)?;
         let dest = self.model_path(spec);
         model_file_exists(&dest)?;
+        model_file_exists(&self.attribution_path(spec))?;
         let mut receiver = Receiver {
             part: PartFile::create(self.partial_path(spec), spec.size)?,
             expected: spec.size,
@@ -443,6 +445,7 @@ impl ModelStore {
         source: &Path,
     ) -> Result<VerifiedModel, InstallError> {
         let dest = self.model_path(spec);
+        model_file_exists(&self.attribution_path(spec))?;
         fs::create_dir_all(&self.folder)?;
         let in_folder = source
             .parent()

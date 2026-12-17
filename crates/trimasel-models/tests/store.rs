@@ -424,6 +424,39 @@ fn a_directory_at_the_model_path_blocks_download_before_network_use() {
 }
 
 #[test]
+fn a_blocked_attribution_path_prevents_download_and_manual_replacement() {
+    let dir = scratch("blocked-attribution");
+    let store = ModelStore::new(&dir);
+    let attribution = store.attribution_path(&TEST_SPEC);
+    fs::create_dir(&attribution).unwrap();
+    let server = FakeServer::serving(CONTENT);
+    let dest = store.model_path(&TEST_SPEC);
+    fs::write(&dest, b"previous").unwrap();
+
+    let result = store.download(
+        store.consent_request(&TEST_SPEC).accept(),
+        &server,
+        &mut no_cancel(),
+    );
+    assert!(server.urls.borrow().is_empty());
+    assert!(matches!(result, Err(InstallError::Io(_))));
+    assert_eq!(fs::read(&dest).unwrap(), b"previous");
+
+    let source = dir.join(TEST_SPEC.upstream_file_name);
+    fs::write(&source, CONTENT).unwrap();
+    assert!(matches!(
+        store.install_from_file(&TEST_SPEC, &source),
+        Err(InstallError::Io(_))
+    ));
+    assert_eq!(fs::read(&dest).unwrap(), b"previous");
+    fs::remove_file(&dest).unwrap();
+    assert!(store.check(&TEST_SPEC).is_err());
+    assert_eq!(fs::read(source).unwrap(), CONTENT);
+    assert!(!dest.exists());
+    assert!(attribution.is_dir());
+}
+
+#[test]
 fn check_reports_a_damaged_model_and_leaves_it_in_place() {
     let dir = scratch("check-damaged");
     let store = ModelStore::new(&dir);
