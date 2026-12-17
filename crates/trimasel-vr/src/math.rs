@@ -348,9 +348,15 @@ mod tests {
 
     #[test]
     fn yaw_round_trips() {
+        use std::f32::consts::FRAC_PI_2;
+
         for yaw in [-2.5f32, -1.0, 0.0, 0.4, 3.0] {
             let p = Pose::from_yaw(yaw, Vec3::ZERO);
             assert!((p.yaw() - yaw).abs() < 1e-5, "{yaw}");
+            for pitch in [-1.0, -FRAC_PI_2, FRAC_PI_2, 1.0] {
+                let tilted = p.then(&Pose::rotation_x(pitch));
+                assert!((tilted.yaw() - yaw).abs() < 1e-5, "{yaw} at pitch {pitch}");
+            }
         }
     }
 
