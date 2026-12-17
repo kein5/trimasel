@@ -394,6 +394,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wrapping_keeps_halfwidth_kana_with_their_voicing_marks() {
+        assert_eq!(wrap_text("ｱｶﾞｲ", 2), ["ｱ", "ｶﾞ", "ｲ"]);
+        assert_eq!(wrap_text("ｱｲﾊﾟﾝ", 3), ["ｱｲ", "ﾊﾟﾝ"]);
+        assert_eq!(wrap_text("ｶﾞﾊﾟ", 2), ["ｶﾞ", "ﾊﾟ"]);
+        assert_eq!(text_columns("ｶﾞﾊﾟ"), 4);
+    }
+
+    #[test]
     fn wrapping_keeps_words_and_breaks_japanese_between_characters() {
         assert_eq!(
             wrap_text("the quick brown fox", 10),
