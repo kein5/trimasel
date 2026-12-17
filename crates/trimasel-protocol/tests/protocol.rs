@@ -924,6 +924,36 @@ fn a_new_open_supersedes_the_active_session() {
 }
 
 #[test]
+fn shutdown_releases_active_and_parked_sessions_without_promising_a_draft() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("parked");
+    h.open(1, "s2", "notes");
+    h.type_text("active");
+    assert_eq!(h.server.draft_count(), 1);
+    h.clear_log();
+
+    let out = h.server.shutdown();
+    assert_eq!(out.disconnect, [1]);
+    assert_eq!(h.server.draft_count(), 0);
+    assert!(!closed(&out, 1).has_draft);
+    assert!(matches!(
+        out.events.as_slice(),
+        [HostEvent::Closed {
+            reason: CloseReason::UserDismissed,
+            has_draft: false,
+            ..
+        }]
+    ));
+    h.server.shutdown();
+    for id in [1, 2] {
+        let delete = EngineCall::DeleteSession(SessionHandle(id));
+        assert_eq!(h.calls().iter().filter(|call| **call == delete).count(), 1);
+    }
+}
+
+#[test]
 fn abrupt_disconnect_frees_the_keyboard_and_keeps_the_draft() {
     let mut h = Harness::new();
     h.client(1, "astarot");
