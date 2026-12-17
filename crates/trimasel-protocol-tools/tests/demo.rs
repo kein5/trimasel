@@ -73,6 +73,33 @@ fn invalid_client_commands_report_usage_errors_without_a_host() {
 }
 
 #[test]
+fn demo_reports_a_rejected_open_without_prompting_for_input() {
+    let endpoint = endpoint("rejected-open");
+    let (mut host, _lines) = start_host(&endpoint, "x");
+    let result = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+        .args([
+            "demo",
+            "--endpoint",
+            &endpoint,
+            "--field",
+            &"x".repeat(257),
+            "--timeout",
+            "2",
+        ])
+        .output();
+    let _ = host.kill();
+    host.wait().unwrap();
+
+    let client = result.unwrap();
+    let error = String::from_utf8_lossy(&client.stderr);
+    let out = String::from_utf8_lossy(&client.stdout);
+    assert!(!client.status.success());
+    assert!(error.contains("InvalidField"), "{error}");
+    assert!(error.contains("field_id"), "{error}");
+    assert!(!out.contains("type on TRIMASEL"), "{out}");
+}
+
+#[test]
 fn test_client_runs_a_full_session_against_the_headless_host() {
     let endpoint = endpoint("full");
     let (mut host, host_lines) = start_host(&endpoint, "hello{space}{enter}");
