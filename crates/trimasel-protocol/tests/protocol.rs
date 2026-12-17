@@ -324,6 +324,38 @@ fn ping_is_answered_and_pong_and_error_are_silent() {
 }
 
 #[test]
+fn unrepresentable_peer_deadlines_do_not_hide_other_wakeups() {
+    let interval = Duration::from_secs(5);
+    let mut h = Harness::with(ServerConfig {
+        peer_timeout: Duration::MAX,
+        ping_interval: interval,
+        ..ServerConfig::default()
+    });
+    h.client(1, "first");
+    h.now += interval;
+    assert!(matches!(
+        only(&h.server.poll(h.now), 1),
+        ServerMessage::Ping(_)
+    ));
+    assert_eq!(h.server.next_wakeup(h.now), None);
+
+    h.client(2, "second");
+    assert_eq!(h.server.next_wakeup(h.now), Some(h.now + interval));
+    assert!(matches!(
+        only(&h.server.poll(h.now + interval), 2),
+        ServerMessage::Ping(_)
+    ));
+
+    let mut h = Harness::with(ServerConfig {
+        peer_timeout: Duration::MAX,
+        ping_interval: Duration::MAX,
+        ..ServerConfig::default()
+    });
+    h.client(1, "silent");
+    assert_eq!(h.server.next_wakeup(h.now), None);
+}
+
+#[test]
 fn peer_timeout_can_expire_before_the_first_ping() {
     let timeout = Duration::from_secs(2);
     let mut h = Harness::with(ServerConfig {
