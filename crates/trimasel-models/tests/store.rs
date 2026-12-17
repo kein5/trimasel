@@ -425,9 +425,14 @@ fn a_directory_at_the_model_path_blocks_download_before_network_use() {
 
 #[test]
 fn a_blocked_attribution_path_prevents_download_and_manual_replacement() {
-    let dir = scratch("blocked-attribution");
+    assert_blocked_attribution("blocked-attribution", "test-model.ATTRIBUTION.txt");
+    assert_blocked_attribution("blocked-attribution-temp", "test-model.ATTRIBUTION.txt.tmp");
+}
+
+fn assert_blocked_attribution(case: &str, blocked: &str) {
+    let dir = scratch(case);
     let store = ModelStore::new(&dir);
-    let attribution = store.attribution_path(&TEST_SPEC);
+    let attribution = dir.join(blocked);
     fs::create_dir(&attribution).unwrap();
     let server = FakeServer::serving(CONTENT);
     let dest = store.model_path(&TEST_SPEC);
@@ -438,9 +443,9 @@ fn a_blocked_attribution_path_prevents_download_and_manual_replacement() {
         &server,
         &mut no_cancel(),
     );
+    assert_eq!(fs::read(&dest).unwrap(), b"previous");
     assert!(server.urls.borrow().is_empty());
     assert!(matches!(result, Err(InstallError::Io(_))));
-    assert_eq!(fs::read(&dest).unwrap(), b"previous");
 
     let source = dir.join(TEST_SPEC.upstream_file_name);
     fs::write(&source, CONTENT).unwrap();
