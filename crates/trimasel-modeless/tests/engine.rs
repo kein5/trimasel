@@ -248,6 +248,30 @@ fn sessions_keep_separate_drafts_and_unknown_sessions_are_refused() {
 }
 
 #[test]
+fn closing_a_session_clears_only_its_own_word_language() {
+    let (mut e, _) = engine();
+    let control = e.control();
+    let mut other =
+        ModelessEngine::with_control(FakeEngine::default(), e.store().clone(), control.clone());
+    let a = e.create_session().unwrap();
+    let b = other.create_session().unwrap();
+    let idle = other.create_session().unwrap();
+    type_keys(&mut e, a, "hello");
+    type_keys(&mut other, b, "kyouha");
+
+    e.delete_session(a).unwrap();
+    e.stop();
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    other.delete_session(b).unwrap();
+    assert_eq!(control.word_language(), None);
+
+    type_keys(&mut other, idle, "hello");
+    assert_eq!(control.word_language(), Some(TokenLanguage::English));
+    other.stop();
+    assert_eq!(control.word_language(), None);
+}
+
+#[test]
 fn stopping_releases_active_and_unused_sessions_across_restart() {
     let (mut e, _) = engine();
     let active = e.create_session().unwrap();
