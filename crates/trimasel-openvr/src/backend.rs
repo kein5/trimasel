@@ -13,7 +13,7 @@ use std::time::Duration;
 use libloading::Library;
 use trimasel_vr::{
     ControllerSample, FrameInput, Hand, HapticPulse, Hit, OverlayId, OverlaySpec, Pose, Ray,
-    Texture, Vec3, VrBackend, VrError,
+    Texture, Vec3, VrBackend, VrError, normalize_curvature,
 };
 
 use crate::ffi::{self, overlay as ov, system as sys};
@@ -532,8 +532,9 @@ impl VrBackend for OpenVrBackend {
 
     fn set_curvature(&mut self, id: OverlayId, curvature: f32) -> Result<(), VrError> {
         let h = self.handle(id)?;
+        let curvature = normalize_curvature(curvature)?;
         // SAFETY: valid handle.
-        let code = unsafe { (self.overlay.set_curvature)(h, curvature.clamp(0.0, 1.0)) };
+        let code = unsafe { (self.overlay.set_curvature)(h, curvature) };
         self.check(code, "SetOverlayCurvature")
     }
 

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::backend::{
     ControllerSample, FrameInput, Hand, HapticPulse, Hit, OverlayId, OverlaySpec, Texture,
-    VrBackend, VrError,
+    VrBackend, VrError, normalize_curvature,
 };
 use crate::geometry::OverlayGeometry;
 use crate::math::{Pose, Ray, Vec3};
@@ -185,7 +185,8 @@ impl VrBackend for MockVrBackend {
     }
 
     fn set_curvature(&mut self, id: OverlayId, curvature: f32) -> Result<(), VrError> {
-        self.get(id)?.curvature = curvature;
+        let overlay = self.get(id)?;
+        overlay.curvature = normalize_curvature(curvature)?;
         Ok(())
     }
 
@@ -299,6 +300,30 @@ mod tests {
         assert_ne!(old, new);
         assert!(vr.set_visible(old, true).is_err());
         assert!(!vr.overlay(new).visible);
+    }
+
+    #[test]
+    fn curvature_clamps_to_the_openvr_range() {
+        let mut vr = MockVrBackend::new();
+        let id = vr.create_overlay(&spec()).unwrap();
+        for (value, expected) in [(-0.5, 0.0), (0.25, 0.25), (1.5, 1.0)] {
+            vr.set_curvature(id, value).unwrap();
+            assert_eq!(vr.overlay(id).curvature, expected);
+        }
+    }
+
+    #[test]
+    fn nonfinite_curvature_preserves_the_previous_setting() {
+        let mut vr = MockVrBackend::new();
+        let id = vr.create_overlay(&spec()).unwrap();
+        vr.set_curvature(id, 0.25).unwrap();
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(matches!(
+                vr.set_curvature(id, value),
+                Err(VrError::Overlay(_))
+            ));
+            assert_eq!(vr.overlay(id).curvature, 0.25);
+        }
     }
 
     #[test]
