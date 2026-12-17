@@ -741,6 +741,19 @@ mod tests {
     }
 
     #[test]
+    fn japanese_brackets_stay_out_of_learning_keys_and_language_detection() {
+        assert_eq!(final_of("【wakatta】", None).runs[0].text, "【wakatta】");
+        assert_eq!(learning_key("【VRChat】"), "VRChat");
+        assert_eq!(learning_key("【】"), "");
+        assert_eq!(learning_key("a【b】c"), "a【b】c");
+        assert_eq!(
+            final_of("【wakatta】", None).language,
+            TokenLanguage::Japanese
+        );
+        assert_eq!(final_of("【hello】", None).language, TokenLanguage::English);
+    }
+
+    #[test]
     fn punctuation_follows_the_previous_word() {
         assert_eq!(
             final_of(".", Some(Language::Japanese)).language,

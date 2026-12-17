@@ -60,6 +60,8 @@ pub fn is_edge_punctuation(c: char) -> bool {
             | '」'
             | '『'
             | '』'
+            | '【'
+            | '】'
             | '（'
             | '）'
     )
