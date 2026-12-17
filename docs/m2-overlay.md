@@ -60,7 +60,7 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 | View (`視線`) | Follows your heading and position smoothly (time constant 0.25 s), ignoring head pitch and roll. | Same as above |
 | Hand (`手元`) | Rides above the anchor controller, tilted toward you. | Width 0.36 m, flat |
 
-The `配置` button cycles the modes and saves the choice. Gripping while pointing at the drag bar moves and rotates the keyboard with the controller; in view and hand modes the new offset is kept. `正面に戻す` puts the keyboard back at the default spot in front of you.
+The `配置` button cycles the modes and saves the choice. Gripping while pointing at the drag bar moves and rotates the keyboard with the controller; in view and hand modes the new offset is kept. Opening the dashboard or entering standby cancels the drag. After returning, release the grip and squeeze it again to start a new drag. `正面に戻す` puts the keyboard back at the default spot in front of you.
 
 ### 3.5 Conversion warm-up (design Section 3.7)
 
@@ -101,7 +101,7 @@ cargo test --workspace
 | `trimasel-ui` unit (14) | Layout: permanent number row, no overlapping keys, every required key, all 32 ASCII symbols on the `記号` layer, hit priority, an open panel taking every hit below the top bar, UV mapping; disabled panel buttons; wrapping indented text; font folders; PNG checksums; pixel coordinate bounds. |
 | `trimasel-ui` snapshots (10) | One test compares 14 scene snapshots (idle, hover by both hands, press-locked, multi-segment preedit with the candidate strip, expanded grid, symbol layer, caps lock, kept draft with direct input, warm-up with context, a word on the English side, private typing, the menu, a text panel, a notice) against `tests/snapshots/*.scene.txt`. The fontless raster test compares pixel fingerprints against reference values generated on x86_64. Debug and release builds give the same values. Other tests check key states, candidate text, caret position, word underlines, and repeatable rendering. With system fonts, the suite also checks that the space key label is visible. The laser test checks that opacity scales the gradient and edge alpha without changing RGB. |
 | `trimasel-overlay` unit (46) | Laser state machine, One Euro Filter, placement modes and grip drag, settings load, clamp, and atomic save, the menu screens, and delivery through a `TextEmitter`. |
-| `trimasel-overlay` headless (27) | The full loop over `MockVrBackend` with a scripted engine: dual-hand typing and haptics, cancel on drift, repeat after a stalled frame, placement cycling and saved settings, grip drag and recenter, close and reopen with the draft kept, outside clicks, dashboard and standby release, a partial trigger pull on resume, hover-lock, candidate selection when an asynchronous delay exceeds the clock range, digit selection, the grid, Shift, Enter pass-through, render-on-change, quit, and warm-up. |
+| `trimasel-overlay` headless (28) | The full loop over `MockVrBackend` with a scripted engine: dual-hand typing and haptics, cancel on drift, repeat after a stalled frame, placement cycling and saved settings, grip drag and recenter, close and reopen with the draft kept, outside clicks, dashboard and standby release, a partial trigger pull on resume, hover-lock, candidate selection when an asynchronous delay exceeds the clock range, digit selection, the grid, Shift, Enter pass-through, render-on-change, quit, and warm-up. |
 | `trimasel-overlay` integration (23) | The loop over `MockVrBackend` with the real `ModelessEngine`, `SharedEngine`, and `ServerRuntime` (Section 8): word-by-word language choice and `英 / あ` with learning, delivery failures with send-again and drop, late acceptance after reopening a field, private typing, clearing learning, licenses, erasing saved data, and typing into an application's field over the local protocol. |
 | `trimasel-app` (11) | The Zenz model services with a fake downloader, the license sections, erasing saved data, and the preview images of every menu screen. |
 | `trimasel-openvr` (7 on Windows) | Function-table positions, null entries, the search order for `openvr_api`, tracking matrix conversion, and failed controller reads. |
@@ -294,7 +294,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 | 視線（`視線`） | 頭の向きと位置に滑らかに追従します（時定数 0.25 秒）。頭の上下の傾きと左右の傾きは無視します。 | 上と同じ |
 | 手元（`手元`） | 基準のコントローラーの上に、こちらへ傾けて付きます。 | 幅 0.36 m、平面 |
 
-`配置` ボタンでモードを順に切り替え、選んだモードを保存します。移動バーを指してグリップを握ると、コントローラーと一緒にキーボードを移動・回転できます。視線モードと手元モードでは新しい位置関係を保ちます。`正面に戻す` はキーボードを正面の既定位置へ戻します。
+`配置` ボタンでモードを順に切り替え、選んだモードを保存します。移動バーを指してグリップを握ると、コントローラーと一緒にキーボードを移動・回転できます。視線モードと手元モードでは新しい位置関係を保ちます。ダッシュボードを開いたときやスタンバイに入ったときは移動を中断します。復帰後に移動を再開するには、グリップをいったん離して握り直してください。`正面に戻す` はキーボードを正面の既定位置へ戻します。
 
 ### 3.5 変換の起動待ち（設計書 3.7節）
 
@@ -335,7 +335,7 @@ cargo test --workspace
 | `trimasel-ui` 単体（14件） | 配列（常設の数字行、キーの重なりなし、必須キーの存在、`記号` レイヤーに ASCII 記号32種、当たり判定の優先順位、開いたパネルが上部バーより下の当たりをすべて受けること、UV 変換）、押せないパネルのボタン、字下げした文章の折り返し、フォントの探索先、PNG のチェックサム、画素座標の範囲チェック。 |
 | `trimasel-ui` スナップショット（10件） | 1件のテストで14状態（待機、両手のホバー、押下ロック、複数文節の変換中文字列と候補バー、展開グリッド、記号レイヤー、Shift 固定、直接入力中の保持した下書き、文脈付きの起動待ち、英語側の語、プライベート入力、メニュー、文章のパネル、通知）の表示リストを `tests/snapshots/*.scene.txt` と比較します。フォントなしの描画結果の指紋を x86_64 で作成した基準値と照合します。debug と release のビルドで同じ値になります。キーの状態、候補の文字、カーソル位置、語の下線も確認します。繰り返し描画した結果が一致することを確認します。システムフォントがある場合は、スペースキーの文字が描かれることも確認します。レーザーのテストでは、不透明度に応じてグラデーションと両端のアルファ値が変わり、RGB 値が変わらないことを確認します。 |
 | `trimasel-overlay` 単体（46件） | レーザーの状態機械、One Euro Filter、配置モードとグリップ移動、設定の読み込み・丸め・原子的な保存、メニューの各画面、`TextEmitter` への送出。 |
-| `trimasel-overlay` ヘッドレス（27件） | `MockVrBackend` と台本どおりに動くエンジンで、全体の流れを確かめます。両手の入力と触覚振動、ずれによる取り消し、フレーム停止後のリピート、配置モードの切り替えと設定の保存、グリップ移動と正面復帰、下書きを残した閉じる・再表示、領域外の押下、ダッシュボードとスタンバイでの解除、復帰時のトリガーの半押し、ホバーロック、非同期更新の時刻が時計の範囲を超えた場合の候補選択、数字キーでの候補選択、グリッド、Shift、Enter の素通し、変化時だけの再描画、終了、起動待ち。 |
+| `trimasel-overlay` ヘッドレス（28件） | `MockVrBackend` と台本どおりに動くエンジンで、全体の流れを確かめます。両手の入力と触覚振動、ずれによる取り消し、フレーム停止後のリピート、配置モードの切り替えと設定の保存、グリップ移動と正面復帰、下書きを残した閉じる・再表示、領域外の押下、ダッシュボードとスタンバイでの解除、復帰時のトリガーの半押し、ホバーロック、非同期更新の時刻が時計の範囲を超えた場合の候補選択、数字キーでの候補選択、グリッド、Shift、Enter の素通し、変化時だけの再描画、終了、起動待ち。 |
 | `trimasel-overlay` 結合（23件） | `MockVrBackend` の上で、実際の `ModelessEngine`、`SharedEngine`、`ServerRuntime` を使って全体の流れを確かめます（8節）。語ごとの言語の判定と学習付きの `英 / あ`、送出の失敗と送り直し・破棄、入力欄の再表示後に届く承認、プライベート入力、学習の消去、ライセンス、保存データの削除、ローカルプロトコル経由でのアプリの入力欄への入力。 |
 | `trimasel-app`（11件） | 模擬のダウンローダーを使った Zenz モデルの機能、ライセンスの項目、保存データの削除、メニューの全画面のプレビュー画像。 |
 | `trimasel-openvr`（Windows で7件） | 関数テーブルの位置、空の項目、`openvr_api` の探索順、追跡行列の変換、コントローラー状態の取得失敗。 |
