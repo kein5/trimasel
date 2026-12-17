@@ -275,6 +275,14 @@ impl ConversionEngine for SharedEngine {
         action: EngineAction,
     ) -> EngineResult<ConversionState> {
         let mut inner = self.lock();
+        if matches!(action, EngineAction::ResetContext) {
+            let outer = inner
+                .sessions
+                .get_mut(&session.0)
+                .ok_or(EngineError::UnknownSession(session))?;
+            outer.preceding.clear();
+            outer.following.clear();
+        }
         let h = inner.resolve(session)?;
         inner.engine.send_action(h, action)
     }
@@ -569,10 +577,14 @@ mod tests {
 
     #[test]
     fn reset_context_is_not_replayed_after_engine_swap() {
-        let (mut engine, _) = shared();
+        let (mut engine, initial) = shared();
         let s = engine.create_session().unwrap();
         engine.set_context(s, "before", "after").unwrap();
         engine.send_action(s, EngineAction::ResetContext).unwrap();
+        assert_eq!(
+            *initial.lock().unwrap(),
+            ["create 1", "action 1 ResetContext"]
+        );
 
         let log = Arc::new(Mutex::new(Vec::new()));
         engine.install(Box::new(Recorder::new(&log)));

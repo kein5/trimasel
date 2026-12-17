@@ -381,6 +381,11 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
         session: SessionHandle,
         action: EngineAction,
     ) -> EngineResult<ConversionState> {
+        if matches!(action, EngineAction::ResetContext) {
+            let outer = self.outer(session)?;
+            outer.preceding.clear();
+            outer.following.clear();
+        }
         let fallback_action = action.clone();
         self.route(
             session,
