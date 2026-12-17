@@ -422,14 +422,19 @@ impl OpenVrBackend {
                 size_of::<ffi::ControllerState>() as u32,
             )
         };
-        let (pressed, axis) = if ok {
-            // Copy out of a possibly packed struct before use.
-            let pressed = state.button_pressed;
-            let axis = state.axis;
-            (pressed, axis)
-        } else {
-            (0, [ffi::ControllerAxis::default(); 5])
+        Self::controller_sample(pose, ok.then_some(state))
+    }
+
+    fn controller_sample(
+        pose: ffi::TrackedDevicePose,
+        state: Option<ffi::ControllerState>,
+    ) -> ControllerSample {
+        let Some(state) = state else {
+            return ControllerSample::default();
         };
+        // Copy out of a possibly packed struct before use.
+        let pressed = state.button_pressed;
+        let axis = state.axis;
         let bit = |b: u32| pressed & (1u64 << b) != 0;
         let analog = axis[ffi::TRIGGER_AXIS].x;
         let trigger = if bit(ffi::BUTTON_TRIGGER) {
@@ -673,5 +678,24 @@ mod tests {
         assert_eq!(pose.position(), Vec3::new(0.5, 1.6, -2.0));
         assert_eq!(pose.forward(), Vec3::new(-1.0, 0.0, 0.0));
         assert_eq!(pose_to_mat(&pose).m, matrix.m);
+    }
+
+    #[test]
+    fn failed_controller_read_is_not_a_trigger_release() {
+        let pose = ffi::TrackedDevicePose {
+            device_is_connected: true,
+            pose_is_valid: true,
+            device_to_absolute_tracking: pose_to_mat(&Pose::IDENTITY),
+            ..Default::default()
+        };
+        let released =
+            OpenVrBackend::controller_sample(pose, Some(ffi::ControllerState::default()));
+        assert!(released.connected);
+        assert_eq!(released.aim, Some(Pose::IDENTITY));
+        assert_eq!(released.trigger, 0.0);
+        assert_eq!(
+            OpenVrBackend::controller_sample(pose, None),
+            ControllerSample::default()
+        );
     }
 }
