@@ -324,6 +324,23 @@ fn ping_is_answered_and_pong_and_error_are_silent() {
 }
 
 #[test]
+fn peer_timeout_can_expire_before_the_first_ping() {
+    let timeout = Duration::from_secs(2);
+    let mut h = Harness::with(ServerConfig {
+        peer_timeout: timeout,
+        ping_interval: Duration::from_secs(10),
+        ..ServerConfig::default()
+    });
+    h.client(1, "silent");
+    let deadline = h.now + timeout;
+    assert_eq!(h.server.next_wakeup(h.now), Some(deadline));
+    let out = h.server.poll(deadline);
+    assert_eq!(out.disconnect, vec![1]);
+    assert!(out.messages.is_empty());
+    assert_eq!(h.server.next_wakeup(deadline), None);
+}
+
+#[test]
 fn server_pings_a_silent_client_and_drops_a_dead_one() {
     let mut h = Harness::new();
     h.client(1, "astarot");
