@@ -109,24 +109,23 @@ pub(crate) fn conversion_state(out: &Output) -> ConversionState {
 }
 
 fn candidate_list(window: &commands::CandidateWindow) -> CandidateList {
-    let candidates: Vec<Candidate> = window
-        .candidate
-        .iter()
-        .filter_map(|c| {
-            Some(Candidate {
-                id: CandidateId(c.id?),
-                text: c.value.clone(),
-                annotation: c
-                    .annotation
-                    .as_ref()
-                    .and_then(|a| a.description.clone())
-                    .filter(|d| !d.is_empty()),
-            })
-        })
-        .collect();
-    let focused = window
-        .focused_index
-        .and_then(|f| window.candidate.iter().position(|c| c.index == f));
+    let mut focused = None;
+    let mut candidates = Vec::with_capacity(window.candidate.len());
+    for c in &window.candidate {
+        let Some(id) = c.id else { continue };
+        if window.focused_index == Some(c.index) {
+            focused = Some(candidates.len());
+        }
+        candidates.push(Candidate {
+            id: CandidateId(id),
+            text: c.value.clone(),
+            annotation: c
+                .annotation
+                .as_ref()
+                .and_then(|a| a.description.clone())
+                .filter(|d| !d.is_empty()),
+        });
+    }
     CandidateList {
         candidates,
         focused,
@@ -165,6 +164,34 @@ mod tests {
             },
         });
         assert!(e.modifier_keys.is_empty());
+    }
+
+    #[test]
+    fn focus_tracks_only_candidates_with_ids() {
+        let mut window = CandidateWindow {
+            focused_index: Some(10),
+            size: 30,
+            candidate: vec![
+                candidate_window::Candidate {
+                    index: 9,
+                    ..Default::default()
+                },
+                candidate_window::Candidate {
+                    index: 10,
+                    id: Some(-3),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let page = candidate_list(&window);
+        assert_eq!(page.focused, Some(0));
+        assert_eq!(page.candidates.len(), 1);
+        assert_eq!(page.candidates[0].id, CandidateId(-3));
+        assert_eq!(page.total, 30);
+
+        window.focused_index = Some(9);
+        assert_eq!(candidate_list(&window).focused, None);
     }
 
     #[test]
