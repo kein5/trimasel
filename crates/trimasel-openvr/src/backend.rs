@@ -481,6 +481,7 @@ impl VrBackend for OpenVrBackend {
     }
 
     fn create_overlay(&mut self, spec: &OverlaySpec) -> Result<OverlayId, VrError> {
+        OverlaySpec::validate_width(spec.width_m)?;
         let key = CString::new(spec.key.as_str())
             .map_err(|_| VrError::Overlay("overlay key contains NUL".into()))?;
         let name = CString::new(spec.name.as_str())
@@ -525,6 +526,7 @@ impl VrBackend for OpenVrBackend {
 
     fn set_width(&mut self, id: OverlayId, width_m: f32) -> Result<(), VrError> {
         let h = self.handle(id)?;
+        OverlaySpec::validate_width(width_m)?;
         // SAFETY: valid handle.
         let code = unsafe { (self.overlay.set_width)(h, width_m) };
         self.check(code, "SetOverlayWidthInMeters")

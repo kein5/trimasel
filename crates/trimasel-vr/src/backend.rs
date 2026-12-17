@@ -47,11 +47,23 @@ pub struct OverlaySpec {
     pub key: String,
     /// Human-readable name.
     pub name: String,
-    /// Physical width in meters. The height follows the texture aspect
-    /// ratio (square texels).
+    /// Finite, positive width in meters. The height follows the texture
+    /// aspect ratio (square texels).
     pub width_m: f32,
     /// Draw order among TRIMASEL's overlays; higher draws on top.
     pub sort_order: u32,
+}
+
+impl OverlaySpec {
+    /// Check the physical width before creating or resizing an overlay.
+    pub fn validate_width(width_m: f32) -> Result<(), VrError> {
+        if !width_m.is_finite() || width_m <= 0.0 {
+            return Err(VrError::Overlay(
+                "overlay width must be finite and positive".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// An image to show on an overlay: 8-bit RGBA with straight
@@ -205,7 +217,7 @@ pub trait VrBackend {
     /// Replaces the overlay image.
     fn set_texture(&mut self, id: OverlayId, texture: &Texture<'_>) -> Result<(), VrError>;
 
-    /// Physical width in meters.
+    /// Set a finite, positive width in meters.
     fn set_width(&mut self, id: OverlayId, width_m: f32) -> Result<(), VrError>;
 
     /// Horizontal curvature as a fraction of a full cylinder: `0.0` is flat,

@@ -148,6 +148,7 @@ impl VrBackend for MockVrBackend {
         if self.overlays.values().any(|o| o.spec.key == spec.key) {
             return Err(VrError::Overlay(format!("duplicate key {}", spec.key)));
         }
+        OverlaySpec::validate_width(spec.width_m)?;
         self.next_id += 1;
         self.overlays.insert(
             self.next_id,
@@ -180,7 +181,9 @@ impl VrBackend for MockVrBackend {
     }
 
     fn set_width(&mut self, id: OverlayId, width_m: f32) -> Result<(), VrError> {
-        self.get(id)?.width_m = width_m;
+        let overlay = self.get(id)?;
+        OverlaySpec::validate_width(width_m)?;
+        overlay.width_m = width_m;
         Ok(())
     }
 
@@ -288,6 +291,34 @@ mod tests {
             assert!(vr.overlay_by_key(key).is_none());
         }
         assert!(vr.create_overlay(&spec()).is_ok());
+    }
+
+    #[test]
+    fn invalid_width_does_not_reserve_an_overlay_key() {
+        let mut vr = MockVrBackend::new();
+        for width_m in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let invalid = OverlaySpec { width_m, ..spec() };
+            assert!(matches!(
+                vr.create_overlay(&invalid),
+                Err(VrError::Overlay(_))
+            ));
+            assert!(vr.overlay_by_key(&invalid.key).is_none());
+        }
+        assert!(vr.create_overlay(&spec()).is_ok());
+    }
+
+    #[test]
+    fn invalid_width_preserves_the_last_valid_size() {
+        let mut vr = MockVrBackend::new();
+        let id = vr.create_overlay(&spec()).unwrap();
+        vr.set_width(id, 0.75).unwrap();
+        for width_m in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(matches!(
+                vr.set_width(id, width_m),
+                Err(VrError::Overlay(_))
+            ));
+            assert_eq!(vr.overlay(id).width_m, 0.75);
+        }
     }
 
     #[test]
