@@ -170,6 +170,14 @@ impl fmt::Display for VrError {
 
 impl std::error::Error for VrError {}
 
+/// Clamps finite curvature to `[0.0, 1.0]` and rejects NaN and infinities.
+pub fn normalize_curvature(curvature: f32) -> Result<f32, VrError> {
+    if !curvature.is_finite() {
+        return Err(VrError::Overlay("curvature must be finite".into()));
+    }
+    Ok(curvature.clamp(0.0, 1.0))
+}
+
 /// TRIMASEL's VR runtime boundary (D16).
 ///
 /// Coordinates are in the runtime's standing tracking space (see
@@ -203,6 +211,8 @@ pub trait VrBackend {
     /// Horizontal curvature as a fraction of a full cylinder: `0.0` is flat,
     /// `1.0` closes the overlay into a cylinder. The radius is
     /// `width / (2 * PI * curvature)`.
+    /// Backends clamp finite values to `[0.0, 1.0]` and return
+    /// [`VrError::Overlay`] for NaN or infinity without changing the overlay.
     fn set_curvature(&mut self, id: OverlayId, curvature: f32) -> Result<(), VrError>;
 
     /// Absolute pose in tracking space.

@@ -16,7 +16,7 @@ mod mock;
 
 pub use backend::{
     ControllerSample, FrameInput, Hand, HapticPulse, Hit, OverlayId, OverlaySpec, Texture,
-    VrBackend, VrError,
+    VrBackend, VrError, normalize_curvature,
 };
 pub use geometry::OverlayGeometry;
 pub use math::{Pose, Ray, Vec3};

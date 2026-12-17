@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::backend::{
     ControllerSample, FrameInput, Hand, HapticPulse, Hit, OverlayId, OverlaySpec, Texture,
-    VrBackend, VrError,
+    VrBackend, VrError, normalize_curvature,
 };
 use crate::geometry::OverlayGeometry;
 use crate::math::{Pose, Ray, Vec3};
@@ -185,7 +185,8 @@ impl VrBackend for MockVrBackend {
     }
 
     fn set_curvature(&mut self, id: OverlayId, curvature: f32) -> Result<(), VrError> {
-        self.get(id)?.curvature = curvature;
+        let overlay = self.get(id)?;
+        overlay.curvature = normalize_curvature(curvature)?;
         Ok(())
     }
 
