@@ -261,9 +261,19 @@ mod tests {
         assert_eq!(sink.emitter().sent, expected);
 
         let mut sink = EmitterSink::new(Fake {
+            text_budget: Some(0),
             keys_blocked: true,
             ..Fake::default()
         });
+        let mut recording = crate::RecordingSink::new();
+        *recording.mode().lock().unwrap() = crate::SinkMode::Block;
+        for key in [Key::Enter, Key::Char('字'), Key::Space] {
+            assert_eq!(
+                recording.forward_key(key.into()),
+                sink.forward_key(key.into())
+            );
+        }
+        assert!(recording.events.lock().unwrap().is_empty());
         assert_eq!(
             sink.forward_key(Key::Enter.into()),
             Err(DeliveryError::Blocked {
