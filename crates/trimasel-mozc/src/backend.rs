@@ -597,7 +597,10 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
             }
             EngineAction::Submit => self.send_command(handle, Self::command(C::Submit)),
             EngineAction::Revert => self.send_command(handle, Self::command(C::Revert)),
-            EngineAction::ResetContext => self.send_command(handle, Self::command(C::ResetContext)),
+            EngineAction::ResetContext => {
+                self.session(handle)?.context = None;
+                self.send_command(handle, Self::command(C::ResetContext))
+            }
             EngineAction::MoveSegment(dir) => {
                 let key = match dir {
                     SegmentDirection::Left => Key::Left,

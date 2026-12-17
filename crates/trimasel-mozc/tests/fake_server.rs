@@ -720,17 +720,23 @@ fn commit_candidate_prefers_submit_but_keeps_an_early_commit() {
 fn reset_clears_context_before_the_reset_command_and_next_key() {
     let (mut engine, transport, s) = session("reset");
     transport.take();
-    engine.set_context(s, "前", "後").unwrap();
-    engine.reset(s).unwrap();
-    engine.send_key(s, 'a'.into()).unwrap();
-    let inputs = transport.take();
-    assert_eq!(inputs.len(), 2);
-    assert_eq!(
-        inputs[0].command.as_ref().unwrap().r#type(),
-        Command::ResetContext
-    );
-    assert_eq!(inputs[1].r#type(), CommandType::SendKey);
-    assert!(inputs.iter().all(|input| input.context.is_none()));
+    for direct in [false, true] {
+        engine.set_context(s, "前", "後").unwrap();
+        if direct {
+            engine.send_action(s, EngineAction::ResetContext).unwrap();
+        } else {
+            engine.reset(s).unwrap();
+        }
+        engine.send_key(s, 'a'.into()).unwrap();
+        let inputs = transport.take();
+        assert_eq!(inputs.len(), 2);
+        assert_eq!(
+            inputs[0].command.as_ref().unwrap().r#type(),
+            Command::ResetContext
+        );
+        assert_eq!(inputs[1].r#type(), CommandType::SendKey);
+        assert!(inputs.iter().all(|input| input.context.is_none()));
+    }
 }
 
 #[test]
