@@ -34,6 +34,23 @@ fn keyboard_appears_in_front_with_texture_and_pointer_overlays() {
     assert!((0.65..=0.85).contains(&d));
     let launcher = rig.app.launcher_overlay();
     assert!(!rig.backend().overlay(launcher).visible);
+
+    rig.app.close().unwrap();
+    rig.backend().frame.hmd = None;
+    rig.tick();
+    rig.app.open().unwrap();
+    rig.tick();
+    let recovered = Pose::from_yaw(1.2, Vec3::new(0.5, 1.6, 0.5));
+    rig.backend().frame.hmd = Some(recovered);
+    rig.tick();
+    let reopened = rig.backend().overlay(kb).pose.unwrap();
+    let local = level_head(&recovered)
+        .inverse()
+        .transform_point(reopened.position());
+    assert!(local.z < -0.6 && local.x.abs() < 1e-3, "{local:?}");
+    rig.backend().frame.hmd = Some(Pose::IDENTITY);
+    rig.tick();
+    assert_eq!(rig.backend().overlay(kb).pose, Some(reopened));
 }
 
 #[test]
