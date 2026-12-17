@@ -102,6 +102,9 @@ pub fn parse_https_url(url: &str) -> Option<HttpsUrl<'_>> {
     }
     let rest = &url[scheme_end + 3..];
     let rest = rest.split('#').next().unwrap_or_default();
+    if rest.contains('\0') {
+        return None;
+    }
     let authority_end = rest.find(['/', '?']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(authority_end);
     if authority.is_empty() || authority.contains('@') {
@@ -211,6 +214,19 @@ mod tests {
         ] {
             assert_eq!(parse_https_url(url), None, "{url}");
         }
+    }
+
+    #[test]
+    fn rejects_embedded_nuls_before_passing_strings_to_windows() {
+        for url in [
+            "https://example.org\0.invalid/a",
+            "https://example.org/a\0b",
+            "https://example.org/a?q=x\0y",
+        ] {
+            assert_eq!(parse_https_url(url), None, "{url:?}");
+        }
+        let url = parse_https_url("https://example.org/a%00b").unwrap();
+        assert_eq!(url.path_and_query, "/a%00b");
     }
 
     #[test]
