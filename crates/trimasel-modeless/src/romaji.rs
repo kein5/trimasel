@@ -396,6 +396,11 @@ mod tests {
 
     #[test]
     fn last_unit_follows_syllables() {
+        for mark in ['.', ',', '!', '?', '。', '、', '！', '？'] {
+            assert_eq!(last_unit_len(&format!("sou{mark}kisha")), 3);
+            assert_eq!(last_unit_len(&format!("sou{mark}ky")), 2);
+            assert_eq!(last_unit_len(&format!("sou{mark}")), 1);
+        }
         assert_eq!(last_unit_len("kisha"), 3);
         assert_eq!(last_unit_len("kak"), 1);
         assert_eq!(last_unit_len("kyouha"), 2);

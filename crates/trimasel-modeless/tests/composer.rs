@@ -348,6 +348,19 @@ fn backspace_edits_romaji_units_and_reopens_split_words() {
 }
 
 #[test]
+fn backspace_edits_the_last_romaji_unit_after_punctuation() {
+    for (raw, expected) in [("sou,kisha", "そう、き"), ("sou!kisha", "そう！き")] {
+        let (mut c, _) = composer();
+        let (_, st) = type_keys(&mut c, raw);
+        assert_eq!(st.language, Some(TokenLanguage::Japanese), "{raw}");
+        let st = press(&mut c, Key::Backspace);
+        assert_eq!(st.preedit.text(), expected, "{raw}");
+        press(&mut c, Key::Backspace);
+        assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "そう");
+    }
+}
+
+#[test]
 fn punctuation_follows_the_previous_language() {
     let (mut c, _) = composer();
     type_keys(&mut c, "wakatta \n");
