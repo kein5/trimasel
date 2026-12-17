@@ -534,11 +534,12 @@ impl<B: VrBackend> OverlayApp<B> {
         }
         for hand in Hand::ALL {
             let c = input.controller(hand);
-            self.prev_grip[hand.index()] = suspended || !c.connected || c.grip;
-            self.prev_trigger[hand.index()] = suspended
+            let i = hand.index();
+            self.prev_grip[i] = suspended || !c.connected || c.grip;
+            self.prev_trigger[i] = suspended
+                || !c.connected
                 || c.trigger >= self.settings.laser.press_threshold
-                || (self.prev_trigger[hand.index()]
-                    && c.trigger > self.settings.laser.release_threshold);
+                || (self.prev_trigger[i] && c.trigger > self.settings.laser.release_threshold);
         }
         Ok(TickOutcome::Continue)
     }
