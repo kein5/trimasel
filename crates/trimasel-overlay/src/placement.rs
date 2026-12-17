@@ -303,6 +303,28 @@ mod tests {
     }
 
     #[test]
+    fn head_follow_turns_the_keyboard_after_a_half_turn() {
+        let s = PlacementSettings::default();
+        let mut p = Placement::new(&s);
+        let mut f = input();
+        let start = p.update(&f, 0.011, &s).unwrap();
+        p.set_mode(PlacementMode::Head, &f, &s);
+        let head = f.hmd.unwrap().then(&Pose::rotation_y(std::f32::consts::PI));
+        f.hmd = Some(head);
+        let target = level_head(&head).then(&default_head_offset(&s));
+        let step = p.update(&f, 0.011, &s).unwrap();
+        assert!(!close(step.x_axis(), start.x_axis(), 1e-3));
+        assert!(!close(step.x_axis(), target.x_axis(), 1e-3));
+
+        for _ in 0..200 {
+            p.update(&f, 0.011, &s);
+        }
+        let end = p.pose().unwrap();
+        assert!(close(end.position(), target.position(), 1e-3));
+        assert!(close(end.forward(), target.forward(), 1e-3));
+    }
+
+    #[test]
     fn controller_mode_rides_on_the_anchor_hand() {
         let s = PlacementSettings::default();
         let mut p = Placement::new(&s);
