@@ -79,6 +79,10 @@ impl std::fmt::Debug for OpenVrBackend {
     }
 }
 
+fn prediction_seconds(frame_seconds: f32, since_vsync: f32, vsync_to_photons: f32) -> f32 {
+    (frame_seconds - since_vsync + vsync_to_photons).clamp(0.0, 0.1)
+}
+
 fn mat_to_pose(m: &ffi::HmdMatrix34) -> Pose {
     Pose { m: m.m }
 }
@@ -366,7 +370,7 @@ impl OpenVrBackend {
         if !ok {
             return 0.0;
         }
-        (self.frame_seconds - since + self.vsync_to_photons).clamp(0.0, 0.1)
+        prediction_seconds(self.frame_seconds, since, self.vsync_to_photons)
     }
 
     fn overlay_error(&self, code: i32, what: &str) -> VrError {
@@ -649,6 +653,16 @@ impl Drop for OpenVrBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_vsync_elapsed_time_disables_pose_prediction() {
+        for since in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.01] {
+            assert_eq!(prediction_seconds(0.01, since, 0.002), 0.0);
+        }
+        assert!((prediction_seconds(0.01, 0.004, 0.002) - 0.008).abs() < 1e-6);
+        assert_eq!(prediction_seconds(0.01, 0.02, 0.002), 0.0);
+        assert_eq!(prediction_seconds(0.01, 0.0, 0.1), 0.1);
+    }
 
     #[test]
     fn relative_library_path_is_rejected_before_loading() {
