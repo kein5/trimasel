@@ -458,13 +458,19 @@ impl Builder<'_> {
                 background,
             });
         }
-        let context_chars = p.context.chars().count();
+        let caret = p.caret.map(|c| {
+            let segment_chars = p.segments.iter().map(|seg| seg.text.chars().count()).sum();
+            (
+                p.context.chars().count() + c.min(segment_chars),
+                theme.caret,
+            )
+        });
         self.items.push(Item::Spans {
             rect: text_rect,
             spans,
             size: theme.preview_size,
             weight: theme.legend_weight,
-            caret: p.caret.map(|c| (context_chars + c, theme.caret)),
+            caret,
         });
     }
 
