@@ -249,7 +249,10 @@ impl<C: Clock> ResilientEngine<C> {
         op: impl FnOnce(&mut dyn ConversionEngine, SessionHandle) -> EngineResult<T>,
         fallback_op: impl FnOnce(&mut AsciiFallbackEngine, SessionHandle) -> EngineResult<T>,
     ) -> EngineResult<T> {
-        self.maybe_restart();
+        if !self.is_primary_active() {
+            self.outer(session)?;
+            self.maybe_restart();
+        }
         if self.is_primary_active() {
             let result = match self.primary_session(session) {
                 Ok(h) => op(self.primary.as_mut(), h),
@@ -828,6 +831,12 @@ mod tests {
             Some("b")
         );
         clock.advance(Duration::from_millis(250));
+        let starts = sw.starts.load(Ordering::SeqCst);
+        assert_eq!(
+            engine.send_key(closed, 'x'.into()),
+            Err(EngineError::UnknownSession(closed))
+        );
+        assert_eq!(sw.starts.load(Ordering::SeqCst), starts);
         engine.send_key(live, 'c'.into()).unwrap();
         assert_eq!(
             engine.poll_async(closed),
