@@ -178,6 +178,27 @@ fn clear_deletes_the_file() {
 }
 
 #[test]
+fn saving_replaces_a_stale_temporary_file_without_changing_its_other_link() {
+    let dir = fake::temp_dir("store-fresh-temp");
+    let path = dir.join("overrides.json");
+    let tmp = dir.join("overrides.json.tmp");
+    let previous = dir.join("previous.json");
+    let mut store = OverrideStore::open(&path).unwrap();
+    store.record("kana", Language::English).unwrap();
+    std::fs::copy(&path, &previous).unwrap();
+    std::fs::hard_link(&previous, &tmp).unwrap();
+    let before = std::fs::read(&previous).unwrap();
+
+    store.record("sora", Language::Japanese).unwrap();
+
+    assert!(std::fs::read(&previous).unwrap() == before);
+    assert!(!tmp.exists());
+    let reopened = OverrideStore::open(&path).unwrap();
+    assert_eq!(reopened.get("kana").unwrap().prefer, Language::English);
+    assert_eq!(reopened.get("sora").unwrap().prefer, Language::Japanese);
+}
+
+#[test]
 fn clear_deletes_a_file_that_could_not_be_read() {
     let dir = fake::temp_dir("store-clear-damaged");
     let path = dir.join("overrides.json");
