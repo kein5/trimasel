@@ -58,6 +58,8 @@ fn start_host(endpoint: &str, script: &str) -> (std::process::Child, mpsc::Recei
 fn invalid_client_commands_report_usage_errors_without_a_host() {
     let endpoint = endpoint("no-host");
     for (args, expected) in [
+        (&[][..], "missing command"),
+        (&["--bogus", "value"][..], "unknown option --bogus"),
         (&["pign"][..], "unknown command pign"),
         (&["ping", "demo"][..], "unexpected argument demo"),
     ] {
