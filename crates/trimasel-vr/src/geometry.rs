@@ -59,7 +59,11 @@ impl OverlayGeometry {
     /// Intersects `ray` with the front side of the surface.
     pub fn intersect(&self, ray: &Ray) -> Option<Hit> {
         let height = self.height_m();
-        if !self.width_m.is_finite() || self.width_m <= 0.0 || !height.is_finite() || height <= 0.0
+        if !self.width_m.is_finite()
+            || self.width_m <= 0.0
+            || !height.is_finite()
+            || height <= 0.0
+            || !self.curvature.is_finite()
         {
             return None;
         }
@@ -158,6 +162,11 @@ mod tests {
             let eye = g.pose.transform_point(Vec3::new(0.0, 0.0, 0.6));
             let ray = g.ray_to_uv(eye, [0.5, 0.5]).unwrap();
             assert!(g.intersect(&ray).is_some());
+
+            for curvature in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let invalid = OverlayGeometry { curvature, ..g };
+                assert!(invalid.intersect(&ray).is_none(), "{invalid:?}");
+            }
 
             for (width_m, aspect) in [
                 (-1.0, 0.5),
