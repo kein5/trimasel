@@ -4,6 +4,12 @@
 
 ## Recommended
 
+### Before updating an external skill pin
+
+1. For a skill pinned to a commit, such as a pstack skill, start a separate session to read the diff between the pinned commit and the proposed commit.
+2. Check whether the instructions change meaning. Review any changes to permissions, what data the skill sends outside the system and where it sends it. Check whether the way you fetch the skill changes.
+3. Briefly record the findings for each check. Update the pin in this document only after you have read the diff and recorded the findings.
+
 ### External pstack skills
 
 This repository does not bundle any pstack skills, including [poteto-mode](https://github.com/backnotprop/pstack/blob/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills/poteto-mode/SKILL.md). At the start of every task that uses one, fetch [backnotprop/pstack](https://github.com/backnotprop/pstack/tree/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills) into a separate directory and check out commit `94ebba6275c36a116d99b2057deb94ae8123bcd4`. Read the applicable `skills/<name>/SKILL.md` files there. The repository owner decides when to change the pinned commit.
@@ -64,6 +70,12 @@ Use the [bundled Impeccable skill](../skills/impeccable/SKILL.md) from this chec
 # 日本語
 
 ## 推奨ツール
+
+### 外部スキルの固定版を更新する前に
+
+1. pstackなど、特定のコミットから取得するスキルは、差分を読むためのセッションを1つ開きます。現在の固定版と更新候補のコミットを比較します。
+2. 指示の意味が変わるか、権限や外部への送信内容・送信先が変わるか、スキルの取得方法が変わるかを確認します。
+3. 各項目の確認結果を短く記録します。差分を読んで結果を記録してから、この文書の固定版を更新します。
 
 ### pstackの外部スキル
 
