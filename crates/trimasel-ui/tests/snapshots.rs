@@ -233,6 +233,31 @@ fn long_composition_keeps_the_caret_and_focused_segment_visible() {
     use trimasel_ui::{SegmentLook, SegmentView};
     let layout = Layout::standard();
     let theme = Theme::default();
+    let mut view = KeyboardView::default();
+    view.preview.context = "前🦀".into();
+    for text in ["か", "な"] {
+        view.preview.segments.push(SegmentView {
+            text: text.into(),
+            look: SegmentLook::Composing,
+        });
+    }
+    for (cursor, expected) in [
+        (None, None),
+        (Some(0), Some(2)),
+        (Some(1), Some(3)),
+        (Some(2), Some(4)),
+        (Some(3), Some(4)),
+        (Some(usize::MAX), Some(4)),
+    ] {
+        view.preview.caret = cursor;
+        let scene = build_scene(&layout, &view, &theme, &Strings::japanese());
+        let caret = scene.items.iter().find_map(|item| match item {
+            trimasel_ui::Item::Spans { caret, .. } => caret.map(|(at, _)| at),
+            _ => None,
+        });
+        assert_eq!(caret, expected, "cursor {cursor:?}");
+    }
+
     let mut renderer = Renderer::new(system_fonts(None).as_ref());
     if renderer.face_count() == 0 {
         return;
