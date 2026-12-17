@@ -330,6 +330,40 @@ pub struct KeyboardController {
     commands: Vec<AppCommand>,
 }
 
+#[test]
+fn empty_candidates_close_the_grid_after_hover_lock() {
+    use trimasel_conversion::{Candidate, CandidateId};
+
+    let mut controller = KeyboardController::new(
+        EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+        Box::new(RecordingSink::new()),
+    );
+    let layout = Layout::standard();
+    let now = Instant::now();
+    controller.state.candidates = Some(CandidateList {
+        candidates: vec![Candidate {
+            id: CandidateId(1),
+            text: "雨".into(),
+            annotation: None,
+        }],
+        focused: Some(0),
+        total: 1,
+    });
+    controller.poll(now, false);
+    controller.activate(&layout, Target::More, now);
+    assert!(controller.view().grid_open);
+
+    controller.state.candidates = Some(CandidateList::default());
+    controller.poll(now, true);
+    assert!(controller.view().grid_open);
+    let expired = now + HOVER_LOCK_MAX;
+    controller.poll(expired, true);
+    assert!(controller.view().candidates.is_empty());
+    assert!(!controller.view().grid_open);
+    controller.activate(&layout, Target::More, expired);
+    assert!(!controller.view().grid_open);
+}
+
 struct SinkBox(Box<dyn OutputSink>);
 
 impl std::fmt::Debug for SinkBox {
