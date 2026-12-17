@@ -329,11 +329,15 @@ fn steps(s: &[char], i: usize, completion: Completion) -> Vec<Step> {
     out
 }
 
-/// Character length of the last romaji unit of `raw` (a syllable such as
-/// `sha`, a pending tail, or one character when `raw` does not read as
-/// romaji). Used for Backspace in Japanese view.
+/// Backspace in Japanese view removes the last syllable (such as `sha`) or
+/// pending tail after the last sentence punctuation. Returns its length in
+/// characters, one for trailing punctuation or unreadable text, and zero for
+/// empty input.
 pub fn last_unit_len(raw: &str) -> usize {
-    read(raw, Completion::AllowPending)
+    let tail = raw
+        .rsplit_once(crate::syntax::is_sentence_punctuation)
+        .map_or(raw, |(_, tail)| tail);
+    read(tail, Completion::AllowPending)
         .and_then(|r| r.units.last().copied())
         .unwrap_or_else(|| usize::from(!raw.is_empty()))
 }
@@ -396,6 +400,11 @@ mod tests {
 
     #[test]
     fn last_unit_follows_syllables() {
+        for mark in ['.', ',', '!', '?', '。', '、', '！', '？'] {
+            assert_eq!(last_unit_len(&format!("sou{mark}kisha")), 3);
+            assert_eq!(last_unit_len(&format!("sou{mark}ky")), 2);
+            assert_eq!(last_unit_len(&format!("sou{mark}")), 1);
+        }
         assert_eq!(last_unit_len("kisha"), 3);
         assert_eq!(last_unit_len("kak"), 1);
         assert_eq!(last_unit_len("kyouha"), 2);
