@@ -259,6 +259,32 @@ fn session_uses_server_id_and_starts_in_hiragana() {
 }
 
 #[test]
+fn duplicate_live_server_id_does_not_reconfigure_the_original_session() {
+    let (mut engine, transport, original) = session("duplicate-id");
+    transport.take();
+    engine.set_context(original, "前", "後").unwrap();
+    transport.reply(Output {
+        id: Some(91),
+        ..Output::default()
+    });
+
+    assert!(matches!(
+        engine.create_session(),
+        Err(EngineError::Protocol(_))
+    ));
+    let requests = transport.take();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].r#type(), CommandType::CreateSession);
+
+    engine.send_key(original, 'a'.into()).unwrap();
+    let requests = transport.take();
+    assert_eq!(requests[0].id, Some(91));
+    let context = requests[0].context.as_ref().unwrap();
+    assert_eq!(context.preceding_text.as_deref(), Some("前"));
+    assert_eq!(context.following_text.as_deref(), Some("後"));
+}
+
+#[test]
 fn context_is_isolated_and_empty_text_removes_it() {
     let (mut engine, transport, a) = session("context");
     transport.reply(Output {
