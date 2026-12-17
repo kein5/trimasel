@@ -576,15 +576,18 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
         if letters.is_empty() {
             return;
         }
-        let completion = if last {
+        let (lead, core, trail) = syntax::trim_edges(letters);
+        out.push_str(lead);
+        let completion = if last && trail.is_empty() {
             completion_for(stage)
         } else {
             Completion::Complete
         };
-        match romaji::read(letters, completion) {
+        match romaji::read(core, completion) {
             Some(r) => out.push_str(&r.kana),
-            None => out.push_str(letters),
+            None => out.push_str(core),
         }
+        out.push_str(trail);
         letters.clear();
     };
     for c in run.text.chars() {
