@@ -331,12 +331,18 @@ fn stopping_the_server_closes_the_session_and_connections() {
     let client = connect(&rt, true);
     hello(&client, "astarot-test");
     open(&client, "s1", "");
+    rt.host().key('a'.into());
+    assert!(matches!(
+        client.recv(WAIT).unwrap(),
+        ServerMessage::CompositionUpdate(_)
+    ));
     let endpoint = rt.endpoint().to_owned();
     rt.stop();
     assert!(matches!(
         client.recv(WAIT).unwrap(),
         ServerMessage::KeyboardClosed(KeyboardClosed {
             reason: CloseReason::UserDismissed,
+            has_draft: false,
             ..
         })
     ));
