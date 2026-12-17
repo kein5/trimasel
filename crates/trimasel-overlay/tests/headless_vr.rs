@@ -561,6 +561,53 @@ fn shift_is_one_shot_and_double_press_locks() {
 }
 
 #[test]
+fn blocked_forwarded_space_can_be_sent_again() {
+    use trimasel_overlay::EmitterSink;
+    use trimasel_platform::{ControlKey, EmitError, TextEmitter};
+
+    struct RefuseOnce(bool);
+
+    impl TextEmitter for RefuseOnce {
+        fn emit_text(&mut self, text: &str) -> Result<(), EmitError> {
+            assert_eq!(text, " ");
+            if std::mem::take(&mut self.0) {
+                return Err(EmitError::Blocked {
+                    inserted: 0,
+                    total: 2,
+                    delivered_bytes: 0,
+                    os_code: 5,
+                });
+            }
+            Ok(())
+        }
+
+        fn emit_control(&mut self, _: ControlKey) -> Result<(), EmitError> {
+            panic!("expected a printable space")
+        }
+    }
+
+    let (engine, calls) = FakeEngine::new();
+    let controller = KeyboardController::new(
+        EngineHost::ready(Box::new(engine)),
+        Box::new(EmitterSink::new(RefuseOnce(true))),
+    );
+    let mut rig = Rig::with_controller(
+        Settings::default(),
+        None,
+        controller,
+        Default::default(),
+        calls,
+    );
+    rig.click(Hand::Right, rig.kind(KeyKind::Space));
+    assert_eq!(rig.app.controller().undelivered(), " ");
+    rig.click(Hand::Right, Target::PanelButton(0));
+    assert_eq!(rig.app.controller().undelivered(), "");
+    let view = rig.app.shown_view().unwrap();
+    assert!(view.panel.is_none());
+    assert_eq!(view.preview.context, " ");
+}
+
+#[test]
 fn enter_without_composition_goes_to_the_target_field() {
     let mut rig = Rig::new();
     rig.click(Hand::Right, rig.key('h'));
