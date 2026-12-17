@@ -737,6 +737,35 @@ fn an_application_field_gets_the_keys_over_the_local_endpoint() {
 }
 
 #[test]
+fn private_typing_in_a_field_clears_the_saved_generic_context() {
+    let mut w = Wired::with_server();
+    w.type_keys("ame \n");
+    assert_eq!(w.view().preview.context, "雨");
+
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+    assert!(w.view().private);
+
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s1".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    w.until("Generic mode", |w| {
+        w.rig.app.controller().remote_field().is_none()
+    });
+    assert!(w.view().private);
+    assert!(w.view().preview.context.is_empty());
+}
+
+#[test]
 fn the_word_choice_learned_in_a_field_applies_everywhere() {
     let mut w = Wired::with_server();
     let word_key = w.rig.kind(KeyKind::WordOverride);
