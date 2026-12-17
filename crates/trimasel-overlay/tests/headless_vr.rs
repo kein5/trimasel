@@ -104,6 +104,21 @@ fn hover_enter_gives_light_pulse() {
 }
 
 #[test]
+fn zero_amplitude_mutes_only_the_selected_pulse() {
+    for (hover, press, expected_us) in [(0.0, 0.5, 1500), (0.15, 0.0, 300)] {
+        let mut settings = Settings::default();
+        settings.haptics.hover_amplitude = hover;
+        settings.haptics.press_amplitude = press;
+        let mut rig = Rig::with(settings, None, FakeEngine::new());
+        rig.backend().haptics.clear();
+        rig.click(Hand::Right, rig.key('g'));
+        let pulses = &rig.backend().haptics;
+        assert_eq!(pulses.len(), 1, "{pulses:?}");
+        assert_eq!(pulses[0].1.duration, Duration::from_micros(expected_us));
+    }
+}
+
+#[test]
 fn drifting_beyond_cancel_margin_never_fires_the_neighbor() {
     let mut rig = Rig::new();
     let g = rig.key('g');
