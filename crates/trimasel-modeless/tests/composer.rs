@@ -322,6 +322,16 @@ fn backspace_removes_a_romaji_unit_after_a_number() {
         assert_eq!(st.preedit.text(), number, "{raw}");
         assert_eq!(st.language, Some(TokenLanguage::English), "{raw}");
     }
+
+    let (mut c, _) = composer();
+    type_keys(&mut c, "3jika");
+    let st = press(&mut c, Key::Backspace);
+    assert!(
+        st.candidates
+            .iter()
+            .any(|candidate| candidate.text == "3ji")
+    );
+    assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "3");
 }
 
 #[test]
