@@ -629,16 +629,19 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
         // history (conversion ranking) and the user prediction history.
         // Mozkey's Zenz feedback store stays off by default (Issue #5) and
         // is not reachable through these commands.
-        for kind in [
-            input::CommandType::ClearUserHistory,
-            input::CommandType::ClearUserPrediction,
-        ] {
-            self.call(&Input {
-                r#type: kind as i32,
-                ..Input::default()
-            })?;
-        }
-        Ok(())
+        let history = match self.call(&Input {
+            r#type: input::CommandType::ClearUserHistory as i32,
+            ..Input::default()
+        }) {
+            Ok(_) => Ok(()),
+            Err(e @ EngineError::Rejected(_)) => Err(e),
+            Err(e) => return Err(e),
+        };
+        self.call(&Input {
+            r#type: input::CommandType::ClearUserPrediction as i32,
+            ..Input::default()
+        })?;
+        history
     }
 }
 
