@@ -412,6 +412,23 @@ fn click_outside_does_not_close_unless_enabled() {
 }
 
 #[test]
+fn dashboard_resume_with_a_partial_pull_waits_for_release() {
+    let mut rig = Rig::new();
+    let hand = Hand::Right;
+    let g = rig.key('g');
+    rig.aim(hand, g);
+    rig.backend().frame.dashboard_visible = true;
+    rig.ticks(2);
+    rig.backend().frame.dashboard_visible = false;
+    rig.trigger(hand, 0.55);
+    rig.trigger(hand, 1.0);
+    rig.trigger(hand, 0.0);
+    assert_eq!(rig.typed(), "");
+    rig.click(hand, g);
+    assert_eq!(rig.typed(), "g");
+}
+
+#[test]
 fn dashboard_open_releases_presses_without_firing() {
     let mut rig = Rig::new();
     let g = rig.key('g');

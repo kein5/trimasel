@@ -187,7 +187,7 @@ impl LaserPointer {
         }
         let (rising, falling) = self.update_trigger(trigger);
         if !self.armed {
-            if !self.trigger_down {
+            if trigger <= self.config.release_threshold {
                 self.armed = true;
             }
             events.extend(self.update_hover(point, layout, ctx));
@@ -445,6 +445,19 @@ mod tests {
         r.step(0, Some(p), 0.0);
         r.step(0, Some(p), 1.0);
         assert_eq!(r.step(150, Some(p), 0.0), vec![LaserEvent::Activate(bs)]);
+    }
+
+    #[test]
+    fn resuming_from_idle_requires_reaching_the_release_threshold() {
+        let mut r = Rig::new();
+        let g = r.key('g');
+        let p = Some(r.center(g));
+        assert_eq!(r.laser.suspend(), None);
+        assert_eq!(r.step(0, p, 0.55), vec![LaserEvent::HoverEnter(g)]);
+        assert!(r.step(10, p, 1.0).is_empty());
+        assert!(r.step(20, p, 0.40).is_empty());
+        assert_eq!(r.step(30, p, 1.0), vec![LaserEvent::Pressed(g)]);
+        assert_eq!(r.step(40, p, 0.0), vec![LaserEvent::Activate(g)]);
     }
 
     #[test]
