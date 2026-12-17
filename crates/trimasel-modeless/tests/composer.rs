@@ -435,6 +435,31 @@ fn committed_text_becomes_context_for_the_engine() {
 }
 
 #[test]
+fn first_key_after_recovery_uses_the_latest_field_context() {
+    let primary = FakeEngine::default();
+    let resilient = ResilientEngine::new(
+        Box::new(primary.clone()),
+        RestartPolicy {
+            backoff: vec![Duration::ZERO],
+        },
+    );
+    let mut c = ModelessComposer::new(resilient, OverrideStore::in_memory());
+    c.engine_mut().start().unwrap();
+    c.set_context("旧", "文");
+    type_keys(&mut c, "k");
+    primary.up.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(type_keys(&mut c, "a").0, "ka");
+
+    c.set_context("新", "続き");
+    let (_, state) = type_keys(&mut c, "k");
+    assert!(!state.is_idle());
+    assert_eq!(
+        primary.log.lock().unwrap().contexts,
+        [("旧".into(), "文".into()), ("新".into(), "続き".into())]
+    );
+}
+
+#[test]
 fn degraded_engine_never_drops_keys() {
     let primary = FakeEngine::default();
     let resilient = ResilientEngine::new(
