@@ -164,13 +164,7 @@ impl VrBackend for MockVrBackend {
     }
 
     fn set_texture(&mut self, id: OverlayId, texture: &Texture<'_>) -> Result<(), VrError> {
-        let expected = texture.width as usize * texture.height as usize * 4;
-        if texture.rgba.len() != expected {
-            return Err(VrError::Overlay(format!(
-                "texture has {} bytes, expected {expected}",
-                texture.rgba.len()
-            )));
-        }
+        texture.validate()?;
         let o = self.get(id)?;
         o.texture_size = Some((texture.width, texture.height));
         o.texture.clear();
@@ -294,6 +288,18 @@ mod tests {
         };
         vr.set_texture(id, &image).unwrap();
         let before = vr.overlay(id).clone();
+        for (width, height) in [(1 << 31, 1 << 31), (0, 1), (1, 0)] {
+            let invalid = Texture {
+                width,
+                height,
+                rgba: &[],
+            };
+            assert!(matches!(
+                vr.set_texture(id, &invalid),
+                Err(VrError::Overlay(_))
+            ));
+            assert_eq!(vr.overlay(id), &before);
+        }
         for rgba in [&[1; 7][..], &[1; 9][..]] {
             assert!(vr.set_texture(id, &Texture { rgba, ..image }).is_err());
             assert_eq!(vr.overlay(id), &before);
