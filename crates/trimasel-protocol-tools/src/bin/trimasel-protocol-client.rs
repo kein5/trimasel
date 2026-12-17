@@ -197,6 +197,21 @@ fn demo(
             anchor_pose: None,
         }),
     )?;
+    match recv(client, timeout)? {
+        ServerMessage::KeyboardOpened(k) if k.session_id == session_id => {}
+        ServerMessage::KeyboardOpened(_) => {
+            return Err("keyboard_opened for a different session".into());
+        }
+        ServerMessage::Error(e) => {
+            return Err(format!("open_keyboard failed: {:?}: {}", e.code, e.message));
+        }
+        other => {
+            return Err(format!(
+                "expected keyboard_opened, got {}",
+                other.type_name()
+            ));
+        }
+    }
     println!("type on TRIMASEL's keyboard now");
     let refuse = args.flag("refuse");
     let mut text_commits = 0usize;
