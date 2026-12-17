@@ -423,14 +423,12 @@ impl OpenVrBackend {
         pose: ffi::TrackedDevicePose,
         state: Option<ffi::ControllerState>,
     ) -> ControllerSample {
-        let (pressed, axis) = if let Some(state) = state {
-            // Copy out of a possibly packed struct before use.
-            let pressed = state.button_pressed;
-            let axis = state.axis;
-            (pressed, axis)
-        } else {
-            (0, [ffi::ControllerAxis::default(); 5])
+        let Some(state) = state else {
+            return ControllerSample::default();
         };
+        // Copy out of a possibly packed struct before use.
+        let pressed = state.button_pressed;
+        let axis = state.axis;
         let bit = |b: u32| pressed & (1u64 << b) != 0;
         let analog = axis[ffi::TRIGGER_AXIS].x;
         let trigger = if bit(ffi::BUTTON_TRIGGER) {
@@ -652,6 +650,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tracking_matrix_keeps_translation_and_forward_axis() {
+        let matrix = ffi::HmdMatrix34 {
+            m: [
+                [0.0, 0.0, 1.0, 0.5],
+                [0.0, 1.0, 0.0, 1.6],
+                [-1.0, 0.0, 0.0, -2.0],
+            ],
+        };
+        let pose = mat_to_pose(&matrix);
+        assert_eq!(pose.position(), Vec3::new(0.5, 1.6, -2.0));
+        assert_eq!(pose.forward(), Vec3::new(-1.0, 0.0, 0.0));
+        assert_eq!(pose_to_mat(&pose).m, matrix.m);
+    }
+
+    #[test]
     fn failed_controller_read_is_not_a_trigger_release() {
         let pose = ffi::TrackedDevicePose {
             device_is_connected: true,
@@ -668,20 +681,5 @@ mod tests {
             OpenVrBackend::controller_sample(pose, None),
             ControllerSample::default()
         );
-    }
-
-    #[test]
-    fn tracking_matrix_keeps_translation_and_forward_axis() {
-        let matrix = ffi::HmdMatrix34 {
-            m: [
-                [0.0, 0.0, 1.0, 0.5],
-                [0.0, 1.0, 0.0, 1.6],
-                [-1.0, 0.0, 0.0, -2.0],
-            ],
-        };
-        let pose = mat_to_pose(&matrix);
-        assert_eq!(pose.position(), Vec3::new(0.5, 1.6, -2.0));
-        assert_eq!(pose.forward(), Vec3::new(-1.0, 0.0, 0.0));
-        assert_eq!(pose_to_mat(&pose).m, matrix.m);
     }
 }
