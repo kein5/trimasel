@@ -347,9 +347,19 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
         let outer = self.outer(session)?;
         outer.preceding = preceding_text.to_owned();
         outer.following = following_text.to_owned();
+        // New primary sessions replay nonempty context, including after a scheduled restart.
+        let reuse_primary = outer.primary.is_some()
+            && self.is_primary_active()
+            && self.session_generation.get(&session.0) == Some(&self.primary_generation);
         self.route(
             session,
-            |e, h| e.set_context(h, preceding_text, following_text),
+            |e, h| {
+                if reuse_primary || (preceding_text.is_empty() && following_text.is_empty()) {
+                    e.set_context(h, preceding_text, following_text)
+                } else {
+                    Ok(())
+                }
+            },
             |_, _| Ok(()),
         )
     }
@@ -452,6 +462,7 @@ mod tests {
     struct Switch {
         up: Arc<Mutex<bool>>,
         starts: Arc<AtomicU32>,
+        context_calls: Arc<AtomicU32>,
         allow_start: Arc<Mutex<bool>>,
         clears: Arc<AtomicU32>,
     }
@@ -501,6 +512,7 @@ mod tests {
             preceding: &str,
             following: &str,
         ) -> EngineResult<()> {
+            self.sw.context_calls.fetch_add(1, Ordering::SeqCst);
             self.up()?;
             self.contexts
                 .insert(session.0, (preceding.into(), following.into()));
@@ -620,6 +632,31 @@ mod tests {
             engine.send_key(s, 'e'.into()).unwrap().committed.as_deref(),
             Some("jp:Char('e')")
         );
+    }
+
+    #[test]
+    fn each_context_update_reaches_the_primary_once() {
+        let (mut engine, sw, clock) = setup();
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "前", "").unwrap();
+        assert_eq!(sw.context_calls.load(Ordering::SeqCst), 1);
+        engine.set_context(s, "", "").unwrap();
+        assert_eq!(sw.context_calls.load(Ordering::SeqCst), 2);
+
+        engine.restart_now().unwrap();
+        engine.set_context(s, "", "後").unwrap();
+        let out = engine.send_key(s, 'a'.into()).unwrap();
+        assert_eq!(out.committed.as_deref(), Some("jp:Char('a')後"));
+        assert_eq!(sw.context_calls.load(Ordering::SeqCst), 3);
+
+        *sw.up.lock().unwrap() = false;
+        engine.send_key(s, 'b'.into()).unwrap();
+        clock.advance(Duration::from_millis(250));
+        engine.set_context(s, "復帰", "").unwrap();
+        let out = engine.send_key(s, 'c'.into()).unwrap();
+        assert_eq!(out.committed.as_deref(), Some("復帰jp:Char('c')"));
+        assert_eq!(sw.context_calls.load(Ordering::SeqCst), 4);
     }
 
     #[test]
