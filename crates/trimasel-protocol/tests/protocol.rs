@@ -575,6 +575,33 @@ fn enter_outside_a_composition_submits_or_inserts_a_newline() {
 }
 
 #[test]
+fn send_waits_for_the_pending_composition_to_commit() {
+    use trimasel_conversion::{ConversionEngine, EngineAction};
+
+    for stopped in [false, true] {
+        let mut h = Harness::new();
+        h.client(1, "astarot");
+        h.open(1, "s1", "chat");
+        h.type_text("draft");
+        if stopped {
+            h.server.engine_mut().stop();
+        } else {
+            let EngineCall::CreateSession(session) = h.calls()[0] else {
+                panic!("expected a session");
+            };
+            h.server
+                .engine_mut()
+                .send_action(session, EngineAction::Revert)
+                .unwrap();
+        }
+
+        let out = h.server.submit();
+        assert!(commits(&out).is_empty(), "stopped={stopped}: {out:?}");
+        assert_eq!(h.server.active_state().unwrap().preedit.text(), "draft");
+    }
+}
+
+#[test]
 fn submit_can_keep_the_keyboard_open() {
     let mut h = Harness::with(ServerConfig {
         close_on_submit: false,
