@@ -48,7 +48,7 @@ impl Inner {
         let generation = self.generation;
         let outer = self
             .sessions
-            .get(&session.0)
+            .get_mut(&session.0)
             .ok_or(EngineError::UnknownSession(session))?;
         if let Some((g, h)) = outer.inner
             && g == generation
@@ -56,21 +56,21 @@ impl Inner {
             return Ok(h);
         }
         let h = self.engine.create_session()?;
-        let outer = self
-            .sessions
-            .get_mut(&session.0)
-            .ok_or(EngineError::UnknownSession(session))?;
+        let setup = (|| {
+            if outer.hint != FieldHint::default() {
+                self.engine.set_field_hint(h, outer.hint)?;
+            }
+            if !outer.preceding.is_empty() || !outer.following.is_empty() {
+                self.engine
+                    .set_context(h, &outer.preceding, &outer.following)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = setup {
+            let _ = self.engine.delete_session(h);
+            return Err(error);
+        }
         outer.inner = Some((generation, h));
-        // The new session knows nothing yet; give it the field's kind and
-        // context again. A failure here shows up on the call that follows.
-        let (preceding, following, hint) =
-            (outer.preceding.clone(), outer.following.clone(), outer.hint);
-        if hint != FieldHint::default() {
-            let _ = self.engine.set_field_hint(h, hint);
-        }
-        if !preceding.is_empty() || !following.is_empty() {
-            let _ = self.engine.set_context(h, &preceding, &following);
-        }
         Ok(h)
     }
 
