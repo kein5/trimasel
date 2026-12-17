@@ -148,6 +148,7 @@ impl VrBackend for MockVrBackend {
         if self.overlays.values().any(|o| o.spec.key == spec.key) {
             return Err(VrError::Overlay(format!("duplicate key {}", spec.key)));
         }
+        OverlaySpec::validate_width(spec.width_m)?;
         self.next_id += 1;
         self.overlays.insert(
             self.next_id,
@@ -180,7 +181,9 @@ impl VrBackend for MockVrBackend {
     }
 
     fn set_width(&mut self, id: OverlayId, width_m: f32) -> Result<(), VrError> {
-        self.get(id)?.width_m = width_m;
+        let overlay = self.get(id)?;
+        OverlaySpec::validate_width(width_m)?;
+        overlay.width_m = width_m;
         Ok(())
     }
 
