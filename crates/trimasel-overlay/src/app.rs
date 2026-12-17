@@ -610,7 +610,7 @@ impl<B: VrBackend> OverlayApp<B> {
                         }
                         LaserEvent::Cancelled(_) => {}
                         LaserEvent::PressedOutside => {
-                            if self.settings.laser.dismiss_on_outside_click {
+                            if ray.is_some() && self.settings.laser.dismiss_on_outside_click {
                                 commands.push(AppCommand::Close);
                             }
                         }

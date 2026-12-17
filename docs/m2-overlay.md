@@ -33,7 +33,7 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 - Hover is sticky for 12 px around the hovered element, so the highlight does not flicker on a boundary.
 - `Backspace`, `←`, and `→` repeat after 400 ms, then every 70 ms (at most two repeats per frame, so a stalled frame cannot delete a burst). A short press fires once on release. Letter keys never repeat.
 - Haptics: 300 µs on hover enter, 1500 µs on press. The OpenVR legacy pulse has no amplitude control; the amplitude setting is kept for backends that have one.
-- Pulling the trigger while pointing away from the keyboard does nothing unless `dismiss_on_outside_click` is on (off by default).
+- Enable `dismiss_on_outside_click` (off by default) to close the keyboard by pointing outside it and pulling the trigger. If tracking is lost when you pull, the keyboard stays open. Release and pull again after tracking returns.
 
 ### 3.2 Keyboard and composition (design Sections 3.4 and 3.5)
 
@@ -265,7 +265,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 - ホバーは要素の周囲 12 px まで維持するので、境界で強調表示がちらつきません。
 - `Backspace`、`←`、`→` は 400 ms 後から 70 ms ごとにリピートします（1フレームに最大2回。フレームが詰まっても一気に削除しません）。短い押下は離したときに1回だけ発火します。文字キーはリピートしません。
 - 触覚振動はホバー時 300 µs、押下時 1500 µs です。OpenVR の従来方式の振動は強さを指定できないため、強さの設定は対応するバックエンド向けに残しています。
-- キーボード以外を指してトリガーを引いても、`dismiss_on_outside_click` を有効にしない限り何も起きません（既定は無効）。
+- `dismiss_on_outside_click`（既定は無効）を有効にすると、キーボードの外を指してトリガーを引くだけで閉じられます。追跡が途切れた状態で引いても閉じません。追跡が戻ってからトリガーを引き直してください。
 
 ### 3.2 キーボードと変換中文字列（設計書 3.4節、3.5節）
 
