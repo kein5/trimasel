@@ -338,12 +338,6 @@ impl std::fmt::Debug for SinkBox {
     }
 }
 
-fn candidate_texts(list: &Option<CandidateList>) -> Vec<&str> {
-    list.as_ref()
-        .map(|l| l.candidates.iter().map(|c| c.text.as_str()).collect())
-        .unwrap_or_default()
-}
-
 impl KeyboardController {
     pub fn new(host: EngineHost, sink: Box<dyn OutputSink>) -> Self {
         Self {
@@ -1077,10 +1071,7 @@ impl KeyboardController {
             self.schedule_async(now);
         }
         // Hover-lock: keep the list under the laser still.
-        if candidate_texts(&self.shown) != candidate_texts(&self.state.candidates)
-            || self.shown.as_ref().map(|l| l.focused)
-                != self.state.candidates.as_ref().map(|l| l.focused)
-        {
+        if self.shown != self.state.candidates {
             let since = *self.frozen_since.get_or_insert(now);
             let expired = now.saturating_duration_since(since) >= HOVER_LOCK_MAX;
             if !candidates_hovered || expired {
