@@ -54,6 +54,33 @@ fn failed_save_removes_temporary_history_and_allows_retry() {
 }
 
 #[test]
+fn saved_choice_numbers_default_only_when_absent() {
+    let path = fake::temp_dir("store-numbers").join("overrides.json");
+    let document = |fields: &str| {
+        format!(
+            r#"{{"format":"trimasel-overrides","version":1,"entries":[{{"token":"kana","prefer":"english"{fields}}}]}}"#
+        )
+    };
+    std::fs::write(&path, document("")).unwrap();
+    let entry = OverrideStore::open(&path).unwrap().get("kana").unwrap();
+    assert_eq!((entry.count, entry.seq), (1, 0));
+
+    for field in ["count", "seq"] {
+        for value in ["-1", "1.5", "null", r#""2""#, "18446744073709551616"] {
+            let body = document(&format!(r#","{field}":{value}"#));
+            std::fs::write(&path, &body).unwrap();
+            let err = OverrideStore::open(&path).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::InvalidData,
+                "{field}={value}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+        }
+    }
+}
+
+#[test]
 fn recording_after_the_largest_sequence_preserves_eviction_order() {
     let path = fake::temp_dir("store-sequence").join("overrides.json");
     std::fs::write(
