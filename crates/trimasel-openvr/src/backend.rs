@@ -432,22 +432,29 @@ impl OpenVrBackend {
         };
         let bit = |b: u32| pressed & (1u64 << b) != 0;
         let analog = axis[ffi::TRIGGER_AXIS].x;
-        let trigger = if bit(ffi::BUTTON_TRIGGER) {
-            analog.max(1.0)
-        } else if analog.is_finite() {
-            analog.clamp(0.0, 1.0)
-        } else {
-            0.0
+        let Some(trigger) = trigger_pull(analog, bit(ffi::BUTTON_TRIGGER)) else {
+            return ControllerSample::default();
         };
         ControllerSample {
             connected: pose.device_is_connected,
             aim: (pose.pose_is_valid && pose.device_is_connected)
                 .then(|| mat_to_pose(&pose.device_to_absolute_tracking))
                 .filter(Pose::is_finite),
-            trigger: trigger.min(1.0),
+            trigger,
             grip: bit(ffi::BUTTON_GRIP),
         }
     }
+}
+
+fn trigger_pull(analog: f32, pressed: bool) -> Option<f32> {
+    let trigger = if pressed {
+        analog.max(1.0)
+    } else if analog.is_finite() {
+        analog.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    Some(trigger.min(1.0))
 }
 
 impl VrBackend for OpenVrBackend {
@@ -649,6 +656,17 @@ impl Drop for OpenVrBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_trigger_axis_does_not_report_a_release() {
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(trigger_pull(invalid, false), None);
+            assert_eq!(trigger_pull(invalid, true), Some(1.0));
+        }
+        assert_eq!(trigger_pull(0.0, false), Some(0.0));
+        assert_eq!(trigger_pull(0.5, false), Some(0.5));
+        assert_eq!(trigger_pull(1.2, false), Some(1.0));
+    }
 
     #[test]
     fn relative_library_path_is_rejected_before_loading() {
