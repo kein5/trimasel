@@ -361,10 +361,18 @@ fn close_keeps_draft_and_launcher_reopens_it() {
         Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
     let geometry_ok = rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]);
     assert!(geometry_ok);
+    rig.backend().frame.hmd = None;
     rig.trigger(Hand::Right, 1.0);
     assert!(rig.app.is_visible());
+    let recovered = Pose::from_yaw(-1.0, Vec3::new(-0.4, 1.6, 0.5));
+    rig.backend().frame.hmd = Some(recovered);
     rig.trigger(Hand::Right, 0.0);
     rig.ticks(2);
+    let pose = rig.backend().overlay(kb).pose.unwrap();
+    let local = level_head(&recovered)
+        .inverse()
+        .transform_point(pose.position());
+    assert!(local.z < -0.6 && local.x.abs() < 1e-3, "{local:?}");
     let view = rig.app.shown_view().unwrap().clone();
     assert!(view.draft_kept, "draft chip shows");
     assert_eq!(rig.preedit(), "ka");
