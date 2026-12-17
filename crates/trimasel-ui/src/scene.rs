@@ -584,7 +584,11 @@ impl Builder<'_> {
         let mut chars = candidate.text.chars().peekable();
         for row in 0..rows {
             let mut line: String = chars.by_ref().take(count.div_ceil(rows)).collect();
-            while let Some(mark) = chars.next_if(|&c| matches!(c, '\u{3099}' | '\u{309a}')) {
+            while let Some(mark) = chars.next_if(|&c| {
+                matches!(c, '\u{3099}' | '\u{309a}')
+                    || (matches!(c, '\u{ff9e}' | '\u{ff9f}')
+                        && matches!(line.chars().next_back(), Some('\u{ff66}'..='\u{ff9d}')))
+            }) {
                 line.push(mark);
             }
             self.text(
