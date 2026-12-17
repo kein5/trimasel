@@ -452,6 +452,30 @@ fn close_keeps_draft_and_launcher_reopens_it() {
 }
 
 #[test]
+fn reconnecting_with_a_held_trigger_does_not_reopen_the_keyboard() {
+    let mut rig = Rig::new();
+    rig.click(Hand::Right, Target::Close);
+    let launcher = rig.app.launcher_overlay();
+    let lp = rig.backend().overlay(launcher).pose.unwrap();
+    rig.backend().frame.controllers[1].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+
+    rig.backend().frame.controllers[1].connected = false;
+    rig.trigger(Hand::Right, 0.0);
+    rig.backend().frame.controllers[1].connected = true;
+    rig.trigger(Hand::Right, 1.0);
+    assert!(!rig.app.is_visible());
+    rig.trigger(Hand::Right, 0.5);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(!rig.app.is_visible());
+
+    rig.trigger(Hand::Right, 0.4);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+}
+
+#[test]
 fn click_outside_does_not_close_unless_enabled() {
     let mut rig = Rig::new();
     rig.backend().aim_away(Hand::Right);
