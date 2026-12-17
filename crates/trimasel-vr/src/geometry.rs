@@ -59,7 +59,11 @@ impl OverlayGeometry {
     /// Intersects `ray` with the front side of the surface.
     pub fn intersect(&self, ray: &Ray) -> Option<Hit> {
         let height = self.height_m();
-        if !self.width_m.is_finite() || self.width_m <= 0.0 || !height.is_finite() || height <= 0.0
+        if !self.width_m.is_finite()
+            || self.width_m <= 0.0
+            || !height.is_finite()
+            || height <= 0.0
+            || !self.curvature.is_finite()
         {
             return None;
         }
