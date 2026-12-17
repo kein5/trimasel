@@ -555,6 +555,10 @@ fn the_menu_switch_types_secrets_directly_and_remembers_nothing() {
         "earlier text is not shown next to a secret"
     );
 
+    let controller = w.rig.app.controller_mut();
+    controller.set_context("非公開");
+    assert!(controller.view().preview.context.is_empty());
+
     let calls = w.engine_calls();
     w.type_keys("kyouha");
     assert_eq!(w.sent(), "雨kyouha", "every key is typed as it is");
@@ -578,6 +582,11 @@ fn the_menu_switch_types_secrets_directly_and_remembers_nothing() {
     w.click(Target::MenuItem(0));
     w.click(Target::PanelButton(0));
     assert!(!w.view().private && w.view().panel.is_none());
+    let controller = w.rig.app.controller_mut();
+    assert!(controller.view().preview.context.is_empty());
+    let tail = "あ".repeat(24);
+    controller.set_context(&format!("前{tail}"));
+    assert_eq!(controller.view().preview.context, tail);
     w.type_keys("ame");
     assert_eq!(w.preedit(), "あめ");
 }
@@ -823,6 +832,8 @@ fn a_password_field_is_typed_directly_and_never_shown() {
     let v = w.view();
     assert!(v.private);
     assert_eq!(v.preview.context, "", "the field's text is not shown");
+    w.rig.app.controller_mut().set_context("secret");
+    assert!(w.rig.app.controller().view().preview.context.is_empty());
     let calls = w.engine_calls();
     w.type_keys("ka");
     let first = next_commit(&client);
