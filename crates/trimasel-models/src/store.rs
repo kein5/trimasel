@@ -468,6 +468,7 @@ impl ModelStore {
         let dest = self.model_path(spec);
         self.preflight_attribution(spec)?;
         fs::create_dir_all(&self.folder)?;
+        model_file_exists(&dest)?;
         let in_folder = source.parent().is_some_and(|parent| {
             let parent = if parent.as_os_str().is_empty() {
                 Path::new(".")
