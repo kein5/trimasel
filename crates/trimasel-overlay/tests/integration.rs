@@ -598,6 +598,43 @@ fn switching_to_private_typing_drops_the_open_composition() {
 }
 
 #[test]
+fn private_typing_in_a_field_drops_the_saved_generic_composition() {
+    let mut w = Wired::with_server();
+    w.type_keys("kyouha");
+    assert_eq!(w.preedit(), "きょうは");
+
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s1".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    w.until("Generic mode", |w| {
+        w.rig.app.controller().remote_field().is_none()
+    });
+    let v = w.view();
+    assert!(v.private);
+    assert!(v.preview.segments.is_empty());
+    assert!(v.candidates.is_empty() && !v.draft_kept);
+    assert_eq!(w.sent(), "");
+
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+    w.type_keys("ame");
+    assert_eq!(w.preedit(), "あめ");
+}
+
+#[test]
 fn learning_is_erased_from_the_menu_after_a_question() {
     let mut w = Wired::new();
     let word_key = w.rig.kind(KeyKind::WordOverride);
