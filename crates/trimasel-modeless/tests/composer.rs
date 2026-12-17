@@ -170,10 +170,12 @@ fn ambiguous_words_follow_the_word_before_context_punctuation() {
         ("こんにちは。 ", TokenLanguage::Japanese),
         ("... ", TokenLanguage::Japanese),
     ] {
-        let (mut c, _) = composer();
+        let (mut c, engine) = composer();
         c.set_context(context, "");
         let (_, st) = type_keys(&mut c, "no");
         assert_eq!(st.language, Some(expected), "{context}");
+        let log = engine.log.lock().unwrap();
+        assert_eq!(log.contexts.last().map(|(p, _)| p.as_str()), Some(context));
     }
 }
 

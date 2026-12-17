@@ -225,7 +225,10 @@ fn plain(c: char) -> KeyStroke {
 
 /// Language of the last word of `text`, if it is clearly one or the other.
 fn language_of_text(text: &str) -> Option<Language> {
-    let c = text.chars().rev().find(|c| !c.is_whitespace())?;
+    let c = text
+        .chars()
+        .rev()
+        .find(|&c| !c.is_whitespace() && !syntax::is_edge_punctuation(c))?;
     if c.is_ascii_alphanumeric() {
         Some(Language::English)
     } else if ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c) {
