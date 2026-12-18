@@ -16,9 +16,9 @@ fn start_with_zenz(
     dir: std::path::PathBuf,
     profile: &common::TestProfile,
 ) -> trimasel_mozc::WindowsMozcBackend {
-    let mut cfg = common::config(EngineFlavor::Mozkey, dir.clone(), profile);
+    let mut cfg = common::config(EngineFlavor::Mozkey, dir, profile);
     cfg.zenz = ZenzSettings {
-        enabled: dir.join("models").is_dir(),
+        enabled: cfg.zenz_model.is_some(),
         ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);

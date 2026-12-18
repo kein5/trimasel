@@ -6,7 +6,7 @@
   Copies only binaries that were built from source:
     - mozc_server.exe (built as mozc_server_win.exe), mozc_zenz_scorer.exe,
       and trimasel_mozc_launcher.exe from the Bazel output of TRIMASEL's
-      Mozkey fork (branch trimasel/v1.1.0), and
+      Mozkey fork (branch trimasel/v1.4.0), and
     - llama-server.exe from TRIMASEL's own llama.cpp build.
 
   Mozkey commits a prebuilt llama-server.exe and a Zenz GGUF model to its

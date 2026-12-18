@@ -410,10 +410,23 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
             trimasel_conversion::HistoryMode::Off => HistoryLearningLevel::NoHistory,
         } as i32);
         if self.config.flavor == EngineFlavor::Mozkey {
+            // Mozkey enables spelling exceptions when the field is absent.
+            // TRIMASEL handles English input before sending keys to Mozkey.
+            config.enable_english_input_exceptions = Some(false);
+            config.auto_update_english_presets = Some(false);
+            config.enable_external_dictionary = Some(false);
+            // Use the fork's private default even with a migrated profile.
+            config.zenz_live_correction_pipe_name = None;
             // Mozkey turns live conversion, Zenz, and Zenz feedback learning
             // on when the fields are unset (config_handler.cc), so TRIMASEL
             // always sets them explicitly.
-            config.use_live_conversion = Some(z.live_conversion || z.enabled);
+            let live = z.live_conversion || z.enabled;
+            if live {
+                // Mozkey gives punctuation-triggered conversion priority
+                // over live conversion when both are set in an old profile.
+                config.use_auto_conversion = Some(false);
+            }
+            config.use_live_conversion = Some(live);
             config.use_zenz_live_correction = Some(z.enabled);
             config.use_zenz_feedback_learning = Some(z.feedback_learning);
             config.use_zenz_feedback_recording = Some(z.feedback_learning);

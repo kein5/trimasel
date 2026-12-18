@@ -52,6 +52,11 @@ pub fn exercise(e: &mut dyn ConversionEngine) {
     assert_eq!(st.committed.as_deref(), Some(pick.text.as_str()));
     assert!(st.is_idle(), "{st:?}");
 
+    // A repeated selection after commit must not insert the text again.
+    let repeated = e.commit_candidate(s, pick.id).unwrap();
+    assert!(repeated.committed.is_none());
+    assert!(repeated.is_idle());
+
     // Multi-segment conversion, focus move, and resize.
     type_text(e, s, "kyouhaiitenkidesu");
     let st = e.send_action(s, EngineAction::Convert).unwrap();
@@ -99,6 +104,14 @@ fn mozkey_conversion_flow() {
     let profile = common::TestProfile::new("flow");
     let mut engine = common::backend(EngineFlavor::Mozkey, dir, &profile);
     engine.start().expect("start");
+    // Check what the server persisted after applying its own defaults.
+    use prost::Message;
+    use trimasel_mozc::proto::mozc::config::Config;
+    let bytes = std::fs::read(profile.0.join("config1.db")).unwrap();
+    let config = Config::decode(bytes.as_slice()).unwrap();
+    assert_eq!(config.enable_english_input_exceptions, Some(false));
+    assert_eq!(config.auto_update_english_presets, Some(false));
+    assert_eq!(config.enable_external_dictionary, Some(false));
     exercise(&mut engine);
     engine.stop();
 }

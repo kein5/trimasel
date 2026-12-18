@@ -86,7 +86,7 @@ When restoring the attribution, TRIMASEL removes any leftover attribution tempor
 
 ### 3.4 Where the conversion server finds the model
 
-Before building the scorer, run `pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src` once in a clean build checkout of `trimasel/v1.1.0` at `3177ca3`. This checks the source hash and changes model selection in `zenz_scorer/main.cc`. The release scorer reads only `TRIMASEL_MOZC_ZENZ_MODEL`. TRIMASEL removes inherited values, then sets the path after checking the file in `%LOCALAPPDATA%\trimasel\models`. Replacing the program folder preserves that file. The ZIP builder rejects scorers missing the variable name and apps missing the exact packaged notice. These checks detect stale builds. Confirm actual correction with the Windows conversion test.
+Before building the scorer, run `pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src` once in a clean build checkout of `trimasel/v1.4.0` at `5381ecda`. This checks the source hash and changes model selection in `zenz_scorer/main.cc`. The release scorer reads only `TRIMASEL_MOZC_ZENZ_MODEL`. TRIMASEL removes inherited values, then sets the path after checking the file in `%LOCALAPPDATA%\trimasel\models`. Replacing the program folder preserves that file. The ZIP builder rejects scorers missing the variable name and apps missing the exact packaged notice. These checks detect stale builds. Confirm actual correction with the Windows conversion test.
 
 ### 3.5 Wiring in `trimasel.exe`
 
@@ -130,9 +130,9 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <empty scratch folder>
 The ZIP check compares the complete delimited NOTICE in the app and checks required attributions even for test packages. Each remaining pending marker blocks release.
 
 1. Crates added by M2–M5 (resolved by M2 on 2026-12-01: every crate of M1 to M5 is listed with its notice; M3 added no third-party crate).
-2. Compare native Windows link actions with the [license ledger](design.md) and NOTICE §3. The Windows GNU build confirmed zero UI assets and no TLS library in llama-server (item 3).
-3. Build options of `llama-server.exe`: embedded web UI assets and a TLS library.
-4. Verify the [static runtime build](m1-conversion-core.md) on Windows before release.
+2. Windows x64 link inputs and imports matched the [license ledger](design.md) and NOTICE §3 on 2026-12-18.
+3. The MSVC build of `llama-server.exe` embedded zero UI assets and linked no TLS library.
+4. The [static runtime build](m1-conversion-core.md) passed Windows conversion tests. Check all five executables on each packaging run.
 5. `openvr_api.dll`, if M2 bundles it (resolved by M2 on 2026-12-01: it is loaded from the SteamVR installation and not bundled; the OpenVR SDK notice is in `NOTICE.md` Section 7.1 as a precaution).
 6. The English word list of M3 (resolved by M3 on 2026-12-01: the list was written for TRIMASEL under its MIT License and needs no separate notice).
 
@@ -233,7 +233,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 ### 3.4 変換サーバーがモデルを見つける場所
 
-スコアラーのビルド前に、`trimasel/v1.1.0` の `3177ca3` を取り出した未変更のビルド用作業ツリーで `pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src` を1回実行します。ソースのハッシュを照合し、`zenz_scorer/main.cc` のモデル選択を変更します。リリース版は `TRIMASEL_MOZC_ZENZ_MODEL` だけを読みます。TRIMASEL は引き継いだ値を消し、`%LOCALAPPDATA%\trimasel\models` で照合したファイルの場所を設定します。プログラムのフォルダーを置き換えてもモデルは残ります。古いビルドの混入を防ぐため、変数名を含まないスコアラーと、同梱する表記の全文を含まないアプリは ZIP 作成時に拒否します。実際の文脈補正は Windows の変換試験で確認します。
+スコアラーのビルド前に、`trimasel/v1.4.0` の `5381ecda` を取り出した未変更のビルド用作業ツリーで `pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src` を1回実行します。ソースのハッシュを照合し、`zenz_scorer/main.cc` のモデル選択を変更します。リリース版は `TRIMASEL_MOZC_ZENZ_MODEL` だけを読みます。TRIMASEL は引き継いだ値を消し、`%LOCALAPPDATA%\trimasel\models` で照合したファイルの場所を設定します。プログラムのフォルダーを置き換えてもモデルは残ります。古いビルドの混入を防ぐため、変数名を含まないスコアラーと、同梱する表記の全文を含まないアプリは ZIP 作成時に拒否します。実際の文脈補正は Windows の変換試験で確認します。
 
 ### 3.5 `trimasel.exe` での組み込み方
 
@@ -277,9 +277,9 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダ�
 ZIP 作成時にはアプリ内で開始と終了を明示した NOTICE の全文を照合し、試験用でも必須の帰属表示を確認します。確認待ちの印が1つでも残ると公開できません。
 
 1. M2〜M5 で追加されるクレート（2026-12-01 に M2 で解消。M1〜M5 のクレートはすべて表記とともに載せ済みで、M3 はサードパーティのクレートを追加していない）。
-2. Windows 実機のリンク入力を[台帳](design.md)と NOTICE 3節に照合する。次の3番は Windows GNU 版で UI 資産0件、TLS ライブラリなしを確認済み。
-3. `llama-server.exe` のビルド設定: Web UI の資産と TLS ライブラリの有無。
-4. 公開前に Windows で[静的リンク構成](m1-conversion-core.md)を検証する。
+2. 2026-12-18 に Windows x64 のリンク入力とインポートを[台帳](design.md)と NOTICE 3節に照合しました。
+3. MSVC 版の `llama-server.exe` は UI 資産0件で、TLS ライブラリをリンクしていません。
+4. [静的リンク構成](m1-conversion-core.md)で Windows の変換試験に合格しました。配布物の作成ごとに実行ファイル5本を確認します。
 5. M2 が同梱する場合の `openvr_api.dll`（2026-12-01 に M2 で解消。SteamVR のインストール先から読み込み、同梱しない。念のため OpenVR SDK の表記を `NOTICE.md` 7.1節に載せている）。
 6. M3 の英単語リスト（2026-12-01 に M3 で解消。TRIMASEL のために作成した MIT ライセンスのリストで、個別の表記は不要）。
 

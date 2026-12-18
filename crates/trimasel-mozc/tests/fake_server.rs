@@ -643,10 +643,41 @@ fn mozkey_enables_live_conversion_without_enabling_feedback() {
     assert_eq!(config.use_live_conversion, Some(true));
     assert_eq!(config.use_zenz_live_correction, Some(true));
     assert_eq!(config.zenz_live_correction_delay_msec, Some(u32::MAX));
+    assert_eq!(config.use_auto_conversion, Some(false));
+    assert_eq!(config.enable_english_input_exceptions, Some(false));
+    assert_eq!(config.auto_update_english_presets, Some(false));
+    assert_eq!(config.enable_external_dictionary, Some(false));
     assert_eq!(config.use_zenz_feedback_learning, Some(false));
     assert_eq!(config.use_zenz_feedback_recording, Some(false));
     assert_eq!(config.use_zenz_feedback_reuse, Some(false));
     assert_eq!(config.use_zenz_mozc_history_learning, Some(false));
+}
+
+#[test]
+fn mozkey_overrides_imported_dictionary_settings_and_scorer_pipe() {
+    let (mut engine, transport) = backend("imported-settings");
+    transport.reply(Output::default()); // startup ping
+    transport.reply(Output {
+        config: Some(Config {
+            enable_english_input_exceptions: Some(true),
+            auto_update_english_presets: Some(true),
+            enable_external_dictionary: Some(true),
+            zenz_live_correction_pipe_name: Some(r"\\.\pipe\mozc_zenz_scorer".into()),
+            ..Config::default()
+        }),
+        ..Output::default()
+    });
+    engine.start().unwrap();
+    let inputs = transport.take();
+    assert_eq!(inputs[2].r#type(), CommandType::SetConfig);
+    let config = inputs[2].config.as_ref().unwrap();
+    assert_eq!(config.enable_english_input_exceptions, Some(false));
+    assert_eq!(config.auto_update_english_presets, Some(false));
+    assert_eq!(config.enable_external_dictionary, Some(false));
+    assert_eq!(
+        config.zenz_live_correction_pipe_name(),
+        r"\\.\pipe\trimasel_mozc_zenz_scorer"
+    );
 }
 
 #[test]

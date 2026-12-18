@@ -82,9 +82,9 @@ fn desktop_ime_profiles_and_pipes_are_untouched() {
     let pipes_before = pipe_names();
 
     let profile = common::TestProfile::new("isolation");
-    let mut cfg = common::config(EngineFlavor::Mozkey, dir.clone(), &profile);
+    let mut cfg = common::config(EngineFlavor::Mozkey, dir, &profile);
     cfg.zenz = ZenzSettings {
-        enabled: dir.join("models").is_dir(),
+        enabled: cfg.zenz_model.is_some(),
         ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
@@ -254,9 +254,9 @@ fn conversion_makes_no_outbound_connections() {
     };
 
     let profile = common::TestProfile::new("network");
-    let mut cfg = common::config(EngineFlavor::Mozkey, dir.clone(), &profile);
+    let mut cfg = common::config(EngineFlavor::Mozkey, dir, &profile);
     cfg.zenz = ZenzSettings {
-        enabled: dir.join("models").is_dir(),
+        enabled: cfg.zenz_model.is_some(),
         ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
