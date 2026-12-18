@@ -51,6 +51,18 @@ pub struct Config {
     /// disable all suggestion temporally.
     #[prost(bool, optional, tag = "23", default = "false")]
     pub presentation_mode: ::core::option::Option<bool>,
+    #[prost(bool, optional, tag = "1060", default = "false")]
+    pub enable_english_input_exceptions: ::core::option::Option<bool>,
+    #[prost(message, repeated, tag = "1061")]
+    pub english_input_exceptions: ::prost::alloc::vec::Vec<
+        config::EnglishInputException,
+    >,
+    #[prost(bool, optional, tag = "1062", default = "true")]
+    pub auto_update_english_presets: ::core::option::Option<bool>,
+    #[prost(string, repeated, tag = "1063")]
+    pub suppressed_english_preset_ids: ::prost::alloc::vec::Vec<
+        ::prost::alloc::string::String,
+    >,
     /// Roman/Kana
     #[prost(
         enumeration = "config::PreeditMethod",
@@ -73,6 +85,45 @@ pub struct Config {
     /// custom roman table
     #[prost(bytes = "vec", optional, tag = "43")]
     pub custom_roman_table: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    /// Stable ID of a bundled romaji table preset. Empty means a manually
+    /// customized table or Mozc's default. The snapshot in custom_roman_table
+    /// is retained for compatibility; ConfigHandler resolves this ID to the
+    /// current bundled revision when loading settings.
+    #[prost(string, optional, tag = "1400", default = "")]
+    pub roman_table_preset_id: ::core::option::Option<::prost::alloc::string::String>,
+    /// Stable fingerprint of the saved snapshot. Detect external user edits and
+    /// fall back to custom mode rather than silently overwriting their table.
+    #[prost(fixed64, optional, tag = "1401")]
+    pub roman_table_preset_snapshot_hash: ::core::option::Option<u64>,
+    #[prost(message, repeated, tag = "1402")]
+    pub user_roman_table_presets: ::prost::alloc::vec::Vec<config::UserRomanTablePreset>,
+    #[prost(bool, optional, tag = "1403", default = "false")]
+    pub enable_simple_logical_layout: ::core::option::Option<bool>,
+    #[prost(message, repeated, tag = "1404")]
+    pub simple_logical_layout: ::prost::alloc::vec::Vec<
+        config::SimpleLogicalLayoutEntry,
+    >,
+    /// Empty selects the custom mapping above. A known ID selects a built-in
+    /// layout without overwriting the saved custom mapping. Unknown IDs are inert.
+    #[prost(string, optional, tag = "1405", default = "")]
+    pub simple_logical_layout_preset_id: ::core::option::Option<
+        ::prost::alloc::string::String,
+    >,
+    /// Read-only UTF-8 TSV file (reading TAB candidate).  The source remains
+    /// disabled unless the user explicitly opts in.  Never reuse these field IDs.
+    #[prost(bool, optional, tag = "1065", default = "false")]
+    pub enable_external_dictionary: ::core::option::Option<bool>,
+    #[prost(string, optional, tag = "1066", default = "")]
+    pub external_dictionary_path: ::core::option::Option<::prost::alloc::string::String>,
+    /// Ordered UTF-8 TSV sources. The legacy path stays as a fallback.
+    #[prost(string, repeated, tag = "1067")]
+    pub external_dictionary_paths: ::prost::alloc::vec::Vec<
+        ::prost::alloc::string::String,
+    >,
+    #[prost(message, repeated, tag = "1068")]
+    pub external_dictionary_source_options: ::prost::alloc::vec::Vec<
+        config::ExternalDictionarySourceOptions,
+    >,
     #[prost(
         enumeration = "config::PunctuationMethod",
         optional,
@@ -118,6 +169,11 @@ pub struct Config {
         default = "DefaultHistory"
     )]
     pub history_learning_level: ::core::option::Option<i32>,
+    /// Preserve already committed Mozc and Zenz learning when an immediate
+    /// Backspace, Undo, or similar cancellation follows the commit.  Text deletion
+    /// and preedit restoration are unaffected.  The existing behavior is default.
+    #[prost(bool, optional, tag = "1064", default = "false")]
+    pub preserve_learning_on_commit_undo: ::core::option::Option<bool>,
     #[prost(
         enumeration = "config::SelectionShortcut",
         optional,
@@ -153,8 +209,8 @@ pub struct Config {
     /// undefined enum type is not correctly handled.
     #[prost(uint32, optional, tag = "62", default = "13")]
     pub auto_conversion_key: ::core::option::Option<u32>,
-    /// Mozkey enables direct commit by default in ConfigHandler and initially
-    /// selects `、。？！「」`.
+    /// Mozkey disables direct commit by default in ConfigHandler but initially
+    /// selects `、。？！「」` for when the feature is enabled.
     #[prost(bool, optional, tag = "1001", default = "false")]
     pub use_direct_commit: ::core::option::Option<bool>,
     /// can't use DirectCommitKey as a type since
@@ -419,6 +475,10 @@ pub struct Config {
     /// Use mode indicator feature.
     #[prost(bool, optional, tag = "120", default = "true")]
     pub use_mode_indicator: ::core::option::Option<bool>,
+    /// Windows: also show the existing indicator on a new input focus.
+    /// The master use_mode_indicator switch takes precedence.
+    #[prost(bool, optional, tag = "1069", default = "true")]
+    pub use_mode_indicator_on_focus: ::core::option::Option<bool>,
     #[prost(
         enumeration = "config::WindowsModeIndicatorTheme",
         optional,
@@ -533,11 +593,11 @@ pub struct Config {
         config::RubyWindowColorPalette,
     >,
     /// Window corner radius. 0 means square corners.
-    #[prost(uint32, optional, tag = "142", default = "6")]
+    #[prost(uint32, optional, tag = "142", default = "13")]
     pub candidate_window_custom_corner_radius: ::core::option::Option<u32>,
-    #[prost(uint32, optional, tag = "143", default = "6")]
+    #[prost(uint32, optional, tag = "143", default = "9")]
     pub suggest_window_custom_corner_radius: ::core::option::Option<u32>,
-    #[prost(uint32, optional, tag = "144", default = "9")]
+    #[prost(uint32, optional, tag = "144", default = "16")]
     pub ruby_window_custom_corner_radius: ::core::option::Option<u32>,
     /// Candidate-like and ruby window size. 100 means the current default size.
     #[prost(uint32, optional, tag = "145", default = "100")]
@@ -587,7 +647,7 @@ pub struct Config {
     /// ruby_window_size_percent. Mozkey-specific fields use the 1000+ range.
     #[prost(uint32, optional, tag = "1020", default = "14")]
     pub ruby_window_horizontal_padding: ::core::option::Option<u32>,
-    #[prost(uint32, optional, tag = "1021", default = "6")]
+    #[prost(uint32, optional, tag = "1021", default = "4")]
     pub ruby_window_vertical_padding: ::core::option::Option<u32>,
     #[prost(uint32, optional, tag = "1022", default = "4")]
     pub ruby_window_composition_gap: ::core::option::Option<u32>,
@@ -612,6 +672,33 @@ pub struct Config {
     #[prost(string, optional, tag = "1049", default = "")]
     pub ruby_window_font_name: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(
+        enumeration = "config::RubyWindowPlacementMode",
+        optional,
+        tag = "1051",
+        default = "RubyWindowFollowPreedit"
+    )]
+    pub ruby_window_placement_mode: ::core::option::Option<i32>,
+    #[prost(uint32, optional, tag = "1052", default = "50")]
+    pub ruby_window_fixed_x_percent: ::core::option::Option<u32>,
+    #[prost(uint32, optional, tag = "1053", default = "50")]
+    pub ruby_window_fixed_y_percent: ::core::option::Option<u32>,
+    #[prost(int32, optional, tag = "1054", default = "0")]
+    pub ruby_window_fixed_offset_x: ::core::option::Option<i32>,
+    #[prost(int32, optional, tag = "1055", default = "0")]
+    pub ruby_window_fixed_offset_y: ::core::option::Option<i32>,
+    /// Maximum ruby width as a percentage of the active monitor's work area.
+    /// Used by the Windows and macOS fixed-mode renderers.
+    #[prost(uint32, optional, tag = "1056", default = "90")]
+    pub ruby_window_fixed_wrap_width_percent: ::core::option::Option<u32>,
+    #[prost(message, optional, tag = "1070")]
+    pub candidate_window_presentation: ::core::option::Option<
+        config::CandidatePresentation,
+    >,
+    #[prost(message, optional, tag = "1071")]
+    pub suggest_window_presentation: ::core::option::Option<
+        config::CandidatePresentation,
+    >,
+    #[prost(
         enumeration = "config::WindowsImeIconStyle",
         optional,
         tag = "163",
@@ -629,6 +716,146 @@ pub struct Config {
 }
 /// Nested message and enum types in `Config`.
 pub mod config {
+    /// Explicit English spelling exceptions. The bundled catalog is opt-in per
+    /// word via AUTO_ASCII / CANDIDATE_ONLY; the product enables the feature
+    /// for both new and existing profiles when unset. Explicit OFF is kept.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct EnglishInputException {
+        #[prost(string, optional, tag = "1")]
+        pub input: ::core::option::Option<::prost::alloc::string::String>,
+        #[prost(string, optional, tag = "2")]
+        pub preferred: ::core::option::Option<::prost::alloc::string::String>,
+        #[prost(
+            enumeration = "english_input_exception::Behavior",
+            optional,
+            tag = "3",
+            default = "AutoAscii"
+        )]
+        pub behavior: ::core::option::Option<i32>,
+        #[prost(bool, optional, tag = "4", default = "true")]
+        pub enabled: ::core::option::Option<bool>,
+        /// Immutable catalog identifier for untouched Mozkey-managed entries.
+        /// UI edits strip this value and record a suppression tombstone.
+        #[prost(string, optional, tag = "5")]
+        pub system_preset_id: ::core::option::Option<::prost::alloc::string::String>,
+    }
+    /// Nested message and enum types in `EnglishInputException`.
+    pub mod english_input_exception {
+        #[derive(
+            Clone,
+            Copy,
+            Debug,
+            PartialEq,
+            Eq,
+            Hash,
+            PartialOrd,
+            Ord,
+            ::prost::Enumeration
+        )]
+        #[repr(i32)]
+        pub enum Behavior {
+            AutoAscii = 0,
+            CandidateOnly = 1,
+        }
+        impl Behavior {
+            /// String value of the enum field names used in the ProtoBuf definition.
+            ///
+            /// The values are not transformed in any way and thus are considered stable
+            /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+            pub fn as_str_name(&self) -> &'static str {
+                match self {
+                    Self::AutoAscii => "AUTO_ASCII",
+                    Self::CandidateOnly => "CANDIDATE_ONLY",
+                }
+            }
+            /// Creates an enum from field names used in the ProtoBuf definition.
+            pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+                match value {
+                    "AUTO_ASCII" => Some(Self::AutoAscii),
+                    "CANDIDATE_ONLY" => Some(Self::CandidateOnly),
+                    _ => None,
+                }
+            }
+        }
+    }
+    /// User-created local romaji presets. Their identifiers are immutable; names
+    /// and contents may change only through the owner's explicit operations.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct UserRomanTablePreset {
+        #[prost(string, optional, tag = "1")]
+        pub id: ::core::option::Option<::prost::alloc::string::String>,
+        #[prost(string, optional, tag = "2")]
+        pub name: ::core::option::Option<::prost::alloc::string::String>,
+        #[prost(bytes = "vec", optional, tag = "3")]
+        pub table: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    }
+    /// Optional character-to-character remapping for desktop Roman input.
+    /// Source and target are unshifted ASCII character codes, not scan codes.
+    /// An absent entry preserves the incoming character. Disabling this feature
+    /// retains the mapping so that it can be re-enabled without losing edits.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct SimpleLogicalLayoutEntry {
+        #[prost(uint32, optional, tag = "1")]
+        pub source: ::core::option::Option<u32>,
+        #[prost(uint32, optional, tag = "2")]
+        pub target: ::core::option::Option<u32>,
+    }
+    /// Metadata keyed by path, not by the position in external_dictionary_paths.
+    /// The legacy path list remains authoritative for registration and ordering.
+    /// Missing metadata (including older configs) means exact matching only.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct ExternalDictionarySourceOptions {
+        #[prost(string, optional, tag = "1")]
+        pub path: ::core::option::Option<::prost::alloc::string::String>,
+        #[prost(string, optional, tag = "2")]
+        pub display_name: ::core::option::Option<::prost::alloc::string::String>,
+        #[prost(
+            enumeration = "external_dictionary_source_options::MatchMode",
+            optional,
+            tag = "3",
+            default = "Exact"
+        )]
+        pub match_mode: ::core::option::Option<i32>,
+    }
+    /// Nested message and enum types in `ExternalDictionarySourceOptions`.
+    pub mod external_dictionary_source_options {
+        #[derive(
+            Clone,
+            Copy,
+            Debug,
+            PartialEq,
+            Eq,
+            Hash,
+            PartialOrd,
+            Ord,
+            ::prost::Enumeration
+        )]
+        #[repr(i32)]
+        pub enum MatchMode {
+            Exact = 0,
+            ExactAndPrefix = 1,
+        }
+        impl MatchMode {
+            /// String value of the enum field names used in the ProtoBuf definition.
+            ///
+            /// The values are not transformed in any way and thus are considered stable
+            /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+            pub fn as_str_name(&self) -> &'static str {
+                match self {
+                    Self::Exact => "EXACT",
+                    Self::ExactAndPrefix => "EXACT_AND_PREFIX",
+                }
+            }
+            /// Creates an enum from field names used in the ProtoBuf definition.
+            pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+                match value {
+                    "EXACT" => Some(Self::Exact),
+                    "EXACT_AND_PREFIX" => Some(Self::ExactAndPrefix),
+                    _ => None,
+                }
+            }
+        }
+    }
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct CharacterFormRule {
         #[prost(string, optional, tag = "1")]
@@ -740,6 +967,66 @@ pub mod config {
         pub text_color: ::core::option::Option<u32>,
         #[prost(uint32, optional, tag = "3", default = "9868950")]
         pub border_color: ::core::option::Option<u32>,
+    }
+    /// Independent candidate and suggestion presentation. Absent fields preserve
+    /// the refined v7 appearance. Spacing is a signed DIP adjustment per side,
+    /// perpendicular to the text flow (not a font-size multiplier).
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+    pub struct CandidatePresentation {
+        #[prost(int32, optional, tag = "1", default = "0")]
+        pub spacing_adjustment: ::core::option::Option<i32>,
+        #[prost(
+            enumeration = "candidate_presentation::SelectionStyle",
+            optional,
+            tag = "2",
+            default = "SelectionAccent"
+        )]
+        pub selection_style: ::core::option::Option<i32>,
+        /// Absent: use the selected border color of the resolved theme. 0xRRGGBB.
+        #[prost(uint32, optional, tag = "3")]
+        pub selection_color: ::core::option::Option<u32>,
+    }
+    /// Nested message and enum types in `CandidatePresentation`.
+    pub mod candidate_presentation {
+        #[derive(
+            Clone,
+            Copy,
+            Debug,
+            PartialEq,
+            Eq,
+            Hash,
+            PartialOrd,
+            Ord,
+            ::prost::Enumeration
+        )]
+        #[repr(i32)]
+        pub enum SelectionStyle {
+            SelectionAccent = 0,
+            SelectionBackground = 1,
+            SelectionOutline = 2,
+        }
+        impl SelectionStyle {
+            /// String value of the enum field names used in the ProtoBuf definition.
+            ///
+            /// The values are not transformed in any way and thus are considered stable
+            /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+            pub fn as_str_name(&self) -> &'static str {
+                match self {
+                    Self::SelectionAccent => "SELECTION_ACCENT",
+                    Self::SelectionBackground => "SELECTION_BACKGROUND",
+                    Self::SelectionOutline => "SELECTION_OUTLINE",
+                }
+            }
+            /// Creates an enum from field names used in the ProtoBuf definition.
+            pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+                match value {
+                    "SELECTION_ACCENT" => Some(Self::SelectionAccent),
+                    "SELECTION_BACKGROUND" => Some(Self::SelectionBackground),
+                    "SELECTION_OUTLINE" => Some(Self::SelectionOutline),
+                    _ => None,
+                }
+            }
+        }
     }
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct ConversionStatusIndicatorStyle {
@@ -1493,6 +1780,45 @@ pub mod config {
                     Some(Self::RendererWindowColorFollowCandidate)
                 }
                 "RENDERER_WINDOW_COLOR_AUTO" => Some(Self::RendererWindowColorAuto),
+                _ => None,
+            }
+        }
+    }
+    /// Ruby placement independent of the glyph/layout appearance.  Old profiles
+    /// preserve caret-following behavior. Percentages refer to the active
+    /// monitor's usable screen area; offsets are logical pixels/points.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum RubyWindowPlacementMode {
+        RubyWindowFollowPreedit = 0,
+        RubyWindowFixedScreen = 1,
+    }
+    impl RubyWindowPlacementMode {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::RubyWindowFollowPreedit => "RUBY_WINDOW_FOLLOW_PREEDIT",
+                Self::RubyWindowFixedScreen => "RUBY_WINDOW_FIXED_SCREEN",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "RUBY_WINDOW_FOLLOW_PREEDIT" => Some(Self::RubyWindowFollowPreedit),
+                "RUBY_WINDOW_FIXED_SCREEN" => Some(Self::RubyWindowFixedScreen),
                 _ => None,
             }
         }

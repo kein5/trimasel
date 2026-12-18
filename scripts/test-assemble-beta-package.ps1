@@ -153,7 +153,7 @@ Invoke-Case 'rejects a prefix of the embedded notice' {
     Assert-Refused (Base-Args 'out-prefix' $bundle $prefix) 'Rebuild trimasel.exe'
 }
 
-foreach ($missing in 'Copyright 2022 Google LLC', 'KEN_ALL.CSV', 'Copyright 2024 Mozilla Foundation', 'static Microsoft runtime', 'CC BY-SA 4.0') {
+foreach ($missing in 'Copyright 2026 Mozkey contributors', 'seoto.BSD-LICENSE', 'Copyright (c) 2022 tawara', 'Copyright 2022 Google LLC', 'KEN_ALL.CSV', 'Copyright 2024 Mozilla Foundation', 'static Microsoft runtime', 'CC BY-SA 4.0') {
     Invoke-Case "rejects matching files missing $missing" {
         $id = $missing.Replace(' ', '-')
         $incomplete = New-Repo "repo-$id" ($clean.Replace($missing, 'removed'))

@@ -170,6 +170,8 @@ if (!$noticeBytes.Length -or !$image.Contains($framed) -or
 $english = [Text.Encoding]::UTF8.GetString($noticeBytes).Split("# 日本語", 2, [StringSplitOptions]::None)[0]
 foreach ($entry in @(
     'Copyright 2010-2018, Google Inc.', 'Includes code from Mozkey',
+    'Copyright 2026 Mozkey contributors.', 'seoto.BSD-LICENSE',
+    'Copyright (c) 2022 tawara', 'Copyright (c) 2026 nagamine-git', 'Copyright (c) 2026 koyasi777',
     'Nara Institute of Science', 'NO WARRANTY', 'Public Domain Dataです。',
     '#### Abseil', 'Version 2.0, January 2004', 'END OF TERMS AND CONDITIONS',
     '#### Protocol Buffers', 'Copyright 2008 Google Inc.', '#### utf8_range',

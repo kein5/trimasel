@@ -164,7 +164,7 @@ pub struct ZenzSettings {
     /// default by maintainer decision (Issue #5, 2026-12-01).
     pub feedback_learning: bool,
     /// Debounce after the last key before Zenz runs. `None` keeps the
-    /// server value (default 700 ms in Mozkey `v1.1.0`).
+    /// server value (default 700 ms in Mozkey `v1.4.0`).
     pub debounce: Option<Duration>,
 }
 
