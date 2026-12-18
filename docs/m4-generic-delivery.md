@@ -23,7 +23,7 @@ This package does not contain:
 `TextEmitter::emit_text(text)`:
 
 1. Refuses the text if it contains a control character (`char::is_control`: U+0000–U+001F, U+007F–U+009F). Nothing is sent.
-2. Encodes the text as UTF-16. For every code unit it builds a key-down (`wVk = 0`, `wScan = code unit`, `KEYEVENTF_UNICODE`) followed by a key-up (the same plus `KEYEVENTF_KEYUP`). A character outside the Basic Multilingual Plane, such as 😀 (U+1F600), becomes high surrogate down, high surrogate up, low surrogate down, low surrogate up. The text is not normalized: combining marks and emoji sequences go out code unit by code unit.
+2. Encodes each character as UTF-16 without normalization. Each unit uses `wVk = 0`, `wScan = code unit` and `KEYEVENTF_UNICODE`. A key-up adds `KEYEVENTF_KEYUP`. A BMP character has one down followed by one up. For a supplementary character such as 😀 (U+1F600), the order is high down, low down, high up, low up. This keeps the two downs together even if a receiver treats a key-up as a text boundary.
 3. Sends all records in one `SendInput` call. `time` and `dwExtraInfo` are 0.
 
 `TextEmitter::emit_control(key)` sends a key-down and a key-up of a standard virtual key in one `SendInput` call:
@@ -40,14 +40,14 @@ This package does not contain:
 | `Delete` | `VK_DELETE` (0x2E) | 0x53 | yes |
 
 - The scan code and the extended-key flag let applications that read scan codes tell the navigation keys from the numeric-keypad keys that share the same scan codes. Microsoft Learn ("About Keyboard Input", extended-key flag) lists the arrow, Home, End, and Delete keys of the navigation cluster as extended keys.
-- One `SendInput` call per `emit_*` call keeps one commit together: Microsoft Learn states that `SendInput` inserts the events serially and does not mix in other keyboard or mouse input.
+- Each nonempty, valid commit goes to `SendInput` in one batch. Microsoft Learn states that `SendInput` inserts the events serially and does not mix in other keyboard or mouse input.
 - Control characters are refused because a line break inside text would reach the application as a Unicode character, not as an Enter key press, so an application that acts on the Enter key (for example to send a chat message) would not react. The keyboard sends `ControlKey::Enter` or `ControlKey::Tab` instead.
 
 ## 3. When delivery fails
 
 - If `SendInput` inserts fewer events than it was given, `emit_*` returns `EmitError::Blocked { inserted, total, delivered_bytes, os_code }`. `inserted == 0` (`EmitError::nothing_delivered`) means the focused window received nothing.
 - `delivered_bytes` is the length of the start of the text whose events were all inserted (0 for a control key), so the keyboard can keep the rest instead of losing it.
-- If the insert stopped right after a key-down, the emitter sends the matching key-up once more on its own, so no key stays pressed in the target application.
+- If any keys remain pressed, the emitter makes one best-effort call containing only their matching key-ups. The error reports the original call.
 - `os_code` is `GetLastError` after the short count. Microsoft Learn states that `SendInput` fails when UIPI blocks it, but that neither the return value nor `GetLastError` identifies UIPI as the cause. How Windows reports a window that runs as administrator is not verified yet; the compatibility matrix records it (Section 6).
 - The overlay shows a notice for a `Blocked` result since 2026-12-09 (design Section 3.9). `EmitterSink` keeps the text after `delivered_bytes`, and the notice offers to send it again or to drop it. A blocked control key is not kept: the notice says the key was not sent, and the user presses it again. Not verified on Windows: the notice has run only against a scripted `TextEmitter`, because a Windows PC with SteamVR was not available.
 
@@ -124,7 +124,7 @@ No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinn
 `TextEmitter::emit_text(text)`:
 
 1. 制御文字（`char::is_control`。U+0000〜U+001F、U+007F〜U+009F）を含む文字列は受け付けず、何も送りません。
-2. 文字列を UTF-16 に変換し、コード単位ごとに押下（`wVk = 0`、`wScan = コード単位`、`KEYEVENTF_UNICODE`）と、それに続く解放（同じ値に `KEYEVENTF_KEYUP` を加えたもの）を作ります。😀（U+1F600）のような基本多言語面の外の文字は、上位サロゲートの押下、上位サロゲートの解放、下位サロゲートの押下、下位サロゲートの解放の順になります。正規化はしません。結合文字や絵文字の連なりも、コード単位ごとにそのまま送ります。
+2. 文字を正規化せずに UTF-16 に変換します。各コード単位に `wVk = 0`、`wScan = コード単位`、`KEYEVENTF_UNICODE` を設定し、解放時は `KEYEVENTF_KEYUP` を加えます。基本多言語面（BMP）の文字は押下、解放の順です。😀（U+1F600）のような補助平面の文字は、上位の押下、下位の押下、上位の解放、下位の解放の順です。受け手が解放を文字列の区切りとして扱っても、2つの押下が分かれません。
 3. すべてのレコードを1回の `SendInput` で送ります。`time` と `dwExtraInfo` は 0 です。
 
 `TextEmitter::emit_control(key)` は、標準の仮想キーの押下と解放を1回の `SendInput` で送ります。
@@ -141,14 +141,14 @@ No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinn
 | `Delete` | `VK_DELETE`（0x2E） | 0x53 | あり |
 
 - スキャンコードを読むアプリは、スキャンコードと拡張キーのフラグを見て、同じスキャンコードを持つテンキーのキーとナビゲーションキーを区別します。Microsoft Learn の「About Keyboard Input」（拡張キーのフラグ）は、ナビゲーションキー群の矢印、Home、End、Delete を拡張キーとしています。
-- `emit_*` の1回の呼び出しを1回の `SendInput` にまとめるため、1回の確定は途中で分かれません。Microsoft Learn によると、`SendInput` はイベントを順に挿入し、ほかのキーボードやマウスの入力を間に挟みません。
+- 空でなく制御文字を含まない確定文字列は、1回の `SendInput` にまとめて渡します。Microsoft Learn によると、`SendInput` はイベントを順に挿入し、ほかのキーボードやマウスの入力を間に挟みません。
 - 文字列の中の改行はアプリに Enter キーの押下ではなく Unicode の文字として届くため、Enter キーで動くアプリ（チャットの送信など）は反応しません。そのため制御文字は受け付けず、キーボード側が `ControlKey::Enter` や `ControlKey::Tab` を送ります。
 
 ## 3. 送出に失敗したとき
 
 - `SendInput` が渡した数より少ないイベントしか挿入しなかった場合、`emit_*` は `EmitError::Blocked { inserted, total, delivered_bytes, os_code }` を返します。`inserted == 0`（`EmitError::nothing_delivered`）は、フォーカス中のウィンドウに何も届かなかったことを表します。
 - `delivered_bytes` は、イベントがすべて挿入された先頭部分の長さ（バイト数。制御キーでは 0）です。キーボードは残りを捨てずに保持できます。
-- 押下の直後で挿入が止まった場合は、対応する解放だけをもう一度送り、相手のアプリでキーが押されたままにならないようにします。
+- 押されたままのキーがあれば、対応する解放だけをまとめて1回送ります。解放の成否にかかわらず、最初の呼び出しのエラーを返します。
 - `os_code` は件数が足りなかった直後の `GetLastError` です。Microsoft Learn には、UIPI に遮断されると `SendInput` は失敗するが、戻り値でも `GetLastError` でも原因が UIPI だとは分からない、とあります。管理者として動くウィンドウに対して Windows が実際にどう報告するかは未検証で、互換性検証表（6節）で記録します。
 - 2026-12-09 以降、オーバーレイは `Blocked` のときに通知を表示します（設計書 3.9節）。`EmitterSink` が `delivered_bytes` より後ろの文字を保持し、通知で送り直すか捨てるかを選べます。遮断された制御キーは保持しません。通知はキーを送れなかったことを伝え、利用者がもう一度押します。Windows では未検証です。SteamVR が動く Windows の PC がなかったため、通知は台本どおりに動く `TextEmitter` でしか動かしていません。
 
