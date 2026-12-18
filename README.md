@@ -16,7 +16,7 @@
 
 <p align="center"> 駅前の<kbd>広場</kbd>で &nbsp;·&nbsp; The seven choices above the keys are for the selected word, <strong>広場</strong>.<br> <a href="crates/trimasel-ui/src/samples.rs">Linux preview sample</a> &nbsp;·&nbsp; <a href="#build-from-source">Render the preview</a> </p>
 
-> **In development. No published release yet.** As of 2026-12-09, `trimasel.exe` includes the initial implementations of M1 through M6. Tests used a simulated headset on Linux. Operation on Windows with SteamVR remains unverified.
+> **In development. No published release yet.** Windows tests confirmed Japanese conversion and a visible keyboard overlay in SteamVR. Two-handed input and readability while wearing the headset remain unverified. [Check app compatibility](docs/m4-generic-delivery.md#6-compatibility-matrix) before typing. Notepad can corrupt emoji and some kanji.
 
 ## Features
 
@@ -105,7 +105,7 @@ The display name is `TRIMASEL` and the repository name is `trimasel`. The demon-
 TRIMASEL and its [original English lexicon](docs/m3-modeless-romaji.md#8-english-lexicon-provenance-and-license) use the [MIT License](LICENSE). Third-party components retain their own licenses.
 
 - **Conversion** uses [TRIMASEL's fork](https://github.com/kein5/mozkey) of [Mozkey](https://github.com/koyasi777/mozkey) (BSD-3-Clause). Upstream [Mozc](https://github.com/google/mozc) is the alternative engine. Mozc's open-source dictionary includes IPAdic, ICOT and public-domain material.
-- **Context correction** is designed to use the optional [Zenz v3.2 small Q5_K_M](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf) model (CC BY-SA 4.0). TRIMASEL downloads the model only with your consent. Restart TRIMASEL after installation. Correction with the packaged scorer still needs verification on Windows.
+- **Context correction** is designed to use the optional [Zenz v3.2 small Q5_K_M](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf) model (CC BY-SA 4.0). TRIMASEL downloads the model only with your consent. Restart TRIMASEL after installation. In a Windows test with the packaged scorer, あつい converted to 熱い for tea and 暑い for air temperature.
 - **Runtime** components include llama.cpp and OpenVR. TRIMASEL loads OpenVR from SteamVR.
 
 [NOTICE.md](NOTICE.md) lists the Windows package notices and full attributions. The marker `[PENDING: …]` means an entry still needs confirmation. The [license ledger](docs/design.md#6-licence-ledger) records each review before adoption.
@@ -122,7 +122,7 @@ TRIMASEL and its [original English lexicon](docs/m3-modeless-romaji.md#8-english
 
 <p align="center"> 駅前の<kbd>広場</kbd>で &nbsp;·&nbsp; キーの上に並んでいるのは「広場」の変換候補です。<br> <a href="crates/trimasel-ui/src/samples.rs">Linuxでの表示例に使ったデータ</a> &nbsp;·&nbsp; <a href="#ソースからのビルド">プレビューの出力方法</a> </p>
 
-> **開発中・リリース未公開**　2026-12-09にM1〜M6の初期実装を`trimasel.exe`に統合しました。試験にはLinuxと模擬ヘッドセットを使いました。WindowsとSteamVRでの動作は未検証です。
+> **開発中・リリース未公開**　Windowsで日本語変換とSteamVR上のキーボード表示を確認しました。両手での操作とヘッドセット装着時の読みやすさは未検証です。メモ帳では絵文字や一部の漢字が文字化けすることがあります。入力前に[アプリごとの確認結果](docs/m4-generic-delivery.md#日本語)をご覧ください。
 
 ## 特長
 
@@ -211,7 +211,7 @@ ZIPを作るときは[M6のパッケージ手順](docs/m6-beta-packaging.md#日�
 TRIMASELと[独自の英単語リスト](docs/m3-modeless-romaji.md#8-英単語リストの出典とライセンス)は[MITライセンス](LICENSE)です。外部のコンポーネントにはそれぞれのライセンスが適用されます。
 
 - **変換エンジン**には[Mozkey](https://github.com/koyasi777/mozkey)の[TRIMASEL向けフォーク](https://github.com/kein5/mozkey)（BSD-3-Clause）を使います。代替候補は上流の[Mozc](https://github.com/google/mozc)です。Mozcのオープンソース辞書にはIPAdicやICOTの条件が適用されるデータが含まれます。パブリックドメインのデータも含まれます。
-- **文脈補正**は任意の[Zenz v3.2 small Q5_K_M](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（CC BY-SA 4.0）を使う設計です。ダウンロードには同意が必要です。導入後にTRIMASELを再起動してください。配布用スコアラーでの補正はWindows実機で未検証です。
+- **文脈補正**は任意の[Zenz v3.2 small Q5_K_M](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（CC BY-SA 4.0）を使う設計です。ダウンロードには同意が必要です。導入後にTRIMASELを再起動してください。Windowsで配布用の構成を試すと、「あつい」はお茶の話では「熱い」に、気温の話では「暑い」に変換されました。
 - **実行時**にはllama.cppやOpenVRを利用します。OpenVRはSteamVRから読み込みます。
 
 Windowsパッケージの表記と帰属情報の全文は[NOTICE.md](NOTICE.md#日本語)にあります。`[PENDING: …]`は確認中の項目です。各コンポーネントの採用前にライセンスを確認し、結果を[ライセンス台帳](docs/design.md#6-ライセンス台帳)に記録します。
