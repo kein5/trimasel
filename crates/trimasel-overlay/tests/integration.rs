@@ -468,6 +468,81 @@ fn the_dimmed_text_follows_editing_keys_in_the_focused_window() {
 }
 
 #[test]
+fn conversion_follows_editing_keys_the_window_received() {
+    let mut w = Wired::new();
+    let [backspace, enter, left] =
+        [KeyKind::Backspace, KeyKind::Enter, KeyKind::Left].map(|kind| w.rig.kind(kind));
+    // What the engine is told about the text before the cursor.
+    let context = |w: &mut Wired| {
+        w.type_keys("a");
+        let sent = w.engine.log.lock().unwrap().contexts.last().cloned();
+        let clear = w.rig.kind(KeyKind::Clear);
+        w.click(clear);
+        sent.unwrap().0
+    };
+
+    // A deleted English word no longer makes `no` English.
+    w.type_keys("hello ");
+    for _ in "hello ".chars() {
+        w.click(backspace);
+    }
+    w.type_keys("no");
+    assert_eq!(w.view().word, Some(WordSide::Japanese));
+    w.type_keys("\n");
+    w.type_keys("kyouha \n");
+    w.click(backspace);
+    assert_eq!(context(&mut w), "の今日");
+
+    // The window refused the key, so its text is still there.
+    *w.mode.lock().unwrap() = SinkMode::Block;
+    for key in [backspace, left] {
+        w.click(key);
+        w.click(Target::PanelButton(0));
+        assert_eq!(context(&mut w), "の今日");
+    }
+    *w.mode.lock().unwrap() = SinkMode::Deliver;
+
+    // Earlier lines stay useful for the next one. `Backspace` first takes
+    // back the line break, then text.
+    w.click(enter);
+    assert_eq!(context(&mut w), "の今日");
+    w.click(backspace);
+    assert_eq!(context(&mut w), "の今日");
+    w.click(backspace);
+    assert_eq!(context(&mut w), "の今");
+
+    // After an arrow key, other text stands before the cursor: a new engine
+    // session starts and is told nothing.
+    w.type_keys("hello ");
+    let told = |w: &Wired| {
+        let log = w.engine.log.lock().unwrap();
+        (log.sessions_created, log.contexts.len())
+    };
+    let (sessions, contexts) = told(&w);
+    w.click(left);
+    w.type_keys("no");
+    assert_eq!(w.view().word, Some(WordSide::Japanese));
+    assert_eq!(told(&w), (sessions + 1, contexts));
+}
+
+#[test]
+fn an_arrow_key_an_application_does_not_use_keeps_its_field_context() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "hello ");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    let left = w.rig.kind(KeyKind::Left);
+    w.click(left);
+    w.type_keys("no");
+    w.until("the word", |w| w.preedit() == "no");
+    assert_eq!(w.view().word, Some(WordSide::Latin));
+    let sent = w.engine.log.lock().unwrap().contexts.last().cloned();
+    assert_eq!(sent.unwrap().0, "hello ");
+}
+
+#[test]
 fn the_word_key_switches_both_ways_and_the_choice_is_learned() {
     let mut w = Wired::new();
     let word_key = w.rig.kind(KeyKind::WordOverride);
