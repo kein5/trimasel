@@ -163,11 +163,24 @@ fn urls_identifiers_uppercase_and_numbers_stay_ascii() {
         assert_eq!(committed, expected, "{input:?}");
         assert!(st.is_idle(), "{input:?}");
     }
-    // A number followed by romaji is a Japanese counter.
-    for input in ["3ji", "1,000en", "1.5jikan", "1,234.56en"] {
-        let (mut c, _) = composer();
+    // A number followed by romaji is a Japanese counter: `Space` converts it.
+    for input in [
+        "3ji",
+        "1,000en",
+        "1.5jikan",
+        "1,234.56en",
+        "ashita9jini",
+        "10ji20pun",
+    ] {
+        let (mut c, engine) = composer();
         let (_, st) = type_keys(&mut c, input);
         assert_eq!(st.language, Some(TokenLanguage::Japanese), "{input}");
+        assert_eq!(press(&mut c, Key::Space).committed, None, "{input}");
+        assert_eq!(
+            engine.log.lock().unwrap().actions.last(),
+            Some(&trimasel_conversion::EngineAction::Convert),
+            "{input}"
+        );
     }
 }
 
@@ -371,7 +384,12 @@ fn backspace_keeps_opening_marks_when_deleting_a_romaji_unit() {
 
 #[test]
 fn backspace_removes_a_romaji_unit_after_a_number() {
-    for (raw, number) in [("3ji", "3"), ("1,000ko", "1,000"), ("1.5ji", "1.5")] {
+    for (raw, number) in [
+        ("3ji", "3"),
+        ("1,000ko", "1,000"),
+        ("1.5ji", "1.5"),
+        ("ashita9ji", "ashita9"),
+    ] {
         let (mut c, _) = composer();
         let (_, st) = type_keys(&mut c, raw);
         assert_eq!(st.language, Some(TokenLanguage::Japanese), "{raw}");

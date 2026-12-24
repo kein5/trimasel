@@ -702,7 +702,9 @@ mod tests {
         assert_eq!(final_of("3ji", None).language, TokenLanguage::Japanese);
         assert_eq!(final_of("Tokyo", None).reason, Reason::Uppercase);
         let ctx = Context::new(Stage::Final).with_hint(FieldHint::AsciiPreferred);
-        assert_eq!(classify("kyouha", &ctx).language, TokenLanguage::English);
+        for raw in ["kyouha", "ashita9jini"] {
+            assert_eq!(classify(raw, &ctx).reason, Reason::FieldHint, "{raw}");
+        }
         let ctx = Context::new(Stage::Final).with_hint(FieldHint::Password);
         assert_eq!(classify("kyouha", &ctx).reason, Reason::FieldHint);
     }
@@ -737,6 +739,61 @@ mod tests {
             "1,00.5en",
             "1.5,000en",
             "1..5ji",
+        ] {
+            assert_eq!(
+                final_of(raw, None).language,
+                TokenLanguage::English,
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn numbers_among_romaji_are_japanese() {
+        for raw in [
+            "ashita9jini",
+            "10ji20pun",
+            "5gatsu3nichi",
+            "kin3ji",
+            "2-3nin",
+            "ato1.5jikan",
+            "zenbude1,000en",
+            "(ima3ji)",
+        ] {
+            let d = final_of(raw, None);
+            assert_eq!(summary(&d), format!("ja:{raw}"));
+            assert_eq!(d.reason, Reason::Romaji, "{raw}");
+        }
+        let typing = Context::new(Stage::Typing);
+        assert_eq!(
+            classify("ashita9j", &typing).language,
+            TokenLanguage::Japanese
+        );
+    }
+
+    #[test]
+    fn names_and_terms_with_digits_stay_english() {
+        for raw in [
+            "user123",
+            "mario64",
+            "1on1",
+            "e2e",
+            "i18n",
+            "one2one",
+            "e-2-e",
+            "one-2-one",
+            "5a3e",
+            "10-",
+            "090-",
+            "1,000-",
+            "ch3de",
+            "1h30de",
+            "quest3de",
+            "ashita9j",
+            "Ashita9jini",
+            "ato1,00en",
+            "kana2.de",
+            "kana2@example.com",
         ] {
             assert_eq!(
                 final_of(raw, None).language,
@@ -811,10 +868,10 @@ mod tests {
         struct Learned;
         impl Preferences for Learned {
             fn preference(&self, token: &str) -> Option<Language> {
-                (token == "kein").then_some(Language::English)
+                matches!(token, "kein" | "ima3ji").then_some(Language::English)
             }
             fn is_english_word(&self, w: &str) -> bool {
-                w == "kein" || w == "trimasel"
+                matches!(w, "kein" | "trimasel" | "en")
             }
         }
         let ctx = Context::new(Stage::Final).with_preferences(&Learned);
@@ -836,6 +893,11 @@ mod tests {
         assert_eq!(summary(&classify("trimaselde", &ctx)), "en:trimasel|ja:de");
         // ...but never tokens that do.
         assert_eq!(classify("keinde", &ctx).language, TokenLanguage::Japanese);
+        // Numbers do not weaken the learned choice or the learned word...
+        assert_eq!(classify("ima3ji", &ctx).reason, Reason::Learned);
+        assert_eq!(classify("kein3de", &ctx).language, TokenLanguage::English);
+        // ...and a learned word does not take over a counter.
+        assert_eq!(classify("100en", &ctx).language, TokenLanguage::Japanese);
     }
 
     #[test]
