@@ -395,7 +395,9 @@ fn segment_with_numbers(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
 /// `true` when `core` is Japanese text with numbers in it (`3ji`,
 /// `ashita9jini`, `10ji20pun`): all the letters read as natural romaji and
 /// some of them follow the last number. An English word (`one2one`) or a
-/// single letter (`e2e`, `i18n`) before a number marks a name or a term.
+/// single letter (`e2e`, `i18n`) before a number marks a name or a term. An
+/// English word after a percentage (`100%sure`) is English, but after other
+/// numbers its letters may be a counter (`mou1done`).
 fn reads_with_numbers(core: &str, completion: Completion, ctx: &Context<'_>) -> bool {
     let may_precede_number = |letters: &str| {
         let word = letters.trim_matches(['-', 'ー']);
@@ -407,8 +409,10 @@ fn reads_with_numbers(core: &str, completion: Completion, ctx: &Context<'_>) -> 
     loop {
         let (letters, number) = split_at_digit(rest);
         if number.is_empty() {
+            let after_percent = core[..core.len() - letters.len()].ends_with('%');
             return rest.len() < core.len()
                 && letters.contains(|c: char| c.is_ascii_alphabetic())
+                && !(after_percent && lex_class(letters, ctx) == Some(LexClass::English))
                 && romaji::read(letters, completion).is_some();
         }
         if !letters.is_empty() && !may_precede_number(letters) {
@@ -426,8 +430,9 @@ fn split_at_digit(s: &str) -> (&str, &str) {
 }
 
 /// Removes the number that `s` starts with: a whole or decimal number, a
-/// time (`10:30`, `1:23:45`), or a ratio (`16:9`). Commas are allowed in a
-/// single integer part only, in groups of three digits.
+/// time (`10:30`, `1:23:45`), or a ratio (`16:9`), with a `%` after it unless
+/// more digits follow (`10%20`). Commas are allowed in a single integer part
+/// only, in groups of three digits.
 fn strip_number(s: &str) -> Option<&str> {
     let mut rest = s.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',');
     let integer = &s[..s.len() - rest.len()];
@@ -442,7 +447,13 @@ fn strip_number(s: &str) -> Option<&str> {
             rest = strip_marked_digits(rest, ':');
         }
     }
-    valid.then_some(strip_marked_digits(rest, '.'))
+    rest = strip_marked_digits(rest, '.');
+    if let Some(after) = rest.strip_prefix('%')
+        && !after.starts_with(|c: char| c.is_ascii_digit())
+    {
+        rest = after;
+    }
+    valid.then_some(rest)
 }
 
 /// Removes `mark` and the digits after it; `s` as it is without both.
@@ -733,6 +744,7 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
             ',' => Some('、'),
             '!' => Some('！'),
             '?' => Some('？'),
+            '%' => Some(c), // part of a number
             _ if syntax::is_sentence_punctuation(c) => Some(c),
             _ => None,
         };

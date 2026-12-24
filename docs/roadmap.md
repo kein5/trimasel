@@ -17,7 +17,7 @@ Versions are cut by what has been verified, not by date. No release dates are pr
 
 ## Where things stand
 
-M1–M6 are all in `develop`, and `trimasel.exe` connects them: the conversion core, the SteamVR overlay with two laser pointers, no-mode-switch Japanese-English detection (384 of 388 on the evaluation set), Generic mode over SendInput, the versioned local protocol v1, and the Windows portable ZIP with the consent flow and notices. The Mozkey migration is also done. PR #227 moved the bundle directly to Mozkey v1.4.0 on 2026-12-18 under an approved exception to the 14-day rule, so the migration is not what 0.1.0 waits for.
+M1–M6 are all in `develop`, and `trimasel.exe` connects them: the conversion core, the SteamVR overlay with two laser pointers, no-mode-switch Japanese-English detection (390 of 394 on the evaluation set), Generic mode over SendInput, the versioned local protocol v1, and the Windows portable ZIP with the consent flow and notices. The Mozkey migration is also done. PR #227 moved the bundle directly to Mozkey v1.4.0 on 2026-12-18 under an approved exception to the 14-day rule, so the migration is not what 0.1.0 waits for.
 
 Issues #6–#11 stay open because verification gates remain, not because implementation is missing. #6 and #8 are candidates for closure after independent verification. #7 needs tracked hands and the wearing check, #9 needs per-app delivery and focus, #10 needs a real ASTAROT VR field, and #11 needs offline setup and removal in VR. Draft PR #228 holds the 0.1.0 notes, the changelog, and the compatibility and installation evidence. The compatibility matrix in [m4-generic-delivery.md](m4-generic-delivery.md) still has six empty rows: Notepad, Chromium-based browsers, Firefox, Discord, VRChat, and administrator windows.
 
@@ -104,7 +104,7 @@ Tracking Mozkey is the standing external cost. The fork carries patches for the 
 
 ## いまの実物
 
-M1〜M6は全部`develop`に入っていて、`trimasel.exe`がそれらをつないでいます。変換コア、両手レーザーのSteamVRオーバーレイ、モード切替なしの日英判定（評価セットで384/388）、SendInputの汎用モード、版管理つきローカルプロトコルv1、同意フローとNOTICEつきのWindowsポータブルZIPです。Mozkey移行も終わっています。2026-12-18に14日ルールの例外が承認され、PR #227がMozkey v1.4.0への直接移行として入ったため、0.1.0が待つのは移行ではありません。
+M1〜M6は全部`develop`に入っていて、`trimasel.exe`がそれらをつないでいます。変換コア、両手レーザーのSteamVRオーバーレイ、モード切替なしの日英判定（評価セットで390/394）、SendInputの汎用モード、版管理つきローカルプロトコルv1、同意フローとNOTICEつきのWindowsポータブルZIPです。Mozkey移行も終わっています。2026-12-18に14日ルールの例外が承認され、PR #227がMozkey v1.4.0への直接移行として入ったため、0.1.0が待つのは移行ではありません。
 
 Issue #6〜#11が開いたままなのは実装が無いからではなく、検証の関門が残っているからです。#6と#8は独立検証のあとで完了候補です。#7は両手と装着確認、#9はアプリ別の到達とフォーカス、#10はASTAROTのVR入力欄、#11はオフライン導入とVRでの削除が残っています。ドラフトPR #228には0.1.0のノート、変更履歴、互換性と導入の記録が用意されています。[m4-generic-delivery.md](m4-generic-delivery.md#日本語)の互換性検証表は、メモ帳、Chromium系、Firefox、Discord、VRChat、管理者権限の窓の6行ともまだ空欄です。
 
