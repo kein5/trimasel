@@ -1407,6 +1407,8 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             .iter()
             .map(|p| underline(p.text.clone()))
             .collect();
+        let pinned_chars: usize = segments.iter().map(|s| s.text.chars().count()).sum();
+        let mut engine_cursor = None;
         if let Some(token) = &self.token {
             let engine = &self.engine_state;
             let raw_candidate = ViewCandidate {
@@ -1449,6 +1451,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             state.zenz_applied = engine.zenz_applied;
             if token.managed {
                 segments.extend(engine.preedit.segments.iter().cloned());
+                engine_cursor = Some(engine.preedit.cursor);
                 state.candidates = engine_candidates();
                 state.focused = engine.candidates.as_ref().and_then(|l| l.focused);
                 state.language = Some(TokenLanguage::Japanese);
@@ -1472,6 +1475,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                     }
                     TokenLanguage::Japanese => {
                         segments.extend(engine.preedit.segments.iter().cloned());
+                        engine_cursor = Some(engine.preedit.cursor);
                         let mut list = engine_candidates();
                         if list.is_empty() {
                             list.extend(composition());
@@ -1505,7 +1509,11 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                 }
             }
         }
-        let cursor = segments.iter().map(|s| s.text.chars().count()).sum();
+        let total_chars: usize = segments.iter().map(|s| s.text.chars().count()).sum();
+        let cursor = match engine_cursor {
+            Some(c) => pinned_chars + c.min(total_chars - pinned_chars),
+            None => total_chars,
+        };
         state.preedit = Preedit { segments, cursor };
         state
     }
