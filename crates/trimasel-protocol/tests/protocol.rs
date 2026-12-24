@@ -1506,3 +1506,175 @@ fn unicode_field_limits_count_scalars_and_invalid_opens_keep_the_active_session(
     assert_eq!(sent[0].session_id, session);
     assert_eq!(sent[0].text, "ab");
 }
+
+#[test]
+fn manual_private_mode_suppresses_context_preview_and_drafts() {
+    use std::sync::atomic::Ordering;
+
+    fn preceding(out: &Output) -> Vec<&str> {
+        out.events
+            .iter()
+            .filter_map(|e| match e {
+                HostEvent::Committed { preceding_text, .. } => Some(preceding_text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    let mut h = Harness::new();
+    let private = h.server.engine().private_flag();
+    h.client(1, "astarot");
+
+    // Park a non-private refused commit and a composition for field "chat".
+    h.open(1, "s0", "chat");
+    h.type_text("hi");
+    let c = commits(&h.key(Key::Enter))[0].clone();
+    h.ack(1, "s0", c.commit_id, false);
+    h.type_text("draft");
+    h.server.dismiss();
+    assert_eq!(h.server.draft_count(), 1);
+    h.clear_log();
+
+    // Opening "chat" while manual private mode is on drops the composition,
+    // hides initial_text, sends no set_context, and keeps the earlier
+    // non-private undelivered text parked until a non-private open.
+    private.store(true, Ordering::SeqCst);
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "secret0".into();
+    let out = h.open_with(1, open);
+    let HostEvent::Opened(info) = &out.events[0] else {
+        panic!()
+    };
+    assert_eq!(info.preceding_text, "");
+    assert!(info.undelivered.is_empty());
+    assert!(compositions(&out).is_empty());
+    assert!(
+        !h.calls()
+            .iter()
+            .any(|c| matches!(c, EngineCall::SetContext { .. }))
+    );
+
+    // Commits typed in private mode keep preceding_text empty and Backspace
+    // still edits the client's field via ReplaceAll.
+    let out = h.key('p');
+    let p_commit = commits(&out)[0].clone();
+    assert_eq!(p_commit.text, "p");
+    assert_eq!(preceding(&out), [""]);
+    let out = h.key('q');
+    assert_eq!(commits(&out)[0].text, "q");
+    let out = h.key(Key::Backspace);
+    assert_eq!(commits(&out)[0].edit_mode, EditMode::ReplaceAll);
+    assert_eq!(preceding(&out), [""]);
+
+    // Closing a private session while earlier non-private undelivered text is
+    // still parked reports `has_draft: true` without adding the private commits.
+    let out = h.close(1, "s1");
+    assert!(closed(&out, 1).has_draft);
+
+    // Reopen in private mode, type private commits, then turn private mode off
+    // before acking: a refusal of the private commit still does not become
+    // undelivered, and ack with updated_text still does not leak into
+    // preceding_text or set_context.
+    let mut open = open_msg("s1b", "chat");
+    open.initial_text = "secret0".into();
+    let _ = h.open_with(1, open);
+    let out = h.key('p');
+    let p_commit = commits(&out)[0].clone();
+    let out = h.key('q');
+    assert_eq!(commits(&out)[0].text, "q");
+
+    private.store(false, Ordering::SeqCst);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1b".into(),
+            commit_id: p_commit.commit_id,
+            accepted: false,
+            updated_text: Some("secret0".into()),
+            updated_cursor_pos: Some(7),
+        }),
+    );
+    assert!(
+        !out.events
+            .iter()
+            .any(|e| matches!(e, HostEvent::CommitRefused { .. }))
+    );
+    assert!(h.server.active_session().unwrap().undelivered.is_empty());
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+
+    // Leaving a new non-private commit unacknowledged and closing preserves
+    // the earlier non-private "hi" ahead of the new one, and drops private "q".
+    h.type_text("ok");
+    let _ = h.key(Key::Enter);
+    let out = h.close(1, "s1b");
+    assert!(closed(&out, 1).has_draft);
+
+    let out = h.open(1, "s2", "chat");
+    let HostEvent::Opened(info) = &out.events[0] else {
+        panic!()
+    };
+    assert_eq!(info.undelivered, ["hi", "ok"]);
+    assert!(
+        !h.calls().iter().any(|c| matches!(
+            c,
+            EngineCall::SetContext { preceding, following, .. }
+                if preceding.contains("secret0") || preceding.contains('p') || following.contains("secret0")
+        ))
+    );
+    h.server.cancel();
+
+    // Direct non-password fields (url, ascii_only) also honor manual private mode.
+    for hint in [FieldHint::Url, FieldHint::AsciiOnly] {
+        private.store(true, Ordering::SeqCst);
+        let mut open = open_msg("s3", "direct");
+        open.field_hint = hint;
+        open.initial_text = "token".into();
+        let out = h.open_with(1, open);
+        let HostEvent::Opened(info) = &out.events[0] else {
+            panic!()
+        };
+        assert_eq!(info.preceding_text, "");
+        let out = h.key('k');
+        let c = commits(&out)[0].clone();
+        assert_eq!(preceding(&out), [""]);
+        let out = h.ack(1, "s3", c.commit_id, false);
+        assert!(
+            !out.events
+                .iter()
+                .any(|e| matches!(e, HostEvent::CommitRefused { .. }))
+        );
+        let _ = h.key('m');
+        let out = h.close(1, "s3");
+        assert!(!closed(&out, 1).has_draft);
+        assert_eq!(h.server.draft_count(), 0);
+        private.store(false, Ordering::SeqCst);
+    }
+
+    // Turning private on mid-session before an ack or dismiss clears
+    // preceding_text, skips set_context, and drops any pending composition.
+    h.open(1, "s4", "mid");
+    h.type_text("ab");
+    let c = commits(&h.key(Key::Enter))[0].clone();
+    h.type_text("comp");
+    h.clear_log();
+    private.store(true, Ordering::SeqCst);
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s4".into(),
+            commit_id: c.commit_id,
+            accepted: true,
+            updated_text: Some("ab".into()),
+            updated_cursor_pos: Some(2),
+        }),
+    );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    assert!(
+        !h.calls()
+            .iter()
+            .any(|c| matches!(c, EngineCall::SetContext { .. }))
+    );
+    let out = h.server.dismiss();
+    assert!(!closed(&out, 1).has_draft);
+    assert_eq!(h.server.draft_count(), 0);
+}

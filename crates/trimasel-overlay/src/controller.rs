@@ -387,6 +387,9 @@ pub struct KeyboardController {
     last_error: Option<String>,
     /// Committed text the focused window did not take (Generic mode).
     undelivered: String,
+    /// `true` when any part of [`Self::undelivered`] was typed in private mode,
+    /// so it stays hidden even if private mode is turned off before retrying.
+    undelivered_private: bool,
     /// The delivery notice on screen.
     problem: Option<DeliveryProblem>,
     pub(crate) menu: Menu,
@@ -458,6 +461,7 @@ impl KeyboardController {
             delivery: DeliveryMode::Generic,
             last_error: None,
             undelivered: String::new(),
+            undelivered_private: false,
             problem: None,
             menu: Menu::new(UiLanguage::default(), Layout::standard().panel_body.h),
             control: None,
@@ -689,6 +693,10 @@ impl KeyboardController {
     /// Types committed text into the focused window. What the window does
     /// not take is kept, in order, and a notice is shown.
     fn deliver(&mut self, text: &str) {
+        self.deliver_text(text, self.is_private());
+    }
+
+    fn deliver_text(&mut self, text: &str, private: bool) {
         if text.is_empty() {
             return;
         }
@@ -696,15 +704,23 @@ impl KeyboardController {
             // Earlier text still waits; typing this first would swap the
             // order.
             self.undelivered.push_str(text);
+            self.undelivered_private |= private;
             self.problem = Some(DeliveryProblem::Blocked);
             return;
         }
         match self.sink.0.commit_text(text) {
-            Ok(()) => self.remember(text),
+            Ok(()) => {
+                if !private {
+                    self.remember(text);
+                }
+            }
             Err(DeliveryError::Blocked { undelivered }) => {
                 let sent = text.strip_suffix(undelivered.as_str()).unwrap_or("");
-                self.remember(sent);
+                if !private {
+                    self.remember(sent);
+                }
                 self.undelivered = undelivered;
+                self.undelivered_private = private && !self.undelivered.is_empty();
                 self.problem = Some(DeliveryProblem::Blocked);
             }
         }
@@ -733,7 +749,10 @@ impl KeyboardController {
                 }
             }
             Err(DeliveryError::Blocked { undelivered }) => {
-                self.undelivered.push_str(&undelivered);
+                if !undelivered.is_empty() {
+                    self.undelivered.push_str(&undelivered);
+                    self.undelivered_private |= self.is_private();
+                }
                 self.problem = Some(DeliveryProblem::Blocked);
             }
         }
@@ -749,13 +768,15 @@ impl KeyboardController {
             (DeliveryProblem::Blocked, 0) => {
                 self.problem = None;
                 let text = std::mem::take(&mut self.undelivered);
+                let was_private = std::mem::take(&mut self.undelivered_private);
                 // A second failure shows the notice again with what is left.
-                self.deliver(&text);
+                self.deliver_text(&text, was_private || self.is_private());
             }
             (DeliveryProblem::Blocked, 1) if !self.undelivered.is_empty() => {
                 self.problem = None;
                 let text = std::mem::take(&mut self.undelivered);
-                if let Some(session) = self.session {
+                let was_private = std::mem::take(&mut self.undelivered_private);
+                if !was_private && let Some(session) = self.session {
                     let _ = self.host.engine().text_discarded(session, &text);
                 }
             }
@@ -1298,7 +1319,7 @@ impl KeyboardController {
                 self.menu.text(),
                 problem,
                 &self.waiting_text(),
-                private,
+                private || (problem == DeliveryProblem::Blocked && self.undelivered_private),
             )),
             None => self.menu.panel(self.switch_on(), self.control.is_some()),
         };
@@ -1363,5 +1384,113 @@ mod tests {
             controller.view().candidates[0].annotation.as_deref(),
             Some("ひらがな")
         );
+    }
+
+    #[test]
+    fn private_undelivered_text_never_enters_preview_on_partial_retry_or_discard() {
+        #[derive(Default)]
+        struct DiscardRecorder {
+            inner: AsciiFallbackEngine,
+            discarded: Arc<Mutex<Vec<String>>>,
+        }
+        impl ConversionEngine for DiscardRecorder {
+            fn flavor(&self) -> trimasel_conversion::EngineFlavor {
+                self.inner.flavor()
+            }
+            fn start(&mut self) -> EngineResult<()> {
+                self.inner.start()
+            }
+            fn stop(&mut self) {
+                self.inner.stop();
+            }
+            fn health(&self) -> EngineHealth {
+                self.inner.health()
+            }
+            fn capabilities(&self) -> trimasel_conversion::EngineCapabilities {
+                self.inner.capabilities()
+            }
+            fn create_session(&mut self) -> EngineResult<SessionHandle> {
+                self.inner.create_session()
+            }
+            fn delete_session(&mut self, s: SessionHandle) -> EngineResult<()> {
+                self.inner.delete_session(s)
+            }
+            fn set_context(&mut self, s: SessionHandle, p: &str, f: &str) -> EngineResult<()> {
+                self.inner.set_context(s, p, f)
+            }
+            fn text_discarded(&mut self, _s: SessionHandle, text: &str) -> EngineResult<()> {
+                self.discarded.lock().unwrap().push(text.to_owned());
+                Ok(())
+            }
+            fn send_key(
+                &mut self,
+                s: SessionHandle,
+                k: KeyStroke,
+            ) -> EngineResult<ConversionState> {
+                self.inner.send_key(s, k)
+            }
+            fn send_action(
+                &mut self,
+                s: SessionHandle,
+                a: EngineAction,
+            ) -> EngineResult<ConversionState> {
+                self.inner.send_action(s, a)
+            }
+            fn next_async_delay(
+                &self,
+                s: SessionHandle,
+            ) -> Option<trimasel_conversion::AsyncDelay> {
+                self.inner.next_async_delay(s)
+            }
+            fn poll_async(&mut self, s: SessionHandle) -> EngineResult<Option<ConversionState>> {
+                self.inner.poll_async(s)
+            }
+        }
+
+        let discarded = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = DiscardRecorder {
+            inner: AsciiFallbackEngine::new(),
+            discarded: discarded.clone(),
+        };
+        engine.start().unwrap();
+        let sink = RecordingSink::new();
+        let mode = sink.mode();
+        let mut controller =
+            KeyboardController::new(EngineHost::ready(Box::new(engine)), Box::new(sink));
+        let control = ModelessControl::new();
+        controller.set_modeless_control(control.clone());
+        let _ = controller.session().unwrap();
+
+        // Block a two-character private delivery, then turn private mode off
+        // before retrying partway: neither the sent half nor the remainder
+        // may be shown.
+        control.set_private(true);
+        *mode.lock().unwrap() = SinkMode::Block;
+        controller.deliver("a");
+        controller.deliver("b");
+        assert_eq!(controller.undelivered(), "ab");
+        control.set_private(false);
+
+        *mode.lock().unwrap() = SinkMode::BlockAfter(1);
+        controller.answer_notice(0);
+        assert_eq!(controller.view().preview.context, "");
+        let panel = controller.view().panel.unwrap();
+        assert_eq!(panel.lines.last().unwrap(), "まだ送れていない文字：1文字");
+        assert!(panel.lines.iter().all(|l| !l.contains('b')));
+
+        // Discarding the private remainder does not call text_discarded.
+        controller.answer_notice(1);
+        assert!(discarded.lock().unwrap().is_empty());
+
+        // A blocked forwarded printable key in private mode also stays hidden.
+        control.set_private(true);
+        *mode.lock().unwrap() = SinkMode::Block;
+        controller.forward(Key::Char('k').into());
+        control.set_private(false);
+        let panel = controller.view().panel.unwrap();
+        assert_eq!(panel.lines.last().unwrap(), "まだ送れていない文字：1文字");
+        assert!(panel.lines.iter().all(|l| !l.contains('k')));
+        controller.answer_notice(1);
+        assert!(discarded.lock().unwrap().is_empty());
     }
 }

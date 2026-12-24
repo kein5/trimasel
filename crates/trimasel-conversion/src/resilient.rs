@@ -346,6 +346,10 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
         }
     }
 
+    fn is_private(&self) -> bool {
+        self.primary.is_private()
+    }
+
     fn create_session(&mut self) -> EngineResult<SessionHandle> {
         self.next_session += 1;
         let handle = SessionHandle(self.next_session);
@@ -508,6 +512,7 @@ mod tests {
         clock: FakeClock,
         /// How long each start and stop takes.
         delay: Arc<Mutex<Duration>>,
+        private: Arc<std::sync::atomic::AtomicBool>,
     }
 
     struct FakePrimary {
@@ -542,6 +547,9 @@ mod tests {
                 kana_kanji: true,
                 ..Default::default()
             }
+        }
+        fn is_private(&self) -> bool {
+            self.sw.private.load(Ordering::SeqCst)
         }
         fn create_session(&mut self) -> EngineResult<SessionHandle> {
             self.up()?;
@@ -957,5 +965,15 @@ mod tests {
             engine.set_context(s, "old", ""),
             Err(EngineError::UnknownSession(s))
         );
+    }
+
+    #[test]
+    fn is_private_forwards_to_the_primary_engine() {
+        let (mut engine, sw, _) = setup();
+        assert!(!engine.is_private());
+        sw.private.store(true, Ordering::SeqCst);
+        assert!(engine.is_private());
+        engine.start().unwrap();
+        assert!(engine.is_private());
     }
 }
