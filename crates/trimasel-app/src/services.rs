@@ -148,7 +148,7 @@ impl Inner {
             Ok(ModelState::Ready(_)) => ModelStatus::Ready { active: false },
             Ok(ModelState::Missing) => ModelStatus::Missing,
             Ok(ModelState::Invalid { mismatch, .. }) => ModelStatus::Invalid(mismatch.to_string()),
-            Err(e) => ModelStatus::Failed(format!("file error: {e}")),
+            Err(e) => ModelStatus::CheckFailed(format!("file error: {e}")),
         }
     }
 }
@@ -228,7 +228,7 @@ impl AppServices {
             }
             Err(e) => {
                 eprintln!("trimasel: the model folder could not be checked: {e}");
-                (ModelStatus::Failed(format!("file error: {e}")), None)
+                (ModelStatus::CheckFailed(format!("file error: {e}")), None)
             }
         };
         inner.set_status(status);
@@ -674,8 +674,18 @@ mod tests {
         let s = setup("blocked-source", BODY, false, None);
         std::fs::create_dir_all(s.paths.models.join(spec().upstream_file_name)).unwrap();
         assert!(s.services.check_at_startup().is_none());
-        assert!(matches!(s.services.model_status(), ModelStatus::Failed(_)));
+        assert!(matches!(
+            s.services.model_status(),
+            ModelStatus::CheckFailed(_)
+        ));
+        s.services.check_model_file();
+        s.services.wait_idle();
+        assert!(matches!(
+            s.services.model_status(),
+            ModelStatus::CheckFailed(_)
+        ));
         assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        drop(s.handle.lock().unwrap().take());
     }
 
     #[test]
@@ -819,6 +829,21 @@ mod tests {
         s.services.wait_idle();
         assert_eq!(s.services.model_status(), ModelStatus::Missing);
         assert!(!s.paths.models.join("test-model.gguf").exists());
+        assert!(!s.paths.models.join("test-model.gguf.part").exists());
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn stopping_a_download_reports_a_check_failure_when_the_folder_is_blocked() {
+        let s = setup("cancel-blocked", BODY, true, None);
+        s.services.check_at_startup();
+        std::fs::create_dir_all(s.paths.models.join(spec().upstream_file_name)).unwrap();
+        s.services.accept_model_download();
+        s.services.wait_idle();
+        assert!(matches!(
+            s.services.model_status(),
+            ModelStatus::CheckFailed(detail) if detail.starts_with("file error:")
+        ));
         assert!(!s.paths.models.join("test-model.gguf.part").exists());
         drop(s.handle.lock().unwrap().take());
     }
