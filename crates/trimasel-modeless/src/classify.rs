@@ -233,6 +233,11 @@ pub fn learning_key(raw: &str) -> &str {
 const COST_RUN: u32 = 6;
 const COST_CHAR: u32 = 2;
 const COST_LEXICON_CHAR: u32 = 1;
+/// Extra cost for a `-s` plural directly before a Japanese run that can take
+/// the `s` (`friends` + `uru`), so the singular plus `s`-kana wins
+/// (`friend` + `suru`) while keeping the plural before particles (`friendsga`,
+/// `settingsha`) and English words (`friends-only`).
+const COST_PLURAL_S_PENALTY: u32 = COST_CHAR - COST_LEXICON_CHAR + 1;
 const COST_UNKNOWN_RUN: u32 = 16;
 const COST_UNKNOWN_CHAR: u32 = 3;
 /// Longest word looked up in the lexicon or the learned words.
@@ -495,6 +500,25 @@ fn lex_class(word: &str, ctx: &Context<'_>) -> Option<LexClass> {
     })
 }
 
+/// `true` when `word` (lowercase ASCII) is a `-s` plural of another English
+/// word (`friends` -> `friend`), excluding words where the `s` is not a plural
+/// (`https`, `thanks`).
+fn is_plural_s(word: &str, ctx: &Context<'_>) -> bool {
+    !matches!(word, "https" | "thanks")
+        && word
+            .strip_suffix('s')
+            .is_some_and(|base| base.len() >= 2 && lex_class(base, ctx) == Some(LexClass::English))
+}
+
+/// `true` when `tail` starts a Japanese run whose first sound can take a
+/// preceding `s` (`su`, `shi`, `sa`, `se`, `so`, `shu`, `sho`), leaving out
+/// `ha` (`は`) and `he`-started words (`settingshenkou`) so plurals keep them
+/// (`settingsha` -> `settings` + `は`).
+fn takes_s_onset(tail: &[char]) -> bool {
+    matches!(tail.first(), Some('a' | 'i' | 'u' | 'e' | 'o'))
+        || (tail.first() == Some(&'h') && matches!(tail.get(1), Some('i' | 'u' | 'o')))
+}
+
 /// Everyday pronouns whose last two letters also start many English words.
 const PRONOUNS: [&str; 7] = ["are", "dare", "dore", "kare", "kore", "ore", "sore"];
 
@@ -610,6 +634,7 @@ struct Cell {
 const STATE_START: usize = 0;
 const STATE_JAPANESE: usize = 1;
 const STATE_ENGLISH: usize = 2;
+const STATE_PLURAL_S: usize = 3;
 
 fn better(new: (u32, u32), old: Option<&Cell>) -> bool {
     old.is_none_or(|c| new < (c.cost, c.segments))
@@ -667,7 +692,7 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
     }
 
     // table[i][state]: best way to explain chars[..i] ending in `state`.
-    let mut table: Vec<[Option<Cell>; 3]> = vec![[None; 3]; n + 1];
+    let mut table: Vec<[Option<Cell>; 4]> = vec![[None; 4]; n + 1];
     table[0][STATE_START] = Some(Cell {
         cost: 0,
         segments: 0,
@@ -676,7 +701,7 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
         reason: Reason::Romaji,
     });
     for i in 0..n {
-        for state in 0..3 {
+        for state in 0..4 {
             let Some(cell) = table[i][state] else {
                 continue;
             };
@@ -699,10 +724,15 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
             for j in i + 1..=n {
                 let len = u32::try_from(j - i).unwrap_or(u32::MAX);
                 if natural(i, j) {
+                    let plural_penalty = if state == STATE_PLURAL_S && takes_s_onset(&lower[i..j]) {
+                        COST_PLURAL_S_PENALTY
+                    } else {
+                        0
+                    };
                     relax(
                         j,
                         STATE_JAPANESE,
-                        COST_RUN + COST_CHAR * len,
+                        COST_RUN + COST_CHAR * len + plural_penalty,
                         Reason::Romaji,
                     );
                 }
@@ -712,12 +742,14 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
                 {
                     let word: String = lower[i..j].iter().collect();
                     match lex_class(&word, ctx) {
-                        Some(LexClass::English) => relax(
-                            j,
-                            STATE_ENGLISH,
-                            COST_RUN + COST_LEXICON_CHAR * len,
-                            Reason::Lexicon,
-                        ),
+                        Some(LexClass::English) => {
+                            let to = if is_plural_s(&word, ctx) {
+                                STATE_PLURAL_S
+                            } else {
+                                STATE_ENGLISH
+                            };
+                            relax(j, to, COST_RUN + COST_LEXICON_CHAR * len, Reason::Lexicon);
+                        }
                         // Ambiguous words (`to`, `no`, `a`) are English only
                         // right after an English word; inside a token they
                         // would anchor false splits (`Tokyo` -> `To` + `kyo`).
@@ -741,7 +773,7 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
     }
 
     // Prefer the cheapest; on a tie, fewer segments, then Japanese.
-    let end_state = [STATE_JAPANESE, STATE_ENGLISH]
+    let end_state = [STATE_JAPANESE, STATE_ENGLISH, STATE_PLURAL_S]
         .into_iter()
         .filter(|&s| table[n][s].is_some())
         .min_by_key(|&s| {
@@ -966,6 +998,102 @@ mod tests {
         }
         let d = final_of("in-game", Some(Language::English));
         assert_eq!(summary(&d), "en:in-game");
+    }
+
+    #[test]
+    fn plural_english_words_yield_trailing_s_to_japanese_s_syllables() {
+        let cases = [
+            // `s` + vowel and `shi`/`shu`/`sho` belong to the Japanese word.
+            ("friendsuru", "en:friend|ja:suru"),
+            ("friendshita", "en:friend|ja:shita"),
+            ("friendshite", "en:friend|ja:shite"),
+            ("friendsan", "en:friend|ja:san"),
+            ("friendsettei", "en:friend|ja:settei"),
+            ("friendsou", "en:friend|ja:sou"),
+            ("friendsita", "en:friend|ja:sita"),
+            ("settingsuru", "en:setting|ja:suru"),
+            ("settingshita", "en:setting|ja:shita"),
+            ("filesakusei", "en:file|ja:sakusei"),
+            ("fileshusei", "en:file|ja:shusei"),
+            ("appsuru", "en:app|ja:suru"),
+            ("modshita", "en:mod|ja:shita"),
+            ("modshokai", "en:mod|ja:shokai"),
+            ("avatarshita", "en:avatar|ja:shita"),
+            ("trackersettei", "en:tracker|ja:settei"),
+            ("statsuru", "en:stat|ja:suru"),
+            ("ggsuru", "en:gg|ja:suru"),
+            ("Friendsuru", "en:Friend|ja:suru"),
+            // Uppercase `S` is kept in English.
+            ("FRIENDSuru", "en:FRIENDS|ja:uru"),
+            // Non-plural words ending in `s` keep their `s`.
+            ("httpsaru", "en:https|ja:aru"),
+            ("thanksarigatou", "en:thanks|ja:arigatou"),
+            // Particles and non-combining starts stay after the plural.
+            ("friendsha", "en:friends|ja:ha"),
+            ("settingsha", "en:settings|ja:ha"),
+            ("filesha", "en:files|ja:ha"),
+            ("settingshenkou", "en:settings|ja:henkou"),
+            ("fileshyouji", "en:files|ja:hyouji"),
+            ("friendsga", "en:friends|ja:ga"),
+            ("settingswo", "en:settings|ja:wo"),
+            ("filesno", "en:files|ja:no"),
+            ("appsga", "en:apps|ja:ga"),
+            ("modswo", "en:mods|ja:wo"),
+            ("filesya", "en:files|ja:ya"),
+            ("friendsyo", "en:friends|ja:yo"),
+            ("friendssuru", "en:friends|ja:suru"),
+            // Plurals alone and in English compounds stay English.
+            ("friends", "en:friends"),
+            ("settings", "en:settings"),
+            ("games", "en:games"),
+            ("areas", "en:areas"),
+            ("ideas", "en:ideas"),
+            ("eyes", "en:eyes"),
+            ("friends-only", "en:friends-only"),
+            ("hands-on", "en:hands-on"),
+            ("friendsuse", "en:friendsuse"),
+            ("friendsonly", "en:friendsonly"),
+            ("friendsok", "en:friendsok"),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
+        }
+        // Ambiguous singular (`?hi`) does not make `his` a plural.
+        assert_eq!(
+            summary(&final_of("Hisuru", Some(Language::English))),
+            "en:His|ja:uru"
+        );
+
+        let typing = Context::new(Stage::Typing);
+        for (raw, expected) in [
+            ("friends", "en:friends"),
+            ("friendsu", "en:friend|ja:su"),
+            ("friendshi", "en:friend|ja:shi"),
+            ("friendsha", "en:friends|ja:ha"),
+        ] {
+            assert_eq!(summary(&classify(raw, &typing)), expected, "{raw}");
+        }
+
+        struct LearnedPlural;
+        impl Preferences for LearnedPlural {
+            fn preference(&self, _: &str) -> Option<Language> {
+                None
+            }
+            fn is_english_word(&self, w: &str) -> bool {
+                matches!(w, "discords" | "x" | "xs")
+            }
+        }
+        let learned = Context::new(Stage::Final).with_preferences(&LearnedPlural);
+        assert_eq!(
+            summary(&classify("discordsuru", &learned)),
+            "en:discord|ja:suru"
+        );
+        assert_eq!(
+            summary(&classify("discordsga", &learned)),
+            "en:discords|ja:ga"
+        );
+        // A one-letter learned word (`x`) does not make `xs` a plural.
+        assert_eq!(summary(&classify("Xsuru", &learned)), "en:Xs|ja:uru");
     }
 
     #[test]
