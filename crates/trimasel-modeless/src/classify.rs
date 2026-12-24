@@ -72,7 +72,7 @@ impl From<Language> for TokenLanguage {
 pub enum Stage {
     /// After each key: trailing letters may still become kana.
     Typing,
-    /// At a decision point (`Space`, `Enter`, candidate selection).
+    /// At a decision point (`Space`, `Enter`).
     Final,
 }
 
@@ -706,7 +706,8 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
 
 /// Text for showing a run while the token is mixed: Japanese runs as
 /// hiragana (sentence punctuation as Japanese punctuation, numbers as
-/// typed), English runs as typed.
+/// typed), English runs as typed. The run may end in letters that are no kana
+/// yet (`k`): they stay as typed, but [`Stage::Final`] turns an `n` into `ん`.
 pub fn display_text(run: &Run, stage: Stage) -> String {
     if run.language == Language::English {
         return run.text.clone();
@@ -724,7 +725,12 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
         } else {
             Completion::Complete
         };
-        match romaji::read(core, completion) {
+        let reading = romaji::read(core, completion).or_else(|| {
+            (last && trail.is_empty())
+                .then(|| romaji::read(core, Completion::AllowPending))
+                .flatten()
+        });
+        match reading {
             Some(r) => out.push_str(&r.kana),
             None => out.push_str(core),
         }

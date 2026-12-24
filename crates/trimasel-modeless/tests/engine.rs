@@ -9,7 +9,8 @@ use trimasel_conversion::{
     SessionHandle,
 };
 use trimasel_modeless::{
-    Language, ModelessControl, ModelessEngine, OverrideStore, RAW_ASCII_CANDIDATE, TokenLanguage,
+    Language, MIXED_CANDIDATE, ModelessControl, ModelessEngine, OverrideStore, RAW_ASCII_CANDIDATE,
+    TokenLanguage,
 };
 
 type Engine = ModelessEngine<FakeEngine>;
@@ -134,6 +135,16 @@ fn picking_a_candidate_commits_it_and_learns_the_other_language() {
     assert_eq!(state.committed.as_deref(), Some("飴"));
     assert!(state.is_idle());
     assert!(store.is_empty(), "an ordinary choice teaches nothing");
+
+    let (_, state) = type_keys(&mut e, s, "kyouhagithub");
+    assert_eq!(texts(&state)[0], "きょうはgithub");
+    let state = e.commit_candidate(s, MIXED_CANDIDATE).unwrap();
+    assert_eq!(state.committed.as_deref(), Some("きょうはgithub"));
+    assert!(store.is_empty(), "the mixed reading teaches nothing");
+    // The word can change after the entry was shown.
+    type_keys(&mut e, s, "kyouha");
+    let state = e.commit_candidate(s, MIXED_CANDIDATE).unwrap();
+    assert_eq!(state.committed.as_deref(), Some("きょうは"));
 
     type_keys(&mut e, s, "kyouha ");
     let state = e.commit_candidate(s, RAW_ASCII_CANDIDATE).unwrap();

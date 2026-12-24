@@ -287,6 +287,96 @@ fn picking_the_other_language_candidate_is_learned() {
 }
 
 #[test]
+fn picking_the_mixed_reading_commits_it_as_shown() {
+    for (keys, preview, entry) in [
+        ("kyouhagithub", "きょうはgithub", "きょうはgithub"),
+        ("kyouhagithubde", "きょうはgithubで", "きょうはgithubで"),
+        (
+            "kyouhagithubka!",
+            "きょうはgithubか！",
+            "きょうはgithubか！",
+        ),
+        // Letters without a kana yet stay as they are. The entry already
+        // finishes a last `n`; the preview waits for the next letter.
+        ("kyouhagithubkak", "きょうはgithubかk", "きょうはgithubかk"),
+        ("kyouhagithubkan", "きょうはgithubかn", "きょうはgithubかん"),
+        // A syllable before an English word is over.
+        ("sumimasengithub", "すみませんgithub", "すみませんgithub"),
+        // Words split off while typing come before the entry's text.
+        (
+            "vrchatdeworldnihairu",
+            "vrchatでworldにはいる",
+            "でworldにはいる",
+        ),
+    ] {
+        let (mut c, engine) = composer();
+        let (_, st) = type_keys(&mut c, keys);
+        assert_eq!(st.preedit.text(), preview);
+        assert_eq!(st.candidates[0].id, ViewCandidateId::Mixed, "{keys}");
+        assert_eq!(st.candidates[0].text, entry);
+        let split = if keys.starts_with("vrchat") {
+            "vrchat"
+        } else {
+            ""
+        };
+        let committed = format!("{split}{entry}");
+        let st = c.select(ViewCandidateId::Mixed).unwrap();
+        assert_eq!(st.committed.as_ref(), Some(&committed));
+        assert!(st.is_idle() && st.candidates.is_empty());
+        assert!(c.store().is_empty(), "nothing new was chosen");
+
+        // The next word starts clean and follows the committed text.
+        let (_, st) = type_keys(&mut c, "ame");
+        assert_eq!(st.preedit.text(), "あめ", "{keys}");
+        let log = engine.log.lock().unwrap();
+        assert_eq!(log.contexts.last().unwrap().0, committed);
+    }
+}
+
+#[test]
+fn a_picked_mixed_reading_sets_the_language_of_the_next_word() {
+    for (keys, language) in [
+        ("kyouhagithub", TokenLanguage::English),
+        ("kyouhagithubde", TokenLanguage::Japanese),
+        // Finished, the last letter belongs to the English word.
+        ("kyouhagithubs", TokenLanguage::English),
+    ] {
+        let (mut c, _) = composer();
+        type_keys(&mut c, keys);
+        c.select(ViewCandidateId::Mixed).unwrap();
+        let (_, st) = type_keys(&mut c, " no");
+        assert_eq!(st.language, Some(language), "{keys}");
+    }
+}
+
+#[test]
+fn a_refused_pick_keeps_the_word_and_teaches_nothing() {
+    use std::sync::atomic::Ordering;
+    let (mut c, engine) = composer();
+    type_keys(&mut c, "kyouhagithub");
+    engine.refuse_revert.store(true, Ordering::SeqCst);
+    for id in [ViewCandidateId::RawAscii, ViewCandidateId::Mixed] {
+        assert!(c.select(id).is_err());
+        assert_eq!(c.state().preedit.text(), "きょうはgithub");
+    }
+    engine.refuse_revert.store(false, Ordering::SeqCst);
+    let st = c.select(ViewCandidateId::Mixed).unwrap();
+    assert_eq!(st.committed.as_deref(), Some("きょうはgithub"));
+    assert!(c.store().is_empty());
+    type_keys(&mut c, "ame");
+    let log = engine.log.lock().unwrap();
+    assert_eq!(log.contexts.last().unwrap().0, "きょうはgithub");
+}
+
+#[test]
+fn enter_on_a_mixed_token_still_converts_the_earlier_japanese() {
+    let (mut c, _) = composer();
+    type_keys(&mut c, "kyouhagithubde");
+    let st = press(&mut c, Key::Enter);
+    assert_eq!(st.committed.as_deref(), Some("今日はgithubで"));
+}
+
+#[test]
 fn clear_learning_history_restores_default_ranking() {
     let dir = fake::temp_dir("clear");
     let path = dir.join("profile").join("overrides.json");
@@ -884,6 +974,21 @@ fn degraded_engine_during_a_mixed_token_commits_keys_once() {
     let st = press(&mut c, Key::Space);
     assert_eq!(st.committed.as_deref(), Some("deworldnihairu"));
     assert!(st.is_idle());
+}
+
+#[test]
+fn a_mixed_reading_picked_after_a_crash_is_committed_once() {
+    let primary = FakeEngine::default();
+    let resilient =
+        ResilientEngine::new(Box::new(primary.clone()), RestartPolicy { backoff: vec![] });
+    let mut c = ModelessComposer::new(resilient, OverrideStore::in_memory());
+    c.engine_mut().start().unwrap();
+    type_keys(&mut c, "kyouhagithub");
+    primary.up.store(false, std::sync::atomic::Ordering::SeqCst);
+    let st = c.select(ViewCandidateId::Mixed).unwrap();
+    assert_eq!(st.committed.as_deref(), Some("きょうはgithub"));
+    assert!(st.is_idle());
+    assert_eq!(type_keys(&mut c, "ok ").0, "ok ");
 }
 
 #[test]

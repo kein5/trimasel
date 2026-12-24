@@ -246,6 +246,18 @@ fn language_of_text(text: &str) -> Option<Language> {
     }
 }
 
+/// The runs of a mixed token as shown. Only the last run can still be in the
+/// middle of a syllable, so `last` says whether it is shown as being typed
+/// or as it would be committed.
+fn mixed_texts(d: &Decision, last: Stage) -> Vec<String> {
+    let end = d.runs.len().saturating_sub(1);
+    d.runs
+        .iter()
+        .enumerate()
+        .map(|(i, r)| classify::display_text(r, if i == end { last } else { Stage::Final }))
+        .collect()
+}
+
 fn keep_last_chars(s: &mut String, limit: usize) {
     let n = s.chars().count();
     if n > limit {
@@ -1238,23 +1250,22 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         let s = self.session()?;
         match id {
             ViewCandidateId::RawAscii => {
-                self.mark_manual();
                 self.revert_engine()?;
+                self.mark_manual();
                 self.finish(&mut step, &token.raw, Language::English);
             }
             ViewCandidateId::Composition => {
-                self.mark_manual();
                 let shown = self.engine_state.preedit.text();
                 let state = self.engine.send_action(s, EngineAction::Submit)?;
                 if !self.engine_ready() {
                     self.flush_degraded(&mut step);
                 } else {
                     let text = state.committed.unwrap_or(shown);
+                    self.mark_manual();
                     self.finish(&mut step, &text, Language::Japanese);
                 }
             }
             ViewCandidateId::Engine(cid) => {
-                self.mark_manual();
                 let state = self.engine.commit_candidate(s, cid)?;
                 if !self.engine_ready() {
                     self.flush_degraded(&mut step);
@@ -1265,13 +1276,24 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                     } else {
                         Language::Japanese
                     };
+                    self.mark_manual();
                     self.finish(&mut step, &text, language);
                 }
             }
             ViewCandidateId::Mixed => {
-                let d = self.decide(&token, Stage::Final);
+                // Commit the text of the entry on screen.
+                let d = self.decide(&token, Stage::Typing);
                 if d.language == TokenLanguage::Mixed {
-                    self.resolve_mixed(&d, Trigger::Enter, &mut step)?;
+                    let text = mixed_texts(&d, Stage::Final).concat();
+                    // The next word follows the finished token, as after
+                    // `Enter`.
+                    let finished = self.decide(&token, Stage::Final);
+                    let language = finished
+                        .runs
+                        .last()
+                        .map_or(Language::Japanese, |r| r.language);
+                    self.revert_engine()?;
+                    self.finish(&mut step, &text, language);
                 } else {
                     step = self.enter(Trigger::Enter)?;
                 }
@@ -1280,6 +1302,8 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         Ok(self.view(step))
     }
 
+    /// Call it only once the engine accepted the choice: after an error the
+    /// token is still being typed and nothing was chosen.
     fn mark_manual(&mut self) {
         if let Some(t) = self.token.as_mut() {
             t.manual = true;
@@ -1455,17 +1479,10 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                         state.candidates = list;
                     }
                     TokenLanguage::Mixed => {
-                        let shown: String = d
-                            .runs
-                            .iter()
-                            .map(|r| classify::display_text(r, Stage::Typing))
-                            .collect();
-                        for run in &d.runs {
-                            segments.push(underline(classify::display_text(run, Stage::Typing)));
-                        }
+                        segments.extend(mixed_texts(&d, Stage::Typing).into_iter().map(underline));
                         state.candidates.push(ViewCandidate {
                             id: ViewCandidateId::Mixed,
-                            text: shown,
+                            text: mixed_texts(&d, Stage::Final).concat(),
                             annotation: None,
                             language: Language::Japanese,
                         });

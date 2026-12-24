@@ -49,6 +49,7 @@ pub struct FakeEngine {
     pub async_delay: Option<AsyncDelay>,
     pub allow_start: Arc<AtomicBool>,
     pub refuse_delete: Arc<AtomicBool>,
+    pub refuse_revert: Arc<AtomicBool>,
     sessions: Arc<Mutex<HashMap<u64, Session>>>,
     next: Arc<Mutex<u64>>,
 }
@@ -61,6 +62,7 @@ impl Default for FakeEngine {
             up: Arc::new(AtomicBool::new(true)),
             allow_start: Arc::new(AtomicBool::new(true)),
             refuse_delete: Arc::default(),
+            refuse_revert: Arc::default(),
             sessions: Arc::default(),
             next: Arc::default(),
         }
@@ -325,6 +327,9 @@ impl ConversionEngine for FakeEngine {
                 consumed: true,
                 ..ConversionState::default()
             }),
+            EngineAction::Revert if self.refuse_revert.load(Ordering::SeqCst) => {
+                Err(EngineError::Rejected("cannot revert".into()))
+            }
             EngineAction::Revert | EngineAction::ResetContext => self.with_session(h, |_, s| {
                 *s = Session::default();
                 ConversionState::default()
