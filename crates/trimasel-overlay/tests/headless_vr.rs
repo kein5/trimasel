@@ -548,6 +548,209 @@ fn click_outside_does_not_close_unless_enabled() {
 }
 
 #[test]
+fn outside_click_aimed_at_launcher_closes_without_reopening() {
+    let mut s = Settings::default();
+    s.laser.dismiss_on_outside_click = true;
+    let mut rig = Rig::with(s, None, FakeEngine::new());
+    let launcher = rig.app.launcher_overlay();
+    rig.app.close().unwrap();
+    rig.tick();
+    let lp = rig.backend().overlay(launcher).pose.unwrap();
+    rig.app.open().unwrap();
+    rig.tick();
+
+    // Point the right hand at where the launcher will appear on the left hand,
+    // without hitting the open keyboard.
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+    rig.ticks(2);
+    assert_eq!(
+        rig.app.shown_view().unwrap().hover[Hand::Right.index()],
+        None
+    );
+
+    rig.backend().haptics.clear();
+    rig.trigger(Hand::Right, 1.0);
+    assert!(
+        !rig.app.is_visible(),
+        "dismissing with an outside click must not immediately activate the launcher"
+    );
+    assert!(rig.backend().overlay(launcher).visible);
+    assert!(
+        rig.backend().haptics.is_empty(),
+        "no launcher press haptic on the close frame: {:?}",
+        rig.backend().haptics
+    );
+
+    // Holding or partially releasing the same pull still does not reopen.
+    rig.ticks(3);
+    assert!(!rig.app.is_visible());
+    rig.trigger(Hand::Right, 0.55);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(!rig.app.is_visible());
+
+    // A deliberate new pull reopens the keyboard.
+    rig.trigger(Hand::Right, 0.40);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+}
+
+#[test]
+fn closing_while_other_hand_pulls_at_launcher_stays_closed() {
+    let mut rig = Rig::new();
+    let launcher = rig.app.launcher_overlay();
+    rig.aim(Hand::Left, Target::Close);
+    rig.app.close().unwrap();
+    rig.tick();
+    let lp = rig.backend().overlay(launcher).pose.unwrap();
+    rig.app.open().unwrap();
+    rig.ticks(2);
+    assert_eq!(
+        rig.app.shown_view().unwrap().hover[Hand::Left.index()],
+        Some(Target::Close)
+    );
+
+    rig.trigger(Hand::Left, 1.0);
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+    rig.tick();
+
+    // Release Close on the left hand on the same frame the right hand pulls.
+    rig.backend().set_trigger(Hand::Left, 0.0);
+    rig.backend().set_trigger(Hand::Right, 1.0);
+    rig.tick();
+    assert!(
+        !rig.app.is_visible(),
+        "closing with the anchor hand must not immediately activate the launcher"
+    );
+    assert!(rig.backend().overlay(launcher).visible);
+
+    rig.ticks(2);
+    assert!(!rig.app.is_visible());
+    rig.trigger(Hand::Right, 0.0);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+
+    // A partial trigger pull in progress on the close frame must also release
+    // before it can activate the launcher.
+    rig.aim(Hand::Left, Target::Close);
+    rig.trigger(Hand::Left, 1.0);
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+    rig.trigger(Hand::Right, 0.0);
+    rig.backend().set_trigger(Hand::Left, 0.0);
+    rig.backend().set_trigger(Hand::Right, 0.55);
+    rig.tick();
+    assert!(!rig.app.is_visible());
+    rig.trigger(Hand::Right, 1.0);
+    assert!(
+        !rig.app.is_visible(),
+        "partial pull across close must not reopen without releasing first"
+    );
+    rig.trigger(Hand::Right, 0.40);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+}
+
+#[test]
+fn launcher_requires_a_fresh_pull_after_appearing() {
+    let mut rig = Rig::new();
+    let launcher = rig.app.launcher_overlay();
+    rig.app.close().unwrap();
+    rig.tick();
+    let lp = rig.backend().overlay(launcher).pose.unwrap();
+    rig.app.open().unwrap();
+    rig.tick();
+
+    // Direct `close()` followed immediately by a pull on the first closed tick.
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+    rig.trigger(Hand::Right, 0.0);
+    rig.app.close().unwrap();
+    rig.trigger(Hand::Right, 1.0);
+    assert!(
+        !rig.app.is_visible(),
+        "launcher must not fire on the first tick after direct close()"
+    );
+    assert!(rig.backend().overlay(launcher).visible);
+    rig.trigger(Hand::Right, 0.40);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+
+    // While closed, disconnecting or losing aim on the anchor controller hides
+    // the launcher; regaining it on the same frame as a pull must not reopen.
+    rig.app.close().unwrap();
+    rig.trigger(Hand::Right, 0.0);
+    for disconnect in [true, false] {
+        let saved_aim = rig.backend().frame.controllers[Hand::Left.index()].aim;
+        if disconnect {
+            rig.backend().frame.controllers[Hand::Left.index()].connected = false;
+        } else {
+            rig.backend().frame.controllers[Hand::Left.index()].aim = None;
+        }
+        rig.trigger(Hand::Right, 0.0);
+        assert!(!rig.backend().overlay(launcher).visible);
+
+        rig.backend().frame.controllers[Hand::Left.index()].connected = true;
+        rig.backend().frame.controllers[Hand::Left.index()].aim = saved_aim;
+        rig.trigger(Hand::Right, 1.0);
+        assert!(
+            !rig.app.is_visible(),
+            "reappearing launcher must not fire on the same frame (disconnect={disconnect})"
+        );
+        assert!(rig.backend().overlay(launcher).visible);
+        rig.trigger(Hand::Right, 0.40);
+        rig.trigger(Hand::Right, 1.0);
+        assert!(rig.app.is_visible());
+        rig.app.close().unwrap();
+        rig.trigger(Hand::Right, 0.0);
+    }
+}
+
+#[test]
+fn nonfinite_trigger_does_not_open_or_rearm_launcher() {
+    let mut rig = Rig::new();
+    let launcher = rig.app.launcher_overlay();
+    rig.click(Hand::Right, Target::Close);
+    let lp = rig.backend().overlay(launcher).pose.unwrap();
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+
+    for invalid in [f32::INFINITY, f32::NAN, f32::NEG_INFINITY] {
+        // From released: a non-finite trigger neither opens nor leaves the launcher armed.
+        rig.trigger(Hand::Right, 0.0);
+        rig.trigger(Hand::Right, invalid);
+        assert!(!rig.app.is_visible(), "opened on {invalid}");
+        rig.trigger(Hand::Right, 1.0);
+        assert!(
+            !rig.app.is_visible(),
+            "opened after {invalid} without release"
+        );
+        rig.trigger(Hand::Right, 0.55);
+        rig.trigger(Hand::Right, 1.0);
+        assert!(!rig.app.is_visible(), "partial release after {invalid}");
+
+        // While already held: a non-finite sample does not count as a release.
+        rig.trigger(Hand::Right, invalid);
+        rig.trigger(Hand::Right, 1.0);
+        assert!(!rig.app.is_visible(), "rearmed by {invalid} while held");
+
+        // Releasing to the release threshold rearms the launcher.
+        rig.trigger(Hand::Right, 0.40);
+        rig.trigger(Hand::Right, 1.0);
+        assert!(rig.app.is_visible(), "deliberate click after {invalid}");
+
+        rig.app.close().unwrap();
+        rig.tick();
+    }
+}
+
+#[test]
 fn dashboard_resume_with_a_partial_pull_waits_for_release() {
     let mut rig = Rig::new();
     let hand = Hand::Right;
