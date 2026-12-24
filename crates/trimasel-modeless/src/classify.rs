@@ -495,6 +495,22 @@ fn lex_class(word: &str, ctx: &Context<'_>) -> Option<LexClass> {
     })
 }
 
+/// Everyday pronouns whose last two letters also start many English words.
+const PRONOUNS: [&str; 7] = ["are", "dare", "dore", "kare", "kore", "ore", "sore"];
+
+/// `true` when the English word `letters[from..to]` would take the `re` of a
+/// pronoun that starts the token although an English word follows the
+/// pronoun: `orequest` is `ore` + `quest`, not `o` + `request`.
+fn cuts_a_pronoun(letters: &[char], from: usize, to: usize, ctx: &Context<'_>) -> bool {
+    let after = from + "re".len();
+    if from == 0 || after >= to {
+        return false;
+    }
+    let pronoun: String = letters[..after].iter().collect();
+    let rest: String = letters[after..to].iter().collect();
+    PRONOUNS.contains(&pronoun.as_str()) && lex_class(&rest, ctx) == Some(LexClass::English)
+}
+
 /// `true` for lexicon words joined by hyphens (`friend-only`, `check-in`), at
 /// least one of them marked as English. An ambiguous word at either end has
 /// to end in `n` (`in`, `on`). The others are more likely a drawn-out sound
@@ -690,7 +706,10 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
                         Reason::Romaji,
                     );
                 }
-                if j - i <= MAX_WORD && lower[i..j].iter().all(char::is_ascii_lowercase) {
+                if j - i <= MAX_WORD
+                    && lower[i..j].iter().all(char::is_ascii_lowercase)
+                    && !cuts_a_pronoun(&lower, i, j, ctx)
+                {
                     let word: String = lower[i..j].iter().collect();
                     match lex_class(&word, ctx) {
                         Some(LexClass::English) => relax(

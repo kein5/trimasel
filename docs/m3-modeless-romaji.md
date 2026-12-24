@@ -9,7 +9,7 @@ Status: first M3 work package (Issue #8), 2026-12-01. Authoritative language: En
 | `crates/trimasel-modeless` | OS-independent no-mode-switch layer above `ConversionEngine` (design Section 3.6). Depends only on `trimasel-conversion`; no third-party crates. |
 | `src/classify.rs` | Language decision for one token: signals, segmentation into Japanese and English runs, field hints. |
 | `src/romaji.rs` | Clean-room reader that decides whether letters read as natural romaji. |
-| `src/lexicon.rs`, `data/english.txt` | Compact English lexicon written for TRIMASEL (729 words). |
+| `src/lexicon.rs`, `data/english.txt` | Compact English lexicon written for TRIMASEL (908 words). |
 | `src/syntax.rs` | URL, e-mail, path, mention, tag, identifier, version, number, and contraction detection. |
 | `src/store.rs`, `src/json.rs` | Local override store (`overrides.json`) with a small JSON reader. |
 | `src/composer.rs` | `ModelessComposer`: the input controller that drives a `ConversionEngine` session. |
@@ -36,6 +36,7 @@ Rules that keep the decision predictable:
 - **A token whose letters all read as natural romaji is never split.** It is Japanese, unless the whole token is a lexicon word marked as English (`game`, `time`), known words joined by hyphens (`game-time`, `one-to-one`), or an ambiguous word right after an English word.
 - **Ambiguous words** (`no`, `to`, `me`, `go`, `ai`, `in`, `do`, ...; marked `?` in the lexicon) are English only directly after an English word (across a `Space`). At the start of a message or after Japanese they stay Japanese. Inside a token they never anchor a split, so `githubno` keeps `の` and `Tokyo` stays one word.
 - **Loanwords with `wi`**: `wi` counts as natural romaji only inside a few everyday loanwords, which `romaji.rs` lists (`harowin`, `windou`, `wirusu`, `wisuki-`). A token with such a word in it follows the no-split rule above. The list is short by maintainer decision (2026-12-25), so that English words before Japanese still split (`wifiga`, `winshita`). The price is a few rare misreadings: `windoushiyou` reads as `ウィンドウ`, not as `win` + `どうしよう`. In other loanwords the `wi` stays as letters (`suwingu` is `すwingう`).
+- **Pronouns** (`ore`, `kore`, `sore`, `are`, `dore`, `dare`, `kare`) at the start of a token keep their `re` when an English word follows: `orequestda` is `おれquestだ`, although `request` is a lexicon word too.
 - **Punctuation only** (`.`, `!`, `~`) follows the previous word's language.
 - **A tilde** (`~`) counts as sentence punctuation. A Japanese word stays Japanese with it, and the tilde becomes `～` (`sugoi~` is `すごい～`, `e~to` is `え～と`). An English word keeps it as typed (`hello~`). When every part around a tilde reads as romaji, the parts are one Japanese word (`one~chan` is `おね～ちゃん`), unless each of them is an English word (`game~time`). Paths (`~/notes`) stay as typed, and so does a token in which a number follows the tilde and no romaji follows the number (`HEAD~1`, `10~20`).
 - Costs: every run costs 6 plus 2 per letter (1 per letter for lexicon words, so the longer English word wins a tie); unknown English costs 16 plus 3 per letter.
@@ -149,11 +150,19 @@ Limits of these figures: the cases were written for this package by the same wor
 
 By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written list and adds words topic by topic as needed; no external word list is adopted (design Section 5.2).
 
+A word is worth adding when it comes out partly in kana although no Japanese word is spelled that way (`unknown` as `うnknown`, `delete` as `でletえ`). Two kinds of words stay out because they get in the way of Japanese:
+
+- Words that common Japanese contains. `suit` would flash up in the middle of `suita` and `suitou`, and `alive` would read `sukinalive` as `すきn` and `alive` instead of `すきな` and `live`.
+- Plurals and past forms that end in `s` or `d` after a listed word: `continues` would turn `continuesuru` into `continues` and `うる`. Typed alone, most of these forms stay English through the listed word.
+
 ## 9. Known limits
 
 - A token that reads entirely as natural romaji is never split, so an English word typed directly before Japanese without a space stays Japanese when the whole reads as romaji (`youtubedemiru`, `gamede`). Press `Space` after the English word, or `英 / あ`.
 - An English word that is not in the lexicon, typed directly before Japanese, is not split unless the Japanese part is long (`fortnitede` stays English).
-- A hyphen can become `ー` when one of the words is not in the lexicon (`pre-release`, `e-mail`), when the first or the last word is ambiguous and ends in a vowel (`no-problem`, `how-to`), or when Japanese directly follows a last word that reads as romaji (`check-indesu`). `英 / あ` fixes the token and is remembered.
+- An English word that is not in the lexicon can come out in kana, in whole or in part, even when typed alone (`message` as `めっさげ`). `英 / あ` fixes the word and is remembered.
+- An English word typed directly after Japanese can be split too early, before the whole word is there, even when it is in the lexicon (`anocondition` becomes `anoc` and `おんぢちおん`). Press `Space` or `Enter` before the English word.
+- When Japanese and the English word after it can be divided in two ways, the longer English word usually wins (`kokodesign` is `ここ` and `design`, not `ここで` and `sign`). Press `Space` or `Enter` before the English word to choose the other one.
+- A hyphen can become `ー` when one of the words is not in the lexicon (`up-to-date`, `e-mail`), when the first or the last word is ambiguous and ends in a vowel (`no-problem`, `how-to`), or when Japanese directly follows a last word that reads as romaji (`check-indesu`). `英 / あ` fixes the token and is remembered.
 - An English term with a number in it, typed directly before Japanese, is not split either. `quest3de` stays English, and `1on1de` is read as Japanese because all its letters are natural romaji. Press `Space` after the term, or `英 / あ`. Names and terms such as `me2you` and `go2go` are read as Japanese for the same reason; `英 / あ` fixes them and is remembered.
 - Letters after a number are read as romaji even when they are an English word or unit (`5min`, `2page`) or part of an address (`00:16:3e`), also after punctuation (`ok,5min`). After a percentage this happens only when the lexicon does not list the word (`100%pure`) or marks it as ambiguous (`50%more`). `英 / あ` fixes them and is remembered.
 - Romaji after a date with slashes stays as typed (`12/24ni`). So does a time after a word and a colon (`jikan:10:30kara`). Press `英 / あ` to convert them.
@@ -183,7 +192,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 | `crates/trimasel-modeless` | `ConversionEngine` の上に置く、OS に依存しないモード切替なしの層（設計書 3.6節）。依存は `trimasel-conversion` だけで、サードパーティのクレートは使いません。 |
 | `src/classify.rs` | 1語（トークン）の言語判定。手がかりの評価、日本語と英語の区間への分割、入力欄の種類（field hint）を扱います。 |
 | `src/romaji.rs` | 文字列が自然なローマ字として読めるかを判定する、クリーンルームで書いた読み取り処理。 |
-| `src/lexicon.rs`、`data/english.txt` | TRIMASEL のために書いた小さな英単語リスト（729語）。 |
+| `src/lexicon.rs`、`data/english.txt` | TRIMASEL のために書いた小さな英単語リスト（908語）。 |
 | `src/syntax.rs` | URL、メールアドレス、パス、メンション、タグ、識別子、版番号、数字、短縮形の検出。 |
 | `src/store.rs`、`src/json.rs` | 端末内の上書き記録（`overrides.json`）と、小さな JSON 読み取り処理。 |
 | `src/composer.rs` | `ModelessComposer`。`ConversionEngine` のセッションを操作する入力制御。 |
@@ -210,6 +219,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 - **全体が自然なローマ字として読めるトークンは分割しません。** 日本語として扱います。例外は3つです。トークン全体が英語扱いの印つきの語（`game`、`time`）である場合、知っている語をハイフンでつないだもの（`game-time`、`one-to-one`）である場合、英語の直後に打った曖昧な語である場合です。
 - **曖昧な語**（`no`、`to`、`me`、`go`、`ai`、`in`、`do` など。英単語リストで `?` の印）は、英語の語の直後（`Space` をはさんだ次の語）でだけ英語になります。文の頭や日本語の後では日本語のままです。トークンの内部では分割の手がかりにしないので、`githubno` の `の` は日本語のままで、`Tokyo` は1語のままです。
 - **`wi` を含む外来語**: `wi` を自然なローマ字として読むのは、`romaji.rs` の一覧にある日常の外来語の中だけです（`harowin`、`windou`、`wirusu`、`wisuki-`）。一覧の語を含むトークンには、上の分割しない規則が当たります。英単語の後に続く日本語を分割し続けるために（`wifiga`、`winshita`）、一覧は短く保ちます（2026-12-25、保守担当者の判断）。その代わり、まれに読み違えます。`windoushiyou` は `win` ＋ `どうしよう` ではなく `ウィンドウ` と読みます。ほかの外来語の `wi` は英字のまま残ります（`suwingu` は `すwingう`）。
+- **代名詞**（`ore`、`kore`、`sore`、`are`、`dore`、`dare`、`kare`）がトークンの先頭にあり、その後に英単語が続くときは、代名詞の `re` を英単語に渡しません。`request` もリストの語ですが、`orequestda` は `おれquestだ` になります。
 - **記号だけのトークン**（`.`、`!`、`~`）は直前の語の言語に合わせます。
 - **チルダ**（`~`）は文の句読点として扱います。日本語の語は `~` が付いても日本語のままで、`~` は `～` になります（`sugoi~` は `すごい～`、`e~to` は `え～と`）。英語の語では打ったままです（`hello~`）。`~` で区切った部分がすべてローマ字として読めるなら、全体を1つの日本語の語として扱います（`one~chan` は `おね～ちゃん`）。ただし、どの部分も英語の語であれば英語のままです（`game~time`）。パス（`~/notes`）は打ったままです。`~` のあとに数字が続き、その数字のあとにローマ字がないトークンも打ったままです（`HEAD~1`、`10~20`）。
 - 費用: どの区間も 6 に1文字あたり 2 を加えます（英単語リストの語は1文字あたり 1 なので、同点のときは長い英単語が勝ちます）。未知の英語は 16 に1文字あたり 3 を加えます。
@@ -311,11 +321,19 @@ JSON の各オブジェクト内で、エスケープを展開した後のキー
 
 保守担当者の判断（Issue #8、2026-12-02）により、この自作のリストを維持し、必要に応じて話題ごとに語を足します。外部の単語リストは採用しません（設計書 5.2節）。
 
+足す価値があるのは、同じつづりの日本語がないのに一部がかなになる語です（`unknown` が `うnknown`、`delete` が `でletえ`）。次の2種類は、日本語の入力を妨げるため入れません。
+
+- よく使う日本語のつづりに含まれる語。`suit` を入れると `suita` や `suitou` を打つ途中で一瞬英語の表示になります。`alive` を入れると `sukinalive` が `すきな` と `live` ではなく `すきn` と `alive` に分かれます。
+- リストにある語に `s` や `d` が付いた複数形や過去形。`continues` を入れると `continuesuru` が `continues` と `うる` に分かれます。単独で打つ場合は、元の語がリストにあればほとんどの形が英語のままです。
+
 ## 9. 既知の限界
 
 - 全体が自然なローマ字として読めるトークンは分割しないため、スペースなしで日本語の直前に打った英単語は、全体がローマ字として読める場合は日本語のままです（`youtubedemiru`、`gamede`）。英単語の後で `Space` を押すか、`英 / あ` を押します。
 - 英単語リストにない英単語をスペースなしで日本語の直前に打った場合、日本語の部分が長くない限り分割しません（`fortnitede` は英語のまま）。
-- ハイフンが `ー` になることがあります。つないだ語のどれかが英単語リストにない場合（`pre-release`、`e-mail`）、最初か最後が母音で終わる曖昧な語である場合（`no-problem`、`how-to`）、ローマ字として読める最後の語に日本語が直接続く場合（`check-indesu`）です。`英 / あ` を押せば直り、選択は記録されます。
+- 英単語リストにない英単語は、単独で打っても全体または一部がかなになることがあります（`message` が `めっさげ`）。`英 / あ` を押せば直り、選択は記録されます。
+- 日本語の直後に打った英単語は、リストにある語でも、打ち終わる前に分割されることがあります（`anocondition` が `anoc` と `おんぢちおん` に分かれる）。英単語の前で `Space` か `Enter` を押します。
+- 日本語とその後の英単語の境目が2通りに読めるときは、たいてい長い英単語が勝ちます（`kokodesign` は `ここで` と `sign` ではなく `ここ` と `design`）。もう一方にしたいときは、英単語の前で `Space` か `Enter` を押します。
+- ハイフンが `ー` になることがあります。つないだ語のどれかが英単語リストにない場合（`up-to-date`、`e-mail`）、最初か最後が母音で終わる曖昧な語である場合（`no-problem`、`how-to`）、ローマ字として読める最後の語に日本語が直接続く場合（`check-indesu`）です。`英 / あ` を押せば直り、選択は記録されます。
 - 数字を含む英語の語をスペースなしで日本語の直前に打った場合も分割しません。`quest3de` は英語のままで、`1on1de` は英字がすべて自然なローマ字なので日本語として読みます。語の後で `Space` を押すか、`英 / あ` を押します。`me2you` や `go2go` のような名前や用語も、同じ理由で日本語として読みます。`英 / あ` を押せば直り、選択は記録されます。
 - 数字のあとの英字は、英語の語や単位（`5min`、`2page`）やアドレスの一部（`00:16:3e`）であってもローマ字として読みます。句読点の後でも同じです（`ok,5min`）。割合のあとでこうなるのは、英単語リストにない語（`100%pure`）と曖昧の印が付いた語（`50%more`）だけです。`英 / あ` を押せば直り、選択は記録されます。
 - スラッシュで区切った日付のあとのローマ字は打ったままです（`12/24ni`）。語とコロンのあとに時刻を続けた場合も同じです（`jikan:10:30kara`）。変換するには `英 / あ` を押します。
