@@ -514,6 +514,186 @@ fn deleted_and_stopped_sessions_cannot_reach_the_server() {
     ));
 }
 
+fn session_failure() -> Output {
+    Output {
+        error_code: Some(output::ErrorCode::SessionFailure as i32),
+        ..Default::default()
+    }
+}
+
+fn composing(text: &str) -> Output {
+    Output {
+        consumed: Some(true),
+        preedit: Some(commands::Preedit {
+            segment: vec![commands::preedit::Segment {
+                value: text.into(),
+                value_length: 1,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// Types and session ids of the requests since the last call.
+fn sent(transport: &FakeTransport) -> Vec<(CommandType, Option<u64>)> {
+    let requests = transport.take();
+    requests.iter().map(|i| (i.r#type(), i.id)).collect()
+}
+
+#[test]
+fn a_key_reaches_a_new_session_when_the_server_dropped_the_unused_one() {
+    let (mut engine, transport, s) = session("expired");
+    engine.set_context(s, "前文", "").unwrap();
+    // A word was composed and committed; then nothing for an hour.
+    transport.reply(composing("あ"));
+    engine.send_key(s, 'a'.into()).unwrap();
+    transport.reply(committed("あ"));
+    engine.send_action(s, EngineAction::Submit).unwrap();
+    transport.take();
+
+    transport.reply(session_failure());
+    transport.reply(Output {
+        id: Some(92),
+        ..Default::default()
+    });
+    transport.reply(Output::default());
+    transport.reply(composing("n"));
+    let state = engine.send_key(s, 'n'.into()).unwrap();
+    assert_eq!(state.preedit.text(), "n");
+    let requests = transport.take();
+    let kinds: Vec<_> = requests.iter().map(|i| (i.r#type(), i.id)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (CommandType::SendKey, Some(91)),
+            (CommandType::CreateSession, None),
+            (CommandType::SendCommand, Some(92)),
+            (CommandType::SendKey, Some(92)),
+        ]
+    );
+    let on = requests[2].command.as_ref().unwrap();
+    assert_eq!(on.r#type(), Command::TurnOnIme);
+    assert_eq!(requests[3].key, requests[0].key);
+    assert_eq!(requests[3].context, requests[0].context);
+    let context = requests[3].context.as_ref().unwrap();
+    assert_eq!(context.preceding_text.as_deref(), Some("前文"));
+
+    // The new session stays; the old one is not used or released again.
+    engine.send_key(s, 'i'.into()).unwrap();
+    engine.delete_session(s).unwrap();
+    assert_eq!(
+        sent(&transport),
+        [
+            (CommandType::SendKey, Some(92)),
+            (CommandType::DeleteSession, Some(92)),
+        ]
+    );
+}
+
+#[test]
+fn a_dropped_composition_is_reported_and_can_be_cleared() {
+    let (mut engine, transport, s) = session("expired-composition");
+    transport.reply(composing("に"));
+    engine.send_key(s, 'n'.into()).unwrap();
+    transport.take();
+
+    // The server no longer has the word: typing on would lose its start, and
+    // committing would lose all of it. That holds until it is discarded.
+    for _ in 0..2 {
+        transport.reply(session_failure());
+        assert!(matches!(
+            engine.send_key(s, 'h'.into()),
+            Err(EngineError::Rejected(_))
+        ));
+        assert_eq!(sent(&transport), [(CommandType::SendKey, Some(91))]);
+        for action in [
+            EngineAction::Submit,
+            EngineAction::SelectCandidate(CandidateId(1)),
+        ] {
+            transport.reply(session_failure());
+            assert!(matches!(
+                engine.send_action(s, action),
+                Err(EngineError::Rejected(_))
+            ));
+            assert_eq!(sent(&transport), [(CommandType::SendCommand, Some(91))]);
+        }
+    }
+
+    let mut old = 91;
+    for discard in [EngineAction::Revert, EngineAction::ResetContext] {
+        transport.reply(session_failure());
+        transport.reply(Output {
+            id: Some(old + 1),
+            ..Default::default()
+        });
+        assert!(engine.send_action(s, discard).unwrap().is_idle());
+        assert_eq!(
+            sent(&transport),
+            [
+                (CommandType::SendCommand, Some(old)),
+                (CommandType::CreateSession, None),
+                (CommandType::SendCommand, Some(old + 1)),
+                (CommandType::SendCommand, Some(old + 1)),
+            ]
+        );
+        old += 1;
+        transport.reply(composing("あ"));
+        engine.send_key(s, 'a'.into()).unwrap();
+        assert_eq!(sent(&transport), [(CommandType::SendKey, Some(old))]);
+    }
+}
+
+#[test]
+fn a_server_that_refuses_every_session_gets_one_retry() {
+    let (mut engine, transport, s) = session("refused");
+    transport.take();
+    // The new session is refused, too.
+    transport.reply(session_failure());
+    transport.reply(session_failure());
+    assert!(matches!(
+        engine.send_key(s, 'a'.into()),
+        Err(EngineError::Rejected(_))
+    ));
+    assert_eq!(transport.take().len(), 2);
+
+    // The new session cannot be used either.
+    transport.reply(session_failure());
+    transport.reply(Output {
+        id: Some(92),
+        ..Default::default()
+    });
+    transport.reply(Output::default());
+    transport.reply(session_failure());
+    assert!(matches!(
+        engine.send_key(s, 'a'.into()),
+        Err(EngineError::Rejected(_))
+    ));
+    assert_eq!(transport.take().len(), 4);
+}
+
+#[test]
+fn a_server_that_fails_during_the_replacement_is_reported_as_down() {
+    // Creating the session, switching it on, and the key sent again.
+    for step in 0..3 {
+        for error in [TransportError::Timeout, TransportError::NotFound] {
+            let (mut engine, transport, s) = session("down-during-replacement");
+            transport.reply(session_failure());
+            for _ in 0..step {
+                transport.reply(Output {
+                    id: Some(92),
+                    ..Default::default()
+                });
+            }
+            transport.replies.lock().unwrap().push_back(Err(error));
+            let result = engine.send_key(s, 'a'.into());
+            // The caller restarts the server and types the key directly.
+            assert!(result.unwrap_err().is_backend_failure(), "step {step}");
+        }
+    }
+}
+
 #[test]
 fn an_unknown_error_code_is_not_a_successful_key_response() {
     let (mut engine, transport, s) = session("unknown-error-code");
@@ -542,10 +722,9 @@ fn a_bad_reply_is_distinct_from_a_server_timeout() {
         engine.send_key(s, 'a'.into()),
         Err(EngineError::Protocol(_))
     ));
-    transport.reply(Output {
-        error_code: Some(output::ErrorCode::SessionFailure as i32),
-        ..Default::default()
-    });
+    // The new session that would replace this one is refused, too.
+    transport.reply(session_failure());
+    transport.reply(session_failure());
     assert!(matches!(
         engine.send_key(s, 'b'.into()),
         Err(EngineError::Rejected(_))
