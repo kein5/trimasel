@@ -129,7 +129,7 @@ The field hints accepted are the design's `chat`, `search`, `multiline`, `ascii_
 cargo test -p trimasel-modeless --test eval -- --nocapture
 ```
 
-The suite has 394 cases in nine categories: Japanese chat words and phrases, Japanese words that look like English (`same`, `make`, `node`, `site`), English words, social VR and technology terms, ambiguous short words with and without a preceding English word, syntax (URLs, paths, identifiers), uppercase words, numbers, and mixed tokens such as `vrchatdeworldnihairu`, `githubnoprwomiru`, and `okwakatta` from the V3 baseline. Known hard cases are kept with the answer a user wants, so they count as errors.
+The suite has 394 cases in eight categories: Japanese chat words and phrases, Japanese words that look like English (`same`, `make`, `node`, `site`), English words (including social VR and technology terms), ambiguous short words with and without a preceding English word, syntax (URLs, paths, identifiers), uppercase words, numbers, and mixed tokens such as `vrchatdeworldnihairu`, `githubnoprwomiru`, and `okwakatta` from the V3 baseline. Known hard cases are kept with the answer a user wants, so they count as errors.
 
 Results on 2026-12-24 (Linux x86_64, Rust 1.100.1; the classifier is deterministic, so the figures do not depend on the PC):
 
@@ -301,7 +301,9 @@ JSON の各オブジェクト内で、エスケープを展開した後のキー
 
 実行方法は英語版のとおりです（`cargo test -p trimasel-modeless --test eval -- --nocapture`）。
 
-スイートは9区分、394件です。日本語のチャット語句、英語に見える日本語（`same`、`make`、`node`、`site`）、英単語、ソーシャル VR と技術の用語、直前の英語の有無を変えた曖昧な短い語、構文（URL、パス、識別子）、大文字の語、数字、そして V3 の基準測定にある `vrchatdeworldnihairu`、`githubnoprwomiru`、`okwakatta` などの混在トークンを含みます。判定が難しい既知の例も、利用者が望む答えのまま残し、誤りとして数えています。
+スイートは8区分、394件です。日本語のチャット語句と英語に見える日本語（`same`・`make`・`node`・`site`）、英単語（ソーシャル VR や技術の用語を含む）が入っています。直前の英語の有無を変えた曖昧な短い語、構文（URL・パス・識別子）、大文字の語と数字も対象です。
+
+V3 の基準測定にある混在トークン（`vrchatdeworldnihairu`・`githubnoprwomiru`・`okwakatta` など）も入れています。判定が難しい既知の例も、利用者が望む答えのまま残して誤りとして数えています。
 
 2026-12-24 の結果（Linux x86_64、Rust 1.100.1。判定は決定的なので、PC によって数値は変わりません）:
 
