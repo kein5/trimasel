@@ -8,7 +8,8 @@
 //! word-processor spellings such as `shi`, `tsu`, `nn`, and doubled
 //! consonants) and leaves out spellings that exist only to reach rare or
 //! small kana (`la`, `xtu`, `kwa`, `ca`, `wi`, `va`, `thu`, ...). A token
-//! that needs them is read as "not natural Japanese".
+//! that needs them is read as "not natural Japanese". Only `wi` has
+//! exceptions: a few everyday loanwords ([`WI_WORDS`]).
 
 /// Syllables that read as natural Japanese, with their hiragana. The kana
 /// is used only to show Japanese runs inside a mixed token; the engine
@@ -148,6 +149,34 @@ const SYLLABLES: &[(&str, &str)] = &[
 /// Consonants that form a small `っ` when doubled (`kk`, `tt`, `pp`, ...).
 const SOKUON: &[char] = &['k', 's', 't', 'p', 'c', 'g', 'z', 'd', 'b', 'j', 'f', 'h'];
 
+/// Everyday loanwords in which `wi` reads as natural Japanese, chosen by hand
+/// for TRIMASEL. Longer words that contain one count too (`windouzu`).
+/// A token with one of them in it is not split, so an entry must not
+/// - be part of an English word or start like the end of one (`witchi` and
+///   `bewitching`, `wingu` and `showing`),
+/// - continue with common Japanese after its `w` or after `win` (`winta-` and
+///   `newinta-netto`, `wi-ku` and `showi-kunai`, `winku` and `winkudasai`).
+const WI_WORDS: &[&str] = &[
+    "go-rudenwi-ku",
+    "harowi-n",
+    "harowin",
+    "sandowicchi",
+    "sandowitchi",
+    "sandowitti",
+    "suwi-to",
+    "suwi-tsu",
+    "suwi-tu",
+    "wi-kuendo",
+    "wi-kuri-",
+    "wiggu",
+    "wijetto",
+    "windou",
+    "winndou",
+    "wirusu",
+    "wisuki-",
+    "wiza-do",
+];
+
 /// Whether letters still being typed may end the sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Completion {
@@ -186,6 +215,22 @@ fn syllable(s: &[char]) -> Option<&'static str> {
         .iter()
         .find(|(romaji, _)| romaji.len() == s.len() && romaji.chars().eq(s.iter().copied()))
         .map(|(_, kana)| *kana)
+}
+
+/// `true` when the `wi` at `at` belongs to one of [`WI_WORDS`]. While typing,
+/// the end of the word may be missing, but fewer than four letters are no sign
+/// of one yet (`win`, `wis`).
+fn wi_is_natural(s: &[char], at: usize, completion: Completion) -> bool {
+    WI_WORDS.iter().any(|word| {
+        let start = word.find("wi").and_then(|before| at.checked_sub(before));
+        start.is_some_and(|start| {
+            let typed = &s[start..];
+            let len = typed.len().min(word.len());
+            let started = completion == Completion::AllowPending && len >= 4;
+            (started || len == word.len())
+                && word.chars().take(len).eq(typed[..len].iter().copied())
+        })
+    })
 }
 
 /// `true` when `s` is a proper start of some natural syllable.
@@ -315,6 +360,13 @@ fn steps(s: &[char], i: usize, completion: Completion) -> Vec<Step> {
             });
         }
     }
+    if c == 'w' && next == Some('i') && wi_is_natural(s, i, completion) {
+        out.push(Step {
+            len: 2,
+            kana: "うぃ",
+            pending: false,
+        });
+    }
     if completion == Completion::AllowPending {
         let rest = &s[i..];
         let doubled_start = rest.len() == 2 && SOKUON.contains(&rest[0]) && rest[0] == rest[1];
@@ -416,6 +468,16 @@ mod tests {
         assert_eq!(typing("wif"), None);
         assert_eq!(typing("windoz"), None);
         assert_eq!(last_unit_len("harowi"), 2);
+    }
+
+    #[test]
+    fn wi_words_need_only_the_listed_syllable() {
+        for word in WI_WORDS {
+            assert_eq!(word.matches("wi").count(), 1, "{word}");
+            assert!(kana(word).is_some(), "{word}");
+            // The rest of the word reads as romaji without the list.
+            assert!(kana(&word.replace("wi", "wa")).is_some(), "{word}");
+        }
     }
 
     #[test]

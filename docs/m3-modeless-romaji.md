@@ -35,6 +35,7 @@ Rules that keep the decision predictable:
 
 - **A token whose letters all read as natural romaji is never split.** It is Japanese, unless the whole token is a lexicon word marked as English (`game`, `time`), known words joined by hyphens (`game-time`, `one-to-one`), or an ambiguous word right after an English word.
 - **Ambiguous words** (`no`, `to`, `me`, `go`, `ai`, `in`, `do`, ...; marked `?` in the lexicon) are English only directly after an English word (across a `Space`). At the start of a message or after Japanese they stay Japanese. Inside a token they never anchor a split, so `githubno` keeps `の` and `Tokyo` stays one word.
+- **Loanwords with `wi`**: `wi` counts as natural romaji only inside a few everyday loanwords, which `romaji.rs` lists (`harowin`, `windou`, `wirusu`, `wisuki-`). A token with such a word in it follows the no-split rule above. The list is short by maintainer decision (2026-12-25), so that English words before Japanese still split (`wifiga`, `winshita`). The price is a few rare misreadings: `windoushiyou` reads as `ウィンドウ`, not as `win` + `どうしよう`. In other loanwords the `wi` stays as letters (`suwingu` is `すwingう`).
 - **Punctuation only** (`.`, `!`, `~`) follows the previous word's language.
 - **A tilde** (`~`) counts as sentence punctuation. A Japanese word stays Japanese with it, and the tilde becomes `～` (`sugoi~` is `すごい～`, `e~to` is `え～と`). An English word keeps it as typed (`hello~`). When every part around a tilde reads as romaji, the parts are one Japanese word (`one~chan` is `おね～ちゃん`), unless each of them is an English word (`game~time`). Paths (`~/notes`) stay as typed, and so does a token in which a number follows the tilde and no romaji follows the number (`HEAD~1`, `10~20`).
 - Costs: every run costs 6 plus 2 per letter (1 per letter for lexicon words, so the longer English word wins a tie); unknown English costs 16 plus 3 per letter.
@@ -208,6 +209,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 
 - **全体が自然なローマ字として読めるトークンは分割しません。** 日本語として扱います。例外は3つです。トークン全体が英語扱いの印つきの語（`game`、`time`）である場合、知っている語をハイフンでつないだもの（`game-time`、`one-to-one`）である場合、英語の直後に打った曖昧な語である場合です。
 - **曖昧な語**（`no`、`to`、`me`、`go`、`ai`、`in`、`do` など。英単語リストで `?` の印）は、英語の語の直後（`Space` をはさんだ次の語）でだけ英語になります。文の頭や日本語の後では日本語のままです。トークンの内部では分割の手がかりにしないので、`githubno` の `の` は日本語のままで、`Tokyo` は1語のままです。
+- **`wi` を含む外来語**: `wi` を自然なローマ字として読むのは、`romaji.rs` の一覧にある日常の外来語の中だけです（`harowin`、`windou`、`wirusu`、`wisuki-`）。一覧の語を含むトークンには、上の分割しない規則が当たります。英単語の後に続く日本語を分割し続けるために（`wifiga`、`winshita`）、一覧は短く保ちます（2026-12-25、保守担当者の判断）。その代わり、まれに読み違えます。`windoushiyou` は `win` ＋ `どうしよう` ではなく `ウィンドウ` と読みます。ほかの外来語の `wi` は英字のまま残ります（`suwingu` は `すwingう`）。
 - **記号だけのトークン**（`.`、`!`、`~`）は直前の語の言語に合わせます。
 - **チルダ**（`~`）は文の句読点として扱います。日本語の語は `~` が付いても日本語のままで、`~` は `～` になります（`sugoi~` は `すごい～`、`e~to` は `え～と`）。英語の語では打ったままです（`hello~`）。`~` で区切った部分がすべてローマ字として読めるなら、全体を1つの日本語の語として扱います（`one~chan` は `おね～ちゃん`）。ただし、どの部分も英語の語であれば英語のままです（`game~time`）。パス（`~/notes`）は打ったままです。`~` のあとに数字が続き、その数字のあとにローマ字がないトークンも打ったままです（`HEAD~1`、`10~20`）。
 - 費用: どの区間も 6 に1文字あたり 2 を加えます（英単語リストの語は1文字あたり 1 なので、同点のときは長い英単語が勝ちます）。未知の英語は 16 に1文字あたり 3 を加えます。
