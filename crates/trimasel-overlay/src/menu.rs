@@ -1648,6 +1648,53 @@ mod tests {
     }
 
     #[test]
+    fn opening_model_after_background_failure_shows_the_reason_and_retry() {
+        for (status, expected_title, expected_detail) in [
+            (
+                ModelStatus::Failed("timed out".into()),
+                "Zenzモデルを入れられませんでした",
+                "詳細：timed out",
+            ),
+            (
+                ModelStatus::Invalid("size 5, expected 9".into()),
+                "ファイルが合いませんでした",
+                "詳細：size 5, expected 9",
+            ),
+        ] {
+            let (mut m, fake) = menu();
+            m.toggle();
+            m.click(Target::MenuItem(ITEM_MODEL));
+            // Start a check and return to the keyboard before it finishes.
+            m.click(Target::PanelButton(1));
+            m.click(Target::PanelButton(0));
+            assert!(!m.is_open());
+
+            *fake.0.status.borrow_mut() = Some(status);
+            m.poll();
+            assert!(!m.is_open());
+
+            m.toggle();
+            m.click(Target::MenuItem(ITEM_MODEL));
+            let p = panel(&m);
+            assert_eq!(p.title, expected_title);
+            assert_eq!(p.lines.last().unwrap(), expected_detail);
+            assert_eq!(p.buttons.len(), 2);
+            assert_eq!(p.buttons[0].look, ButtonLook::Primary);
+            assert_eq!(p.buttons[1].label, m.text().back_to_menu);
+
+            // Button 1 goes back to the menu.
+            m.click(Target::PanelButton(1));
+            assert_eq!(panel(&m).title, "メニュー");
+
+            // Opening again still shows the error, and button 0 retries via consent.
+            m.click(Target::MenuItem(ITEM_MODEL));
+            assert_eq!(panel(&m).title, expected_title);
+            m.click(Target::PanelButton(0));
+            assert_eq!(panel(&m).title, "Download the model?");
+        }
+    }
+
+    #[test]
     fn licenses_can_be_read_page_by_page() {
         let (mut m, _) = menu();
         m.toggle();
