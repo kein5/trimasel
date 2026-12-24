@@ -710,18 +710,25 @@ impl KeyboardController {
     /// Presses a key the engine did not use in the focused window.
     fn forward(&mut self, key: KeyStroke) {
         match self.sink.0.forward_key(key) {
-            Ok(()) => match key.key {
-                Key::Space => self.remember(" "),
-                Key::Char(c) if !c.is_control() => self.remember(c.encode_utf8(&mut [0; 4])),
-                Key::Backspace => {
-                    self.context.pop();
+            Ok(()) => {
+                match key.key {
+                    Key::Space => self.remember(" "),
+                    Key::Char(c) if !c.is_control() => self.remember(c.encode_utf8(&mut [0; 4])),
+                    Key::Backspace => {
+                        self.context.pop();
+                    }
+                    // Other text, or none, stands before the cursor now.
+                    Key::Enter | Key::Tab | Key::Left | Key::Right | Key::Home | Key::End => {
+                        self.context.clear();
+                    }
+                    Key::Char(_) | Key::Delete | Key::Escape | Key::Up | Key::Down => {}
                 }
-                // Other text, or none, stands before the cursor now.
-                Key::Enter | Key::Tab | Key::Left | Key::Right | Key::Home | Key::End => {
-                    self.context.clear();
+                // The key arrived either way; at worst the conversion
+                // context stays as it was.
+                if let Some(session) = self.session {
+                    let _ = self.host.engine().key_delivered(session, key);
                 }
-                Key::Char(_) | Key::Delete | Key::Escape | Key::Up | Key::Down => {}
-            },
+            }
             Err(DeliveryError::Blocked { undelivered }) => {
                 self.undelivered.push_str(&undelivered);
                 self.problem = Some(DeliveryProblem::Blocked);

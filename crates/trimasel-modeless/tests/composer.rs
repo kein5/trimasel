@@ -8,8 +8,8 @@ use std::time::Duration;
 use fake::FakeEngine;
 use trimasel_conversion::{ConversionEngine, Key, KeyStroke, ResilientEngine, RestartPolicy};
 use trimasel_modeless::{
-    ComposerState, FieldHint, Language, ModelessComposer, OverrideStore, Reason, TokenLanguage,
-    ViewCandidateId,
+    ComposerConfig, ComposerState, FieldHint, Language, ModelessComposer, OverrideStore, Reason,
+    TokenLanguage, ViewCandidateId,
 };
 
 type Composer = ModelessComposer<FakeEngine>;
@@ -518,6 +518,186 @@ fn committed_text_becomes_context_for_the_engine() {
         log.contexts.last().map(|(p, _)| p.as_str()),
         Some("前の文。hello ")
     );
+}
+
+/// The text around the cursor the engine works with for the next token, and
+/// the language `no` gets there. Nothing is committed.
+fn context_and_language(
+    c: &mut Composer,
+    engine: &FakeEngine,
+) -> ((String, String), Option<TokenLanguage>) {
+    let language = type_keys(c, "no").1.language;
+    c.revert().unwrap();
+    let context = engine.log.lock().unwrap().contexts.last().cloned();
+    (context.unwrap_or_default(), language)
+}
+
+fn around(preceding: &str, following: &str) -> (String, String) {
+    (preceding.to_owned(), following.to_owned())
+}
+
+#[test]
+fn a_delivered_backspace_takes_the_last_character_out_of_the_context() {
+    let (mut c, engine) = composer();
+    c.set_context("今日は", "続き");
+    type_keys(&mut c, "ok ");
+    let english = Some(TokenLanguage::English);
+    let japanese = Some(TokenLanguage::Japanese);
+    for (preceding, language) in [
+        ("今日はok ", english),
+        ("今日はok", english),
+        ("今日はo", english),
+        ("今日は", japanese),
+        ("今日", japanese),
+        ("今", japanese),
+        ("", japanese),
+        // The field may hold text from before this session.
+        ("", japanese),
+    ] {
+        assert_eq!(
+            context_and_language(&mut c, &engine),
+            (around(preceding, "続き"), language)
+        );
+        c.key_delivered(Key::Backspace).unwrap();
+    }
+}
+
+#[test]
+fn a_delivered_enter_keeps_the_context_and_backspace_takes_it_back_first() {
+    let (mut c, engine) = composer();
+    let hello = (around("hello ", ""), Some(TokenLanguage::English));
+    type_keys(&mut c, "hello ");
+    // The engine never sees the line breaks.
+    for _ in 0..2 {
+        c.key_delivered(Key::Enter).unwrap();
+        assert_eq!(context_and_language(&mut c, &engine), hello);
+    }
+    type_keys(&mut c, "a");
+    press(&mut c, Key::Enter);
+    assert_eq!(context_and_language(&mut c, &engine).0.0, "hello a");
+    // The new line's text, then the two line breaks, then the older text.
+    for _ in 0..3 {
+        c.key_delivered(Key::Backspace).unwrap();
+        assert_eq!(context_and_language(&mut c, &engine), hello);
+    }
+    c.key_delivered(Key::Backspace).unwrap();
+    assert_eq!(context_and_language(&mut c, &engine).0.0, "hello");
+}
+
+#[test]
+fn a_delivered_key_that_moves_the_cursor_forgets_the_context() {
+    for key in [
+        Key::Tab,
+        Key::Left,
+        Key::Right,
+        Key::Up,
+        Key::Down,
+        Key::Home,
+        Key::End,
+    ] {
+        let (mut c, engine) = composer();
+        c.set_context("前の文。", "続き");
+        type_keys(&mut c, "hello ");
+        // Not delivered yet: the text still stands before the cursor.
+        press(&mut c, key);
+        assert_eq!(
+            context_and_language(&mut c, &engine),
+            (
+                around("前の文。hello ", "続き"),
+                Some(TokenLanguage::English)
+            ),
+            "{key:?}"
+        );
+        c.key_delivered(key).unwrap();
+        assert_eq!(
+            context_and_language(&mut c, &engine),
+            (around("", ""), Some(TokenLanguage::Japanese)),
+            "{key:?}"
+        );
+    }
+}
+
+#[test]
+fn an_emptied_context_also_ends_what_the_engine_remembers() {
+    // The engine converts after the words it committed itself while it is
+    // told nothing about the field, so a new session has to take over.
+    for (keys, delivered) in [
+        ("kyouha \n", vec![Key::Backspace; 3]),
+        ("kyouha \n", vec![Key::Left]),
+        // The line break in the field is no text to tell the engine about.
+        ("\nkyouha \n", vec![Key::Backspace; 3]),
+    ] {
+        let (mut c, engine) = composer();
+        for part in keys.split_inclusive('\n') {
+            if !type_keys(&mut c, part).1.consumed {
+                c.key_delivered(Key::Enter).unwrap();
+            }
+        }
+        let (last, before) = delivered.split_last().unwrap();
+        for &key in before {
+            c.key_delivered(key).unwrap();
+            context_and_language(&mut c, &engine);
+        }
+        assert_eq!(engine.log.lock().unwrap().sessions_created, 1, "{keys:?}");
+        c.key_delivered(*last).unwrap();
+        context_and_language(&mut c, &engine);
+        assert_eq!(engine.log.lock().unwrap().sessions_created, 2, "{keys:?}");
+    }
+}
+
+#[test]
+fn a_private_key_does_not_touch_the_engine_session() {
+    let (mut c, engine) = composer();
+    type_keys(&mut c, "kyouha \n");
+    c.set_private(true).unwrap();
+    c.key_delivered(Key::Backspace).unwrap();
+    c.set_private(false).unwrap();
+    type_keys(&mut c, "no");
+    assert_eq!(engine.log.lock().unwrap().sessions_created, 1);
+}
+
+#[test]
+fn every_character_of_the_field_text_reaches_the_engine() {
+    let (mut c, engine) = composer();
+    let text = "一行目\n二行目\u{2028}三行目";
+    c.set_context(text, "");
+    assert_eq!(context_and_language(&mut c, &engine).0, around(text, ""));
+}
+
+#[test]
+fn other_delivered_keys_leave_the_context_alone() {
+    let (mut c, engine) = composer();
+    type_keys(&mut c, "hello ");
+    for key in [Key::Char('x'), Key::Space, Key::Delete, Key::Escape] {
+        c.key_delivered(key).unwrap();
+        assert_eq!(
+            context_and_language(&mut c, &engine),
+            (around("hello ", ""), Some(TokenLanguage::English)),
+            "{key:?}"
+        );
+    }
+}
+
+#[test]
+fn delivered_keys_do_not_change_a_context_the_caller_keeps() {
+    let engine = FakeEngine::default();
+    let mut c = ModelessComposer::with_config(
+        engine.clone(),
+        OverrideStore::in_memory(),
+        ComposerConfig {
+            track_context: false,
+            ..ComposerConfig::default()
+        },
+    );
+    c.set_context("hello ", "続き");
+    for key in [Key::Backspace, Key::Left] {
+        c.key_delivered(key).unwrap();
+        assert_eq!(
+            context_and_language(&mut c, &engine),
+            (around("hello ", "続き"), Some(TokenLanguage::English)),
+            "{key:?}"
+        );
+    }
 }
 
 #[test]

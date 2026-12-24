@@ -290,6 +290,10 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
         Ok(())
     }
 
+    fn key_delivered(&mut self, session: SessionHandle, key: KeyStroke) -> EngineResult<()> {
+        self.composer(session)?.key_delivered(key.key)
+    }
+
     fn send_key(
         &mut self,
         session: SessionHandle,
