@@ -211,6 +211,21 @@ impl ConversionPreferences {
     }
 }
 
+/// Only the history choice of `config.json`. Unlike a [`Value`], it does not
+/// read when the choice is there twice.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct HistoryChoice {
+    conversion: HistorySection,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct HistorySection {
+    #[serde(with = "SavedHistory")]
+    history: HistoryMode,
+}
+
 /// Everything stored in `config.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -255,7 +270,8 @@ pub enum SettingsError {
         /// What this version does not know: misspelled names, or settings of
         /// a newer version.
         unknown: Vec<String>,
-        /// Every value that can be used, and defaults for the rest.
+        /// Every value that can be used, and defaults for the rest (a history
+        /// choice that cannot be used counts as "off").
         usable: Box<Settings>,
     },
 }
@@ -286,10 +302,14 @@ impl std::error::Error for SettingsError {}
 
 impl SettingsError {
     /// The settings to run with: what could be read, and defaults for the
-    /// rest.
+    /// rest. A history choice that could not be read counts as "off".
     pub fn into_usable(self) -> Settings {
         match self {
-            Self::Io(_) => Settings::default(),
+            Self::Io(_) => {
+                let mut settings = Settings::default();
+                settings.conversion.history = HistoryMode::Off;
+                settings
+            }
             Self::Parse { usable, .. } => *usable,
         }
     }
@@ -351,23 +371,27 @@ impl Settings {
     }
 
     /// Reads `text` without the values that do not fit their fields, such as
-    /// a misspelled mode. Text that is not JSON gives the defaults.
+    /// a misspelled mode. Text that is not JSON gives the defaults. The
+    /// history is off unless `text` clearly leaves it on.
     fn usable_values(text: &str) -> Self {
-        let Ok(Value::Object(mut file)) = serde_json::from_str(text) else {
-            return Self::default();
-        };
-        file.retain(|name, value| {
-            let fits = |value: &Value| Self::deserialize(json!({ name: value })).is_ok();
-            if !fits(value)
-                && let Value::Object(section) = value
-            {
-                section.retain(|field, value| fits(&json!({ field: value })));
+        let mut settings = match serde_json::from_str(text) {
+            Ok(Value::Object(mut file)) => {
+                file.retain(|name, value| {
+                    let fits = |value: &Value| Self::deserialize(json!({ name: value })).is_ok();
+                    if !fits(value)
+                        && let Value::Object(section) = value
+                    {
+                        section.retain(|field, value| fits(&json!({ field: value })));
+                    }
+                    fits(value)
+                });
+                Self::deserialize(Value::Object(file)).unwrap_or_default()
             }
-            fits(value)
-        });
-        Self::deserialize(Value::Object(file))
-            .unwrap_or_default()
-            .sanitized()
+            _ => Self::default(),
+        };
+        settings.conversion.history = serde_json::from_str::<HistoryChoice>(text)
+            .map_or(HistoryMode::Off, |file| file.conversion.history);
+        settings.sanitized()
     }
 
     /// What saving would drop from `text`: quoted names (`"name"` or
