@@ -19,7 +19,8 @@
 //!    Japanese run.
 //!
 //! A token whose letters all read as natural romaji is never split; it is
-//! Japanese unless the whole token is a lexicon word that prefers English.
+//! Japanese unless the whole token is a lexicon word that prefers English or
+//! several words joined by hyphens (`game-time`).
 
 /// Kind of text field. The type lives in `trimasel-conversion` so the
 /// local protocol and this layer share one typed vocabulary; an unknown
@@ -494,6 +495,21 @@ fn lex_class(word: &str, ctx: &Context<'_>) -> Option<LexClass> {
     })
 }
 
+/// `true` for lexicon words joined by hyphens (`friend-only`, `check-in`), at
+/// least one of them marked as English. An ambiguous word at either end has
+/// to end in `n` (`in`, `on`). The others are more likely a drawn-out sound
+/// (`so-cool`) or a particle (`ok-yo`).
+fn is_hyphenated_english(word: &str, ctx: &Context<'_>) -> bool {
+    let words: Vec<&str> = word.split('-').collect();
+    let is_english = |w: &str| lex_class(w, ctx) == Some(LexClass::English);
+    words.len() > 1
+        && [words[0], words[words.len() - 1]]
+            .iter()
+            .all(|w| is_english(w) || w.ends_with('n'))
+        && words.iter().any(|w| is_english(w))
+        && words.iter().all(|w| lex_class(w, ctx).is_some())
+}
+
 fn completion_for(stage: Stage) -> Completion {
     match stage {
         Stage::Typing => Completion::AllowPending,
@@ -617,8 +633,11 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
 
     if natural(0, n) {
         // Letters that read as natural romaji are never split: Japanese,
-        // unless the whole piece is an English word.
+        // unless the whole piece is English in the lexicon.
         let word: String = lower.iter().collect();
+        if is_hyphenated_english(&word, ctx) {
+            return piece.whole(Language::English, Reason::Lexicon);
+        }
         return match lex_class(&word, ctx) {
             Some(LexClass::English) => piece.whole(Language::English, Reason::Lexicon),
             Some(LexClass::Ambiguous) if piece.previous == Some(Language::English) => {
@@ -730,7 +749,33 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
         state = cell.from_state;
     }
     segments.reverse();
-    segments
+    join_hyphenated_english(&segments, &lower, ctx)
+}
+
+/// Joins neighbouring segments that are hyphenated English together. The
+/// costs read every `-` as a long vowel (`friend` + `ー` + `only`, `check` +
+/// `ーいん`).
+fn join_hyphenated_english(
+    segments: &[Segment],
+    letters: &[char],
+    ctx: &Context<'_>,
+) -> Vec<Segment> {
+    let mut joined = Vec::new();
+    let mut rest = segments;
+    while let Some(&first) = rest.first() {
+        let longest = rest.iter().rposition(|last| {
+            let word: String = letters[first.start..last.end].iter().collect();
+            is_hyphenated_english(&word, ctx)
+        });
+        joined.push(longest.map_or(first, |at| Segment {
+            end: rest[at].end,
+            language: Language::English,
+            reason: Reason::Lexicon,
+            ..first
+        }));
+        rest = &rest[longest.unwrap_or(0) + 1..];
+    }
+    joined
 }
 
 /// Text for showing a run while the token is mixed: Japanese runs as
@@ -858,6 +903,50 @@ mod tests {
         for (raw, expected) in cases {
             assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
         }
+    }
+
+    #[test]
+    fn english_words_joined_by_a_hyphen_are_one_word() {
+        let cases = [
+            ("friend-only", "en:friend-only"),
+            ("check-in", "en:check-in"),
+            ("face-to-face", "en:face-to-face"),
+            ("Check-In", "en:Check-In"),
+            // Both words also read as romaji.
+            ("game-time", "en:game-time"),
+            // An ambiguous word that ends in `n`.
+            ("in-game", "en:in-game"),
+            ("friend-onlyde", "en:friend-only|ja:de"),
+            ("file-name.txt", "en:file-name.txt"),
+            ("one-to-one", "en:one-to-one"),
+            ("friend-only-world", "en:friend-only-world"),
+            // Unlisted words stay whole: `proof`.
+            ("proof-of-work", "en:proof-of-work"),
+            // A drawn-out Japanese sound.
+            ("so-cool", "ja:so-|en:cool"),
+            ("so-desune", "ja:so-desune"),
+            ("one-chan", "ja:one-chan"),
+            ("game-no", "ja:game-no"),
+            ("ok-", "en:ok|ja:-"),
+            ("ok-desu", "en:ok|ja:-desu"),
+            ("ok-yo", "en:ok|ja:-yo"),
+            ("man-in", "ja:man-in"),
+            // Not in the lexicon: `mo`.
+            ("ok-mo-ok", "en:ok|ja:-mo-|en:ok"),
+            // `one`, `i`, `his`, and `too` are only parts of Japanese words.
+            ("ok-onegai", "en:ok|ja:-onegai"),
+            ("ok-iiyo", "en:ok|ja:-iiyo"),
+            ("ok-hisashiburi", "en:ok|ja:-hisashiburi"),
+            ("ok-hisashiburi-", "en:ok|ja:-hisashiburi-"),
+            ("ok-too-i", "en:ok|ja:-too-i"),
+            ("anone-vrchat", "ja:anone-|en:vrchat"),
+            ("githubnofriend-only", "en:github|ja:no|en:friend-only"),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
+        }
+        let d = final_of("in-game", Some(Language::English));
+        assert_eq!(summary(&d), "en:in-game");
     }
 
     #[test]

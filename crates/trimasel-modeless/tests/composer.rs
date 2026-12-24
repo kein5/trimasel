@@ -183,6 +183,50 @@ fn english_word_before_a_particle_is_split_off() {
 }
 
 #[test]
+fn english_words_joined_by_a_hyphen_stay_as_typed() {
+    // Nothing must be split off while the last word is on its way.
+    for typed in [
+        "friend-only",
+        "hello-world",
+        "check-in",
+        "real-time",
+        "file-name.txt",
+        "user-profile",
+        "up-and-running",
+        "face-to-face",
+        "Check-In",
+    ] {
+        let (mut c, _) = composer();
+        let (_, st) = type_keys(&mut c, &format!("{typed}\n"));
+        assert_eq!(st.committed.as_deref(), Some(typed));
+    }
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "friend-onlydesu");
+    assert_eq!(st.preedit.text(), "friend-onlyです");
+    c.revert().unwrap();
+    // Japanese is still split off, so `Backspace` takes back a syllable.
+    for (typed, shown) in [
+        ("ok-desu", "okーで"),
+        ("githubsa-ba", "githubさー"),
+        ("friend-onlyge-mu", "friend-onlyげー"),
+    ] {
+        type_keys(&mut c, typed);
+        assert_eq!(press(&mut c, Key::Backspace).preedit.text(), shown);
+        c.revert().unwrap();
+    }
+    // Without a second English word, `-` still draws the sound out.
+    for (typed, shown) in [
+        ("ok-", "okー"),
+        ("ok-desu", "okーです"),
+        ("githubsa-ba-", "githubさーばー"),
+    ] {
+        let (mut c, _) = composer();
+        let (_, st) = type_keys(&mut c, &format!("{typed}\n"));
+        assert_eq!(st.committed.as_deref(), Some(shown));
+    }
+}
+
+#[test]
 fn urls_identifiers_uppercase_and_numbers_stay_ascii() {
     let (mut c, _) = composer();
     for (input, expected) in [
