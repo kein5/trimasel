@@ -63,7 +63,7 @@ The [poteto-mode guide](https://github.com/backnotprop/pstack/blob/94ebba6275c36
 
 ### yomiyasu, touten-gate and breaks-gate for Japanese text
 
-Use these skills on Japanese text that people read, such as documents, release notes and pull request descriptions. This repository does not bundle them.
+Use these skills on Japanese text that people read, such as documents and release notes. They are not for pull requests, issues or work reports. This repository does not bundle them.
 
 - `yomiyasu` revises the text and keeps its meaning. At the start of every task that uses it, fetch [nanaism/yomiyasu 3.3.0](https://github.com/nanaism/yomiyasu/tree/ddf365b5d5b36a7aa4ffab798dce1b694dbb1afd/skills/yomiyasu) into a separate directory and check out commit `ddf365b5d5b36a7aa4ffab798dce1b694dbb1afd`. Read `skills/yomiyasu/SKILL.md` there. It is under the MIT License, and the Unicode data in it is under the Unicode License V3.
 - `touten-gate` and `breaks-gate` only list places to look at again, so run them after `yomiyasu`. `touten-gate` lists sentences with three or more commas (`、`). `breaks-gate` lists long paragraphs, long sentences and long stretches without a heading. A listed place may be fine as it is. Say in your report which ones you left and why.
@@ -148,7 +148,7 @@ Use the [bundled Impeccable skill](../skills/impeccable/SKILL.md) from this chec
 
 ### 日本語の文章に使うyomiyasu、touten-gate、breaks-gate
 
-文書やリリースノートやPRの説明など、人が読む日本語の文章に使います。いずれも同梱していません。
+文書やリリースノートなど、人が読む日本語の文章に使います。PRとIssueと作業報告書には使いません。いずれも同梱していません。
 
 - `yomiyasu`は意味を保ったまま文章を推敲します。使う作業を始めるたびに、[nanaism/yomiyasu 3.3.0](https://github.com/nanaism/yomiyasu/tree/ddf365b5d5b36a7aa4ffab798dce1b694dbb1afd/skills/yomiyasu)を別のディレクトリに取得し、固定コミット`ddf365b5d5b36a7aa4ffab798dce1b694dbb1afd`をチェックアウトします。取得先の`skills/yomiyasu/SKILL.md`を読みます。ライセンスはMITで、同梱のUnicode由来データはUnicode License V3です。
 - `touten-gate`と`breaks-gate`は見直す箇所を挙げるだけなので、`yomiyasu`のあとに使います。`touten-gate`は読点（`、`）が3個以上の文を挙げます。`breaks-gate`は長い段落と長い文と、見出しのない長い区間を挙げます。挙がった箇所が問題ないこともあります。残した箇所と理由を報告に書きます。
