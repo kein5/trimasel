@@ -15,12 +15,19 @@ use crate::types::{
     EngineHealth, EngineResult, KeyStroke, SessionHandle,
 };
 
+/// How long after a restart a failure still counts against that restart. The
+/// failure shows at the next request. Some servers start and then fail at
+/// every key, and each round holds up the typing.
+const RECOVERED_AFTER: Duration = Duration::from_secs(10);
+
 /// Restart limits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RestartPolicy {
-    /// Wait before restart attempt `n` (0-based). If all attempts fail or
-    /// the clock cannot represent the next deadline, the engine stays on
-    /// ASCII input until [`ResilientEngine::restart_now`].
+    /// Wait before restart attempt `n` (0-based). An attempt fails when the
+    /// engine does not start, or when a request fails within 10 seconds
+    /// after the start. If all attempts fail or the clock cannot represent
+    /// the next deadline, the engine stays on ASCII input until
+    /// [`ResilientEngine::restart_now`].
     pub backoff: Vec<Duration>,
 }
 
@@ -53,7 +60,11 @@ impl Clock for SystemClock {
 
 #[derive(Debug)]
 enum Mode {
-    Primary,
+    Primary {
+        /// Restart attempts so far, including the one that started this run.
+        attempts: usize,
+        since: Instant,
+    },
     Fallback {
         reason: String,
         /// Failed restart attempts since the last healthy period.
@@ -121,7 +132,7 @@ impl<C: Clock> ResilientEngine<C> {
 
     /// `true` while key strokes go to the primary engine.
     pub fn is_primary_active(&self) -> bool {
-        matches!(self.mode, Mode::Primary)
+        matches!(self.mode, Mode::Primary { .. })
     }
 
     /// Resets the retry counter and tries to restart the primary engine immediately.
@@ -138,20 +149,27 @@ impl<C: Clock> ResilientEngine<C> {
     fn try_start_primary(&mut self) -> EngineResult<()> {
         match self.primary.start() {
             Ok(()) => {
-                self.mode = Mode::Primary;
-                self.primary_generation += 1;
+                self.enter_primary(0);
                 Ok(())
             }
             Err(e) => {
                 self.primary.stop();
                 let attempts = match &self.mode {
                     Mode::Fallback { attempts, .. } => *attempts,
-                    Mode::Primary => 0,
+                    Mode::Primary { .. } => 0,
                 };
                 self.enter_fallback(e.to_string(), attempts);
                 Err(e)
             }
         }
+    }
+
+    fn enter_primary(&mut self, attempts: usize) {
+        self.mode = Mode::Primary {
+            attempts,
+            since: self.clock.now(),
+        };
+        self.primary_generation += 1;
     }
 
     /// Records a failed start or a backend failure and schedules the next
@@ -170,8 +188,17 @@ impl<C: Clock> ResilientEngine<C> {
     }
 
     fn on_backend_failure(&mut self, error: &EngineError) {
+        let attempts = match self.mode {
+            Mode::Primary { attempts, since }
+                if self.clock.now().saturating_duration_since(since) < RECOVERED_AFTER =>
+            {
+                attempts
+            }
+            _ => 0,
+        };
+        // Stopping can take seconds, which are not part of the run.
         self.primary.stop();
-        self.enter_fallback(error.to_string(), 0);
+        self.enter_fallback(error.to_string(), attempts);
     }
 
     /// Tries a scheduled restart if it is due.
@@ -190,10 +217,7 @@ impl<C: Clock> ResilientEngine<C> {
         }
         let attempts = *attempts;
         match self.primary.start() {
-            Ok(()) => {
-                self.mode = Mode::Primary;
-                self.primary_generation += 1;
-            }
+            Ok(()) => self.enter_primary(attempts + 1),
             Err(e) => {
                 self.primary.stop();
                 self.enter_fallback(e.to_string(), attempts + 1);
@@ -307,7 +331,7 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
 
     fn health(&self) -> EngineHealth {
         match &self.mode {
-            Mode::Primary => self.primary.health(),
+            Mode::Primary { .. } => self.primary.health(),
             Mode::Fallback { reason, .. } => EngineHealth::Degraded {
                 reason: reason.clone(),
             },
@@ -481,6 +505,9 @@ mod tests {
         clears: Arc<AtomicU32>,
         context_error: Arc<Mutex<Option<EngineError>>>,
         deleted: Arc<Mutex<Vec<SessionHandle>>>,
+        clock: FakeClock,
+        /// How long each start and stop takes.
+        delay: Arc<Mutex<Duration>>,
     }
 
     struct FakePrimary {
@@ -495,6 +522,7 @@ mod tests {
         }
         fn start(&mut self) -> EngineResult<()> {
             self.sw.starts.fetch_add(1, Ordering::SeqCst);
+            self.sw.clock.advance(*self.sw.delay.lock().unwrap());
             if *self.sw.allow_start.lock().unwrap() {
                 *self.sw.up.lock().unwrap() = true;
                 Ok(())
@@ -503,6 +531,7 @@ mod tests {
             }
         }
         fn stop(&mut self) {
+            self.sw.clock.advance(*self.sw.delay.lock().unwrap());
             *self.sw.up.lock().unwrap() = false;
         }
         fn health(&self) -> EngineHealth {
@@ -589,7 +618,7 @@ mod tests {
     fn setup() -> (ResilientEngine<FakeClock>, Switch, FakeClock) {
         let sw = Switch::default();
         *sw.allow_start.lock().unwrap() = true;
-        let clock = FakeClock::default();
+        let clock = sw.clock.clone();
         let engine = ResilientEngine::with_clock(
             Box::new(FakePrimary {
                 sw: sw.clone(),
@@ -653,6 +682,58 @@ mod tests {
             engine.send_key(s, 'e'.into()).unwrap().committed.as_deref(),
             Some("jp:Char('e')")
         );
+    }
+
+    #[test]
+    fn gives_up_on_a_server_that_fails_again_after_every_restart() {
+        for delay in [0, 10] {
+            let (mut engine, sw, clock) = setup();
+            *sw.delay.lock().unwrap() = Duration::from_secs(delay);
+            engine.start().unwrap();
+            let s = engine.create_session().unwrap();
+            let type_key = |engine: &mut ResilientEngine<FakeClock>| {
+                let state = engine.send_key(s, 'a'.into()).unwrap();
+                state.committed.unwrap()
+            };
+            for wait in [250, 1000, 4000] {
+                *sw.up.lock().unwrap() = false;
+                assert_eq!(type_key(&mut engine), "a");
+                clock.advance(Duration::from_millis(wait - 1));
+                assert_eq!(type_key(&mut engine), "a", "{wait} ms are not over");
+                clock.advance(Duration::from_millis(1));
+                assert_eq!(type_key(&mut engine), "jp:Char('a')");
+                // The next failure comes just before the restart counts as held.
+                clock.advance(Duration::from_millis(9_999));
+            }
+            *sw.up.lock().unwrap() = false;
+            assert_eq!(type_key(&mut engine), "a");
+            clock.advance(Duration::from_secs(60));
+            assert_eq!(type_key(&mut engine), "a");
+            assert_eq!(sw.starts.load(Ordering::SeqCst), 4);
+
+            // A manual restart gets all attempts again.
+            engine.restart_now().unwrap();
+            *sw.up.lock().unwrap() = false;
+            assert_eq!(type_key(&mut engine), "a");
+            clock.advance(Duration::from_millis(250));
+            assert_eq!(type_key(&mut engine), "jp:Char('a')");
+        }
+    }
+
+    #[test]
+    fn a_restart_that_held_gives_all_attempts_again() {
+        let (mut engine, sw, clock) = setup();
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        for _ in 0..5 {
+            *sw.up.lock().unwrap() = false;
+            let out = engine.send_key(s, 'a'.into()).unwrap();
+            assert_eq!(out.committed.as_deref(), Some("a"));
+            clock.advance(Duration::from_millis(250));
+            let out = engine.send_key(s, 'a'.into()).unwrap();
+            assert_eq!(out.committed.as_deref(), Some("jp:Char('a')"));
+            clock.advance(Duration::from_secs(10));
+        }
     }
 
     #[test]

@@ -25,7 +25,7 @@ None of these crates depends on SteamVR, OpenVR, or any UI library.
 
 Environment of the server: variables starting with `LLAMA_`, `MOZC_ZENZ_`, or `TRIMASEL_MOZC_` are removed, then `TRIMASEL_MOZC_PROFILE_DIR` and `MOZC_ZENZ_THREADS=2` (V3 decision 2) are set. The server runs at normal priority by default; `MozcBackendConfig::below_normal_priority` starts it below normal.
 
-When the server exits or stops answering, the backend ends the whole job (V3 decision 5) and `ResilientEngine` switches to direct ASCII input. By default it retries after 0.25 s, 1 s, and 4 s, then waits for a manual restart. If the clock cannot represent the next retry time with a custom delay, the engine stays in ASCII mode until a manual restart. A key typed while the server is down is committed as typed and never dropped.
+When the server exits or stops answering, the backend ends the whole job (V3 decision 5) and `ResilientEngine` switches to direct ASCII input. By default it retries after 0.25 s, 1 s, and 4 s, then waits for a manual restart. A failure shows at the next request. If a request fails within 10 seconds after a restart, that restart counts as a failed attempt, so a server that fails at every key is not restarted forever. A failure after that starts the count from zero. If the clock cannot represent the next retry time with a custom delay, the engine stays in ASCII mode until a manual restart. A key typed while the server is down is committed as typed and never dropped.
 
 ## 3. Build and test
 
@@ -124,7 +124,7 @@ Versions newer than the rule allowed at resolution time were pinned back: `bytes
 
 サーバーの環境変数: `LLAMA_`、`MOZC_ZENZ_`、`TRIMASEL_MOZC_` で始まる変数を取り除いてから、`TRIMASEL_MOZC_PROFILE_DIR` と `MOZC_ZENZ_THREADS=2`（V3 の判断2）を設定します。サーバーは既定では通常の優先度で動きます。`MozcBackendConfig::below_normal_priority` を有効にすると通常より低い優先度で起動します。
 
-サーバーが終了したり応答しなくなったりすると、バックエンドはジョブ全体を終了させ（V3 の判断5）、`ResilientEngine` は ASCII の直接入力に切り替えます。既定では0.25秒、1秒、4秒の間隔で再起動を試み、それでも失敗した場合は手動の再起動を待ちます。待ち時間を変更して次の再起動時刻が時計で表せる範囲を超えた場合も、手動で再起動するまで ASCII の直接入力を続けます。サーバーが止まっている間に打ったキーは、打ったとおりに確定され、捨てられることはありません。
+サーバーが終了したり応答しなくなったりすると、バックエンドはジョブ全体を終了させ（V3 の判断5）、`ResilientEngine` は ASCII の直接入力に切り替えます。既定では0.25秒、1秒、4秒の間隔で再起動を試み、それでも失敗した場合は手動の再起動を待ちます。サーバーの失敗には、次に要求を送ったときに気づきます。再起動から10秒以内の要求が失敗したときは、その再起動を失敗として数えます。キーを受けるたびに落ちるサーバーを際限なく再起動しないためです。10秒たったあとの失敗では、回数を最初から数え直します。待ち時間を変更して次の再起動時刻が時計で表せる範囲を超えた場合も、手動で再起動するまで ASCII の直接入力を続けます。サーバーが止まっている間に打ったキーは、打ったとおりに確定され、捨てられることはありません。
 
 ## 3. ビルドと試験
 
