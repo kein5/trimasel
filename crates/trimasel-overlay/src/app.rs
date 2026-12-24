@@ -6,7 +6,6 @@
 //! overlays. The same code runs against OpenVR on Windows and against
 //! [`trimasel_vr::MockVrBackend`] in tests.
 
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use trimasel_ui::{
@@ -22,7 +21,7 @@ use crate::controller::{AppCommand, KeyboardController};
 use crate::laser::{LaserConfig, LaserEvent, LaserPointer};
 use crate::one_euro::{OneEuroParams, PointFilter};
 use crate::placement::Placement;
-use crate::settings::{PlacementMode, Settings, UiLanguage};
+use crate::settings::{PlacementMode, Settings, SettingsFile, UiLanguage};
 
 /// Overlay keys (stable identifiers registered with the runtime).
 pub const KEYBOARD_KEY: &str = "trimasel.keyboard";
@@ -98,7 +97,7 @@ pub struct OverlayApp<B: VrBackend> {
     strings: Strings,
     renderer: Renderer,
     settings: Settings,
-    settings_path: Option<PathBuf>,
+    settings_file: Option<SettingsFile>,
     keyboard: OverlayId,
     pointers: [OverlayId; 2],
     beams: [OverlayId; 2],
@@ -143,7 +142,7 @@ impl<B: VrBackend> OverlayApp<B> {
         mut controller: KeyboardController,
         renderer: Renderer,
         settings: Settings,
-        settings_path: Option<PathBuf>,
+        settings_file: Option<SettingsFile>,
     ) -> Result<Self, VrError> {
         let settings = settings.sanitized();
         let strings = match settings.language {
@@ -208,7 +207,7 @@ impl<B: VrBackend> OverlayApp<B> {
                 PointFilter::new(filter_params(&settings)),
             ],
             settings,
-            settings_path,
+            settings_file,
             keyboard,
             pointers,
             beams,
@@ -389,8 +388,8 @@ impl<B: VrBackend> OverlayApp<B> {
     }
 
     fn save_settings(&mut self) {
-        if let Some(path) = &self.settings_path {
-            self.settings_error = self.settings.save_atomic(path).err().map(|e| e.to_string());
+        if let Some(file) = &mut self.settings_file {
+            self.settings_error = file.save(&self.settings).err().map(|e| e.to_string());
         }
     }
 

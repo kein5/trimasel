@@ -11,7 +11,8 @@ use trimasel_conversion::{
     KeyStroke, Preedit, PreeditSegment, SegmentStyle, SessionHandle,
 };
 use trimasel_overlay::{
-    EngineHost, KeyboardController, OverlayApp, RecordingSink, Settings, SinkEvent, TickOutcome,
+    EngineHost, KeyboardController, OverlayApp, RecordingSink, Settings, SettingsFile, SinkEvent,
+    TickOutcome,
 };
 use trimasel_ui::{NoFonts, Renderer, Target};
 use trimasel_vr::{Hand, MockVrBackend};
@@ -286,12 +287,17 @@ impl Rig {
         events: Arc<Mutex<Vec<SinkEvent>>>,
         calls: Arc<Mutex<Vec<EngineCall>>>,
     ) -> Self {
+        let settings_file = settings_path.map(|path| {
+            let mut file = SettingsFile::new(path);
+            let _ = file.load();
+            file
+        });
         let app = OverlayApp::new(
             MockVrBackend::new(),
             controller,
             Renderer::new(&NoFonts),
             settings,
-            settings_path,
+            settings_file,
         )
         .expect("app starts");
         let mut rig = Self {

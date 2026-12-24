@@ -270,6 +270,37 @@ fn placement_button_cycles_modes_and_saves_settings() {
 }
 
 #[test]
+fn changing_a_setting_keeps_a_copy_of_a_file_that_could_not_be_read() {
+    let dir = std::env::temp_dir().join(format!("trimasel-overlay-unread-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    // A comma is missing after the first value.
+    let edited = r#"{ "laser": { "ray_pitch_deg": -12.5 "smoothing": false } }"#;
+    std::fs::write(&path, edited).unwrap();
+    assert!(Settings::load(&path).is_err());
+    let mut rig = Rig::with(Settings::default(), Some(path.clone()), FakeEngine::new());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+
+    rig.click(Hand::Right, Target::Placement);
+    assert_eq!(rig.app.settings_error, None);
+    assert_eq!(
+        Settings::load(&path).unwrap().placement.mode,
+        PlacementMode::Head
+    );
+    let backup = dir.join("config.backup.json");
+    assert_eq!(
+        std::fs::read_to_string(&backup).ok().as_deref(),
+        Some(edited)
+    );
+
+    // Later changes have nothing left to keep.
+    rig.click(Hand::Right, Target::Placement);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn losing_tracking_or_connection_on_the_dragging_hand_cancels_the_grip() {
     let mut rig = Rig::new();
     let hand = Hand::Right;
