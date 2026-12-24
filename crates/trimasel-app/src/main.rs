@@ -32,7 +32,7 @@ use trimasel_conversion::{AsciiFallbackEngine, ConversionEngine, SharedEngine};
 use trimasel_modeless::{ModelessControl, ModelessEngine, OverrideStore};
 use trimasel_models::ZENZ_V3_2_SMALL;
 use trimasel_overlay::{
-    EngineHost, KeyboardController, OutputSink, OverlayApp, Settings, UiLanguage,
+    EngineHost, KeyboardController, OutputSink, OverlayApp, Settings, SettingsFile, UiLanguage,
 };
 use trimasel_platform::{Downloader, StoragePaths};
 use trimasel_protocol::{ProtocolServer, ServerConfig, ServerRuntime, local};
@@ -247,10 +247,14 @@ fn run_vr() -> Result<(), String> {
         Err(e) => return Err(format!("cannot check for another TRIMASEL: {e}")),
     };
 
-    let settings = match Settings::load(&paths.config_file) {
+    let mut settings_file = SettingsFile::new(&paths.config_file);
+    let settings = match settings_file.load() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("trimasel: {e}; using default settings");
+            eprintln!(
+                "trimasel: {e}; using default settings. If a change on the keyboard \
+                 replaces the file, a copy is kept next to it"
+            );
             Settings::default()
         }
     };
@@ -313,21 +317,15 @@ fn run_vr() -> Result<(), String> {
     controller.set_services(Box::new(services.with_engine(shared.clone())));
     let runtime = start_protocol_server(layer(), &mut controller);
 
-    let result = OverlayApp::new(
-        backend,
-        controller,
-        renderer,
-        settings,
-        Some(paths.config_file.clone()),
-    )
-    .and_then(|mut app| {
-        let result = app.run();
-        if let Some(e) = &app.settings_error {
-            eprintln!("trimasel: settings were not saved: {e}");
-        }
-        result
-    })
-    .map_err(|e| e.to_string());
+    let result = OverlayApp::new(backend, controller, renderer, settings, Some(settings_file))
+        .and_then(|mut app| {
+            let result = app.run();
+            if let Some(e) = &app.settings_error {
+                eprintln!("trimasel: settings were not saved: {e}");
+            }
+            result
+        })
+        .map_err(|e| e.to_string());
 
     // The open field, if any, is closed for its application; then the
     // conversion server stops.

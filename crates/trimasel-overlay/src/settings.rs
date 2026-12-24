@@ -2,8 +2,9 @@
 //! atomically so a crash never leaves a half-written file.
 
 use std::fmt;
+use std::fs::File;
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use trimasel_conversion::{HistoryMode, ZenzSettings};
@@ -338,18 +339,7 @@ impl Settings {
             .and_then(|n| n.to_str())
             .unwrap_or("config.json");
         let prefix = format!(".{name}.{}", std::process::id());
-        let mut tmp = dir.join(format!("{prefix}.tmp"));
-        let mut suffix = 0;
-        let mut f = loop {
-            match std::fs::File::create_new(&tmp) {
-                Ok(file) => break file,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && suffix < 32 => {
-                    suffix += 1;
-                    tmp = dir.join(format!("{prefix}.{suffix}.tmp"));
-                }
-                Err(e) => return Err(e),
-            }
-        };
+        let (tmp, mut f) = create_unique(|n| dir.join(format!("{prefix}{n}.tmp")))?;
         let result = (|| {
             f.write_all(self.to_json().as_bytes())?;
             f.write_all(b"\n")?;
@@ -361,6 +351,75 @@ impl Settings {
             let _ = std::fs::remove_file(&tmp);
         }
         result
+    }
+}
+
+/// Creates the first of the files `name("")`, `name(".1")`, `name(".2")`,
+/// and so on that does not exist yet.
+fn create_unique(name: impl Fn(&str) -> PathBuf) -> io::Result<(PathBuf, File)> {
+    let mut path = name("");
+    let mut suffix = 0;
+    loop {
+        match File::create_new(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && suffix < 32 => {
+                suffix += 1;
+                path = name(&format!(".{suffix}"));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Copies the file at `path` to a new `config.backup.json` next to it. A
+/// missing file needs no copy.
+fn keep_copy(path: &Path) -> io::Result<()> {
+    let contents = match std::fs::read(path) {
+        Ok(contents) => contents,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let (copy, mut f) = create_unique(|n| path.with_extension(format!("backup{n}.json")))?;
+    let result = f.write_all(&contents).and_then(|()| f.sync_all());
+    drop(f);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&copy);
+    }
+    result
+}
+
+/// The settings file of one run. It remembers whether the run has read the
+/// file, so a save never destroys contents that nobody has seen.
+#[derive(Clone, Debug)]
+pub struct SettingsFile {
+    path: PathBuf,
+    /// The file was read, was missing, or has been copied.
+    replaceable: bool,
+}
+
+impl SettingsFile {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            replaceable: false,
+        }
+    }
+
+    /// Reads the file; a missing file gives the defaults.
+    pub fn load(&mut self) -> Result<Settings, SettingsError> {
+        let loaded = Settings::load(&self.path);
+        self.replaceable = loaded.is_ok();
+        loaded
+    }
+
+    /// Writes the file atomically. Contents that this run could not read are
+    /// first copied to `config.backup.json`; if that fails, nothing is saved.
+    pub fn save(&mut self, settings: &Settings) -> io::Result<()> {
+        if !self.replaceable {
+            keep_copy(&self.path)?;
+            self.replaceable = true;
+        }
+        settings.save_atomic(&self.path)
     }
 }
 
@@ -428,6 +487,64 @@ mod tests {
         assert_eq!(Settings::load(&path).unwrap(), settings);
         assert_eq!(std::fs::read(&occupied).unwrap(), b"other writer");
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn saving_copies_an_unreadable_file_without_touching_earlier_copies() {
+        let d = temp_dir("unread");
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("config.json");
+        // The font name is Shift-JIS, as an editor set to ANSI saves it.
+        let edited = b"{ \"font_family\": \"\x83\x81\x83C\x83\x8a\x83I\" }";
+        std::fs::write(&path, edited).unwrap();
+        std::fs::write(d.join("config.backup.json"), b"earlier copy").unwrap();
+
+        let mut file = SettingsFile::new(&path);
+        assert!(matches!(file.load(), Err(SettingsError::Io(_))));
+        let settings = Settings::default();
+        file.save(&settings).unwrap();
+        file.save(&settings).unwrap();
+
+        assert_eq!(Settings::load(&path).unwrap(), settings);
+        let read = |name: &str| std::fs::read(d.join(name)).unwrap();
+        assert_eq!(read("config.backup.json"), b"earlier copy");
+        assert_eq!(read("config.backup.1.json"), edited);
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 3);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn saving_makes_no_copy_of_a_missing_or_readable_file() {
+        let d = temp_dir("readable");
+        let path = d.join("config.json");
+        for _ in 0..2 {
+            let mut file = SettingsFile::new(&path);
+            let settings = file.load().unwrap();
+            file.save(&settings).unwrap();
+            assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_copied_is_not_replaced() {
+        let d = temp_dir("uncopied");
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("config.json");
+        std::fs::write(&path, b"{ not json").unwrap();
+        // Every name for the copy is taken.
+        std::fs::write(d.join("config.backup.json"), b"").unwrap();
+        for n in 1..100 {
+            std::fs::write(d.join(format!("config.backup.{n}.json")), b"").unwrap();
+        }
+
+        let mut file = SettingsFile::new(&path);
+        assert!(file.load().is_err());
+        for _ in 0..2 {
+            assert!(file.save(&Settings::default()).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), b"{ not json");
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 
