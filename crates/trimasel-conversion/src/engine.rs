@@ -55,6 +55,14 @@ pub trait ConversionEngine: Send {
         Ok(())
     }
 
+    /// `true` while manual private typing is on. Conversion backends return
+    /// `false` (the default); the no-mode-switch layer above a backend
+    /// reports its private switch so the local protocol server never keeps
+    /// or replays secrets typed while it is on.
+    fn is_private(&self) -> bool {
+        false
+    }
+
     /// Tells the engine that the target field received a key it had left
     /// unused (`consumed == false`), such as `Backspace` with nothing
     /// composed. Conversion backends ignore it (the default). The

@@ -272,6 +272,10 @@ impl ConversionEngine for SharedEngine {
         }
     }
 
+    fn is_private(&self) -> bool {
+        self.lock().engine.is_private()
+    }
+
     fn send_key(
         &mut self,
         session: SessionHandle,
@@ -380,6 +384,7 @@ mod tests {
         delay: Option<AsyncDelay>,
         hint_error: Option<EngineError>,
         context_error: Option<EngineError>,
+        private: Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl Recorder {
@@ -435,6 +440,9 @@ mod tests {
         fn set_field_hint(&mut self, session: SessionHandle, hint: FieldHint) -> EngineResult<()> {
             self.note(format!("hint {} {}", session.0, hint.wire_name()));
             self.hint_error.take().map_or(Ok(()), Err)
+        }
+        fn is_private(&self) -> bool {
+            self.private.load(std::sync::atomic::Ordering::SeqCst)
         }
         fn send_key(
             &mut self,
@@ -704,5 +712,16 @@ mod tests {
             a.with_engine(|e| e.clear_user_history()),
             Err(EngineError::Unsupported("clear_user_history"))
         );
+    }
+
+    #[test]
+    fn is_private_forwards_to_the_wrapped_engine() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let rec = Recorder::new(&log);
+        let flag = rec.private.clone();
+        let shared = SharedEngine::new(Box::new(rec));
+        assert!(!shared.is_private());
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(shared.is_private());
     }
 }

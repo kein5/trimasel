@@ -290,6 +290,10 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
         Ok(())
     }
 
+    fn is_private(&self) -> bool {
+        self.control.is_private() || self.engine.is_private()
+    }
+
     fn key_delivered(&mut self, session: SessionHandle, key: KeyStroke) -> EngineResult<()> {
         self.composer(session)?.key_delivered(key.key);
         Ok(())

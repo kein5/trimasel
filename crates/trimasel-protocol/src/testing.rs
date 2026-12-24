@@ -7,6 +7,7 @@
 //! field sends nothing).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use trimasel_conversion::{
@@ -47,6 +48,7 @@ struct Composition {
 pub struct EchoEngine {
     log: EngineLog,
     hints: HintLog,
+    private: Arc<AtomicBool>,
     sessions: HashMap<u64, Composition>,
     next: u64,
 }
@@ -64,6 +66,11 @@ impl EchoEngine {
     /// The field kinds received so far.
     pub fn hints(&self) -> HintLog {
         Arc::clone(&self.hints)
+    }
+
+    /// Shared handle to toggle manual private mode in tests.
+    pub fn private_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.private)
     }
 
     fn record(&self, call: EngineCall) {
@@ -157,6 +164,10 @@ impl ConversionEngine for EchoEngine {
         Ok(())
     }
 
+    fn is_private(&self) -> bool {
+        self.private.load(Ordering::SeqCst)
+    }
+
     fn set_context(
         &mut self,
         session: SessionHandle,
@@ -177,7 +188,20 @@ impl ConversionEngine for EchoEngine {
         key: KeyStroke,
     ) -> EngineResult<ConversionState> {
         self.record(EngineCall::Key(session, key));
+        let private = self.private.load(Ordering::SeqCst);
         let c = self.comp(session)?;
+        if private {
+            c.text.clear();
+            c.converted = false;
+            if key.modifiers.ctrl || key.modifiers.alt {
+                return Ok(Self::state(c, false, None));
+            }
+            return Ok(match key.key {
+                Key::Char(ch) if !ch.is_control() => Self::state(c, true, Some(ch.to_string())),
+                Key::Space => Self::state(c, true, Some(" ".into())),
+                _ => Self::state(c, false, None),
+            });
+        }
         let composing = !c.text.is_empty();
         if key.modifiers.ctrl || key.modifiers.alt {
             return Ok(Self::state(c, false, None));

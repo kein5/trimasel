@@ -201,6 +201,9 @@ struct Pending {
     commit_id: u64,
     text: String,
     mode: EditMode,
+    /// Sent while password or manual private mode was active; never kept as
+    /// undelivered text or parked in a draft.
+    private: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -237,6 +240,11 @@ struct Active {
     last_field_ack: u64,
     /// `None` for password fields.
     engine: Option<SessionHandle>,
+    /// `true` once this session was opened or committed in manual private
+    /// mode (or is a password field). Suppresses `preceding_text` and
+    /// `set_context` for the rest of the session so secrets never leak if
+    /// private mode is turned off later.
+    private_used: bool,
     state: ConversionState,
     sent: CompositionUpdate,
     next_commit: u64,
@@ -249,13 +257,19 @@ impl Active {
         self.info.field_hint == FieldHint::Password
     }
 
+    fn suppresses_context(&self, private_now: bool) -> bool {
+        self.is_password() || self.private_used || private_now
+    }
+
     /// Keys are typed as they are and nothing reaches the engine.
     fn is_direct(&self) -> bool {
         self.engine.is_none()
     }
 
-    fn sync_preceding_text(&mut self, n: usize) {
-        if !self.is_password() {
+    fn sync_preceding_text(&mut self, n: usize, private_now: bool) {
+        if self.suppresses_context(private_now) {
+            self.info.preceding_text.clear();
+        } else {
             self.info.preceding_text = self.field.preceding(n);
         }
     }
@@ -653,6 +667,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         self.end_session(CloseReason::Superseded, true, out);
 
         let password = open.field_hint == FieldHint::Password;
+        let private = password || self.engine.is_private();
         let direct = is_direct(open.field_hint);
         let key = (client_name.clone(), open.field_id.clone());
         let draft = if password {
@@ -660,6 +675,18 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             // before the field became a password field.
             if let Some(d) = self.drafts.remove(&key) {
                 self.discard_engine_session(d.engine);
+            }
+            None
+        } else if private {
+            // Manual private mode never restores a composition or shows
+            // waiting text. Drop any composition; keep earlier non-private
+            // undelivered text parked until the field opens non-privately.
+            if let Some(mut d) = self.drafts.remove(&key) {
+                self.discard_engine_session(d.engine.take());
+                d.state = ConversionState::default();
+                if !d.is_empty() {
+                    self.park(key.clone(), d);
+                }
             }
             None
         } else if direct {
@@ -709,7 +736,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             }
         };
         let n = self.config.context_chars;
-        let preceding_text = if password {
+        let preceding_text = if private {
             String::new()
         } else {
             field.preceding(n)
@@ -719,9 +746,11 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             // url) reach this point. The field kind goes to the layer above
             // the conversion backend (`ascii_preferred` prefers English).
             let _ = self.engine.set_field_hint(h, open.field_hint.into());
-            let _ = self
-                .engine
-                .set_context(h, &preceding_text, &field.following(n));
+            if !private {
+                let _ = self
+                    .engine
+                    .set_context(h, &preceding_text, &field.following(n));
+            }
         }
         let info = SessionInfo {
             session_id: open.session_id.clone(),
@@ -742,6 +771,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             field_stale: false,
             last_field_ack: 0,
             engine,
+            private_used: private,
             state: state.clone(),
             sent: empty_composition(&open.session_id),
             next_commit: 1,
@@ -764,6 +794,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
 
     fn on_ack(&mut self, conn: ConnId, ack: CommitAck, out: &mut Output) {
         let n = self.config.context_chars;
+        let private_now = self.engine.is_private();
         if let Some(a) = self.active.as_mut()
             && a.conn == conn
             && a.info.session_id == ack.session_id
@@ -783,6 +814,9 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 return;
             };
             let p = a.pending.remove(pos);
+            if private_now {
+                a.info.preceding_text.clear();
+            }
             if ack.commit_id > a.last_field_ack && (ack.updated_text.is_some() || !ack.accepted) {
                 a.last_field_ack = ack.commit_id;
                 a.field_stale = ack.updated_text.is_none();
@@ -793,11 +827,12 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                         .any(|later| later.mode == EditMode::ReplaceAll)
                 {
                     a.field.replace(text, ack.updated_cursor_pos);
-                    a.sync_preceding_text(n);
+                    a.sync_preceding_text(n, private_now);
                 }
             }
             if !ack.accepted
                 && !a.is_password()
+                && !p.private
                 && p.mode != EditMode::ReplaceAll
                 && !p.text.is_empty()
             {
@@ -811,7 +846,9 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 a.sync_undelivered();
                 out.events.push(HostEvent::CommitRefused { text: p.text });
             }
-            if let Some(h) = a.engine {
+            if !a.suppresses_context(private_now)
+                && let Some(h) = a.engine
+            {
                 let _ = self
                     .engine
                     .set_context(h, &a.info.preceding_text, &a.field.following(n));
@@ -1123,15 +1160,21 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         out: &mut Output,
     ) {
         let n = self.config.context_chars;
+        let private_now = self.engine.is_private();
         let Some(a) = self.active.as_mut() else {
             return;
         };
+        let private = a.is_password() || private_now;
+        if private {
+            a.private_used = true;
+        }
         let commit_id = a.next_commit;
         a.next_commit += 1;
         a.pending.push(Pending {
             commit_id,
             text: text.clone(),
             mode,
+            private,
         });
         out.send(
             a.conn,
@@ -1144,13 +1187,15 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 cursor_pos,
             }),
         );
-        a.sync_preceding_text(n);
+        a.sync_preceding_text(n, private_now);
         out.events.push(HostEvent::Committed {
             text,
             submit_field,
             preceding_text: a.info.preceding_text.clone(),
         });
-        if let Some(h) = a.engine {
+        if !a.suppresses_context(private_now)
+            && let Some(h) = a.engine
+        {
             let _ = self
                 .engine
                 .set_context(h, &a.info.preceding_text, &a.field.following(n));
@@ -1190,6 +1235,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             return;
         };
         let key = (a.info.client_name.clone(), a.info.field_id.clone());
+        let private_now = self.engine.is_private();
         let has_draft = if a.is_password() || reason == CloseReason::Cancelled {
             if let Some(h) = a.engine {
                 let _ = self.engine.revert(h);
@@ -1204,7 +1250,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             false
         } else {
             for p in a.pending.drain(..) {
-                if p.mode != EditMode::ReplaceAll && !p.text.is_empty() {
+                if !p.private && p.mode != EditMode::ReplaceAll && !p.text.is_empty() {
                     a.undelivered.push(Undelivered {
                         session_id: a.info.session_id.clone(),
                         commit_id: p.commit_id,
@@ -1220,23 +1266,23 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             for entry in new_entries {
                 entry.restored = true;
             }
-            let engine = if a.state.is_idle() {
+            let (engine, state) = if a.state.is_idle() || private_now {
                 self.discard_engine_session(a.engine);
-                None
+                (None, ConversionState::default())
             } else {
-                a.engine
+                (a.engine, a.state)
             };
             let draft = Draft {
                 engine,
-                state: a.state,
+                state,
                 undelivered: a.undelivered,
                 last_used: 0,
             };
             let keep = !draft.is_empty();
             if keep {
-                self.park(key, draft);
+                self.park(key.clone(), draft);
             }
-            keep
+            keep || self.drafts.contains_key(&key)
         };
         if notify && self.conns.contains_key(&a.conn) {
             out.send(
@@ -1261,9 +1307,14 @@ impl<E: ConversionEngine> ProtocolServer<E> {
     fn park(&mut self, key: DraftKey, mut draft: Draft) {
         self.draft_clock += 1;
         draft.last_used = self.draft_clock;
-        if let Some(old) = self.drafts.insert(key, draft) {
+        if let Some(mut old) = self.drafts.remove(&key) {
             self.discard_engine_session(old.engine);
+            if !old.undelivered.is_empty() {
+                old.undelivered.extend(draft.undelivered);
+                draft.undelivered = old.undelivered;
+            }
         }
+        self.drafts.insert(key, draft);
         while self.drafts.len() > self.config.max_drafts {
             let oldest = self
                 .drafts
