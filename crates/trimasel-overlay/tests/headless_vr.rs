@@ -632,6 +632,83 @@ fn closing_while_other_hand_pulls_at_launcher_stays_closed() {
     rig.trigger(Hand::Right, 0.0);
     rig.trigger(Hand::Right, 1.0);
     assert!(rig.app.is_visible());
+
+    // A partial trigger pull in progress on the close frame must also release
+    // before it can activate the launcher.
+    rig.aim(Hand::Left, Target::Close);
+    rig.trigger(Hand::Left, 1.0);
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+    rig.trigger(Hand::Right, 0.0);
+    rig.backend().set_trigger(Hand::Left, 0.0);
+    rig.backend().set_trigger(Hand::Right, 0.55);
+    rig.tick();
+    assert!(!rig.app.is_visible());
+    rig.trigger(Hand::Right, 1.0);
+    assert!(
+        !rig.app.is_visible(),
+        "partial pull across close must not reopen without releasing first"
+    );
+    rig.trigger(Hand::Right, 0.40);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+}
+
+#[test]
+fn launcher_requires_a_fresh_pull_after_appearing() {
+    let mut rig = Rig::new();
+    let launcher = rig.app.launcher_overlay();
+    rig.app.close().unwrap();
+    rig.tick();
+    let lp = rig.backend().overlay(launcher).pose.unwrap();
+    rig.app.open().unwrap();
+    rig.tick();
+
+    // Direct `close()` followed immediately by a pull on the first closed tick.
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+    rig.trigger(Hand::Right, 0.0);
+    rig.app.close().unwrap();
+    rig.trigger(Hand::Right, 1.0);
+    assert!(
+        !rig.app.is_visible(),
+        "launcher must not fire on the first tick after direct close()"
+    );
+    assert!(rig.backend().overlay(launcher).visible);
+    rig.trigger(Hand::Right, 0.40);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+
+    // While closed, disconnecting or losing aim on the anchor controller hides
+    // the launcher; regaining it on the same frame as a pull must not reopen.
+    rig.app.close().unwrap();
+    rig.trigger(Hand::Right, 0.0);
+    for disconnect in [true, false] {
+        let saved_aim = rig.backend().frame.controllers[Hand::Left.index()].aim;
+        if disconnect {
+            rig.backend().frame.controllers[Hand::Left.index()].connected = false;
+        } else {
+            rig.backend().frame.controllers[Hand::Left.index()].aim = None;
+        }
+        rig.trigger(Hand::Right, 0.0);
+        assert!(!rig.backend().overlay(launcher).visible);
+
+        rig.backend().frame.controllers[Hand::Left.index()].connected = true;
+        rig.backend().frame.controllers[Hand::Left.index()].aim = saved_aim;
+        rig.trigger(Hand::Right, 1.0);
+        assert!(
+            !rig.app.is_visible(),
+            "reappearing launcher must not fire on the same frame (disconnect={disconnect})"
+        );
+        assert!(rig.backend().overlay(launcher).visible);
+        rig.trigger(Hand::Right, 0.40);
+        rig.trigger(Hand::Right, 1.0);
+        assert!(rig.app.is_visible());
+        rig.app.close().unwrap();
+        rig.trigger(Hand::Right, 0.0);
+    }
 }
 
 #[test]

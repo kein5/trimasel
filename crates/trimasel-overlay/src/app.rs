@@ -222,7 +222,7 @@ impl<B: VrBackend> OverlayApp<B> {
             last_view: None,
             last_tick: None,
             prev_grip: [false; 2],
-            prev_trigger: [false; 2],
+            prev_trigger: [true; 2],
             last_frame: FrameInput::default(),
             shown_for_remote: false,
             exit_requested: false,
@@ -350,6 +350,7 @@ impl<B: VrBackend> OverlayApp<B> {
         self.shown_for_remote = false;
         self.controller.on_close();
         self.placement.cancel_drag();
+        self.prev_trigger = [true; 2];
         for l in &mut self.lasers {
             l.suspend();
         }
@@ -398,7 +399,7 @@ impl<B: VrBackend> OverlayApp<B> {
         match cmd {
             AppCommand::Close => {
                 self.close()?;
-                self.tick_launcher(input)?;
+                self.place_launcher(input)?;
             }
             AppCommand::SaveConversion(preferences) => {
                 self.settings.conversion = preferences;
@@ -424,7 +425,7 @@ impl<B: VrBackend> OverlayApp<B> {
             AppCommand::Hide => {
                 if self.shown_for_remote {
                     self.close()?;
-                    self.tick_launcher(input)?;
+                    self.place_launcher(input)?;
                 }
             }
             AppCommand::Exit => self.exit_requested = true,
@@ -532,12 +533,16 @@ impl<B: VrBackend> OverlayApp<B> {
         if self.visible {
             self.render_if_changed()?;
         }
+        let anchor = input.controller(self.placement.anchor());
+        let launcher_visible =
+            !self.visible && !suspended && anchor.connected && anchor.aim.is_some();
         for hand in Hand::ALL {
             let c = input.controller(hand);
             let i = hand.index();
             self.prev_grip[i] = suspended || !c.connected || c.grip;
-            self.prev_trigger[i] = suspended
+            self.prev_trigger[i] = !launcher_visible
                 || !c.connected
+                || !c.trigger.is_finite()
                 || c.trigger >= self.settings.laser.press_threshold
                 || (self.prev_trigger[i] && c.trigger > self.settings.laser.release_threshold);
         }
@@ -675,24 +680,33 @@ impl<B: VrBackend> OverlayApp<B> {
         Ok(())
     }
 
-    /// While the keyboard is closed, a small button rides on the anchor
-    /// controller; pointing the other laser at it and pulling the trigger
-    /// opens the keyboard again.
-    fn tick_launcher(&mut self, input: &FrameInput) -> Result<(), VrError> {
+    /// Positions the launcher button on the anchor controller and shows it
+    /// while the anchor is tracked and input is not suspended.
+    fn place_launcher(&mut self, input: &FrameInput) -> Result<bool, VrError> {
         let anchor = self.placement.anchor();
         let a = input.controller(anchor);
         let Some(aim) = a.aim.filter(|_| a.connected && !self.suspended) else {
             self.backend.set_visible(self.launcher, false)?;
-            return Ok(());
+            return Ok(false);
         };
         let mut offset = Pose::rotation_x(-0.9);
         offset.set_position(Vec3::new(0.0, 0.05, 0.06));
         self.backend
             .set_transform(self.launcher, &aim.then(&offset))?;
         self.backend.set_visible(self.launcher, true)?;
-        let other = anchor.other();
+        Ok(true)
+    }
+
+    /// While the keyboard is closed, a small button rides on the anchor
+    /// controller; pointing the other laser at it and pulling the trigger
+    /// opens the keyboard again.
+    fn tick_launcher(&mut self, input: &FrameInput) -> Result<(), VrError> {
+        if !self.place_launcher(input)? {
+            return Ok(());
+        }
+        let other = self.placement.anchor().other();
         let o = *input.controller(other);
-        let pressed = o.trigger >= self.settings.laser.press_threshold;
+        let pressed = o.trigger.is_finite() && o.trigger >= self.settings.laser.press_threshold;
         if o.connected
             && pressed
             && !self.prev_trigger[other.index()]
@@ -746,6 +760,7 @@ mod tests {
     enum BackendOp {
         Transform(OverlayId, Pose),
         Visible(OverlayId, bool),
+        Intersect(OverlayId),
     }
 
     struct OrderBackend {
@@ -793,6 +808,7 @@ mod tests {
             self.inner.poll()
         }
         fn intersect(&mut self, id: OverlayId, ray: &Ray) -> Option<Hit> {
+            self.ops.push(BackendOp::Intersect(id));
             self.inner.intersect(id, ray)
         }
         fn haptic(&mut self, hand: Hand, pulse: HapticPulse) {
@@ -1022,11 +1038,30 @@ mod tests {
         step(&mut app);
 
         // On the frame the remote field closes, the other hand pulls its trigger.
+        app.backend_mut().inner.haptics.clear();
         let mut close_frame = app.last_frame;
         close_frame.controllers[Hand::Right.index()].trigger = 1.0;
         app.run_command(AppCommand::Hide, &close_frame).unwrap();
         assert!(!app.is_visible());
         assert!(!app.shown_for_remote);
         assert!(app.backend().inner.overlay(launcher).visible);
+        assert!(app.backend().inner.haptics.is_empty());
+
+        // While the launcher is visible and armed, disconnecting the anchor on
+        // the same frame as a pull hides the launcher without intersecting it.
+        app.backend_mut().inner.set_trigger(Hand::Right, 0.0);
+        step(&mut app);
+        assert!(app.backend().inner.overlay(launcher).visible);
+        app.backend_mut().ops.clear();
+        app.backend_mut().inner.frame.controllers[Hand::Left.index()].connected = false;
+        app.backend_mut().inner.set_trigger(Hand::Right, 1.0);
+        step(&mut app);
+        assert!(!app.is_visible());
+        assert!(!app.backend().inner.overlay(launcher).visible);
+        assert!(
+            !app.backend().ops.contains(&BackendOp::Intersect(launcher)),
+            "hidden launcher must not be intersected: {:?}",
+            app.backend().ops
+        );
     }
 }
