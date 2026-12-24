@@ -274,6 +274,28 @@ fn a_delivered_key_changes_only_the_context_of_its_own_session() {
 }
 
 #[test]
+fn discarded_text_changes_only_the_context_of_its_own_session() {
+    let (mut e, _) = engine();
+    let [refused, other] = [(); 2].map(|()| e.create_session().unwrap());
+    for s in [refused, other] {
+        type_keys(&mut e, s, "hello ");
+    }
+    e.text_discarded(refused, "hello ").unwrap();
+    for (s, language) in [
+        (refused, TokenLanguage::Japanese),
+        (other, TokenLanguage::English),
+    ] {
+        type_keys(&mut e, s, "no");
+        assert_eq!(e.control().word_language(), Some(language));
+    }
+    e.delete_session(refused).unwrap();
+    assert!(matches!(
+        e.text_discarded(refused, "hello "),
+        Err(EngineError::UnknownSession(_))
+    ));
+}
+
+#[test]
 fn closing_a_session_clears_only_its_own_word_language() {
     let (mut e, _) = engine();
     let control = e.control();

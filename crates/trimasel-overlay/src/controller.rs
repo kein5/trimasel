@@ -750,8 +750,11 @@ impl KeyboardController {
                 self.deliver(&text);
             }
             (DeliveryProblem::Blocked, 1) if !self.undelivered.is_empty() => {
-                self.undelivered.clear();
                 self.problem = None;
+                let text = std::mem::take(&mut self.undelivered);
+                if let Some(session) = self.session {
+                    let _ = self.host.engine().text_discarded(session, &text);
+                }
             }
             (DeliveryProblem::Refused, 0 | 1) => {
                 let Some(remote) = self.remote.as_mut() else {

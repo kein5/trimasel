@@ -65,7 +65,9 @@ In Generic mode the keyboard also reports the keys the focused window received (
 - `Enter` keeps the earlier text as context for the next line. The next `Backspace` takes back the line break first.
 - The arrow keys, `Home`, `End`, and `Tab` clear the context, because other text may stand before the cursor.
 
-When no text is left in the context, TRIMASEL also ends the conversion engine's session and opens a new one with the next key. Mozc otherwise goes on converting after the words it committed itself. A `Backspace`, `Enter`, or arrow key that the window refused changes nothing.
+Text the window refused stays in the context while the delivery notice waits for your choice. `Send again` keeps it there. When you choose `Discard this text`, the keyboard reports that (`text_discarded`), and the part that never arrived leaves the context. A word you had already started is still judged and converted as the word after that text.
+
+When no text is left in the context, TRIMASEL also opens a new session of the conversion engine as soon as you start a word with nothing being typed. Mozc otherwise goes on converting after the words it committed itself. A `Backspace`, `Enter`, or arrow key that the window refused changes nothing.
 
 ## 4. Local learning and "Clear learning history"
 
@@ -113,6 +115,7 @@ The field hints accepted are the design's `chat`, `search`, `multiline`, `ascii_
 - Added on 2026-12-09 to connect this layer to `trimasel.exe`: `ModelessEngine` (`src/engine.rs`), which wraps a `ConversionEngine` and is one itself, so the keyboard and the local protocol server use the composer through the engine boundary. `TransliterateHalfAscii` calls `toggle_language`, `set_field_hint` sets the field kind, and `clear_user_history` deletes the override store and then the engine's learning data. `ModelessControl` is the handle of the private-typing switch and reports which language the word being typed has. `OverrideStore` became a handle that several engines share. `tests/engine.rs` covers this.
 - Calling `ModelessEngine::stop` releases all sessions owned by that instance, including their field context. After restarting, create a new session. Old handles return `UnknownSession` on input.
 - `ConversionEngine::key_delivered(session, key)` (new trait method, added on 2026-12-24, with a default that does nothing): `ModelessEngine` implements it, and the overlay calls it after the focused window received a key (Section 3).
+- `ConversionEngine::text_discarded(session, text)` (added on 2026-12-24 in the same way): the overlay calls it when you discard text the focused window refused (Section 3).
 
 ## 7. Evaluation suite
 
@@ -154,7 +157,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 - Japanese runs inside a mixed token, other than the last one, are converted with the engine's first candidate when you press `Space` or `Enter`.
 - `Backspace` in a Japanese token removes a whole romaji unit (`kya`), not one kana.
 - Learning is per token and does not depend on the surrounding words.
-- In Generic mode TRIMASEL cannot read the focused window. The preceding context does not change when you switch windows, move the cursor with the mouse, or edit with another keyboard. Text the window refused also stays in the context after you discard it. An arrow key clears the context.
+- In Generic mode TRIMASEL cannot read the focused window. The preceding context does not change when you switch windows, move the cursor with the mouse, or edit with another keyboard. An arrow key clears the context.
 
 ## 10. Not verified
 
@@ -230,7 +233,9 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 - `Enter` の後も、それまでの文字は次の行の文脈として残ります。直後の `Backspace` は先に改行を取り消します。
 - 矢印キー、`Home`、`End`、`Tab` は文脈を消去します。カーソルの前にある文字が変わった可能性があるためです。
 
-文脈の文字がなくなったときは、変換エンジンのセッションも終了し、次のキーで新しいセッションを始めます。そのままにすると、Mozc が自分で確定した語の続きとして変換するためです。ウィンドウが受け付けなかった `Backspace`、`Enter`、矢印キーでは何も変わりません。
+ウィンドウが受け付けなかった文字は、送出の通知で操作を選ぶまで文脈に残ります。`もう一度送る` を選ぶと、そのまま残ります。`この文字を捨てる` を選ぶと、キーボードがそれをコンポーザーに伝え（`text_discarded`）、届かなかった部分を文脈から取り除きます。すでに打ち始めていた語は、捨てた文字に続く語として判定、変換します。
+
+文脈の文字がなくなったときは、変換エンジンのセッションも新しくします。入力中の文字がない状態から次の語を打ち始めたときに切り替わります。そのままにすると、Mozc が自分で確定した語の続きとして変換するためです。ウィンドウが受け付けなかった `Backspace`、`Enter`、矢印キーでは何も変わりません。
 
 ## 4. 端末内学習と「学習履歴を消去」
 
@@ -268,6 +273,7 @@ JSON の各オブジェクト内で、エスケープを展開した後のキー
 - この層を `trimasel.exe` につなぐために 2026-12-09 に追加したもの: `ModelessEngine`（`src/engine.rs`）。`ConversionEngine` を包み、自身も `ConversionEngine` として振る舞うため、キーボードとローカルプロトコルのサーバーはエンジン境界越しにコンポーザーを使えます。`TransliterateHalfAscii` は `toggle_language` を呼び、`set_field_hint` は入力欄の種類を設定し、`clear_user_history` は切替学習ストアを消去してからエンジンの学習データを消去します。`ModelessControl` はプライベート入力のスイッチを操作するハンドルで、入力中の語の言語も返します。`OverrideStore` は、複数のエンジンが共有できるハンドルになりました。試験は `tests/engine.rs` です。
 - `ModelessEngine::stop` は、そのインスタンスが持つすべてのセッションを入力欄の文脈とともに解放します。再起動後は新しいセッションを作成してください。古いハンドルで入力すると `UnknownSession` が返ります。
 - `ConversionEngine::key_delivered(session, key)`（2026-12-24 に追加したトレイトメソッド。既定の実装は何もしません）: `ModelessEngine` が実装し、入力先のウィンドウにキーが届いた後でオーバーレイが呼びます（3節）。
+- `ConversionEngine::text_discarded(session, text)`（同じ形で 2026-12-24 に追加）: 入力先のウィンドウが受け付けなかった文字を捨てたときに、オーバーレイが呼びます（3節）。
 
 ## 7. 評価スイート
 
@@ -307,7 +313,7 @@ JSON の各オブジェクト内で、エスケープを展開した後のキー
 - 混在トークンの中で最後以外の日本語の区間は、`Space` または `Enter` を押したときに変換エンジンの第1候補で変換します。
 - 日本語のトークンでの `Backspace` は、仮名1文字ではなくローマ字1単位（`kya`）を削除します。
 - 学習はトークン単位で、前後の語には依存しません。
-- 汎用モードでは、TRIMASEL は入力先のウィンドウの内容を読めません。ウィンドウの切り替え、マウスでのカーソル移動、別のキーボードでの編集をしても、変換の文脈は変わりません。ウィンドウが受け付けなかった文字も、破棄した後まで文脈に残ります。矢印キーを押すと文脈を消去できます。
+- 汎用モードでは、TRIMASEL は入力先のウィンドウの内容を読めません。ウィンドウの切り替え、マウスでのカーソル移動、別のキーボードでの編集をしても、変換の文脈は変わりません。矢印キーを押すと文脈を消去できます。
 
 ## 10. 未検証の事項
 

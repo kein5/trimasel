@@ -196,6 +196,9 @@ pub struct ModelessComposer<E: ConversionEngine> {
     lexicon: &'static Lexicon,
     config: ComposerConfig,
     session: Option<SessionHandle>,
+    /// The engine session remembers words that no longer stand before the
+    /// cursor. The next word started with nothing composed gets a new one.
+    session_outdated: bool,
     hint: FieldHint,
     private_toggle: bool,
     preceding: String,
@@ -263,6 +266,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             lexicon: Lexicon::builtin(),
             config,
             session: None,
+            session_outdated: false,
             hint: FieldHint::Chat,
             private_toggle: false,
             preceding: String::new(),
@@ -358,9 +362,9 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     /// it, so deleted text, or text the cursor moved away from, no longer
     /// counts as context. Not needed by callers that report the field's
     /// real text with [`set_context`](Self::set_context).
-    pub fn key_delivered(&mut self, key: Key) -> EngineResult<()> {
+    pub fn key_delivered(&mut self, key: Key) {
         if !self.config.track_context || self.is_private() {
-            return Ok(());
+            return;
         }
         match key {
             Key::Backspace => {
@@ -375,15 +379,37 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                 self.following.clear();
                 self.previous = None;
             }
-            Key::Char(_) | Key::Space | Key::Delete | Key::Escape => return Ok(()),
+            Key::Char(_) | Key::Space | Key::Delete | Key::Escape => return,
         }
+        self.check_session();
+    }
+
+    /// Takes `text`, the end of the committed text, out of the context: it
+    /// never reached the target field and will not be sent again. A word
+    /// already being typed after it stays as it is. Not needed by callers
+    /// that report the field's real text with
+    /// [`set_context`](Self::set_context).
+    pub fn text_discarded(&mut self, text: &str) {
+        if !self.config.track_context || self.is_private() {
+            return;
+        }
+        if let Some(rest) = self.preceding.strip_suffix(text) {
+            self.preceding.truncate(rest.len());
+        } else if text.ends_with(&self.preceding) {
+            // Of a long text only the end was recorded.
+            self.preceding.clear();
+        }
+        self.previous = language_of_text(&self.preceding);
+        self.check_session();
+    }
+
+    /// Told nothing about the field, the engine would go on converting
+    /// after the words it committed before. A new session does not know
+    /// them.
+    fn check_session(&mut self) {
         if self.preceding.chars().all(|c| c == LINE_BREAK) {
-            // Told nothing about the field, the engine would go on
-            // converting after the words it committed before. A new session
-            // does not know them.
-            self.close()?;
+            self.session_outdated = true;
         }
-        Ok(())
     }
 
     /// The current view without committing anything.
@@ -427,11 +453,16 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     // ----- engine plumbing -------------------------------------------------
 
     fn session(&mut self) -> EngineResult<SessionHandle> {
+        if self.session_outdated && !self.has_composition() {
+            // A failing engine reports the failure again for the new session.
+            let _ = self.close();
+        }
         if let Some(s) = self.session {
             return Ok(s);
         }
         let s = self.engine.create_session()?;
         self.session = Some(s);
+        self.session_outdated = false;
         self.context_sent = None;
         Ok(s)
     }

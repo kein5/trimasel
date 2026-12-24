@@ -467,19 +467,20 @@ fn the_dimmed_text_follows_editing_keys_in_the_focused_window() {
     );
 }
 
+/// What the engine is told about the text before the cursor.
+fn told_context(w: &mut Wired) -> String {
+    w.type_keys("a");
+    let sent = w.engine.log.lock().unwrap().contexts.last().cloned();
+    let clear = w.rig.kind(KeyKind::Clear);
+    w.click(clear);
+    sent.unwrap().0
+}
+
 #[test]
 fn conversion_follows_editing_keys_the_window_received() {
     let mut w = Wired::new();
     let [backspace, enter, left] =
         [KeyKind::Backspace, KeyKind::Enter, KeyKind::Left].map(|kind| w.rig.kind(kind));
-    // What the engine is told about the text before the cursor.
-    let context = |w: &mut Wired| {
-        w.type_keys("a");
-        let sent = w.engine.log.lock().unwrap().contexts.last().cloned();
-        let clear = w.rig.kind(KeyKind::Clear);
-        w.click(clear);
-        sent.unwrap().0
-    };
 
     // A deleted English word no longer makes `no` English.
     w.type_keys("hello ");
@@ -491,25 +492,25 @@ fn conversion_follows_editing_keys_the_window_received() {
     w.type_keys("\n");
     w.type_keys("kyouha \n");
     w.click(backspace);
-    assert_eq!(context(&mut w), "の今日");
+    assert_eq!(told_context(&mut w), "の今日");
 
     // The window refused the key, so its text is still there.
     *w.mode.lock().unwrap() = SinkMode::Block;
     for key in [backspace, left] {
         w.click(key);
         w.click(Target::PanelButton(0));
-        assert_eq!(context(&mut w), "の今日");
+        assert_eq!(told_context(&mut w), "の今日");
     }
     *w.mode.lock().unwrap() = SinkMode::Deliver;
 
     // Earlier lines stay useful for the next one. `Backspace` first takes
     // back the line break, then text.
     w.click(enter);
-    assert_eq!(context(&mut w), "の今日");
+    assert_eq!(told_context(&mut w), "の今日");
     w.click(backspace);
-    assert_eq!(context(&mut w), "の今日");
+    assert_eq!(told_context(&mut w), "の今日");
     w.click(backspace);
-    assert_eq!(context(&mut w), "の今");
+    assert_eq!(told_context(&mut w), "の今");
 
     // After an arrow key, other text stands before the cursor: a new engine
     // session starts and is told nothing.
@@ -523,6 +524,51 @@ fn conversion_follows_editing_keys_the_window_received() {
     w.type_keys("no");
     assert_eq!(w.view().word, Some(WordSide::Japanese));
     assert_eq!(told(&w), (sessions + 1, contexts));
+}
+
+#[test]
+fn conversion_forgets_text_that_was_refused_and_dropped() {
+    let mut w = Wired::new();
+    let refuse = |w: &mut Wired, mode: SinkMode, keys: &str, waiting: &str| {
+        *w.mode.lock().unwrap() = mode;
+        w.type_keys(keys);
+        assert_eq!(w.rig.app.controller().undelivered(), waiting);
+        *w.mode.lock().unwrap() = SinkMode::Deliver;
+    };
+    let [send_again, drop_text] = [0, 1].map(Target::PanelButton);
+
+    // The window is still empty, so `no` follows no English word.
+    refuse(&mut w, SinkMode::Block, "hello ", "hello ");
+    w.click(drop_text);
+    w.type_keys("no");
+    assert_eq!(w.view().word, Some(WordSide::Japanese));
+    w.type_keys("\n");
+
+    // Only the part that did not arrive is forgotten.
+    refuse(&mut w, SinkMode::BlockAfter(2), "hello ", "llo ");
+    w.click(drop_text);
+    assert_eq!(told_context(&mut w), "のhe");
+
+    // Text that arrives in the end stays.
+    refuse(&mut w, SinkMode::Block, "ok ", "ok ");
+    w.click(send_again);
+    assert_eq!(told_context(&mut w), "のheok ");
+}
+
+#[test]
+fn dropping_a_refused_word_keeps_the_word_being_typed() {
+    let mut w = Wired::new();
+    // `n` commits the converted word and starts the next one.
+    w.type_keys("kyouha ");
+    *w.mode.lock().unwrap() = SinkMode::Block;
+    w.type_keys("n");
+    assert_eq!(w.rig.app.controller().undelivered(), "今日は");
+    *w.mode.lock().unwrap() = SinkMode::Deliver;
+    w.click(Target::PanelButton(1));
+    w.type_keys("o");
+    assert_eq!(w.preedit(), "の");
+    w.type_keys("\n");
+    assert_eq!(told_context(&mut w), "の");
 }
 
 #[test]

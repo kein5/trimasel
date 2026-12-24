@@ -567,7 +567,7 @@ fn a_delivered_backspace_takes_the_last_character_out_of_the_context() {
             context_and_language(&mut c, &engine),
             (around(preceding, "続き"), language)
         );
-        c.key_delivered(Key::Backspace).unwrap();
+        c.key_delivered(Key::Backspace);
     }
 }
 
@@ -578,7 +578,7 @@ fn a_delivered_enter_keeps_the_context_and_backspace_takes_it_back_first() {
     type_keys(&mut c, "hello ");
     // The engine never sees the line breaks.
     for _ in 0..2 {
-        c.key_delivered(Key::Enter).unwrap();
+        c.key_delivered(Key::Enter);
         assert_eq!(context_and_language(&mut c, &engine), hello);
     }
     type_keys(&mut c, "a");
@@ -586,10 +586,10 @@ fn a_delivered_enter_keeps_the_context_and_backspace_takes_it_back_first() {
     assert_eq!(context_and_language(&mut c, &engine).0.0, "hello a");
     // The new line's text, then the two line breaks, then the older text.
     for _ in 0..3 {
-        c.key_delivered(Key::Backspace).unwrap();
+        c.key_delivered(Key::Backspace);
         assert_eq!(context_and_language(&mut c, &engine), hello);
     }
-    c.key_delivered(Key::Backspace).unwrap();
+    c.key_delivered(Key::Backspace);
     assert_eq!(context_and_language(&mut c, &engine).0.0, "hello");
 }
 
@@ -617,7 +617,7 @@ fn a_delivered_key_that_moves_the_cursor_forgets_the_context() {
             ),
             "{key:?}"
         );
-        c.key_delivered(key).unwrap();
+        c.key_delivered(key);
         assert_eq!(
             context_and_language(&mut c, &engine),
             (around("", ""), Some(TokenLanguage::Japanese)),
@@ -639,19 +639,93 @@ fn an_emptied_context_also_ends_what_the_engine_remembers() {
         let (mut c, engine) = composer();
         for part in keys.split_inclusive('\n') {
             if !type_keys(&mut c, part).1.consumed {
-                c.key_delivered(Key::Enter).unwrap();
+                c.key_delivered(Key::Enter);
             }
         }
         let (last, before) = delivered.split_last().unwrap();
         for &key in before {
-            c.key_delivered(key).unwrap();
+            c.key_delivered(key);
             context_and_language(&mut c, &engine);
         }
         assert_eq!(engine.log.lock().unwrap().sessions_created, 1, "{keys:?}");
-        c.key_delivered(*last).unwrap();
+        c.key_delivered(*last);
         context_and_language(&mut c, &engine);
         assert_eq!(engine.log.lock().unwrap().sessions_created, 2, "{keys:?}");
     }
+}
+
+#[test]
+fn discarded_text_leaves_the_end_of_the_context() {
+    let japanese = Some(TokenLanguage::Japanese);
+    let english = Some(TokenLanguage::English);
+    for (discarded, preceding, language) in [
+        ("hello ", "今日は", japanese),
+        ("llo ", "今日はhe", english),
+        // Not at the end of the record: nothing to take out.
+        ("今日は", "今日はhello ", english),
+        ("", "今日はhello ", english),
+    ] {
+        let (mut c, engine) = composer();
+        c.set_context("今日は", "続き");
+        type_keys(&mut c, "hello ");
+        c.text_discarded(discarded);
+        assert_eq!(
+            context_and_language(&mut c, &engine),
+            (around(preceding, "続き"), language),
+            "{discarded:?}"
+        );
+    }
+}
+
+#[test]
+fn discarding_more_text_than_the_context_holds_empties_it() {
+    let limit = ComposerConfig::default().context_limit;
+    let (mut c, engine) = composer();
+    let text = format!("今日は{} ", "a".repeat(limit));
+    c.set_context(&text, "");
+    c.text_discarded(&text);
+    assert_eq!(
+        context_and_language(&mut c, &engine),
+        (around("", ""), Some(TokenLanguage::Japanese))
+    );
+}
+
+#[test]
+fn a_word_typed_after_discarded_text_stays_and_the_next_gets_a_new_session() {
+    // While converting, or after the cursor moved inside the word, the keys
+    // alone no longer describe the word.
+    for keys in [&[][..], &[Key::Space], &[Key::Left]] {
+        let (mut c, engine) = composer();
+        // `n` commits the converted word and starts the next one.
+        let (committed, _) = type_keys(&mut c, "kyouha n");
+        assert_eq!(committed, "今日は");
+        type_keys(&mut c, "o");
+        for &key in keys {
+            press(&mut c, key);
+        }
+        let shown = c.state().preedit;
+        c.text_discarded(&committed);
+        assert_eq!(c.state().preedit, shown, "{keys:?}");
+        let committed = press(&mut c, Key::Enter).committed;
+        assert_eq!(committed.as_deref(), Some("の"), "{keys:?}");
+        assert_eq!(engine.log.lock().unwrap().sessions_created, 1, "{keys:?}");
+        assert_eq!(context_and_language(&mut c, &engine).0, around("の", ""));
+        assert_eq!(engine.log.lock().unwrap().sessions_created, 2, "{keys:?}");
+        assert_eq!(engine.open_sessions(), 1, "{keys:?}");
+    }
+}
+
+#[test]
+fn an_engine_session_that_cannot_be_closed_costs_no_key() {
+    let (mut c, engine) = composer();
+    type_keys(&mut c, "hello ");
+    c.text_discarded("hello ");
+    engine
+        .refuse_delete
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (_, state) = type_keys(&mut c, "no");
+    assert_eq!(state.preedit.text(), "の");
+    assert_eq!(engine.log.lock().unwrap().sessions_created, 2);
 }
 
 #[test]
@@ -659,7 +733,8 @@ fn a_private_key_does_not_touch_the_engine_session() {
     let (mut c, engine) = composer();
     type_keys(&mut c, "kyouha \n");
     c.set_private(true).unwrap();
-    c.key_delivered(Key::Backspace).unwrap();
+    c.key_delivered(Key::Backspace);
+    c.text_discarded("今日は");
     c.set_private(false).unwrap();
     type_keys(&mut c, "no");
     assert_eq!(engine.log.lock().unwrap().sessions_created, 1);
@@ -678,7 +753,7 @@ fn other_delivered_keys_leave_the_context_alone() {
     let (mut c, engine) = composer();
     type_keys(&mut c, "hello ");
     for key in [Key::Char('x'), Key::Space, Key::Delete, Key::Escape] {
-        c.key_delivered(key).unwrap();
+        c.key_delivered(key);
         assert_eq!(
             context_and_language(&mut c, &engine),
             (around("hello ", ""), Some(TokenLanguage::English)),
@@ -700,7 +775,8 @@ fn delivered_keys_do_not_change_a_context_the_caller_keeps() {
     );
     c.set_context("hello ", "続き");
     for key in [Key::Backspace, Key::Left] {
-        c.key_delivered(key).unwrap();
+        c.key_delivered(key);
+        c.text_discarded("hello ");
         assert_eq!(
             context_and_language(&mut c, &engine),
             (around("hello ", "続き"), Some(TokenLanguage::English)),
