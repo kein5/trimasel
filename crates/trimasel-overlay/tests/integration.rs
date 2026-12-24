@@ -419,6 +419,55 @@ fn keys_convert_without_a_mode_and_reach_the_focused_window() {
 }
 
 #[test]
+fn the_dimmed_text_follows_editing_keys_in_the_focused_window() {
+    let mut w = Wired::new();
+    let [backspace, enter, left, right] = [
+        KeyKind::Backspace,
+        KeyKind::Enter,
+        KeyKind::Left,
+        KeyKind::Right,
+    ]
+    .map(|kind| w.rig.kind(kind));
+    w.type_keys("kyouha \n");
+    w.click(backspace);
+    assert_eq!(w.sent(), "今日は<Backspace>");
+    assert_eq!(w.view().preview.context, "今日");
+
+    // Inside a composition the window's text does not change.
+    for key in [backspace, left] {
+        w.type_keys("noha");
+        w.click(key);
+        assert_ne!(w.preedit(), "");
+        assert_eq!(w.view().preview.context, "今日");
+        let clear = w.rig.kind(KeyKind::Clear);
+        w.click(clear);
+    }
+
+    // The window refused the key, so its text is still there.
+    *w.mode.lock().unwrap() = SinkMode::Block;
+    for key in [backspace, enter, left] {
+        w.click(key);
+        assert_eq!(w.panel().title, "キーを送れませんでした");
+        w.click(Target::PanelButton(0));
+        assert_eq!(w.view().preview.context, "今日");
+    }
+
+    // After an arrow key, other text stands before the cursor.
+    *w.mode.lock().unwrap() = SinkMode::Deliver;
+    for arrow in [left, right] {
+        w.type_keys("hello ");
+        assert!(w.view().preview.context.ends_with("hello "));
+        w.click(arrow);
+        assert_eq!(w.view().preview.context, "");
+    }
+    w.click(backspace);
+    assert_eq!(
+        w.sent(),
+        "今日は<Backspace>hello <Left>hello <Right><Backspace>"
+    );
+}
+
+#[test]
 fn the_word_key_switches_both_ways_and_the_choice_is_learned() {
     let mut w = Wired::new();
     let word_key = w.rig.kind(KeyKind::WordOverride);
