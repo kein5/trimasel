@@ -247,10 +247,14 @@ impl Default for Settings {
 #[derive(Debug)]
 pub enum SettingsError {
     Io(io::Error),
-    /// The file is not valid JSON, or one of its values cannot be used.
+    /// The file is not valid JSON, one of its values cannot be used, or
+    /// saving would drop something this version does not know.
     Parse {
         /// The first mistake in the file.
-        error: serde_json::Error,
+        error: Option<serde_json::Error>,
+        /// What this version does not know: misspelled names, or settings of
+        /// a newer version.
+        unknown: Vec<String>,
         /// Every value that can be used, and defaults for the rest.
         usable: Box<Settings>,
     },
@@ -260,7 +264,20 @@ impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "cannot read settings: {e}"),
-            Self::Parse { error, .. } => write!(f, "settings file is not valid: {error}"),
+            Self::Parse { error, unknown, .. } => {
+                if let Some(error) = error {
+                    write!(f, "settings file is not valid: {error}")?;
+                }
+                if !unknown.is_empty() {
+                    let separator = if error.is_some() { "; " } else { "" };
+                    let unknown = unknown.join(", ");
+                    write!(
+                        f,
+                        "{separator}settings file has parts this version does not know: {unknown}"
+                    )?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -327,7 +344,8 @@ impl Settings {
         serde_json::from_str::<Self>(text)
             .map(Self::sanitized)
             .map_err(|error| SettingsError::Parse {
-                error,
+                error: Some(error),
+                unknown: Vec::new(),
                 usable: Box::new(Self::usable_values(text)),
             })
     }
@@ -352,13 +370,63 @@ impl Settings {
             .sanitized()
     }
 
-    /// Reads the settings file; a missing file gives the defaults.
-    pub fn load(path: &Path) -> Result<Self, SettingsError> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Self::from_json(&text),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(SettingsError::Io(e)),
+    /// What saving would drop from `text`: quoted names (`"name"` or
+    /// `"section.name"`) and a newer file version.
+    fn unknown_parts(text: &str) -> serde_json::Result<Vec<String>> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let Value::Object(file) = serde_json::from_str(text)? else {
+            return Ok(Vec::new());
+        };
+        let known = json!(Self::default());
+        let mut unknown = Vec::new();
+        for (name, value) in &file {
+            match (known.get(name), value) {
+                (None, _) => unknown.push(format!("{name:?}")),
+                (Some(Value::Object(known)), Value::Object(section)) => unknown.extend(
+                    section
+                        .keys()
+                        .filter(|field| !known.contains_key(*field))
+                        .map(|field| format!("{:?}", format!("{name}.{field}"))),
+                ),
+                _ => {}
+            }
         }
+        if let Some(version) = file.get("version").and_then(Value::as_u64)
+            && version > u64::from(Self::VERSION)
+        {
+            unknown.push(format!("file version {version}"));
+        }
+        Ok(unknown)
+    }
+
+    /// Reads the settings file; a missing file gives the defaults. A file
+    /// that this version understands only in part is an error, which still
+    /// carries the settings to use.
+    pub fn load(path: &Path) -> Result<Self, SettingsError> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(SettingsError::Io(e)),
+        };
+        let (error, usable) = match Self::from_json(&text) {
+            Ok(settings) => (None, Box::new(settings)),
+            Err(SettingsError::Parse { error, usable, .. }) => (error, usable),
+            Err(e) => return Err(e),
+        };
+        let (error, unknown) = match Self::unknown_parts(&text) {
+            Ok(unknown) => (error, unknown),
+            // `from_json` skips the values of unknown fields without
+            // checking them, so the mistake may show up only here.
+            Err(e) => (error.or(Some(e)), Vec::new()),
+        };
+        if error.is_none() && unknown.is_empty() {
+            return Ok(*usable);
+        }
+        Err(SettingsError::Parse {
+            error,
+            unknown,
+            usable,
+        })
     }
 
     pub fn to_json(&self) -> String {
@@ -433,7 +501,7 @@ fn keep_copy(path: &Path) -> io::Result<()> {
 #[derive(Clone, Debug)]
 pub struct SettingsFile {
     path: PathBuf,
-    /// The file was read, was missing, or has been copied.
+    /// The file was read in full, was missing, or has been copied.
     replaceable: bool,
 }
 
@@ -452,8 +520,9 @@ impl SettingsFile {
         loaded
     }
 
-    /// Writes the file atomically. Contents that this run could not read are
-    /// first copied to `config.backup.json`; if that fails, nothing is saved.
+    /// Writes the file atomically. A file that this run could not read in
+    /// full is first copied to `config.backup.json`; if that fails, nothing
+    /// is saved.
     pub fn save(&mut self, settings: &Settings) -> io::Result<()> {
         if !self.replaceable {
             keep_copy(&self.path)?;
