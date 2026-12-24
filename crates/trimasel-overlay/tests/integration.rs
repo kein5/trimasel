@@ -1228,3 +1228,327 @@ fn keys_typed_while_conversion_starts_are_not_lost() {
     w.type_keys("ame \n");
     assert_eq!(w.sent(), "ok雨");
 }
+
+fn sync_server(client: &ProtocolClient<LocalStream>, w: &mut Wired) {
+    client
+        .send(&ClientMessage::Ping(Ping { ts_ms: 1 }))
+        .unwrap();
+    match next_event(client) {
+        ServerMessage::Pong(_) => {}
+        other => panic!("unexpected message while syncing: {other:?}"),
+    }
+    w.rig.ticks(2);
+}
+
+#[test]
+fn manual_private_typing_in_a_field_never_reaches_preview_drafts_or_engine() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+
+    // A non-password field gets a secret while manual private mode is on.
+    open(&client, "s1", "chat", FieldHint::Chat, "前");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+    assert!(w.view().private);
+
+    w.type_keys("pw");
+    let first = next_commit(&client);
+    let second = next_commit(&client);
+    assert_eq!((first.text.as_str(), second.text.as_str()), ("p", "w"));
+    client
+        .send(&ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: first.commit_id,
+            accepted: true,
+            updated_text: Some("前p".into()),
+            updated_cursor_pos: Some(2),
+        }))
+        .unwrap();
+    // A refused secret commit must not open a retry notice or stay in drafts.
+    client
+        .send(&ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: second.commit_id,
+            accepted: false,
+            updated_text: Some("前p".into()),
+            updated_cursor_pos: Some(2),
+        }))
+        .unwrap();
+    sync_server(&client, &mut w);
+    assert!(w.view().panel.is_none());
+    assert!(
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .unwrap()
+            .undelivered
+            .is_empty()
+    );
+
+    // Turning private mode off in the same field must not expose the earlier
+    // secret in the preview bar or send it to the conversion engine.
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+    assert!(!w.view().private);
+
+    w.type_keys("ame ");
+    w.until("conversion after private off", |w| w.preedit() == "雨");
+    w.type_keys("\n");
+    let committed = next_commit(&client);
+    assert_eq!(committed.text, "雨");
+    client
+        .send(&ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: committed.commit_id,
+            accepted: true,
+            updated_text: Some("前p雨".into()),
+            updated_cursor_pos: Some(3),
+        }))
+        .unwrap();
+    sync_server(&client, &mut w);
+    assert_eq!(w.view().preview.context, "");
+    assert!(
+        w.engine
+            .log
+            .lock()
+            .unwrap()
+            .contexts
+            .iter()
+            .all(|(before, after)| !before.contains('p') && !after.contains('p')),
+        "secret text reached the conversion engine: {:?}",
+        w.engine.log.lock().unwrap().contexts
+    );
+
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s1".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    assert!(matches!(
+        next_event(&client),
+        ServerMessage::KeyboardClosed(_)
+    ));
+    w.until("Generic mode", |w| {
+        w.rig.app.controller().remote_field().is_none()
+    });
+
+    // Park a non-private composition, then reopen the field with private mode
+    // on: the composition is dropped instead of appearing in private mode.
+    open(&client, "s1b", "secret-box", FieldHint::Chat, "");
+    w.until("s1b to open", |w| {
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .is_some_and(|f| f.session_id == "s1b")
+    });
+    w.type_keys("ame");
+    w.until("parked draft", |w| w.preedit() == "あめ");
+    w.click(Target::Close);
+    match next_event(&client) {
+        ServerMessage::KeyboardClosed(c) => assert!(c.has_draft),
+        other => panic!("{other:?}"),
+    }
+    w.until("Generic mode after s1b", |w| {
+        w.rig.app.controller().remote_field().is_none()
+    });
+    w.rig.app.open().unwrap();
+    w.rig.tick();
+
+    // Opening a field while private mode is already on keeps initial_text off
+    // the preview and engine, and unacknowledged secret commits never become a
+    // draft.
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+    assert!(w.view().private);
+
+    open(&client, "s2", "secret-box", FieldHint::Chat, "savedpw");
+    w.until("s2 to open", |w| {
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .is_some_and(|f| f.session_id == "s2")
+    });
+    sync_server(&client, &mut w);
+    assert_eq!(w.preedit(), "");
+    assert_eq!(w.view().preview.context, "");
+    assert_eq!(
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .unwrap()
+            .preceding_text,
+        ""
+    );
+    w.type_keys("xy");
+    let _ = next_commit(&client);
+    let _ = next_commit(&client);
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s2".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    match next_event(&client) {
+        ServerMessage::KeyboardClosed(c) => assert!(!c.has_draft),
+        other => panic!("{other:?}"),
+    }
+    w.until("Generic mode after s2", |w| {
+        w.rig.app.controller().remote_field().is_none()
+    });
+
+    // Reopening the same field non-privately shows no retry notice for "xy".
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+    assert!(!w.view().private);
+    open(&client, "s3", "secret-box", FieldHint::Chat, "");
+    w.until("s3 to open", |w| {
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .is_some_and(|f| f.session_id == "s3")
+    });
+    sync_server(&client, &mut w);
+    assert!(w.view().panel.is_none());
+    assert!(
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .unwrap()
+            .undelivered
+            .is_empty()
+    );
+    assert!(
+        w.engine
+            .log
+            .lock()
+            .unwrap()
+            .contexts
+            .iter()
+            .all(|(before, after)| !before.contains("savedpw") && !after.contains("savedpw"))
+    );
+}
+
+#[test]
+fn blocked_private_text_stays_hidden_after_turning_private_off_in_a_field() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+
+    // Type non-private text first so sending or discarding a later private
+    // commit can be checked against the preview and engine context.
+    w.type_keys("kyouha \n");
+    assert_eq!(w.sent(), "今日は");
+
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+    assert!(w.view().private);
+
+    *w.mode.lock().unwrap() = SinkMode::Block;
+    w.type_keys("x");
+    assert_eq!(
+        w.panel().lines.last().unwrap(),
+        "まだ送れていない文字：1文字"
+    );
+
+    // An application field opens while the Generic-mode notice waits; the user
+    // turns private mode off there and returns to Generic mode.
+    open(&client, "s1", "chat", FieldHint::Chat, "");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+    assert!(!w.view().private);
+
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s1".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    assert!(matches!(
+        next_event(&client),
+        ServerMessage::KeyboardClosed(_)
+    ));
+    w.until("Generic mode", |w| {
+        w.rig.app.controller().remote_field().is_none()
+    });
+
+    // The waiting secret is still shown only as a character count, and sending
+    // it again neither shows it in the preview nor exposes it.
+    let p = w.panel();
+    assert_eq!(p.lines.last().unwrap(), "まだ送れていない文字：1文字");
+    assert!(p.lines.iter().all(|l| !l.contains('x')));
+
+    // Still blocked on retry: the waiting text stays hidden and out of preview.
+    *w.mode.lock().unwrap() = SinkMode::BlockAfter(0);
+    w.click(Target::PanelButton(0));
+    let p = w.panel();
+    assert_eq!(p.lines.last().unwrap(), "まだ送れていない文字：1文字");
+    assert!(p.lines.iter().all(|l| !l.contains('x')));
+
+    *w.mode.lock().unwrap() = SinkMode::Deliver;
+    w.click(Target::PanelButton(0));
+    assert!(w.view().panel.is_none());
+    assert_eq!(w.sent(), "今日はx");
+    assert_eq!(w.view().preview.context, "");
+
+    // Discarding a blocked private commit after turning private off clears the
+    // private waiting flag so subsequent non-private blocked text displays
+    // normally again.
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+    *w.mode.lock().unwrap() = SinkMode::Block;
+    w.type_keys(" ");
+    open(&client, "s2", "chat", FieldHint::Chat, "");
+    w.until("s2 to open", |w| {
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .is_some_and(|f| f.session_id == "s2")
+    });
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(0));
+    w.click(Target::Menu);
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s2".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    assert!(matches!(
+        next_event(&client),
+        ServerMessage::KeyboardClosed(_)
+    ));
+    w.until("Generic mode after s2", |w| {
+        w.rig.app.controller().remote_field().is_none()
+    });
+    assert_eq!(
+        w.panel().lines.last().unwrap(),
+        "まだ送れていない文字：1文字"
+    );
+    *w.mode.lock().unwrap() = SinkMode::Deliver;
+    w.click(Target::PanelButton(1));
+    assert!(w.view().panel.is_none());
+    // Subsequent non-private blocked text displays normally again.
+    *w.mode.lock().unwrap() = SinkMode::Block;
+    w.type_keys("ok ");
+    assert_eq!(w.panel().lines.last().unwrap(), "まだ送れていない文字：ok");
+}
