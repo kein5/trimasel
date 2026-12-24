@@ -163,6 +163,41 @@ fn a_wave_dash_stays_in_the_japanese_word() {
 }
 
 #[test]
+fn everyday_loanwords_with_wi_are_typed_as_japanese() {
+    for (typed, expected) in [
+        ("harowinno", "はろうぃんの"),
+        ("windou", "うぃんどう"),
+        ("wirusu", "うぃるす"),
+        ("wisuki-", "うぃすきー"),
+        ("vrchatdeharowinda", "vrchatではろうぃんだ"),
+        ("wifiga", "wifiが"),
+        ("window", "window"),
+        ("wink", "wink"),
+        ("showing", "showing"),
+        ("wi", "wi"),
+    ] {
+        let (mut c, _) = composer();
+        let (mut out, _) = type_keys(&mut c, typed);
+        out.push_str(&press(&mut c, Key::Enter).committed.unwrap_or_default());
+        assert_eq!(out, expected, "{typed}");
+    }
+
+    // The word does not turn into English and back while you type it.
+    let (mut c, _) = composer();
+    for (key, shown) in [
+        ("har", "はr"),
+        ("o", "はろ"),
+        ("w", "はろw"),
+        ("i", "はろうぃ"),
+        ("n", "はろうぃn"),
+    ] {
+        assert_eq!(type_keys(&mut c, key).1.preedit.text(), shown);
+    }
+    press(&mut c, Key::Backspace);
+    assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "はろ");
+}
+
+#[test]
 fn quoted_mixed_preedit_keeps_the_raw_alternative() {
     let (mut c, _) = composer();
     let (_, st) = type_keys(&mut c, "「githubno」");

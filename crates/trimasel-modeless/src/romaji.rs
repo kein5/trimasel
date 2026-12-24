@@ -376,6 +376,49 @@ mod tests {
     }
 
     #[test]
+    fn wi_reads_as_japanese_only_in_listed_loanwords() {
+        for (raw, expected) in [
+            ("harowin", "はろうぃん"),
+            ("harowi-nno", "はろうぃーんの"),
+            ("sandowicchi", "さんどうぃっち"),
+            ("sandowitchi", "さんどうぃっち"),
+            ("sandowitti", "さんどうぃっち"),
+            ("suwi-to", "すうぃーと"),
+            ("suwi-tsu", "すうぃーつ"),
+            ("suwi-tu", "すうぃーつ"),
+            ("go-rudenwi-ku", "ごーるでんうぃーく"),
+            ("wi-kuendo", "うぃーくえんど"),
+            ("wi-kuri-", "うぃーくりー"),
+            ("wiggu", "うぃっぐ"),
+            ("wijetto", "うぃじぇっと"),
+            ("windouzu", "うぃんどうず"),
+            ("winndou", "うぃんどう"),
+            ("wirusutowirusu", "うぃるすとうぃるす"),
+            ("wisuki-", "うぃすきー"),
+            ("wiza-do", "うぃざーど"),
+        ] {
+            assert_eq!(kana(raw).as_deref(), Some(expected), "{raw}");
+        }
+        for raw in [
+            "wi", "win", "wind", "window", "wing", "wink", "wifi", "wiki", "kiwi", "wide", "wine",
+            "harowi", "arowin", "wi-fi", "wirusuwi", "witchi", "wingu", "winku", "wi-ku",
+        ] {
+            assert_eq!(kana(raw), None, "{raw}");
+        }
+
+        let typing =
+            |raw: &str| read(raw, Completion::AllowPending).map(|r| (r.kana, r.morae, r.pending));
+        assert_eq!(typing("harow"), Some(("はろw".into(), 2, 1)));
+        assert_eq!(typing("harowi"), Some(("はろうぃ".into(), 3, 0)));
+        assert_eq!(typing("wiru"), Some(("うぃる".into(), 2, 0)));
+        assert_eq!(typing("wisuk"), Some(("うぃすk".into(), 2, 1)));
+        assert_eq!(typing("wir"), None);
+        assert_eq!(typing("wif"), None);
+        assert_eq!(typing("windoz"), None);
+        assert_eq!(last_unit_len("harowi"), 2);
+    }
+
+    #[test]
     fn pending_letters_are_allowed_only_while_typing() {
         assert_eq!(read("kak", Completion::Complete), None);
         let r = read("kak", Completion::AllowPending).unwrap();

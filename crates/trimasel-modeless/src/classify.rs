@@ -950,6 +950,40 @@ mod tests {
     }
 
     #[test]
+    fn everyday_loanwords_with_wi_are_japanese() {
+        let cases = [
+            ("harowin", "ja:harowin"),
+            ("harowinpa-thi-", "ja:harowinpa-thi-"),
+            ("windouwohiraku", "ja:windouwohiraku"),
+            ("wirusu", "ja:wirusu"),
+            ("wisuki-", "ja:wisuki-"),
+            ("vrchatnoharowin", "en:vrchat|ja:noharowin"),
+            ("githubwindou", "en:github|ja:windou"),
+            ("harowinworld", "ja:harowin|en:world"),
+            ("harowin!", "ja:harowin!"),
+            ("2harowin", "ja:2harowin"),
+            // English words, also right before Japanese.
+            ("wifiga", "en:wifi|ja:ga"),
+            ("wikiwo", "en:wiki|ja:wo"),
+            ("winshita", "en:win|ja:shita"),
+            ("winkudasai", "en:win|ja:kudasai"),
+            ("newinta-netto", "en:new|ja:inta-netto"),
+            ("showi-kunai", "en:show|ja:i-kunai"),
+            ("windowsde", "en:windows|ja:de"),
+            ("wi-fi", "en:wi-fi"),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
+        }
+        for word in ["win", "wing", "with", "wind", "window", "unwitting"] {
+            for previous in [None, Some(Language::Japanese)] {
+                let d = final_of(word, previous);
+                assert_eq!(d.language, TokenLanguage::English, "{word}");
+            }
+        }
+    }
+
+    #[test]
     fn ambiguous_words_follow_the_previous_word() {
         assert_eq!(final_of("no", None).language, TokenLanguage::Japanese);
         assert_eq!(
