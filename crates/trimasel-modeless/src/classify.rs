@@ -1720,4 +1720,53 @@ mod tests {
         };
         assert_eq!(display_text(&run, Stage::Final), "そう、でも");
     }
+
+    #[test]
+    fn mixed_preview_keeps_kana_before_pending_letters_and_punctuation() {
+        let typing = Context::new(Stage::Typing);
+        for (raw, expected) in [
+            ("kyouhagithubsorekak!", "きょうはgithubそれかk！"),
+            ("kyouhagithubsorekak.", "きょうはgithubそれかk。"),
+            ("kyouhagithubsorekak?", "きょうはgithubそれかk？"),
+            ("kyouhagithubsorekak,", "きょうはgithubそれかk、"),
+            ("kyouhagithubsorekak~", "きょうはgithubそれかk～"),
+            ("kyouhagithubsorekk!", "きょうはgithubそれっk！"),
+            ("kyouhagithubsoreky!", "きょうはgithubそれky！"),
+            ("kyouhagithubsoretc!", "きょうはgithubそれtc！"),
+            ("kyouhagithubharow!", "きょうはgithubはろw！"),
+            ("kyouhagithubharowi!", "きょうはgithubはろうぃ！"),
+            ("ok,3jik!", "ok,3じk！"),
+            ("kyouhagithubsorekak)", "きょうはgithubそれかk)"),
+            ("kyouhagithubsorekak」", "きょうはgithubそれかk」"),
+            ("kyouhagithubsorekak!）", "きょうはgithubそれかk！）"),
+            ("「githubsorekak」", "「githubそれかk」"),
+            // A trailing `n` before punctuation still turns into `ん`.
+            ("kyouhagithubsoren!", "きょうはgithubそれん！"),
+            ("kyouhagithubsoren)", "きょうはgithubそれん)"),
+            ("kyouhagithubsorekak", "きょうはgithubそれかk"),
+        ] {
+            let d = classify(raw, &typing);
+            assert_eq!(d.language, TokenLanguage::Mixed, "{raw}");
+            for stage in [Stage::Typing, Stage::Final] {
+                let shown: String = d.runs.iter().map(|r| display_text(r, stage)).collect();
+                assert_eq!(shown, expected, "{raw} ({stage:?})");
+            }
+        }
+        // Without trailing punctuation, `n` stays pending while typing and
+        // becomes `ん` at `Stage::Final`.
+        let d = classify("kyouhagithubsoren", &typing);
+        assert_eq!(d.language, TokenLanguage::Mixed);
+        let typing_text: String = d
+            .runs
+            .iter()
+            .map(|r| display_text(r, Stage::Typing))
+            .collect();
+        let final_text: String = d
+            .runs
+            .iter()
+            .map(|r| display_text(r, Stage::Final))
+            .collect();
+        assert_eq!(typing_text, "きょうはgithubそれn");
+        assert_eq!(final_text, "きょうはgithubそれん");
+    }
 }
