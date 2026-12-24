@@ -815,6 +815,10 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         if first.language != Language::English || second.language != Language::Japanese {
             return Ok(());
         }
+        let after_hyphen = second.text.starts_with('-');
+        if after_hyphen && first.text.contains('-') {
+            return Ok(()); // `up-and-ru` may become `up-and-running`.
+        }
         let letters: String = second
             .text
             .chars()
@@ -825,13 +829,15 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             .collect();
         // Split only when the Japanese part is clearly under way (two kana
         // or more) and the token cannot still grow into a known English
-        // word (`vrcha` may become `vrchat`).
+        // word (`vrcha` may become `vrchat`, `friend-o` `friend-only`). A
+        // hyphen inside the Japanese (`githubsa-ba`) starts no new word.
         let morae = romaji::read(&letters, Completion::AllowPending).map_or(0, |r| r.morae);
         let lower = token.raw.to_ascii_lowercase();
-        if morae < 2
-            || self.lexicon.is_proper_prefix(&lower)
-            || self.store.is_english_prefix(&lower)
-        {
+        let word = match lower.rsplit_once('-') {
+            Some((_, last)) if after_hyphen || !second.text.contains('-') => last,
+            _ => &lower,
+        };
+        if morae < 2 || self.lexicon.is_proper_prefix(word) || self.store.is_english_prefix(word) {
             return Ok(());
         }
         self.pinned.push(Pinned {

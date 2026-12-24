@@ -28,12 +28,12 @@ A token is the raw key sequence typed since the last commit or `Space`. Signals 
 4. **Syntax**: URLs (`https://`, `www.`, `host.tld`), e-mail addresses, paths, `@mentions`, `#tags`, `snake_case`, `camelCase`, letters followed by digits (`user123`), versions (`v1.2`, `1.2.3`), number blocks (`123`, `1,000`, `10:30`, `50%`), and contractions (`let's`). A whole or decimal number followed by romaji (`3ji`, `100en`, `1.5jikan`) is a Japanese counter. Only the integer part accepts commas in groups of three digits. A time (`10:30kara`, `1:23:45de`, `1:23.45de`) or a ratio (`16:9no`) with one or two colons counts as one number, and so does a percentage (`50%kurai`, `10-20%no`). Two numbers with a `~` between them are a range (`3~4nin`). Romaji may also come before the number (`ashita9jini`, `10ji20pun`, `2-3nin`). The token stays English when no romaji follows the last number (`mario64`, `1on1`, `090-`), when a percentage is followed by an English word that the lexicon lists or that you taught (`100%sure`), or when the letters before a number are a single letter (`e2e`, `i18n`), a lexicon word marked as English, or a word you taught as English (`one2one`). Sentence punctuation next to such Japanese separates the token into parts, and each part is judged by these rules (`3ji,ikou` is Japanese, `ok,3ji` is `ok,` + `3時`). Punctuation between two digits belongs to the number. In two cases the parts are not judged by the number rule: when the token as a whole is a URL, e-mail address, path, mention, tag, version, or contraction (`@neko,3ji`), and when a period or a `~` stands between parts and one of them is not Japanese (`1nen.pdf`, `1234abe~1`), because a period may also start a file extension and a `~` may belong to a Git revision.
 5. **Segmentation** of the letters into runs, choosing the cheapest explanation:
    - Japanese run: letters that read as natural romaji (`romaji.rs`). Spellings that only reach rare or small kana (`la`, `xtu`, `kwa`, `ca`, `wi`, `va`, `thu`) do not count as natural.
-   - English run: a lexicon word, an English word you taught by learning, or letters that do not read as romaji (unknown English, more expensive).
+   - English run: a lexicon word, an English word you taught by learning, or letters that do not read as romaji (unknown English, more expensive). Neighbouring runs that together are known words joined by hyphens become one English run (`friend-only`, `check-in`, `face-to-face`). Every word has to be in the lexicon or taught, and at least one has to be marked as English. An ambiguous word at either end has to end in `n` (`in`, `on`). Otherwise the `-` stays a long vowel (`so-cool` is `そーcool`, `ok-yo` is `okーよ`). Only whole runs are joined, so `ok-onegai` is `okーおねがい` although `one` is an English word.
    - Uppercase letters (typed with `Shift`) never belong to a Japanese run.
 
 Rules that keep the decision predictable:
 
-- **A token whose letters all read as natural romaji is never split.** It is Japanese, unless the whole token is a lexicon word marked as English (`game`, `time`) or an ambiguous word right after an English word.
+- **A token whose letters all read as natural romaji is never split.** It is Japanese, unless the whole token is a lexicon word marked as English (`game`, `time`), known words joined by hyphens (`game-time`, `one-to-one`), or an ambiguous word right after an English word.
 - **Ambiguous words** (`no`, `to`, `me`, `go`, `ai`, `in`, `do`, ...; marked `?` in the lexicon) are English only directly after an English word (across a `Space`). At the start of a message or after Japanese they stay Japanese. Inside a token they never anchor a split, so `githubno` keeps `の` and `Tokyo` stays one word.
 - **Punctuation only** (`.`, `!`, `~`) follows the previous word's language.
 - **A tilde** (`~`) counts as sentence punctuation. A Japanese word stays Japanese with it, and the tilde becomes `～` (`sugoi~` is `すごい～`, `e~to` is `え～と`). An English word keeps it as typed (`hello~`). When every part around a tilde reads as romaji, the parts are one Japanese word (`one~chan` is `おね～ちゃん`), unless each of them is an English word (`game~time`). Paths (`~/notes`) stay as typed, and so does a token in which a number follows the tilde and no romaji follows the number (`HEAD~1`, `10~20`).
@@ -47,7 +47,7 @@ Every key of the active token is also sent to the engine (letters in lowercase),
 
 | Key / command | English token | Japanese token | Mixed token |
 |---|---|---|---|
-| Letter | appended | appended; while converting, Mozc commits the conversion and a new token starts | appended; an English word typed directly before Japanese is split off once the Japanese part has two or more kana and the token can no longer become a lexicon word (`githubnowo` -> `github` + `のを`) |
+| Letter | appended | appended; while converting, Mozc commits the conversion and a new token starts | appended; an English word typed directly before Japanese is split off once the Japanese part has two or more kana and the token, or its part after a hyphen, can no longer become a lexicon word (`githubnowo` -> `github` + `のを`). After hyphenated English with another hyphen (`up-and-`), nothing is split off |
 | `Space` | commits the word plus a half-width space | starts conversion, then moves to the next candidate | English runs are kept; Japanese runs before the last one are converted with the engine's first candidate; the last run converts (Japanese) or commits with a space (English) |
 | `Enter` | commits as typed | commits what the engine shows | like `Space`, but the last run is committed as shown |
 | `Backspace` | removes one character | removes one romaji unit (`sha`); while converting, returns to composition | removes one character; with nothing left, reopens the last split-off English word |
@@ -152,6 +152,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 
 - A token that reads entirely as natural romaji is never split, so an English word typed directly before Japanese without a space stays Japanese when the whole reads as romaji (`youtubedemiru`, `gamede`). Press `Space` after the English word, or `英 / あ`.
 - An English word that is not in the lexicon, typed directly before Japanese, is not split unless the Japanese part is long (`fortnitede` stays English).
+- A hyphen can become `ー` when one of the words is not in the lexicon (`pre-release`, `e-mail`), when the first or the last word is ambiguous and ends in a vowel (`no-problem`, `how-to`), or when Japanese directly follows a last word that reads as romaji (`check-indesu`). `英 / あ` fixes the token and is remembered.
 - An English term with a number in it, typed directly before Japanese, is not split either. `quest3de` stays English, and `1on1de` is read as Japanese because all its letters are natural romaji. Press `Space` after the term, or `英 / あ`. Names and terms such as `me2you` and `go2go` are read as Japanese for the same reason; `英 / あ` fixes them and is remembered.
 - Letters after a number are read as romaji even when they are an English word or unit (`5min`, `2page`) or part of an address (`00:16:3e`), also after punctuation (`ok,5min`). After a percentage this happens only when the lexicon does not list the word (`100%pure`) or marks it as ambiguous (`50%more`). `英 / あ` fixes them and is remembered.
 - Romaji after a date with slashes stays as typed (`12/24ni`). So does a time after a word and a colon (`jikan:10:30kara`). Press `英 / あ` to convert them.
@@ -200,12 +201,12 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 4. **構文**: URL（`https://`、`www.`、`host.tld`）、メールアドレス、パス、`@メンション`、`#タグ`、`snake_case`、`camelCase`、英字に続く数字（`user123`）、版番号（`v1.2`、`1.2.3`）、数字のかたまり（`123`、`1,000`、`10:30`、`50%`）、短縮形（`let's`）。整数や小数のあとにローマ字が続くもの（`3ji`、`100en`、`1.5jikan`）は日本語の助数詞として扱います。整数部分は3桁ごとにコンマで区切れます。コロンが2つまでの時刻（`10:30kara`、`1:23:45de`、`1:23.45de`）と比率（`16:9no`）、割合（`50%kurai`、`10-20%no`）も1つの数字として扱います。2つの数字の間に `~` があれば範囲として扱います（`3~4nin`）。数字の前にローマ字があっても同じです（`ashita9jini`、`10ji20pun`、`2-3nin`）。ただし次のものは英語のままです。最後の数字のあとにローマ字がないもの（`mario64`、`1on1`、`090-`）。割合のあとが英単語リストで英語扱いの語か、学習で英語と覚えた語であるもの（`100%sure`）。数字の前が1文字だけのもの（`e2e`、`i18n`）。数字の前が英単語リストで英語扱いの語か、学習で英語と覚えた語であるもの（`one2one`）。数字入りの日本語の隣に文の句読点があるときは、句読点で区切った部分ごとにこの規則で判定します（`3ji,ikou` は日本語、`ok,3ji` は `ok,` と `3時`）。数字と数字の間の句読点は数字の一部として扱います。次の2つの場合は、部分に数字の規則を当てません。トークン全体が URL、メールアドレス、パス、メンション、タグ、版番号、短縮形のどれかである場合（`@neko,3ji`）。部分の間にピリオドか `~` があり、日本語でない部分を含む場合（`1nen.pdf`、`1234abe~1`）。ピリオドはファイルの拡張子の始まりかもしれず、`~` は Git のリビジョンの一部かもしれないためです。
 5. **分割**: 文字列を区間に分け、費用がもっとも小さい説明を選びます。
    - 日本語の区間: 自然なローマ字として読める文字列（`romaji.rs`）。まれな仮名や小さい仮名にしか使わない綴り（`la`、`xtu`、`kwa`、`ca`、`wi`、`va`、`thu`）は自然な読みに数えません。
-   - 英語の区間: 英単語リストの語、学習で英語と覚えた語、またはローマ字として読めない文字列（未知の英語。費用が高い）。
+   - 英語の区間: 英単語リストの語、学習で英語と覚えた語、またはローマ字として読めない文字列（未知の英語。費用が高い）。隣り合う区間をつなぐと、知っている語をハイフンでつないだ形になる場合は、1つの英語の区間にまとめます（`friend-only`、`check-in`、`face-to-face`）。どの語も英単語リストにあるか学習済みで、1つ以上に英語扱いの印が必要です。最初か最後が曖昧な語なら、`n` で終わる語（`in`、`on`）に限ります。それ以外の `-` は長音のままです（`so-cool` は `そーcool`、`ok-yo` は `okーよ`）。まとめるのは区間の全体だけです。このため `one` が英語の語でも `ok-onegai` は `okーおねがい` になります。
    - 大文字（`Shift` で入力）は日本語の区間に入りません。
 
 判定を予測しやすくするための規則:
 
-- **全体が自然なローマ字として読めるトークンは分割しません。** 日本語として扱います。例外は、トークン全体が英語扱いの印つきの語（`game`、`time`）である場合と、英語の直後に打った曖昧な語である場合です。
+- **全体が自然なローマ字として読めるトークンは分割しません。** 日本語として扱います。例外は3つです。トークン全体が英語扱いの印つきの語（`game`、`time`）である場合、知っている語をハイフンでつないだもの（`game-time`、`one-to-one`）である場合、英語の直後に打った曖昧な語である場合です。
 - **曖昧な語**（`no`、`to`、`me`、`go`、`ai`、`in`、`do` など。英単語リストで `?` の印）は、英語の語の直後（`Space` をはさんだ次の語）でだけ英語になります。文の頭や日本語の後では日本語のままです。トークンの内部では分割の手がかりにしないので、`githubno` の `の` は日本語のままで、`Tokyo` は1語のままです。
 - **記号だけのトークン**（`.`、`!`、`~`）は直前の語の言語に合わせます。
 - **チルダ**（`~`）は文の句読点として扱います。日本語の語は `~` が付いても日本語のままで、`~` は `～` になります（`sugoi~` は `すごい～`、`e~to` は `え～と`）。英語の語では打ったままです（`hello~`）。`~` で区切った部分がすべてローマ字として読めるなら、全体を1つの日本語の語として扱います（`one~chan` は `おね～ちゃん`）。ただし、どの部分も英語の語であれば英語のままです（`game~time`）。パス（`~/notes`）は打ったままです。`~` のあとに数字が続き、その数字のあとにローマ字がないトークンも打ったままです（`HEAD~1`、`10~20`）。
@@ -219,7 +220,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 
 | キー／操作 | 英語のトークン | 日本語のトークン | 混在のトークン |
 |---|---|---|---|
-| 文字 | 追加 | 追加。変換中は Mozc が変換結果を確定し、新しいトークンが始まります | 追加。日本語の直前に打った英単語は、日本語の部分が2文字以上の仮名になり、かつトークンがもう英単語リストの語になりえない時点で切り分けます（`githubnowo` → `github` ＋ `のを`） |
+| 文字 | 追加 | 追加。変換中は Mozc が変換結果を確定し、新しいトークンが始まります | 追加。日本語の直前に打った英単語は、日本語の部分が2文字以上の仮名になり、かつトークン（ハイフンがあればそのあとの部分）がもう英単語リストの語になりえない時点で切り分けます（`githubnowo` → `github` ＋ `のを`）。ハイフンでつないだ英語のあとにもう1つハイフンがある間（`up-and-`）は切り分けません |
 | `Space` | 語と半角スペースを確定 | 変換を始め、続けて押すと次の候補へ | 英語の区間はそのまま残し、最後より前の日本語の区間は変換エンジンの第1候補で変換します。最後の区間は、日本語なら変換、英語ならスペースつきで確定します |
 | `Enter` | 打ったとおりに確定 | 変換エンジンの表示どおりに確定 | `Space` と同じですが、最後の区間は表示どおりに確定します |
 | `Backspace` | 1文字削除 | ローマ字1単位（`sha`）を削除。変換中は入力中の状態に戻ります | 1文字削除。何も残っていなければ、最後に切り分けた英単語を編集できる状態に戻します |
@@ -312,6 +313,7 @@ JSON の各オブジェクト内で、エスケープを展開した後のキー
 
 - 全体が自然なローマ字として読めるトークンは分割しないため、スペースなしで日本語の直前に打った英単語は、全体がローマ字として読める場合は日本語のままです（`youtubedemiru`、`gamede`）。英単語の後で `Space` を押すか、`英 / あ` を押します。
 - 英単語リストにない英単語をスペースなしで日本語の直前に打った場合、日本語の部分が長くない限り分割しません（`fortnitede` は英語のまま）。
+- ハイフンが `ー` になることがあります。つないだ語のどれかが英単語リストにない場合（`pre-release`、`e-mail`）、最初か最後が母音で終わる曖昧な語である場合（`no-problem`、`how-to`）、ローマ字として読める最後の語に日本語が直接続く場合（`check-indesu`）です。`英 / あ` を押せば直り、選択は記録されます。
 - 数字を含む英語の語をスペースなしで日本語の直前に打った場合も分割しません。`quest3de` は英語のままで、`1on1de` は英字がすべて自然なローマ字なので日本語として読みます。語の後で `Space` を押すか、`英 / あ` を押します。`me2you` や `go2go` のような名前や用語も、同じ理由で日本語として読みます。`英 / あ` を押せば直り、選択は記録されます。
 - 数字のあとの英字は、英語の語や単位（`5min`、`2page`）やアドレスの一部（`00:16:3e`）であってもローマ字として読みます。句読点の後でも同じです（`ok,5min`）。割合のあとでこうなるのは、英単語リストにない語（`100%pure`）と曖昧の印が付いた語（`50%more`）だけです。`英 / あ` を押せば直り、選択は記録されます。
 - スラッシュで区切った日付のあとのローマ字は打ったままです（`12/24ni`）。語とコロンのあとに時刻を続けた場合も同じです（`jikan:10:30kara`）。変換するには `英 / あ` を押します。
