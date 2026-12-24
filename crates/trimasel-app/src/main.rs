@@ -250,8 +250,8 @@ fn run_vr() -> Result<(), String> {
     let mut settings_file = SettingsFile::new(&paths.config_file);
     let settings = settings_file.load().unwrap_or_else(|e| {
         eprintln!(
-            "trimasel: {e}; using default settings. If a change on the keyboard \
-             replaces the file, a copy is kept next to it"
+            "trimasel: {e}; using defaults for what could not be read. If a change on \
+             the keyboard replaces the file, a copy is kept next to it"
         );
         e.into_usable()
     });

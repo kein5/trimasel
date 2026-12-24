@@ -74,7 +74,7 @@ The conversion engine starts on a background thread. Until it is ready, keys go 
 - Missing fields take defaults and unknown fields are ignored, so older and newer files load.
 - Values are clamped to usable ranges on load and before saving, so a hand-edited file cannot put the keyboard out of reach.
 - Each save creates a new temporary file in the same folder. If the name is taken, the save tries another name. It flushes the file to disk and then renames it over `config.json`.
-- If the file cannot be read, for example because of a JSON mistake or a non-UTF-8 encoding, defaults are used and the file stays as it is until you change a setting on the keyboard.
+- If the file cannot be read, for example because of a JSON mistake or a non-UTF-8 encoding, defaults are used. If only some values cannot be used, such as a misspelled `mode`, defaults replace those values and the others stay in effect. Either way, the file stays as it is until you change a setting on the keyboard.
 - Before that change replaces the file, a copy is saved next to it as `config.backup.json` (or `config.backup.1.json` and so on if the name is taken). If the copy cannot be saved, `config.json` is left alone and the change lasts only until you quit. Erasing saved data from the menu deletes the copies too.
 
 ## 4. Decisions taken in M2
@@ -101,7 +101,7 @@ cargo test --workspace
 | `trimasel-vr` (22) | You can run `cargo test --locked -p trimasel-vr` without a headset. The tests cover direction normalization, poses including inverse transforms halfway through a half turn, and UV round trips on flat and curved surfaces, including edges at shallow curvature. Rays must miss from behind and when overlay dimensions are invalid. Mock backend tests check controller aim and confirm that destroyed handles stay invalid and rejected uploads leave the previous texture intact. |
 | `trimasel-ui` unit (14) | Layout: permanent number row, no overlapping keys, every required key, all 32 ASCII symbols on the `記号` layer, hit priority, an open panel taking every hit below the top bar, UV mapping; disabled panel buttons; wrapping indented text; font folders; PNG checksums; pixel coordinate bounds. |
 | `trimasel-ui` snapshots (10) | One test compares 14 scene snapshots (idle, hover by both hands, press-locked, multi-segment preedit with the candidate strip, expanded grid, symbol layer, caps lock, kept draft with direct input, warm-up with context, a word on the English side, private typing, the menu, a text panel, a notice) against `tests/snapshots/*.scene.txt`. The fontless raster test compares pixel fingerprints against reference values generated on x86_64. Debug and release builds give the same values. Other tests check key states, candidate text, caret position, word underlines, and repeatable rendering. With system fonts, the suite also checks that the space key label is visible. The laser test checks that opacity scales the gradient and edge alpha without changing RGB. |
-| `trimasel-overlay` unit (51) | Laser state machine, repeat deadlines beyond the clock range, One Euro Filter, placement modes and grip drag, settings load, clamp, atomic save, and the copy of an unreadable file, the menu screens, and delivery through a `TextEmitter`. |
+| `trimasel-overlay` unit (52) | Laser state machine, repeat deadlines beyond the clock range, One Euro Filter, placement modes and grip drag, settings load, clamp, atomic save, and the copy of an unreadable file, the menu screens, and delivery through a `TextEmitter`. |
 | `trimasel-overlay` headless (31) | The full loop over `MockVrBackend` with a scripted engine: dual-hand typing and haptics, cancel on drift, repeat after a stalled frame, placement cycling and saved settings, the copy of an unreadable settings file, grip drag and recenter, close and reopen with the draft kept, outside clicks, dashboard and standby release, a partial trigger pull on resume, held triggers on reconnect, hover-lock, candidate selection when an asynchronous delay exceeds the clock range, digit selection, the grid, Shift, Enter pass-through, render-on-change, quit, and warm-up. |
 | `trimasel-overlay` integration (23) | The loop over `MockVrBackend` with the real `ModelessEngine`, `SharedEngine`, and `ServerRuntime` (Section 8): word-by-word language choice and `英 / あ` with learning, delivery failures with send-again and drop, late acceptance after reopening a field, private typing, clearing learning, licenses, erasing saved data, and typing into an application's field over the local protocol. |
 | `trimasel-app` (11) | The Zenz model services with a fake downloader, the license sections, erasing saved data, and the preview images of every menu screen. |
@@ -309,8 +309,8 @@ TRIMASEL のデータフォルダーの `config.json`（Windows では `%LOCALAP
 - 欠けている項目は既定値になり、未知の項目は無視します。古いファイルも新しいファイルも読めます。
 - 読み込み時と保存前に設定値を使える範囲に補正します。手で編集したファイルでも、キーボードが手の届かない位置に行くことはありません。
 - 保存のたびに同じフォルダーに一時ファイルを作ります。同名のファイルがあれば別の名前を試します。ディスクに書き込んでから、名前を変えて `config.json` を置き換えます。
-- JSON の書き間違いや UTF-8 以外の文字コードなどで読めないファイルがあるときは、既定値を使います。キーボード上で設定を変えるまで、ファイルはそのまま残ります。
-- 読めなかったファイルを置き換える前に、同じフォルダーへ `config.backup.json` という名前でコピーを残します。同名のファイルがあれば `config.backup.1.json` のように番号を付けます。コピーを保存できないときは `config.json` を書き換えず、変更は終了するまでの間だけ有効です。メニューから保存データを消すと、コピーも消えます。
+- JSON の書き間違いや UTF-8 以外の文字コードなどで読めないファイルがあるときは、既定値を使います。`mode` の綴り間違いのように一部の値だけが使えないときは、その値だけを既定値にし、ほかの値はそのまま使います。どちらの場合も、キーボード上で設定を変えるまでファイルはそのまま残ります。
+- 読めない部分があったファイルを置き換える前に、同じフォルダーへ `config.backup.json` という名前でコピーを残します。同名のファイルがあれば `config.backup.1.json` のように番号を付けます。コピーを保存できないときは `config.json` を書き換えず、変更は終了するまでの間だけ有効です。メニューから保存データを消すと、コピーも消えます。
 
 ## 4. M2 で決めたこと
 
@@ -336,7 +336,7 @@ cargo test --workspace
 | `trimasel-vr`（22件） | `cargo test --locked -p trimasel-vr` はヘッドセットなしで実行できます。方向ベクトルの正規化、姿勢の計算（180度回転の中間点での逆変換を含む）、平面と湾曲面での UV 座標の往復を検証します。曲率が小さい場合の端も対象です。裏側からのレーザーや寸法が不正なオーバーレイでは、交点が返らないことを確認します。モックバックエンドではコントローラーの照準、破棄したハンドルが無効なままであること、アップロードを拒否しても前のテクスチャが残ることを検証します。 |
 | `trimasel-ui` 単体（14件） | 配列（常設の数字行、キーの重なりなし、必須キーの存在、`記号` レイヤーに ASCII 記号32種、当たり判定の優先順位、開いたパネルが上部バーより下の当たりをすべて受けること、UV 変換）、押せないパネルのボタン、字下げした文章の折り返し、フォントの探索先、PNG のチェックサム、画素座標の範囲チェック。 |
 | `trimasel-ui` スナップショット（10件） | 1件のテストで14状態（待機、両手のホバー、押下ロック、複数文節の変換中文字列と候補バー、展開グリッド、記号レイヤー、Shift 固定、直接入力中の保持した下書き、文脈付きの起動待ち、英語側の語、プライベート入力、メニュー、文章のパネル、通知）の表示リストを `tests/snapshots/*.scene.txt` と比較します。フォントなしの描画結果の指紋を x86_64 で作成した基準値と照合します。debug と release のビルドで同じ値になります。キーの状態、候補の文字、カーソル位置、語の下線も確認します。繰り返し描画した結果が一致することを確認します。システムフォントがある場合は、スペースキーの文字が描かれることも確認します。レーザーのテストでは、不透明度に応じてグラデーションと両端のアルファ値が変わり、RGB 値が変わらないことを確認します。 |
-| `trimasel-overlay` 単体（51件） | レーザーの状態機械、時計で表せる範囲を超えるリピート時刻、One Euro Filter、配置モードとグリップ移動、設定の読み込み・丸め・原子的な保存、読めない設定ファイルのコピー、メニューの各画面、`TextEmitter` への送出。 |
+| `trimasel-overlay` 単体（52件） | レーザーの状態機械、時計で表せる範囲を超えるリピート時刻、One Euro Filter、配置モードとグリップ移動、設定の読み込み・丸め・原子的な保存、読めない設定ファイルのコピー、メニューの各画面、`TextEmitter` への送出。 |
 | `trimasel-overlay` ヘッドレス（31件） | `MockVrBackend` と台本どおりに動くエンジンで、全体の流れを確かめます。両手の入力と触覚振動、ずれによる取り消し、フレーム停止後のリピート、配置モードの切り替えと設定の保存、読めない設定ファイルのコピー、グリップ移動と正面復帰、下書きを残した閉じる・再表示、領域外の押下、ダッシュボードとスタンバイでの解除、復帰時のトリガーの半押し、トリガーを引いたままの再接続、ホバーロック、非同期更新の時刻が時計の範囲を超えた場合の候補選択、数字キーでの候補選択、グリッド、Shift、Enter の素通し、変化時だけの再描画、終了、起動待ち。 |
 | `trimasel-overlay` 結合（23件） | `MockVrBackend` の上で、実際の `ModelessEngine`、`SharedEngine`、`ServerRuntime` を使って全体の流れを確かめます（8節）。語ごとの言語の判定と学習付きの `英 / あ`、送出の失敗と送り直し・破棄、入力欄の再表示後に届く承認、プライベート入力、学習の消去、ライセンス、保存データの削除、ローカルプロトコル経由でのアプリの入力欄への入力。 |
 | `trimasel-app`（11件） | 模擬のダウンローダーを使った Zenz モデルの機能、ライセンスの項目、保存データの削除、メニューの全画面のプレビュー画像。 |

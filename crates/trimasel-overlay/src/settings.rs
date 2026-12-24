@@ -7,6 +7,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use trimasel_conversion::{HistoryMode, ZenzSettings};
 use trimasel_vr::Hand;
 
@@ -246,15 +247,20 @@ impl Default for Settings {
 #[derive(Debug)]
 pub enum SettingsError {
     Io(io::Error),
-    /// The file is not valid settings JSON; defaults are used instead.
-    Parse(serde_json::Error),
+    /// The file is not valid JSON, or one of its values cannot be used.
+    Parse {
+        /// The first mistake in the file.
+        error: serde_json::Error,
+        /// Every value that can be used, and defaults for the rest.
+        usable: Box<Settings>,
+    },
 }
 
 impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "cannot read settings: {e}"),
-            Self::Parse(e) => write!(f, "settings file is not valid: {e}"),
+            Self::Parse { error, .. } => write!(f, "settings file is not valid: {error}"),
         }
     }
 }
@@ -262,9 +268,13 @@ impl fmt::Display for SettingsError {
 impl std::error::Error for SettingsError {}
 
 impl SettingsError {
-    /// The settings to run with.
+    /// The settings to run with: what could be read, and defaults for the
+    /// rest.
     pub fn into_usable(self) -> Settings {
-        Settings::default()
+        match self {
+            Self::Io(_) => Settings::default(),
+            Self::Parse { usable, .. } => *usable,
+        }
     }
 }
 
@@ -316,7 +326,30 @@ impl Settings {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         serde_json::from_str::<Self>(text)
             .map(Self::sanitized)
-            .map_err(SettingsError::Parse)
+            .map_err(|error| SettingsError::Parse {
+                error,
+                usable: Box::new(Self::usable_values(text)),
+            })
+    }
+
+    /// Reads `text` without the values that do not fit their fields, such as
+    /// a misspelled mode. Text that is not JSON gives the defaults.
+    fn usable_values(text: &str) -> Self {
+        let Ok(Value::Object(mut file)) = serde_json::from_str(text) else {
+            return Self::default();
+        };
+        file.retain(|name, value| {
+            let fits = |value: &Value| Self::deserialize(json!({ name: value })).is_ok();
+            if !fits(value)
+                && let Value::Object(section) = value
+            {
+                section.retain(|field, value| fits(&json!({ field: value })));
+            }
+            fits(value)
+        });
+        Self::deserialize(Value::Object(file))
+            .unwrap_or_default()
+            .sanitized()
     }
 
     /// Reads the settings file; a missing file gives the defaults.
@@ -508,8 +541,10 @@ mod tests {
         std::fs::write(d.join("config.backup.json"), b"earlier copy").unwrap();
 
         let mut file = SettingsFile::new(&path);
-        assert!(matches!(file.load(), Err(SettingsError::Io(_))));
-        let settings = Settings::default();
+        let error = file.load().unwrap_err();
+        assert!(matches!(error, SettingsError::Io(_)));
+        let settings = error.into_usable();
+        assert_eq!(settings, Settings::default());
         file.save(&settings).unwrap();
         file.save(&settings).unwrap();
 
@@ -647,9 +682,8 @@ mod tests {
     fn invalid_json_is_an_error() {
         assert!(Settings::from_json("\u{feff}\u{feff}{}").is_err());
         assert!(Settings::from_json("\u{feff}{ not json").is_err());
-        assert!(matches!(
-            Settings::from_json("{ not json"),
-            Err(SettingsError::Parse(_))
-        ));
+        let error = Settings::from_json("{ not json").unwrap_err();
+        assert!(matches!(error, SettingsError::Parse { .. }));
+        assert_eq!(error.into_usable(), Settings::default());
     }
 }
