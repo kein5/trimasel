@@ -989,4 +989,44 @@ mod tests {
             "custom hand offset must survive anchor reconnection"
         );
     }
+
+    #[test]
+    fn hide_command_does_not_reopen_on_a_simultaneous_trigger_pull() {
+        let mut now = Instant::now();
+        let mut step = |app: &mut OverlayApp<OrderBackend>| {
+            now += Duration::from_millis(16);
+            app.tick(now).unwrap();
+        };
+        let mut app = make_app(PlacementMode::Playspace);
+        let launcher = app.launcher_overlay();
+        step(&mut app);
+        app.close().unwrap();
+        step(&mut app);
+        let lp = app.backend().inner.overlay(launcher).pose.unwrap();
+
+        // Open for a remote field (`shown_for_remote = true`).
+        let frame = app.last_frame;
+        app.run_command(AppCommand::Show, &frame).unwrap();
+        assert!(app.is_visible());
+        assert!(app.shown_for_remote);
+
+        // Aim the non-anchor hand at the launcher with trigger released.
+        app.backend_mut().inner.frame.controllers[Hand::Right.index()].aim =
+            Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+        assert!(
+            app.backend_mut()
+                .inner
+                .aim_at(Hand::Right, launcher, [0.5, 0.5])
+        );
+        app.backend_mut().inner.set_trigger(Hand::Right, 0.0);
+        step(&mut app);
+
+        // On the frame the remote field closes, the other hand pulls its trigger.
+        let mut close_frame = app.last_frame;
+        close_frame.controllers[Hand::Right.index()].trigger = 1.0;
+        app.run_command(AppCommand::Hide, &close_frame).unwrap();
+        assert!(!app.is_visible());
+        assert!(!app.shown_for_remote);
+        assert!(app.backend().inner.overlay(launcher).visible);
+    }
 }
