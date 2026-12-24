@@ -34,7 +34,10 @@ pub enum ModelStatus {
     /// A file is in the model folder, but its size or SHA-256 does not
     /// match, so it is not used. The message is a technical detail.
     Invalid(String),
-    /// The last download or file check failed. The message is a technical
+    /// Checking the local model folder failed (file read or write error).
+    /// The message is a technical detail shown below the explanation.
+    CheckFailed(String),
+    /// The last download or worker start failed. The message is a technical
     /// detail shown below the explanation.
     Failed(String),
 }
@@ -135,6 +138,7 @@ pub struct MenuText {
     pub model_ready: &'static str,
     pub model_ready_next: &'static str,
     pub model_failed: &'static str,
+    pub model_check_failed: &'static str,
     pub model_invalid: &'static str,
     pub license_label: &'static str,
     pub license_detail: &'static str,
@@ -142,6 +146,7 @@ pub struct MenuText {
     pub remove_detail: &'static str,
     pub back_to_keyboard: &'static str,
     pub back_to_menu: &'static str,
+    pub try_again: &'static str,
     pub cancel: &'static str,
     pub previous_page: &'static str,
     pub next_page: &'static str,
@@ -222,6 +227,7 @@ impl MenuText {
             model_ready: "モデル照合済み",
             model_ready_next: "追加済み：再起動時に再照合",
             model_failed: "入れられませんでした：もう一度試せます",
+            model_check_failed: "確認できませんでした：もう一度試せます",
             model_invalid: "ファイルが合いません：入れ直せます",
             license_label: "ライセンス",
             license_detail: "TRIMASELと同梱物の表記",
@@ -229,6 +235,7 @@ impl MenuText {
             remove_detail: "TRIMASELを削除する前に使います",
             back_to_keyboard: "キーボードに戻る",
             back_to_menu: "メニューに戻る",
+            try_again: "もう一度試す",
             cancel: "やめる",
             previous_page: "前のページ",
             next_page: "次のページ",
@@ -335,6 +342,7 @@ impl MenuText {
             model_ready: "Model verified",
             model_ready_next: "Added. Recheck on restart",
             model_failed: "Could not be added: try again",
+            model_check_failed: "Could not check the file: try again",
             model_invalid: "The file does not match: add it again",
             license_label: "Licenses",
             license_detail: "TRIMASEL and bundled components",
@@ -342,6 +350,7 @@ impl MenuText {
             remove_detail: "Use before you delete TRIMASEL",
             back_to_keyboard: "Back to the keyboard",
             back_to_menu: "Back to the menu",
+            try_again: "Try again",
             cancel: "Cancel",
             previous_page: "Previous page",
             next_page: "Next page",
@@ -539,6 +548,8 @@ enum Screen {
     Notice {
         title: String,
         lines: Vec<String>,
+        /// Show a "Try again" button that opens the model consent screen.
+        retry_model: bool,
     },
     Consent {
         text: ConsentText,
@@ -555,6 +566,12 @@ enum Screen {
         sections: Vec<(String, Pages)>,
         section: usize,
     },
+}
+
+enum ModelProblem<'a> {
+    Invalid(&'a str),
+    CheckFailed(&'a str),
+    Failed(&'a str),
 }
 
 // Menu items, in display order.
@@ -642,12 +659,59 @@ impl Menu {
     }
 
     fn notice(&mut self, title: &str, lines: &[&str], extra: &[String]) {
+        self.notice_with_retry(title, lines, extra, false);
+    }
+
+    fn notice_with_retry(
+        &mut self,
+        title: &str,
+        lines: &[&str],
+        extra: &[String],
+        retry_model: bool,
+    ) {
         let mut all: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
         all.extend(extra.iter().cloned());
         self.screen = Some(Screen::Notice {
             title: title.to_owned(),
             lines: all,
+            retry_model,
         });
+    }
+
+    fn show_model_problem(&mut self, problem: ModelProblem<'_>) {
+        let t = self.text.clone();
+        match problem {
+            ModelProblem::Invalid(detail) => {
+                let extra = [
+                    format!("{}{}", t.model_location, self.services.model_folder()),
+                    format!("{}{detail}", t.detail),
+                ];
+                self.notice_with_retry(t.model_invalid_title, t.model_invalid_lines, &extra, true);
+            }
+            ModelProblem::CheckFailed(detail) => {
+                let extra = [
+                    format!("{}{}", t.model_location, self.services.model_folder()),
+                    format!("{}{detail}", t.detail),
+                ];
+                self.notice_with_retry(
+                    t.model_check_failed_title,
+                    t.model_check_failed_lines,
+                    &extra,
+                    true,
+                );
+            }
+            ModelProblem::Failed(detail) => {
+                let detail = format!("{}{detail}", t.detail);
+                self.notice_with_retry(t.model_failed_title, t.model_failed_lines, &[detail], true);
+            }
+        }
+    }
+
+    fn open_consent(&mut self) {
+        let text = self.services.model_consent(self.language);
+        let pages = Pages::consent(&text.body, self.small_lines());
+        let read = pages.is_last();
+        self.screen = Some(Screen::Consent { text, pages, read });
     }
 
     /// Call after erasing conversion learning; shows the result.
@@ -681,26 +745,13 @@ impl Menu {
                 self.notice(t.model_not_found_title, t.model_not_found_lines, &[folder]);
             }
             ModelStatus::Invalid(detail) => {
-                let extra = [
-                    format!("{}{}", t.model_location, self.services.model_folder()),
-                    format!("{}{detail}", t.detail),
-                ];
-                self.notice(t.model_invalid_title, t.model_invalid_lines, &extra);
+                self.show_model_problem(ModelProblem::Invalid(&detail));
             }
-            ModelStatus::Failed(detail) if file_check => {
-                let extra = [
-                    format!("{}{}", t.model_location, self.services.model_folder()),
-                    format!("{}{detail}", t.detail),
-                ];
-                self.notice(
-                    t.model_check_failed_title,
-                    t.model_check_failed_lines,
-                    &extra,
-                );
+            ModelStatus::CheckFailed(detail) => {
+                self.show_model_problem(ModelProblem::CheckFailed(&detail));
             }
             ModelStatus::Failed(detail) => {
-                let detail = format!("{}{detail}", t.detail);
-                self.notice(t.model_failed_title, t.model_failed_lines, &[detail]);
+                self.show_model_problem(ModelProblem::Failed(&detail));
             }
             // Stopped by the user, or nothing to follow any more.
             ModelStatus::Missing | ModelStatus::Unavailable => self.screen = Some(Screen::Menu),
@@ -724,6 +775,7 @@ impl Menu {
             ModelStatus::Ready { active: true } => t.model_ready.to_owned(),
             ModelStatus::Ready { active: false } => t.model_ready_next.to_owned(),
             ModelStatus::Invalid(_) => t.model_invalid.to_owned(),
+            ModelStatus::CheckFailed(_) => t.model_check_failed.to_owned(),
             ModelStatus::Failed(_) => t.model_failed.to_owned(),
         }
     }
@@ -899,13 +951,24 @@ impl Menu {
                 ],
                 ..PanelView::default()
             },
-            Screen::Notice { title, lines } => PanelView {
+            Screen::Notice {
+                title,
+                lines,
+                retry_model,
+            } => PanelView {
                 title: title.clone(),
                 lines: lines
                     .iter()
                     .flat_map(|l| wrap_text(l, PanelText::Large.columns()))
                     .collect(),
-                buttons: vec![back_to_menu],
+                buttons: if *retry_model {
+                    vec![
+                        PanelButton::new(t.try_again).look(ButtonLook::Primary),
+                        back_to_menu,
+                    ]
+                } else {
+                    vec![back_to_menu]
+                },
                 ..PanelView::default()
             },
             Screen::Consent { text, pages, read } => PanelView {
@@ -1021,11 +1084,15 @@ impl Menu {
                 };
                 self.notice(t.model_ready_title, lines, &[]);
             }
-            ModelStatus::Missing | ModelStatus::Invalid(_) | ModelStatus::Failed(_) => {
-                let text = self.services.model_consent(self.language);
-                let pages = Pages::consent(&text.body, self.small_lines());
-                let read = pages.is_last();
-                self.screen = Some(Screen::Consent { text, pages, read });
+            ModelStatus::Missing => self.open_consent(),
+            ModelStatus::Invalid(detail) => {
+                self.show_model_problem(ModelProblem::Invalid(&detail));
+            }
+            ModelStatus::CheckFailed(detail) => {
+                self.show_model_problem(ModelProblem::CheckFailed(&detail));
+            }
+            ModelStatus::Failed(detail) => {
+                self.show_model_problem(ModelProblem::Failed(&detail));
             }
         }
     }
@@ -1129,7 +1196,24 @@ impl Menu {
                 }
             }
             (Screen::ConfirmClear | Screen::ConfirmRemove, Target::PanelButton(1))
-            | (Screen::Notice { .. }, Target::PanelButton(0)) => self.screen = Some(Screen::Menu),
+            | (
+                Screen::Notice {
+                    retry_model: false, ..
+                },
+                Target::PanelButton(0),
+            )
+            | (
+                Screen::Notice {
+                    retry_model: true, ..
+                },
+                Target::PanelButton(1),
+            ) => self.screen = Some(Screen::Menu),
+            (
+                Screen::Notice {
+                    retry_model: true, ..
+                },
+                Target::PanelButton(0),
+            ) => self.open_consent(),
             (Screen::Consent { pages, read, .. }, Target::PanelButton(i)) => match i {
                 // Only this button, and only after every page was shown,
                 // starts the download.
@@ -1543,7 +1627,7 @@ mod tests {
         let p = panel(&m);
         assert_eq!(p.title, "Zenzモデルを入れられませんでした");
         assert_eq!(p.lines.last().unwrap(), "詳細：timed out");
-        m.click(Target::PanelButton(0));
+        m.click(Target::PanelButton(1));
         assert_eq!(
             panel(&m).items[ITEM_MODEL].detail,
             "入れられませんでした：もう一度試せます"
@@ -1551,6 +1635,7 @@ mod tests {
 
         // Stop: back to the menu, and the application is told.
         m.click(Target::MenuItem(ITEM_MODEL));
+        m.click(Target::PanelButton(0));
         m.click(Target::PanelButton(4));
         m.click(Target::PanelButton(4));
         m.click(Target::PanelButton(0));
@@ -1587,14 +1672,14 @@ mod tests {
         let p = panel(&m);
         assert_eq!(p.title, "ファイルが合いませんでした");
         assert_eq!(p.lines.last().unwrap(), "詳細：size 5, expected 9");
-        m.click(Target::PanelButton(0));
+        m.click(Target::PanelButton(1));
         assert_eq!(
             panel(&m).items[ITEM_MODEL].detail,
             "ファイルが合いません：入れ直せます"
         );
 
-        // Only the advice for a download names the network, and neither
-        // screen claims that a file was deleted.
+        // The status itself decides between download failure and file-check
+        // failure, regardless of which progress screen is open.
         let folder = "C:/Users/you/AppData/Local/trimasel/models";
         for (language, network, disk, deleted, expected) in [
             (
@@ -1618,20 +1703,26 @@ mod tests {
                 ],
             ),
         ] {
-            for (file_check, (title, advice)) in [false, true].into_iter().zip(expected) {
-                let (mut m, fake) = menu();
-                m.configure(language, 510.0);
-                m.screen = Some(Screen::ModelProgress { file_check });
-                *fake.0.status.borrow_mut() = Some(ModelStatus::Failed("denied".into()));
-                m.poll();
-                let p = panel(&m);
-                assert_eq!(p.title, title);
-                let text = p.lines.join(" ");
-                assert_eq!(text.contains(network), !file_check, "{text}");
-                assert_eq!(text.contains(disk), !file_check, "{text}");
-                assert_eq!(text.contains(folder), file_check, "{text}");
-                assert!(!text.contains(deleted) && text.contains(advice), "{text}");
-                assert!(p.lines.last().unwrap().ends_with("denied"));
+            for file_check in [false, true] {
+                for (is_check_failure, (title, advice)) in [false, true].into_iter().zip(expected) {
+                    let (mut m, fake) = menu();
+                    m.configure(language, 510.0);
+                    m.screen = Some(Screen::ModelProgress { file_check });
+                    *fake.0.status.borrow_mut() = Some(if is_check_failure {
+                        ModelStatus::CheckFailed("denied".into())
+                    } else {
+                        ModelStatus::Failed("denied".into())
+                    });
+                    m.poll();
+                    let p = panel(&m);
+                    assert_eq!(p.title, title);
+                    let text = p.lines.join(" ");
+                    assert_eq!(text.contains(network), !is_check_failure, "{text}");
+                    assert_eq!(text.contains(disk), !is_check_failure, "{text}");
+                    assert_eq!(text.contains(folder), is_check_failure, "{text}");
+                    assert!(!text.contains(deleted) && text.contains(advice), "{text}");
+                    assert!(p.lines.last().unwrap().ends_with("denied"));
+                }
             }
         }
 
@@ -1645,6 +1736,77 @@ mod tests {
         assert!(!m.is_open());
         assert_eq!(fake.0.accepted.get(), 0);
         assert_eq!(fake.0.cancelled.get(), 0);
+    }
+
+    #[test]
+    fn opening_model_after_background_failure_shows_the_reason_and_retry() {
+        for (status, expected_menu_detail, expected_title, expected_detail) in [
+            (
+                ModelStatus::CheckFailed("file error: denied".into()),
+                "確認できませんでした：もう一度試せます",
+                "ファイルを確認できませんでした",
+                "詳細：file error: denied",
+            ),
+            (
+                ModelStatus::Failed("timed out".into()),
+                "入れられませんでした：もう一度試せます",
+                "Zenzモデルを入れられませんでした",
+                "詳細：timed out",
+            ),
+            (
+                ModelStatus::Invalid("size 5, expected 9".into()),
+                "ファイルが合いません：入れ直せます",
+                "ファイルが合いませんでした",
+                "詳細：size 5, expected 9",
+            ),
+        ] {
+            let (mut m, fake) = menu();
+            m.toggle();
+            m.click(Target::MenuItem(ITEM_MODEL));
+            // Start a check and return to the keyboard before it finishes.
+            m.click(Target::PanelButton(1));
+            m.click(Target::PanelButton(0));
+            assert!(!m.is_open());
+
+            *fake.0.status.borrow_mut() = Some(status);
+            m.poll();
+            assert!(!m.is_open());
+
+            m.toggle();
+            assert_eq!(panel(&m).items[ITEM_MODEL].detail, expected_menu_detail);
+            m.click(Target::MenuItem(ITEM_MODEL));
+            let p = panel(&m);
+            assert_eq!(p.title, expected_title);
+            assert_eq!(p.lines.last().unwrap(), expected_detail);
+            assert_eq!(p.buttons.len(), 2);
+            assert_eq!(p.buttons[0].label, m.text().try_again);
+            assert_eq!(p.buttons[0].look, ButtonLook::Primary);
+            assert_eq!(p.buttons[1].label, m.text().back_to_menu);
+
+            // Button 1 goes back to the menu.
+            m.click(Target::PanelButton(1));
+            assert_eq!(panel(&m).title, "メニュー");
+
+            // Opening again still shows the error, and button 0 retries via consent.
+            m.click(Target::MenuItem(ITEM_MODEL));
+            assert_eq!(panel(&m).title, expected_title);
+            m.click(Target::PanelButton(0));
+            assert_eq!(panel(&m).title, "Download the model?");
+        }
+
+        let (mut m, fake) = menu();
+        m.configure(UiLanguage::English, 510.0);
+        *fake.0.status.borrow_mut() = Some(ModelStatus::CheckFailed("file error: denied".into()));
+        m.toggle();
+        assert_eq!(
+            panel(&m).items[ITEM_MODEL].detail,
+            "Could not check the file: try again"
+        );
+        m.click(Target::MenuItem(ITEM_MODEL));
+        let p = panel(&m);
+        assert_eq!(p.title, "The file could not be checked");
+        assert_eq!(p.buttons[0].label, "Try again");
+        assert_eq!(p.buttons[1].label, "Back to the menu");
     }
 
     #[test]
@@ -1738,7 +1900,12 @@ mod tests {
             ] {
                 assert!(!lines.is_empty());
             }
-            assert!(!t.menu_title.is_empty() && !t.read_to_the_end.is_empty());
+            assert!(
+                !t.menu_title.is_empty()
+                    && !t.read_to_the_end.is_empty()
+                    && !t.model_check_failed.is_empty()
+                    && !t.try_again.is_empty()
+            );
         }
     }
 }
