@@ -1566,6 +1566,48 @@ mod tests {
             "ファイルが合いません：入れ直せます"
         );
 
+        // Only the advice for a download names the network, and neither
+        // screen claims that a file was deleted.
+        let folder = "C:/Users/you/AppData/Local/trimasel/models";
+        for (language, network, disk, deleted, expected) in [
+            (
+                UiLanguage::Japanese,
+                "ネットワーク",
+                "空き容量",
+                "削除",
+                [
+                    ("Zenzモデルを入れられませんでした", ""),
+                    ("ファイルを確認できませんでした", "コピー中"),
+                ],
+            ),
+            (
+                UiLanguage::English,
+                "network",
+                "disk space",
+                "deleted",
+                [
+                    ("The Zenz model could not be added", ""),
+                    ("The file could not be checked", "being copied"),
+                ],
+            ),
+        ] {
+            for (file_check, (title, advice)) in [false, true].into_iter().zip(expected) {
+                let (mut m, fake) = menu();
+                m.configure(language, 510.0);
+                m.screen = Some(Screen::ModelProgress { file_check });
+                *fake.0.status.borrow_mut() = Some(ModelStatus::Failed("denied".into()));
+                m.poll();
+                let p = panel(&m);
+                assert_eq!(p.title, title);
+                let text = p.lines.join(" ");
+                assert_eq!(text.contains(network), !file_check, "{text}");
+                assert_eq!(text.contains(disk), !file_check, "{text}");
+                assert_eq!(text.contains(folder), file_check, "{text}");
+                assert!(!text.contains(deleted) && text.contains(advice), "{text}");
+                assert!(p.lines.last().unwrap().ends_with("denied"));
+            }
+        }
+
         let (mut m, fake) = menu();
         m.configure(UiLanguage::English, 510.0);
         m.toggle();
