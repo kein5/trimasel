@@ -219,6 +219,11 @@ impl<E: ConversionEngine> std::fmt::Debug for ModelessComposer<E> {
     }
 }
 
+/// Stands for a delivered `Enter` in the preceding context, so `Backspace`
+/// takes back the line break before any text. The engine never sees it. A
+/// Unicode noncharacter, because the text of a real field cannot contain it.
+const LINE_BREAK: char = '\u{fdd0}';
+
 fn plain(c: char) -> KeyStroke {
     KeyStroke::plain(Key::Char(c))
 }
@@ -228,7 +233,7 @@ fn language_of_text(text: &str) -> Option<Language> {
     let c = text
         .chars()
         .rev()
-        .find(|&c| !c.is_whitespace() && !syntax::is_edge_punctuation(c))?;
+        .find(|&c| c != LINE_BREAK && !c.is_whitespace() && !syntax::is_edge_punctuation(c))?;
     if c.is_ascii_alphanumeric() {
         Some(Language::English)
     } else if ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c) {
@@ -349,6 +354,38 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         self.previous = language_of_text(&self.preceding);
     }
 
+    /// Follows a key the composer left unused once the target field received
+    /// it, so deleted text, or text the cursor moved away from, no longer
+    /// counts as context. Not needed by callers that report the field's
+    /// real text with [`set_context`](Self::set_context).
+    pub fn key_delivered(&mut self, key: Key) -> EngineResult<()> {
+        if !self.config.track_context || self.is_private() {
+            return Ok(());
+        }
+        match key {
+            Key::Backspace => {
+                self.preceding.pop();
+                self.previous = language_of_text(&self.preceding);
+            }
+            // The earlier line stays useful for the next one.
+            Key::Enter => self.preceding.push(LINE_BREAK),
+            // Other text, or none, stands before the cursor now.
+            Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
+                self.preceding.clear();
+                self.following.clear();
+                self.previous = None;
+            }
+            Key::Char(_) | Key::Space | Key::Delete | Key::Escape => return Ok(()),
+        }
+        if self.preceding.chars().all(|c| c == LINE_BREAK) {
+            // Told nothing about the field, the engine would go on
+            // converting after the words it committed before. A new session
+            // does not know them.
+            self.close()?;
+        }
+        Ok(())
+    }
+
     /// The current view without committing anything.
     pub fn state(&self) -> ComposerState {
         self.view(Step::used())
@@ -408,7 +445,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     }
 
     fn sync_context(&mut self, session: SessionHandle) -> EngineResult<()> {
-        let mut preceding = self.preceding.clone();
+        let mut preceding = self.preceding.replace(LINE_BREAK, "");
         preceding.push_str(&self.pinned_text());
         keep_last_chars(&mut preceding, self.config.context_limit);
         let desired = (preceding, self.following.clone());

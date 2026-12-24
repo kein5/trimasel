@@ -55,6 +55,16 @@ pub trait ConversionEngine: Send {
         Ok(())
     }
 
+    /// Tells the engine that the target field received a key it had left
+    /// unused (`consumed == false`), such as `Backspace` with nothing
+    /// composed. Conversion backends ignore it (the default). The
+    /// no-mode-switch layer above a backend keeps its record of the text
+    /// before the cursor in step. A caller that reports the field's real
+    /// text with [`set_context`](Self::set_context) does not call it.
+    fn key_delivered(&mut self, _session: SessionHandle, _key: KeyStroke) -> EngineResult<()> {
+        Ok(())
+    }
+
     /// Sends one key stroke.
     fn send_key(&mut self, session: SessionHandle, key: KeyStroke)
     -> EngineResult<ConversionState>;

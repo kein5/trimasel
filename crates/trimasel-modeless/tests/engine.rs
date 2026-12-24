@@ -248,6 +248,32 @@ fn sessions_keep_separate_drafts_and_unknown_sessions_are_refused() {
 }
 
 #[test]
+fn a_delivered_key_changes_only_the_context_of_its_own_session() {
+    let (mut e, _) = engine();
+    let [edited, other] = [(); 2].map(|()| e.create_session().unwrap());
+    let backspace = KeyStroke::plain(Key::Backspace);
+    for s in [edited, other] {
+        type_keys(&mut e, s, "hello ");
+    }
+    for _ in "hello ".chars() {
+        assert!(!e.send_key(edited, backspace).unwrap().consumed);
+        e.key_delivered(edited, backspace).unwrap();
+    }
+    for (s, language) in [
+        (edited, TokenLanguage::Japanese),
+        (other, TokenLanguage::English),
+    ] {
+        type_keys(&mut e, s, "no");
+        assert_eq!(e.control().word_language(), Some(language));
+    }
+    e.delete_session(edited).unwrap();
+    assert!(matches!(
+        e.key_delivered(edited, backspace),
+        Err(EngineError::UnknownSession(_))
+    ));
+}
+
+#[test]
 fn closing_a_session_clears_only_its_own_word_language() {
     let (mut e, _) = engine();
     let control = e.control();
