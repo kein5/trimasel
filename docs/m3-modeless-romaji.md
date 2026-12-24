@@ -25,7 +25,7 @@ A token is the raw key sequence typed since the last commit or `Space`. Signals 
 1. **Field hint** `ascii_only`, `url`, or `password`: keys are typed directly (Section 5).
 2. **Your earlier choice** for this exact token (local learning, Section 4).
 3. **Field hint** `ascii_preferred`: English first; Japanese stays one press away.
-4. **Syntax**: URLs (`https://`, `www.`, `host.tld`), e-mail addresses, paths, `@mentions`, `#tags`, `snake_case`, `camelCase`, letters followed by digits (`user123`), versions (`v1.2`, `1.2.3`), number blocks (`123`, `1,000`, `10:30`, `50%`), and contractions (`let's`). A whole or decimal number followed by romaji (`3ji`, `100en`, `1.5jikan`) is a Japanese counter. Only the integer part accepts commas in groups of three digits. Romaji may also come before the number (`ashita9jini`, `10ji20pun`, `2-3nin`). The token stays English when no romaji follows the last number (`mario64`, `1on1`, `090-`), or when the letters before a number are a single letter (`e2e`, `i18n`), a lexicon word marked as English, or a word you taught as English (`one2one`). Sentence punctuation next to such Japanese separates the token into parts, and each part is judged by these rules (`3ji,ikou` is Japanese, `ok,3ji` is `ok,` + `3時`). Punctuation between two digits belongs to the number. In two cases the parts are not judged by the number rule: when the token as a whole is a URL, e-mail address, path, mention, tag, version, or contraction (`@neko,3ji`), and when a period stands between parts and one of them is not Japanese (`1nen.pdf`), because a period may also start a file extension.
+4. **Syntax**: URLs (`https://`, `www.`, `host.tld`), e-mail addresses, paths, `@mentions`, `#tags`, `snake_case`, `camelCase`, letters followed by digits (`user123`), versions (`v1.2`, `1.2.3`), number blocks (`123`, `1,000`, `10:30`, `50%`), and contractions (`let's`). A whole or decimal number followed by romaji (`3ji`, `100en`, `1.5jikan`) is a Japanese counter. Only the integer part accepts commas in groups of three digits. A time (`10:30kara`, `1:23:45de`, `1:23.45de`) or a ratio (`16:9no`) with one or two colons counts as one number. Romaji may also come before the number (`ashita9jini`, `10ji20pun`, `2-3nin`). The token stays English when no romaji follows the last number (`mario64`, `1on1`, `090-`), or when the letters before a number are a single letter (`e2e`, `i18n`), a lexicon word marked as English, or a word you taught as English (`one2one`). Sentence punctuation next to such Japanese separates the token into parts, and each part is judged by these rules (`3ji,ikou` is Japanese, `ok,3ji` is `ok,` + `3時`). Punctuation between two digits belongs to the number. In two cases the parts are not judged by the number rule: when the token as a whole is a URL, e-mail address, path, mention, tag, version, or contraction (`@neko,3ji`), and when a period stands between parts and one of them is not Japanese (`1nen.pdf`), because a period may also start a file extension.
 5. **Segmentation** of the letters into runs, choosing the cheapest explanation:
    - Japanese run: letters that read as natural romaji (`romaji.rs`). Spellings that only reach rare or small kana (`la`, `xtu`, `kwa`, `ca`, `wi`, `va`, `thu`) do not count as natural.
    - English run: a lexicon word, an English word you taught by learning, or letters that do not read as romaji (unknown English, more expensive).
@@ -120,17 +120,17 @@ The field hints accepted are the design's `chat`, `search`, `multiline`, `ascii_
 cargo test -p trimasel-modeless --test eval -- --nocapture
 ```
 
-The suite has 383 cases in nine categories: Japanese chat words and phrases, Japanese words that look like English (`same`, `make`, `node`, `site`), English words, social VR and technology terms, ambiguous short words with and without a preceding English word, syntax (URLs, paths, identifiers), uppercase words, numbers, and mixed tokens such as `vrchatdeworldnihairu`, `githubnoprwomiru`, and `okwakatta` from the V3 baseline. Known hard cases are kept with the answer a user wants, so they count as errors.
+The suite has 388 cases in nine categories: Japanese chat words and phrases, Japanese words that look like English (`same`, `make`, `node`, `site`), English words, social VR and technology terms, ambiguous short words with and without a preceding English word, syntax (URLs, paths, identifiers), uppercase words, numbers, and mixed tokens such as `vrchatdeworldnihairu`, `githubnoprwomiru`, and `okwakatta` from the V3 baseline. Known hard cases are kept with the answer a user wants, so they count as errors.
 
 Results on 2026-12-24 (Linux x86_64, Rust 1.100.1; the classifier is deterministic, so the figures do not depend on the PC):
 
 | Figure | Result | Regression threshold |
 |---|---|---|
-| Overall accuracy | 99.0% (379/383) | at least 93% |
-| Japanese tokens judged non-Japanese (false positives) | 0.0% (0/190) | at most 2% |
-| English recall | 98.8% (165/167) | at least 95% |
+| Overall accuracy | 99.0% (384/388) | at least 93% |
+| Japanese tokens judged non-Japanese (false positives) | 0.0% (0/193) | at most 2% |
+| English recall | 98.8% (166/168) | at least 95% |
 | Ambiguous short words | 94.7% (36/38) | at least 90% |
-| Mixed tokens split exactly | 92.3% (24/26) | at least 85% |
+| Mixed tokens split exactly | 92.6% (25/27) | at least 85% |
 
 Remaining errors: `hi` at the start of a message (read as `ひ`), `sushi` after an English word (read as `すし`), `youtubedemiru` (reads as natural romaji, so it is not split), and `fortnitede` (`fortnite` is not in the lexicon, so the token stays English).
 
@@ -147,7 +147,8 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 - A token that reads entirely as natural romaji is never split, so an English word typed directly before Japanese without a space stays Japanese when the whole reads as romaji (`youtubedemiru`, `gamede`). Press `Space` after the English word, or `英 / あ`.
 - An English word that is not in the lexicon, typed directly before Japanese, is not split unless the Japanese part is long (`fortnitede` stays English).
 - An English term with a number in it, typed directly before Japanese, is not split either. `quest3de` stays English, and `1on1de` is read as Japanese because all its letters are natural romaji. Press `Space` after the term, or `英 / あ`. Names and terms such as `me2you` and `go2go` are read as Japanese for the same reason; `英 / あ` fixes them and is remembered.
-- Letters after a number are read as romaji even when they are an English word or unit (`5min`), also after punctuation (`ok,5min`). `英 / あ` fixes them and is remembered.
+- Letters after a number are read as romaji even when they are an English word or unit (`5min`) or part of an address (`00:16:3e`), also after punctuation (`ok,5min`). `英 / あ` fixes them and is remembered.
+- Romaji after a date with slashes or a percentage stays as typed (`12/24ni`, `50%kurai`). So does a time after a word and a colon (`jikan:10:30kara`). Press `英 / あ` to convert them.
 - While you type a number inside Japanese, the token is shown as typed until the next letter arrives (`ashita9`, then `あした9j`).
 - Ambiguous words at the start of a message are read as Japanese (`hi`, `no`); one press of `英 / あ` fixes the token and is remembered.
 - Japanese runs inside a mixed token, other than the last one, are converted with the engine's first candidate when you press `Space` or `Enter`.
@@ -189,7 +190,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 1. **入力欄の種類** `ascii_only`、`url`、`password`: キーをそのまま入力します（5節）。
 2. **そのトークンに対する以前の選択**（端末内学習、4節）。
 3. **入力欄の種類** `ascii_preferred`: 英語を優先し、日本語は1回の操作で選べるまま残します。
-4. **構文**: URL（`https://`、`www.`、`host.tld`）、メールアドレス、パス、`@メンション`、`#タグ`、`snake_case`、`camelCase`、英字に続く数字（`user123`）、版番号（`v1.2`、`1.2.3`）、数字のかたまり（`123`、`1,000`、`10:30`、`50%`）、短縮形（`let's`）。整数や小数のあとにローマ字が続くもの（`3ji`、`100en`、`1.5jikan`）は日本語の助数詞として扱います。整数部分は3桁ごとにコンマで区切れます。数字の前にローマ字があっても同じです（`ashita9jini`、`10ji20pun`、`2-3nin`）。ただし次のものは英語のままです。最後の数字のあとにローマ字がないもの（`mario64`、`1on1`、`090-`）。数字の前が1文字だけのもの（`e2e`、`i18n`）。数字の前が英単語リストで英語扱いの語か、学習で英語と覚えた語であるもの（`one2one`）。数字入りの日本語の隣に文の句読点があるときは、句読点で区切った部分ごとにこの規則で判定します（`3ji,ikou` は日本語、`ok,3ji` は `ok,` と `3時`）。数字と数字の間の句読点は数字の一部として扱います。次の2つの場合は、部分に数字の規則を当てません。トークン全体が URL、メールアドレス、パス、メンション、タグ、版番号、短縮形のどれかである場合（`@neko,3ji`）。部分の間にピリオドがあり、日本語でない部分を含む場合（`1nen.pdf`）。ピリオドはファイルの拡張子の始まりかもしれないためです。
+4. **構文**: URL（`https://`、`www.`、`host.tld`）、メールアドレス、パス、`@メンション`、`#タグ`、`snake_case`、`camelCase`、英字に続く数字（`user123`）、版番号（`v1.2`、`1.2.3`）、数字のかたまり（`123`、`1,000`、`10:30`、`50%`）、短縮形（`let's`）。整数や小数のあとにローマ字が続くもの（`3ji`、`100en`、`1.5jikan`）は日本語の助数詞として扱います。整数部分は3桁ごとにコンマで区切れます。コロンが2つまでの時刻（`10:30kara`、`1:23:45de`、`1:23.45de`）と比率（`16:9no`）も1つの数字として扱います。数字の前にローマ字があっても同じです（`ashita9jini`、`10ji20pun`、`2-3nin`）。ただし次のものは英語のままです。最後の数字のあとにローマ字がないもの（`mario64`、`1on1`、`090-`）。数字の前が1文字だけのもの（`e2e`、`i18n`）。数字の前が英単語リストで英語扱いの語か、学習で英語と覚えた語であるもの（`one2one`）。数字入りの日本語の隣に文の句読点があるときは、句読点で区切った部分ごとにこの規則で判定します（`3ji,ikou` は日本語、`ok,3ji` は `ok,` と `3時`）。数字と数字の間の句読点は数字の一部として扱います。次の2つの場合は、部分に数字の規則を当てません。トークン全体が URL、メールアドレス、パス、メンション、タグ、版番号、短縮形のどれかである場合（`@neko,3ji`）。部分の間にピリオドがあり、日本語でない部分を含む場合（`1nen.pdf`）。ピリオドはファイルの拡張子の始まりかもしれないためです。
 5. **分割**: 文字列を区間に分け、費用がもっとも小さい説明を選びます。
    - 日本語の区間: 自然なローマ字として読める文字列（`romaji.rs`）。まれな仮名や小さい仮名にしか使わない綴り（`la`、`xtu`、`kwa`、`ca`、`wi`、`va`、`thu`）は自然な読みに数えません。
    - 英語の区間: 英単語リストの語、学習で英語と覚えた語、またはローマ字として読めない文字列（未知の英語。費用が高い）。
@@ -272,17 +273,17 @@ JSON の各オブジェクト内で、エスケープを展開した後のキー
 
 実行方法は英語版のとおりです（`cargo test -p trimasel-modeless --test eval -- --nocapture`）。
 
-スイートは9区分、383件です。日本語のチャット語句、英語に見える日本語（`same`、`make`、`node`、`site`）、英単語、ソーシャル VR と技術の用語、直前の英語の有無を変えた曖昧な短い語、構文（URL、パス、識別子）、大文字の語、数字、そして V3 の基準測定にある `vrchatdeworldnihairu`、`githubnoprwomiru`、`okwakatta` などの混在トークンを含みます。判定が難しい既知の例も、利用者が望む答えのまま残し、誤りとして数えています。
+スイートは9区分、388件です。日本語のチャット語句、英語に見える日本語（`same`、`make`、`node`、`site`）、英単語、ソーシャル VR と技術の用語、直前の英語の有無を変えた曖昧な短い語、構文（URL、パス、識別子）、大文字の語、数字、そして V3 の基準測定にある `vrchatdeworldnihairu`、`githubnoprwomiru`、`okwakatta` などの混在トークンを含みます。判定が難しい既知の例も、利用者が望む答えのまま残し、誤りとして数えています。
 
 2026-12-24 の結果（Linux x86_64、Rust 1.100.1。判定は決定的なので、PC によって数値は変わりません）:
 
 | 指標 | 結果 | 回帰基準 |
 |---|---|---|
-| 全体の正解率 | 99.0%（379/383） | 93% 以上 |
-| 日本語を日本語以外と判定した率（誤検出） | 0.0%（0/190） | 2% 以下 |
-| 英語の再現率 | 98.8%（165/167） | 95% 以上 |
+| 全体の正解率 | 99.0%（384/388） | 93% 以上 |
+| 日本語を日本語以外と判定した率（誤検出） | 0.0%（0/193） | 2% 以下 |
+| 英語の再現率 | 98.8%（166/168） | 95% 以上 |
 | 曖昧な短い語 | 94.7%（36/38） | 90% 以上 |
-| 混在トークンの分割の完全一致 | 92.3%（24/26） | 85% 以上 |
+| 混在トークンの分割の完全一致 | 92.6%（25/27） | 85% 以上 |
 
 残った誤り: 文の頭の `hi`（`ひ` と読む）、英語の後の `sushi`（`すし` と読む）、`youtubedemiru`（全体が自然なローマ字なので分割しない）、`fortnitede`（`fortnite` が英単語リストにないので英語のまま）。
 
@@ -299,7 +300,8 @@ JSON の各オブジェクト内で、エスケープを展開した後のキー
 - 全体が自然なローマ字として読めるトークンは分割しないため、スペースなしで日本語の直前に打った英単語は、全体がローマ字として読める場合は日本語のままです（`youtubedemiru`、`gamede`）。英単語の後で `Space` を押すか、`英 / あ` を押します。
 - 英単語リストにない英単語をスペースなしで日本語の直前に打った場合、日本語の部分が長くない限り分割しません（`fortnitede` は英語のまま）。
 - 数字を含む英語の語をスペースなしで日本語の直前に打った場合も分割しません。`quest3de` は英語のままで、`1on1de` は英字がすべて自然なローマ字なので日本語として読みます。語の後で `Space` を押すか、`英 / あ` を押します。`me2you` や `go2go` のような名前や用語も、同じ理由で日本語として読みます。`英 / あ` を押せば直り、選択は記録されます。
-- 数字のあとの英字は、英語の語や単位であってもローマ字として読みます（`5min`）。句読点の後でも同じです（`ok,5min`）。`英 / あ` を押せば直り、選択は記録されます。
+- 数字のあとの英字は、英語の語や単位（`5min`）やアドレスの一部（`00:16:3e`）であってもローマ字として読みます。句読点の後でも同じです（`ok,5min`）。`英 / あ` を押せば直り、選択は記録されます。
+- スラッシュで区切った日付やパーセントのあとのローマ字は打ったままです（`12/24ni`、`50%kurai`）。語とコロンのあとに時刻を続けた場合も同じです（`jikan:10:30kara`）。変換するには `英 / あ` を押します。
 - 日本語の途中で数字を打っている間は、次の文字を打つまで打ったままの表示になります（`ashita9` の次に `あした9j`）。
 - 文の頭の曖昧な語は日本語として読みます（`hi`、`no`）。`英 / あ` を1回押せばそのトークンは直り、選択は記録されます。
 - 混在トークンの中で最後以外の日本語の区間は、`Space` または `Enter` を押したときに変換エンジンの第1候補で変換します。

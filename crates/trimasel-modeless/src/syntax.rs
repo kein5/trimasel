@@ -171,6 +171,16 @@ fn is_code_symbol(c: char) -> bool {
     )
 }
 
+/// `true` when `chars` ends with a number that no name leads into, so a `:`
+/// after it belongs to a time or a ratio (`hai,10:30`, `10:30-11:30`) and
+/// not to a port (`sakura-1:8080`).
+fn ends_with_number(chars: &[char]) -> bool {
+    chars
+        .iter()
+        .rfind(|c| !c.is_ascii_digit() && !matches!(c, ':' | '-'))
+        .is_none_or(|&c| is_sentence_punctuation(c))
+}
+
 /// Detects a syntax pattern in `core` (a token without edge punctuation).
 pub fn detect(core: &str) -> Option<Syntax> {
     if core.is_empty() {
@@ -220,9 +230,12 @@ pub fn detect(core: &str) -> Option<Syntax> {
         .windows(2)
         .any(|w| w[0].is_ascii_alphabetic() && w[1].is_ascii_digit());
     let code = chars.iter().any(|&c| is_code_symbol(c))
-        || chars
-            .windows(3)
-            .any(|w| w[1] == ':' && w[0].is_ascii_alphanumeric() && w[2].is_ascii_alphanumeric())
+        || chars.windows(3).enumerate().any(|(i, w)| {
+            w[1] == ':'
+                && w[0].is_ascii_alphanumeric()
+                && w[2].is_ascii_alphanumeric()
+                && !(w[2].is_ascii_digit() && ends_with_number(&chars[..=i]))
+        })
         || chars
             .windows(3)
             .any(|w| w[1] == '.' && w[0].is_ascii_digit() && w[2].is_ascii_alphabetic());
@@ -280,6 +293,11 @@ mod tests {
             ("sou,demo", None),
             ("kyouha", None),
             ("3ji", None),
+            ("hai,10:30", None),
+            ("hai,10:30-11:30", None),
+            ("sakura-1:8080", Some(Syntax::Identifier)),
+            ("main:10", Some(Syntax::Identifier)),
+            ("10:ji", Some(Syntax::Identifier)),
             ("ra-men", None),
         ];
         for (input, expected) in cases {

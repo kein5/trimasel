@@ -173,6 +173,8 @@ fn urls_identifiers_uppercase_and_numbers_stay_ascii() {
         "10ji20pun",
         "3ji,ikou",
         "hai.3ji",
+        "10:30kara",
+        "ashitano21:00kara",
     ] {
         let (mut c, engine) = composer();
         let (_, st) = type_keys(&mut c, input);
@@ -432,12 +434,19 @@ fn a_number_after_punctuation_is_edited_and_converted_like_other_parts() {
     assert_eq!(st.preedit.segments[0].text, "ok,");
     let st = type_keys(&mut c, "\n").1;
     assert!(st.committed.is_some_and(|text| text.starts_with("ok,3")));
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "ok,10:30kara");
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+    assert_eq!(st.preedit.segments[0].text, "ok,");
 
     for (raw, expected) in [
         ("3ji,iko", "3ji,i"),
         ("3ji,", "3ji"),
         ("hai,3ji", "hai,3"),
         ("10ji,2", "10ji,"),
+        ("10:30kara", "10:30ka"),
+        ("10:30ka", "10:30"),
+        ("10:30", "10:3"),
     ] {
         let (mut c, _) = composer();
         type_keys(&mut c, raw);

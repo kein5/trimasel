@@ -775,7 +775,8 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         let letters: String = second
             .text
             .chars()
-            .filter(|c| !syntax::is_sentence_punctuation(*c) && !c.is_ascii_digit())
+            // In a Japanese run, `:` is part of a number (`10:30`) or comes last.
+            .filter(|&c| !syntax::is_sentence_punctuation(c) && !c.is_ascii_digit() && c != ':')
             .collect();
         // Split only when the Japanese part is clearly under way (two kana
         // or more) and the token cannot still grow into a known English

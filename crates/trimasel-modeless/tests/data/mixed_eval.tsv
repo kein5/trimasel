@@ -356,6 +356,10 @@ number	-	3ji,ikou	ja
 number	-	hai.3ji	ja
 number	-	10ji,20pun	ja
 number	-	1nen.pdf	en
+number	-	10:30kara	ja
+number	-	ashitano21:00kara	ja
+number	-	16:9no	ja
+number	-	10:30am	en
 number	-	1on1	en
 number	-	mario64	en
 number	-	e2e	en
@@ -368,6 +372,7 @@ mixed	-	okwakatta	en:ok|ja:wakatta
 mixed	-	ok,wakatta	en:ok,|ja:wakatta
 mixed	-	ok,3ji	en:ok,|ja:3ji
 mixed	-	3ji,ok	ja:3ji,|en:ok
+mixed	-	ok,10:30kara	en:ok,|ja:10:30kara
 mixed	-	discordnihairu	en:discord|ja:nihairu
 mixed	-	steamvrdeasobu	en:steamvr|ja:deasobu
 mixed	-	pcde	en:pc|ja:de
