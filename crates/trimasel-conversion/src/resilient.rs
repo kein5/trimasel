@@ -481,6 +481,9 @@ mod tests {
         clears: Arc<AtomicU32>,
         context_error: Arc<Mutex<Option<EngineError>>>,
         deleted: Arc<Mutex<Vec<SessionHandle>>>,
+        clock: FakeClock,
+        /// How long each start and stop takes.
+        delay: Arc<Mutex<Duration>>,
     }
 
     struct FakePrimary {
@@ -495,6 +498,7 @@ mod tests {
         }
         fn start(&mut self) -> EngineResult<()> {
             self.sw.starts.fetch_add(1, Ordering::SeqCst);
+            self.sw.clock.advance(*self.sw.delay.lock().unwrap());
             if *self.sw.allow_start.lock().unwrap() {
                 *self.sw.up.lock().unwrap() = true;
                 Ok(())
@@ -503,6 +507,7 @@ mod tests {
             }
         }
         fn stop(&mut self) {
+            self.sw.clock.advance(*self.sw.delay.lock().unwrap());
             *self.sw.up.lock().unwrap() = false;
         }
         fn health(&self) -> EngineHealth {
@@ -589,7 +594,7 @@ mod tests {
     fn setup() -> (ResilientEngine<FakeClock>, Switch, FakeClock) {
         let sw = Switch::default();
         *sw.allow_start.lock().unwrap() = true;
-        let clock = FakeClock::default();
+        let clock = sw.clock.clone();
         let engine = ResilientEngine::with_clock(
             Box::new(FakePrimary {
                 sw: sw.clone(),
@@ -653,6 +658,58 @@ mod tests {
             engine.send_key(s, 'e'.into()).unwrap().committed.as_deref(),
             Some("jp:Char('e')")
         );
+    }
+
+    #[test]
+    fn gives_up_on_a_server_that_fails_again_after_every_restart() {
+        for delay in [0, 10] {
+            let (mut engine, sw, clock) = setup();
+            *sw.delay.lock().unwrap() = Duration::from_secs(delay);
+            engine.start().unwrap();
+            let s = engine.create_session().unwrap();
+            let type_key = |engine: &mut ResilientEngine<FakeClock>| {
+                let state = engine.send_key(s, 'a'.into()).unwrap();
+                state.committed.unwrap()
+            };
+            for wait in [250, 1000, 4000] {
+                *sw.up.lock().unwrap() = false;
+                assert_eq!(type_key(&mut engine), "a");
+                clock.advance(Duration::from_millis(wait - 1));
+                assert_eq!(type_key(&mut engine), "a", "{wait} ms are not over");
+                clock.advance(Duration::from_millis(1));
+                assert_eq!(type_key(&mut engine), "jp:Char('a')");
+                // The next failure comes just before the restart counts as held.
+                clock.advance(Duration::from_millis(9_999));
+            }
+            *sw.up.lock().unwrap() = false;
+            assert_eq!(type_key(&mut engine), "a");
+            clock.advance(Duration::from_secs(60));
+            assert_eq!(type_key(&mut engine), "a");
+            assert_eq!(sw.starts.load(Ordering::SeqCst), 4);
+
+            // A manual restart gets all attempts again.
+            engine.restart_now().unwrap();
+            *sw.up.lock().unwrap() = false;
+            assert_eq!(type_key(&mut engine), "a");
+            clock.advance(Duration::from_millis(250));
+            assert_eq!(type_key(&mut engine), "jp:Char('a')");
+        }
+    }
+
+    #[test]
+    fn a_restart_that_held_gives_all_attempts_again() {
+        let (mut engine, sw, clock) = setup();
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        for _ in 0..5 {
+            *sw.up.lock().unwrap() = false;
+            let out = engine.send_key(s, 'a'.into()).unwrap();
+            assert_eq!(out.committed.as_deref(), Some("a"));
+            clock.advance(Duration::from_millis(250));
+            let out = engine.send_key(s, 'a'.into()).unwrap();
+            assert_eq!(out.committed.as_deref(), Some("jp:Char('a')"));
+            clock.advance(Duration::from_secs(10));
+        }
     }
 
     #[test]
