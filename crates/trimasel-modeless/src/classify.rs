@@ -844,8 +844,9 @@ fn join_hyphenated_english(
 
 /// Text for showing a run while the token is mixed: Japanese runs as
 /// hiragana (sentence punctuation as Japanese punctuation, numbers as
-/// typed), English runs as typed. The run may end in letters that are no kana
-/// yet (`k`): they stay as typed, but [`Stage::Final`] turns an `n` into `ん`.
+/// typed), English runs as typed. Pending letters that do not form kana
+/// yet (`k`) stay as typed without reverting the kana before them, while
+/// [`Stage::Final`] and punctuation turn a trailing `n` into `ん`.
 pub fn display_text(run: &Run, stage: Stage) -> String {
     if run.language == Language::English {
         return run.text.clone();
@@ -864,7 +865,7 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
             Completion::Complete
         };
         let reading = romaji::read(core, completion).or_else(|| {
-            (last && trail.is_empty())
+            (completion == Completion::Complete)
                 .then(|| romaji::read(core, Completion::AllowPending))
                 .flatten()
         });
