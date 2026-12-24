@@ -861,6 +861,50 @@ mod tests {
     }
 
     #[test]
+    fn english_words_joined_by_a_hyphen_are_one_word() {
+        let cases = [
+            ("friend-only", "en:friend-only"),
+            ("check-in", "en:check-in"),
+            ("face-to-face", "en:face-to-face"),
+            ("Check-In", "en:Check-In"),
+            // Both words also read as romaji.
+            ("game-time", "en:game-time"),
+            // An ambiguous word that ends in `n`.
+            ("in-game", "en:in-game"),
+            ("friend-onlyde", "en:friend-only|ja:de"),
+            ("file-name.txt", "en:file-name.txt"),
+            ("one-to-one", "en:one-to-one"),
+            ("friend-only-world", "en:friend-only-world"),
+            // Unlisted words stay whole: `proof`.
+            ("proof-of-work", "en:proof-of-work"),
+            // A drawn-out Japanese sound.
+            ("so-cool", "ja:so-|en:cool"),
+            ("so-desune", "ja:so-desune"),
+            ("one-chan", "ja:one-chan"),
+            ("game-no", "ja:game-no"),
+            ("ok-", "en:ok|ja:-"),
+            ("ok-desu", "en:ok|ja:-desu"),
+            ("ok-yo", "en:ok|ja:-yo"),
+            ("man-in", "ja:man-in"),
+            // Not in the lexicon: `mo`.
+            ("ok-mo-ok", "en:ok|ja:-mo-|en:ok"),
+            // `one`, `i`, `his`, and `too` are only parts of Japanese words.
+            ("ok-onegai", "en:ok|ja:-onegai"),
+            ("ok-iiyo", "en:ok|ja:-iiyo"),
+            ("ok-hisashiburi", "en:ok|ja:-hisashiburi"),
+            ("ok-hisashiburi-", "en:ok|ja:-hisashiburi-"),
+            ("ok-too-i", "en:ok|ja:-too-i"),
+            ("anone-vrchat", "ja:anone-|en:vrchat"),
+            ("githubnofriend-only", "en:github|ja:no|en:friend-only"),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
+        }
+        let d = final_of("in-game", Some(Language::English));
+        assert_eq!(summary(&d), "en:in-game");
+    }
+
+    #[test]
     fn ambiguous_words_follow_the_previous_word() {
         assert_eq!(final_of("no", None).language, TokenLanguage::Japanese);
         assert_eq!(
