@@ -75,6 +75,7 @@ The conversion engine starts on a background thread. Until it is ready, keys go 
 - Values are clamped to usable ranges on load and before saving, so a hand-edited file cannot put the keyboard out of reach.
 - Each save creates a new temporary file in the same folder. If the name is taken, the save tries another name. It flushes the file to disk and then renames it over `config.json`.
 - If the file cannot be read, for example because of a JSON mistake or a non-UTF-8 encoding, defaults are used. If only some values cannot be used, such as a misspelled `mode`, defaults replace those values and the others stay in effect. Either way, the file stays as it is until you change a setting on the keyboard.
+- `conversion.history` is `learn` by default (remember and use), but a value that cannot be read counts as `off`, because you may have turned the history off. The same goes when `history` or `conversion` is there twice, and when `conversion` or the whole file cannot be read. A missing `history` still gives the default, and a misspelled name counts as missing. The message at startup says which of the three settings is in effect. The next setting you change on the keyboard saves the `off` as well. To use the history again, choose it in `変換の設定` or correct the file.
 - A save writes only the fields this version knows. If the file could not be read in full, has unknown fields, or has a newer `version`, a copy is saved next to it before the change replaces it. The copy is named `config.backup.json` (or `config.backup.1.json` and so on if the name is taken). If the copy cannot be saved, `config.json` is left alone and the change lasts only until you quit. Erasing saved data from the menu deletes the copies too.
 
 ## 4. Decisions taken in M2
@@ -310,6 +311,7 @@ TRIMASEL のデータフォルダーの `config.json`（Windows では `%LOCALAP
 - 読み込み時と保存前に設定値を使える範囲に補正します。手で編集したファイルでも、キーボードが手の届かない位置に行くことはありません。
 - 保存のたびに同じフォルダーに一時ファイルを作ります。同名のファイルがあれば別の名前を試します。ディスクに書き込んでから、名前を変えて `config.json` を置き換えます。
 - JSON の書き間違いや UTF-8 以外の文字コードなどで読めないファイルがあるときは、既定値を使います。`mode` の綴り間違いのように一部の値だけが使えないときは、その値だけを既定値にし、ほかの値はそのまま使います。どちらの場合も、キーボード上で設定を変えるまでファイルはそのまま残ります。
+- `conversion.history` の既定値は `learn`（覚えて使う）ですが、値が読めないときは `off` とみなします。履歴を使わない設定にしていたかもしれないためです。`history` か `conversion` が2つあるときと、`conversion` かファイル全体が読めないときも同じです。`history` がないだけなら既定値になります。名前の綴りを間違えたときも、ないものとして扱います。3つの設定のどれで動いているかは起動時のメッセージに出ます。次にキーボード上で設定を変えると、`off` も一緒に保存されます。もう一度履歴を使うには、`変換の設定` で選び直すかファイルを直します。
 - 保存で書き込むのは、お使いの版が知っている項目だけです。読めない部分や知らない項目があるファイルと、`version` が新しいファイルは、置き換える前に同じフォルダーへ `config.backup.json` という名前でコピーを残します。同名のファイルがあれば `config.backup.1.json` のように番号を付けます。コピーを保存できないときは `config.json` を書き換えず、変更は終了するまでの間だけ有効です。メニューから保存データを消すと、コピーも消えます。
 
 ## 4. M2 で決めたこと

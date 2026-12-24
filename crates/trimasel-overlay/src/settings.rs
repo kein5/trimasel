@@ -211,6 +211,21 @@ impl ConversionPreferences {
     }
 }
 
+/// Only the history choice of `config.json`. Unlike a [`Value`], it does not
+/// read when the choice is there twice.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct HistoryChoice {
+    conversion: HistorySection,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct HistorySection {
+    #[serde(with = "SavedHistory")]
+    history: HistoryMode,
+}
+
 /// Everything stored in `config.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -255,7 +270,8 @@ pub enum SettingsError {
         /// What this version does not know: misspelled names, or settings of
         /// a newer version.
         unknown: Vec<String>,
-        /// Every value that can be used, and defaults for the rest.
+        /// Every value that can be used, and defaults for the rest (a history
+        /// choice that cannot be used counts as "off").
         usable: Box<Settings>,
     },
 }
@@ -286,10 +302,14 @@ impl std::error::Error for SettingsError {}
 
 impl SettingsError {
     /// The settings to run with: what could be read, and defaults for the
-    /// rest.
+    /// rest. A history choice that could not be read counts as "off".
     pub fn into_usable(self) -> Settings {
         match self {
-            Self::Io(_) => Settings::default(),
+            Self::Io(_) => {
+                let mut settings = Settings::default();
+                settings.conversion.history = HistoryMode::Off;
+                settings
+            }
             Self::Parse { usable, .. } => *usable,
         }
     }
@@ -351,23 +371,27 @@ impl Settings {
     }
 
     /// Reads `text` without the values that do not fit their fields, such as
-    /// a misspelled mode. Text that is not JSON gives the defaults.
+    /// a misspelled mode. Text that is not JSON gives the defaults. The
+    /// history is off unless `text` clearly leaves it on.
     fn usable_values(text: &str) -> Self {
-        let Ok(Value::Object(mut file)) = serde_json::from_str(text) else {
-            return Self::default();
-        };
-        file.retain(|name, value| {
-            let fits = |value: &Value| Self::deserialize(json!({ name: value })).is_ok();
-            if !fits(value)
-                && let Value::Object(section) = value
-            {
-                section.retain(|field, value| fits(&json!({ field: value })));
+        let mut settings = match serde_json::from_str(text) {
+            Ok(Value::Object(mut file)) => {
+                file.retain(|name, value| {
+                    let fits = |value: &Value| Self::deserialize(json!({ name: value })).is_ok();
+                    if !fits(value)
+                        && let Value::Object(section) = value
+                    {
+                        section.retain(|field, value| fits(&json!({ field: value })));
+                    }
+                    fits(value)
+                });
+                Self::deserialize(Value::Object(file)).unwrap_or_default()
             }
-            fits(value)
-        });
-        Self::deserialize(Value::Object(file))
-            .unwrap_or_default()
-            .sanitized()
+            _ => Self::default(),
+        };
+        settings.conversion.history = serde_json::from_str::<HistoryChoice>(text)
+            .map_or(HistoryMode::Off, |file| file.conversion.history);
+        settings.sanitized()
     }
 
     /// What saving would drop from `text`: quoted names (`"name"` or
@@ -613,7 +637,9 @@ mod tests {
         let error = file.load().unwrap_err();
         assert!(matches!(error, SettingsError::Io(_)));
         let settings = error.into_usable();
-        assert_eq!(settings, Settings::default());
+        let mut expected = Settings::default();
+        expected.conversion.history = HistoryMode::Off;
+        assert_eq!(settings, expected);
         file.save(&settings).unwrap();
         file.save(&settings).unwrap();
 
@@ -654,6 +680,66 @@ mod tests {
         let copy = std::fs::read_to_string(d.join("config.backup.json")).unwrap();
         assert_eq!(copy, edited);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_history_choice_that_cannot_be_read_counts_as_off() {
+        let history = |text: &str| {
+            Settings::from_json(text)
+                .unwrap_or_else(SettingsError::into_usable)
+                .conversion
+                .history
+        };
+        for unreadable in [
+            r#"{ "conversion": { "history": "of" } }"#,
+            r#"{ "conversion": { "history": "Off", "delay_ms": 300 } }"#,
+            r#"{ "conversion": { "history": false } }"#,
+            r#"{ "conversion": { "history": null } }"#,
+            r#"{ "conversion": "off" }"#,
+            r#"{ "conversion": { "history": "off", "history": "learn" } }"#,
+            r#"{ "conversion": { "history": "off" }, "conversion": {} }"#,
+            r#"{ "conversion": { "history": "off" } "language": "english" }"#,
+        ] {
+            assert_eq!(history(unreadable), HistoryMode::Off, "{unreadable}");
+        }
+        // The mistake is somewhere else, or nothing was chosen.
+        for (text, expected) in [
+            (
+                r#"{ "conversion": { "delay_ms": "slow" } }"#,
+                HistoryMode::Learn,
+            ),
+            (
+                r#"{ "placement": { "mode": "controler" } }"#,
+                HistoryMode::Learn,
+            ),
+            (
+                r#"{ "placement": 3, "placement": {}, "conversion": {} }"#,
+                HistoryMode::Learn,
+            ),
+            // A number too large for any setting.
+            (
+                r#"{ "laser": { "cancel_margin": 1e999 }, "conversion": { "history": "learn" } }"#,
+                HistoryMode::Learn,
+            ),
+            (
+                r#"{ "conversion": { "delay_ms": "slow", "history": "read_only" } }"#,
+                HistoryMode::ReadOnly,
+            ),
+            (
+                r#"{ "conversion": { "delay_ms": "slow", "history": "learn" } }"#,
+                HistoryMode::Learn,
+            ),
+            ("{}", HistoryMode::Learn),
+        ] {
+            assert_eq!(history(text), expected, "{text}");
+        }
+
+        let typo = r#"{ "conversion": { "history": "of", "delay_ms": 300 } }"#;
+        let mut expected = Settings::default();
+        expected.conversion.delay_ms = Some(300);
+        expected.conversion.history = HistoryMode::Off;
+        let settings = Settings::from_json(typo).unwrap_err().into_usable();
+        assert_eq!(settings, expected);
     }
 
     #[test]
@@ -807,6 +893,8 @@ mod tests {
         assert!(Settings::from_json("\u{feff}{ not json").is_err());
         let error = Settings::from_json("{ not json").unwrap_err();
         assert!(matches!(error, SettingsError::Parse { .. }));
-        assert_eq!(error.into_usable(), Settings::default());
+        let mut expected = Settings::default();
+        expected.conversion.history = HistoryMode::Off;
+        assert_eq!(error.into_usable(), expected);
     }
 }
