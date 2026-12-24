@@ -270,6 +270,9 @@ mod tests {
             ("C:\\Users", Some(Syntax::Path)),
             ("/usr/bin", Some(Syntax::Path)),
             ("~/notes", Some(Syntax::Path)),
+            ("HEAD~1", Some(Syntax::Identifier)),
+            ("10~20", Some(Syntax::Identifier)),
+            ("e~to", None),
             ("foo_bar", Some(Syntax::Identifier)),
             ("fooBar", Some(Syntax::Identifier)),
             ("3.txt", Some(Syntax::Identifier)),
@@ -322,5 +325,8 @@ mod tests {
         assert_eq!(trim_edges("..."), ("...", "", ""));
         assert_eq!(trim_edges("kan'"), ("", "kan'", ""));
         assert_eq!(trim_edges("wakatta。"), ("", "wakatta", "。"));
+        assert_eq!(trim_edges("~sou~!"), ("~", "sou", "~!"));
+        assert_eq!(trim_edges("すごい〜"), ("", "すごい", "〜"));
+        assert_eq!(trim_edges("すごい～"), ("", "すごい", "～"));
     }
 }

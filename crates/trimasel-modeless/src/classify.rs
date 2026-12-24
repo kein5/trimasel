@@ -1119,6 +1119,91 @@ mod tests {
     }
 
     #[test]
+    fn a_wave_dash_belongs_to_the_word_before_it() {
+        for (raw, expected, shown) in [
+            ("sugoi~", "ja:sugoi~", "すごい～"),
+            ("arigatou~!!", "ja:arigatou~!!", "ありがとう～！！"),
+            ("un~", "ja:un~", "うん～"),
+            ("n~", "ja:n~", "ん～"),
+            ("e~to", "ja:e~to", "え～と"),
+            ("ne~ne~", "ja:ne~ne~", "ね～ね～"),
+            // `one` alone is an English word.
+            ("one~chandayo", "ja:one~chandayo", "おね～ちゃんだよ"),
+            ("sou~,demo", "ja:sou~,demo", "そう～、でも"),
+            ("~kawaii~", "ja:~kawaii~", "～かわいい～"),
+            ("githubdesu~", "en:github|ja:desu~", "githubです～"),
+            ("sugoi~www", "ja:sugoi~|en:www", "すごい～www"),
+            // English keeps the key as typed.
+            ("hello~", "en:hello~", "hello~"),
+            ("game~time", "en:game~time", "game~time"),
+            ("game~,desu", "en:game~,|ja:desu", "game~,です"),
+            ("nice~desu", "en:nice~|ja:desu", "nice~です"),
+            ("Tokyo~", "en:Tokyo~", "Tokyo~"),
+            // It may also follow a number.
+            ("3ji~", "ja:3ji~", "3じ～"),
+            ("3ji~4ji", "ja:3ji~4ji", "3じ～4じ"),
+            ("ashita~3ji", "ja:ashita~3ji", "あした～3じ"),
+            ("3~4nin", "ja:3~4nin", "3～4にん"),
+            ("10%~20%gurai", "ja:10%~20%gurai", "10%～20%ぐらい"),
+            ("10:00~11:30ni", "ja:10:00~11:30ni", "10:00～11:30に"),
+        ] {
+            let d = final_of(raw, None);
+            assert_eq!(summary(&d), expected, "{raw}");
+            let text: String = d
+                .runs
+                .iter()
+                .map(|r| display_text(r, Stage::Final))
+                .collect();
+            assert_eq!(text, shown, "{raw}");
+        }
+        // Paths, revisions, and ranges without a counter stay as typed.
+        for raw in [
+            "~",
+            "~/",
+            "~/notes",
+            "~/nihon",
+            "a/~neko",
+            "https://example.com/~neko",
+            "10~20",
+            "~10",
+            "10:00~",
+            "HEAD~1",
+            "main~2",
+            "1234abe~1",
+            "ashita~3",
+            "3ji~4",
+            "1~n",
+            "100%~sure",
+        ] {
+            assert_eq!(
+                final_of(raw, None).language,
+                TokenLanguage::English,
+                "{raw}"
+            );
+        }
+        assert_eq!(
+            final_of("~", Some(Language::Japanese)).language,
+            TokenLanguage::Japanese
+        );
+        // `so`, `go`, and `me` follow the previous word only on their own.
+        let after_english = Some(Language::English);
+        for raw in ["so~desune", "go~men", "me~ccha", "hai,so~desune"] {
+            let d = final_of(raw, after_english);
+            assert_eq!(d.language, TokenLanguage::Japanese, "{raw}");
+        }
+        for raw in ["so~", "no~problem"] {
+            let d = final_of(raw, after_english);
+            assert_eq!(d.language, TokenLanguage::English, "{raw}");
+        }
+        // The word is Japanese at every key, also in the middle of `to`.
+        for raw in ["e~", "e~t", "e~to", "3~4n"] {
+            let d = classify(raw, &Context::new(Stage::Typing));
+            assert_eq!(d.language, TokenLanguage::Japanese, "{raw}");
+        }
+        assert_eq!(learning_key("sugoi~!"), "sugoi");
+    }
+
+    #[test]
     fn mixed_preview_reads_the_letters_around_numbers() {
         for (raw, expected) in [
             ("ok,3ji", "ok,3じ"),

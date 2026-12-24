@@ -111,6 +111,7 @@ pub fn kana(keys: &str) -> String {
             ',' => Some('、'),
             '!' => Some('！'),
             '?' => Some('？'),
+            '~' => Some('～'),
             _ => None,
         };
         match p {
