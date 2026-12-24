@@ -550,6 +550,19 @@ fn is_hyphenated_english(word: &str, ctx: &Context<'_>) -> bool {
         && words.iter().all(|w| lex_class(w, ctx).is_some())
 }
 
+/// `true` when `raw` (ignoring surrounding punctuation) is a known English
+/// word: in the lexicon as English, learned as English, or known words joined
+/// by hyphens. Unknown runs (`anoc` in `anocondition`, `Inter` in
+/// `International`) return `false` so typing does not split them off early.
+pub(crate) fn is_known_english(raw: &str, ctx: &Context<'_>) -> bool {
+    let (_, core, _) = syntax::trim_edges(raw);
+    if core.is_empty() {
+        return false;
+    }
+    let lower = core.to_ascii_lowercase();
+    lex_class(&lower, ctx) == Some(LexClass::English) || is_hyphenated_english(&lower, ctx)
+}
+
 fn completion_for(stage: Stage) -> Completion {
     match stage {
         Stage::Typing => Completion::AllowPending,

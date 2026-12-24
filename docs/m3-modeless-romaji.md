@@ -50,7 +50,7 @@ Every key of the active token is also sent to the engine (letters in lowercase),
 
 | Key / command | English token | Japanese token | Mixed token |
 |---|---|---|---|
-| Letter | appended | appended; while converting, Mozc commits the conversion and a new token starts | appended; an English word typed directly before Japanese is split off once the Japanese part has two or more kana and the token, or its part after a hyphen, can no longer become a lexicon word (`githubnowo` -> `github` + `のを`). After hyphenated English with another hyphen (`up-and-`), nothing is split off |
+| Letter | appended | appended; while converting, Mozc commits the conversion and a new token starts | appended; a known English word (listed, learned, or hyphenated) typed directly before Japanese is split off once the Japanese part has two or more kana and the token, or its part after a hyphen, can no longer become a lexicon word (`githubnowo` -> `github` + `のを`). After hyphenated English with another hyphen (`up-and-`), nothing is split off |
 | `Space` | commits the word plus a half-width space | starts conversion, then moves to the next candidate | English runs are kept; Japanese runs before the last one are converted with the engine's first candidate; the last run converts (Japanese) or commits with a space (English) |
 | `Enter` | commits as typed | commits what the engine shows | like `Space`, but the last run is committed as shown |
 | `Backspace` | removes one character | removes one romaji unit (`sha`); while converting, returns to composition | removes one character; with nothing left, reopens the last split-off English word |
@@ -161,7 +161,6 @@ A word is worth adding when it comes out partly in kana although no Japanese wor
 - A token that reads entirely as natural romaji is never split, so an English word typed directly before Japanese without a space stays Japanese when the whole reads as romaji (`youtubedemiru`, `gamede`). Press `Space` after the English word, or `英 / あ`.
 - An English word that is not in the lexicon, typed directly before Japanese, is not split unless the Japanese part is long (`fortnitede` stays English).
 - An English word that is not in the lexicon can come out in kana, in whole or in part, even when typed alone (`message` as `めっさげ`). `英 / あ` fixes the word and is remembered.
-- An English word typed directly after Japanese can be split too early, before the whole word is there, even when it is in the lexicon (`anocondition` becomes `anoc` and `おんぢちおん`). Press `Space` or `Enter` before the English word.
 - When Japanese and the English word after it can be divided in two ways, the longer English word usually wins (`kokodesign` is `ここ` and `design`, not `ここで` and `sign`). Press `Space` or `Enter` before the English word to choose the other one.
 - A plural English word directly before a Japanese word that starts with a vowel or `hi`/`hu`/`ho` yields its `s` to the Japanese (`friendsaru` becomes `friendさる`, `settingshozon` becomes `settingしょぞん`). Press `Space` after the plural to keep it as typed.
 - A hyphen can become `ー` when one of the words is not in the lexicon (`up-to-date`, `e-mail`), when the first or the last word is ambiguous and ends in a vowel (`no-problem`, `how-to`), or when Japanese directly follows a last word that reads as romaji (`check-indesu`). `英 / あ` fixes the token and is remembered.
@@ -235,7 +234,7 @@ A word is worth adding when it comes out partly in kana although no Japanese wor
 
 | キー／操作 | 英語のトークン | 日本語のトークン | 混在のトークン |
 |---|---|---|---|
-| 文字 | 追加 | 追加。変換中は Mozc が変換結果を確定し、新しいトークンが始まります | 追加。日本語の直前に打った英単語は、日本語の部分が2文字以上の仮名になり、かつトークン（ハイフンがあればそのあとの部分）がもう英単語リストの語になりえない時点で切り分けます（`githubnowo` → `github` ＋ `のを`）。ハイフンでつないだ英語のあとにもう1つハイフンがある間（`up-and-`）は切り分けません |
+| 文字 | 追加 | 追加。変換中は Mozc が変換結果を確定し、新しいトークンが始まります | 追加。日本語の直前に打った知っている英単語（リスト・学習済み・ハイフン複合語）は、日本語の部分が2文字以上の仮名になり、かつトークン（ハイフンがあればそのあとの部分）がもう英単語リストの語になりえない時点で切り分けます（`githubnowo` → `github` ＋ `のを`）。ハイフンでつないだ英語のあとにもう1つハイフンがある間（`up-and-`）は切り分けません |
 | `Space` | 語と半角スペースを確定 | 変換を始め、続けて押すと次の候補へ | 英語の区間はそのまま残し、最後より前の日本語の区間は変換エンジンの第1候補で変換します。最後の区間は、日本語なら変換、英語ならスペースつきで確定します |
 | `Enter` | 打ったとおりに確定 | 変換エンジンの表示どおりに確定 | `Space` と同じですが、最後の区間は表示どおりに確定します |
 | `Backspace` | 1文字削除 | ローマ字1単位（`sha`）を削除。変換中は入力中の状態に戻ります | 1文字削除。何も残っていなければ、最後に切り分けた英単語を編集できる状態に戻します |
@@ -334,7 +333,6 @@ JSON の各オブジェクト内で、エスケープを展開した後のキー
 - 全体が自然なローマ字として読めるトークンは分割しないため、スペースなしで日本語の直前に打った英単語は、全体がローマ字として読める場合は日本語のままです（`youtubedemiru`、`gamede`）。英単語の後で `Space` を押すか、`英 / あ` を押します。
 - 英単語リストにない英単語をスペースなしで日本語の直前に打った場合、日本語の部分が長くない限り分割しません（`fortnitede` は英語のまま）。
 - 英単語リストにない英単語は、単独で打っても全体または一部がかなになることがあります（`message` が `めっさげ`）。`英 / あ` を押せば直り、選択は記録されます。
-- 日本語の直後に打った英単語は、リストにある語でも、打ち終わる前に分割されることがあります（`anocondition` が `anoc` と `おんぢちおん` に分かれる）。英単語の前で `Space` か `Enter` を押します。
 - 日本語とその後の英単語の境目が2通りに読めるときは、たいてい長い英単語が勝ちます（`kokodesign` は `ここで` と `sign` ではなく `ここ` と `design`）。もう一方にしたいときは、英単語の前で `Space` か `Enter` を押します。
 - 複数形の英単語の直後に母音や `hi`／`hu`／`ho` で始まる日本語を続けると、末尾の `s` が日本語へ渡ります（`friendsaru` は `friendさる`、`settingshozon` は `settingしょぞん`）。複数形のままにしたいときは、複数形の後で `Space` を押します。
 - ハイフンが `ー` になることがあります。つないだ語のどれかが英単語リストにない場合（`up-to-date`、`e-mail`）、最初か最後が母音で終わる曖昧な語である場合（`no-problem`、`how-to`）、ローマ字として読める最後の語に日本語が直接続く場合（`check-indesu`）です。`英 / あ` を押せば直り、選択は記録されます。
