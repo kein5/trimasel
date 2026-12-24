@@ -355,18 +355,32 @@ fn split_pieces<'c>(chars: &'c [char], ctx: &Context<'_>) -> Vec<Piece<'c>> {
             pending_allowed: ctx.stage == Stage::Typing && end == chars.len(),
             // Later pieces follow punctuation, not a word boundary.
             previous: ctx.previous.filter(|_| start == 0),
+            stretched: false,
         });
         start = next;
+    }
+    for word in pieces.chunk_by_mut(|p, _| p.punctuation.iter().all(|&c| c == '~')) {
+        let stretched = word.len() > 1
+            && word.iter().all(Piece::reads_as_romaji)
+            && !word
+                .iter()
+                .all(|p| lex_class(&p.text(), ctx) == Some(LexClass::English));
+        for piece in word {
+            piece.stretched = stretched;
+        }
     }
     pieces
 }
 
 /// `true` when punctuation separates Japanese with a number in it from the
 /// rest of the token (`hai,3ji`, `ok,3ji`). A period may also start a file
-/// extension (`1nen.pdf`), so with one every piece has to be Japanese.
+/// extension (`1nen.pdf`) and a `~` a revision (`1234abe~1`), so with one of
+/// them every piece has to be Japanese.
 fn has_numbered_piece(pieces: &[Piece<'_>], ctx: &Context<'_>) -> bool {
     pieces.iter().any(|p| p.reads_with_numbers(ctx))
-        && (!pieces.iter().any(|p| p.punctuation.contains(&'.'))
+        && (!pieces
+            .iter()
+            .any(|p| p.punctuation.iter().any(|c| matches!(c, '.' | '~')))
             || pieces
                 .iter()
                 .flat_map(|p| segment_with_numbers(p, ctx))
@@ -393,11 +407,12 @@ fn segment_with_numbers(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
 }
 
 /// `true` when `core` is Japanese text with numbers in it (`3ji`,
-/// `ashita9jini`, `10ji20pun`): all the letters read as natural romaji and
-/// some of them follow the last number. An English word (`one2one`) or a
-/// single letter (`e2e`, `i18n`) before a number marks a name or a term. An
-/// English word after a percentage (`100%sure`) is English, but after other
-/// numbers its letters may be a counter (`mou1done`).
+/// `ashita9jini`, `10ji20pun`, `3~4nin`): all the letters read as natural
+/// romaji and some of them follow the last number. An English word
+/// (`one2one`) or a single letter (`e2e`, `i18n`) before a number marks a
+/// name or a term. An English word after a percentage (`100%sure`) is
+/// English, but after other numbers its letters may be a counter
+/// (`mou1done`).
 fn reads_with_numbers(core: &str, completion: Completion, ctx: &Context<'_>) -> bool {
     let may_precede_number = |letters: &str| {
         let word = letters.trim_matches(['-', 'ー']);
@@ -421,7 +436,11 @@ fn reads_with_numbers(core: &str, completion: Completion, ctx: &Context<'_>) -> 
         let Some(after) = strip_number(number) else {
             return false;
         };
-        rest = after;
+        // A range (`3~4nin`) goes on with its second number.
+        rest = after
+            .strip_prefix('~')
+            .filter(|end| end.starts_with(|c: char| c.is_ascii_digit()))
+            .unwrap_or(after);
     }
 }
 
@@ -503,6 +522,9 @@ struct Piece<'c> {
     punctuation: &'c [char],
     pending_allowed: bool,
     previous: Option<Language>,
+    /// Part of a Japanese word that `~` stretches (`one~chan`), so not an
+    /// English word of its own.
+    stretched: bool,
 }
 
 impl Piece<'_> {
@@ -516,6 +538,10 @@ impl Piece<'_> {
         } else {
             Completion::Complete
         }
+    }
+
+    fn reads_as_romaji(&self) -> bool {
+        romaji::read(&self.text(), self.completion()).is_some()
     }
 
     fn reads_with_numbers(&self, ctx: &Context<'_>) -> bool {
@@ -563,6 +589,9 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
     let n = chars.len();
     if n == 0 {
         return Vec::new();
+    }
+    if piece.stretched {
+        return piece.whole(Language::Japanese, Reason::Romaji);
     }
     let lower: String = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
     let lower: Vec<char> = lower.chars().collect();
@@ -745,6 +774,8 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
                 && chars[i - 1].is_ascii_digit()
                 && chars.get(i + 1).is_some_and(char::is_ascii_digit));
         let mapped = match c {
+            // U+FF5E, which Mozc also uses for this key on Windows.
+            '~' => Some('～'),
             _ if in_number => Some(c),
             '.' => Some('。'),
             ',' => Some('、'),

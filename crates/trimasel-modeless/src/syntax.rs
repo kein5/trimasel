@@ -68,13 +68,17 @@ pub fn is_edge_punctuation(c: char) -> bool {
             | '】'
             | '（'
             | '）'
+            | '~'
+            | '〜'
+            | '～'
     )
 }
 
 /// Sentence punctuation that may also appear inside a Japanese composition
-/// typed without spaces (`sou,demo` -> `そう、でも`).
+/// typed without spaces (`sou,demo` -> `そう、でも`). The wave dash counts as
+/// such, because it can follow any syllable (`e~to` -> `え～と`).
 pub fn is_sentence_punctuation(c: char) -> bool {
-    matches!(c, '.' | ',' | '!' | '?' | '。' | '、' | '！' | '？')
+    matches!(c, '.' | ',' | '!' | '?' | '~' | '。' | '、' | '！' | '？')
 }
 
 /// Removes edge punctuation, returning `(leading, core, trailing)`.
@@ -157,7 +161,6 @@ fn is_code_symbol(c: char) -> bool {
             | '<'
             | '>'
             | '|'
-            | '~'
             | '^'
             | '$'
             | ';'
@@ -216,7 +219,7 @@ pub fn detect(core: &str) -> Option<Syntax> {
     if looks_like_host(host) {
         return Some(Syntax::Url);
     }
-    if core.contains('/') || core.contains('\\') || core.starts_with('~') {
+    if core.contains('/') || core.contains('\\') {
         return Some(Syntax::Path);
     }
     if is_contraction(core) {
@@ -243,7 +246,11 @@ pub fn detect(core: &str) -> Option<Syntax> {
         })
         || chars
             .windows(3)
-            .any(|w| w[1] == '.' && w[0].is_ascii_digit() && w[2].is_ascii_alphabetic());
+            .any(|w| w[1] == '.' && w[0].is_ascii_digit() && w[2].is_ascii_alphabetic())
+        // `HEAD~1`, `10~20`; elsewhere a `~` is punctuation.
+        || chars
+            .windows(2)
+            .any(|w| w[0] == '~' && w[1].is_ascii_digit());
     if camel || letters_then_digits || code {
         return Some(Syntax::Identifier);
     }
