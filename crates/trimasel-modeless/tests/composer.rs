@@ -1371,3 +1371,86 @@ fn typing_english_word_before_suru_keeps_singular_and_japanese_s() {
     assert_eq!(type_keys(&mut c, "i").1.preedit.text(), "settingし");
     assert_eq!(type_keys(&mut c, "ta").1.preedit.text(), "settingした");
 }
+
+#[test]
+fn unknown_english_prefixes_are_not_split_off_while_typing() {
+    for (typed, expected) in [
+        ("anocondition", "あのcondition"),
+        ("anoconditionga", "あのconditionが"),
+        ("anoenvironment", "あのenvironment"),
+        ("anosubscription", "あのsubscription"),
+        ("anorelationship", "あのrelationship"),
+        ("anotemperature", "あのtemperature"),
+        ("konoframework", "このframework"),
+        ("oreversion", "おれversion"),
+        ("international", "international"),
+        ("International", "International"),
+        ("accommodations", "accommodations"),
+        ("Accommodations", "Accommodations"),
+        ("accountability", "accountability"),
+        ("Initiations", "Initiations"),
+        ("VRChat-Animations", "VRChat-Animations"),
+        ("Friend-Initiations", "Friend-Initiations"),
+        ("No-Initiations", "No-Initiations"),
+        ("friend-international", "friend-international"),
+    ] {
+        assert_eq!(typed_and_entered(typed), expected, "{typed}");
+    }
+
+    // Even after an English word, an ambiguous single letter (`I`) must not
+    // pin early while a longer English word is still being typed.
+    let (mut c, _) = composer();
+    let (mut out, _) = type_keys(&mut c, "hello Initiations");
+    out.push_str(&press(&mut c, Key::Enter).committed.unwrap_or_default());
+    assert_eq!(out, "hello Initiations");
+
+    // Teaching an ambiguous lexicon word (`I`, `a`) for standalone use does
+    // not make it pin early in the middle of a longer capitalized word.
+    let mut store = OverrideStore::in_memory();
+    store.record("I", Language::English).unwrap();
+    store.record("a", Language::English).unwrap();
+    for word in ["Initiations", "Animations"] {
+        let mut c = ModelessComposer::new(FakeEngine::default(), store.clone());
+        let (mut out, _) = type_keys(&mut c, word);
+        out.push_str(&press(&mut c, Key::Enter).committed.unwrap_or_default());
+        assert_eq!(out, word, "{word}");
+    }
+
+    // Known English words (lexicon, uppercase, punctuation-edged, hyphenated)
+    // still split off while typing so Backspace removes one Japanese syllable.
+    for (typed, after_bs) in [
+        ("githubnowo", "githubの"),
+        ("Githubnowo", "Githubの"),
+        ("VRChatnowo", "VRChatの"),
+        ("ok,wakatta", "ok,わかt"),
+        ("(githubnowo", "(githubの"),
+        ("friend-onlyge-mu", "friend-onlyげー"),
+    ] {
+        let (mut c, _) = composer();
+        type_keys(&mut c, typed);
+        assert_eq!(
+            press(&mut c, Key::Backspace).preedit.text(),
+            after_bs,
+            "{typed}"
+        );
+    }
+
+    // Learned English words (alone, capitalized, or hyphenated) also split off
+    // while typing.
+    let mut store = OverrideStore::in_memory();
+    store.record("trimasel", Language::English).unwrap();
+    let mut c = ModelessComposer::new(FakeEngine::default(), store);
+    for (typed, after_bs) in [
+        ("trimaselnowo", "trimaselの"),
+        ("Trimaselnowo", "Trimaselの"),
+        ("trimasel-onlydesu", "trimasel-onlyで"),
+    ] {
+        type_keys(&mut c, typed);
+        assert_eq!(
+            press(&mut c, Key::Backspace).preedit.text(),
+            after_bs,
+            "{typed}"
+        );
+        c.revert().unwrap();
+    }
+}
