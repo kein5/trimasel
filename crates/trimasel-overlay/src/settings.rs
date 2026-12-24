@@ -522,6 +522,37 @@ mod tests {
     }
 
     #[test]
+    fn a_value_that_cannot_be_used_leaves_the_others_in_effect() {
+        let d = temp_dir("typo");
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("config.json");
+        let edited = r#"{
+            "language": "en",
+            "placement": { "mode": "controler", "distance_m": 0.9 },
+            "laser": 3,
+            "haptics": { "hover_us": -1, "enabled": false },
+            "conversion": { "delay_ms": 9000, "history": "off" },
+            "future_field": 1
+        }"#;
+        std::fs::write(&path, edited).unwrap();
+
+        let mut file = SettingsFile::new(&path);
+        let settings = file.load().unwrap_err().into_usable();
+        let mut expected = Settings::default();
+        expected.placement.distance_m = 0.9;
+        expected.haptics.enabled = false;
+        expected.conversion.delay_ms = Some(5000);
+        expected.conversion.history = HistoryMode::Off;
+        assert_eq!(settings, expected);
+
+        file.save(&settings).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), expected);
+        let copy = std::fs::read_to_string(d.join("config.backup.json")).unwrap();
+        assert_eq!(copy, edited);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn saving_makes_no_copy_of_a_missing_or_readable_file() {
         let d = temp_dir("readable");
         let path = d.join("config.json");
