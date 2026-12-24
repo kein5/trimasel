@@ -710,17 +710,18 @@ impl KeyboardController {
     /// Presses a key the engine did not use in the focused window.
     fn forward(&mut self, key: KeyStroke) {
         match self.sink.0.forward_key(key) {
-            Ok(()) => {
-                if key.key == Key::Enter {
-                    self.context.clear();
-                } else if key.key == Key::Space {
-                    self.remember(" ");
-                } else if let Key::Char(c) = key.key
-                    && !c.is_control()
-                {
-                    self.remember(c.encode_utf8(&mut [0; 4]));
+            Ok(()) => match key.key {
+                Key::Space => self.remember(" "),
+                Key::Char(c) if !c.is_control() => self.remember(c.encode_utf8(&mut [0; 4])),
+                Key::Backspace => {
+                    self.context.pop();
                 }
-            }
+                // Other text, or none, stands before the cursor now.
+                Key::Enter | Key::Tab | Key::Left | Key::Right | Key::Home | Key::End => {
+                    self.context.clear();
+                }
+                Key::Char(_) | Key::Delete | Key::Escape | Key::Up | Key::Down => {}
+            },
             Err(DeliveryError::Blocked { undelivered }) => {
                 self.undelivered.push_str(&undelivered);
                 self.problem = Some(DeliveryProblem::Blocked);
