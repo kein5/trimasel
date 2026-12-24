@@ -798,7 +798,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         Ok(step)
     }
 
-    /// Splits an English prefix off the token while typing (`githubno` ->
+    /// Splits a known English prefix off the token while typing (`githubno` ->
     /// `github` + `の`), so the engine composes only the Japanese part.
     fn after_typing(&mut self) -> EngineResult<()> {
         let Some(token) = self.token.as_ref() else {
@@ -812,7 +812,13 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             return Ok(());
         }
         let (first, second) = (&d.runs[0], &d.runs[1]);
-        if first.language != Language::English || second.language != Language::Japanese {
+        if first.language != Language::English
+            || second.language != Language::Japanese
+            || !classify::is_known_english(
+                &first.text,
+                &self.context(token.previous, Stage::Typing),
+            )
+        {
             return Ok(());
         }
         let after_hyphen = second.text.starts_with('-');
