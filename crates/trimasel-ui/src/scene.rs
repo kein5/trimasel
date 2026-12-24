@@ -669,6 +669,7 @@ impl Builder<'_> {
             if let KeyKind::Char { base: c, .. } = kind
                 && view.digits_select
                 && view.layer == Layer::Letters
+                && view.shift == ShiftState::Off
                 && let Some(n) = c.to_digit(10)
                 && (1..=STRIP_SLOTS as u32).contains(&n)
                 && (n as usize) <= view.candidates.len()

@@ -39,7 +39,7 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 
 - Layout: permanent number row (`1`–`0`, `-`, `BackSpace`), `q`–`p` with `[` `]`, `a`–`l` with `確定 / Enter`, `Shift` with `z`–`m` `,` `.` `?` `!`, and `記号`, `英 / あ`, `Space / 変換`, `←`, `→`, `取消`. The `記号` layer replaces the letter rows with all 32 ASCII symbols and keeps the number row (D5). Symbols are sent as ASCII keys; the engine decides their Japanese form (for example `[` becomes `「` in Mozc).
 - `Shift` is one-shot; two presses within 450 ms lock it until the next press.
-- While a conversion with a focused segment shows candidates, digit keys `1`–`7` pick the candidate in that strip slot (marked with a dot on the key). Otherwise digits type.
+- While a conversion with a focused segment shows candidates on the unshifted letter layer, digit keys `1`–`7` pick the candidate in that strip slot (marked with a dot on the key). With `Shift` on or on the `記号` layer, the top row types its shown character instead. Otherwise digits type.
 - The candidate strip shows up to 7 candidates of the engine's current page. `▼ 他の候補` opens a 3 x 5 grid over the keys with up to 15 candidates of the page.
 - Hover-lock: when the candidate list changes without your action (for example after Zenz rescoring) while a laser points at the strip, the grid, or `More`, the list on screen stays still for up to 1.5 s or until the laser leaves. Clicking a held candidate selects the candidate with the same text in the new list; if it is gone, the click only refreshes the list.
 - `英 / あ` sends `TransliterateHalfAscii` while composing. The two-way override with local learning belongs to M3's decision layer. Since 2026-12-09 the engine behind the keyboard is M3's `ModelessEngine`, which answers this action by switching the word between English and Japanese and learning the choice (Section 8).
@@ -275,7 +275,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 
 - 配列: 常設の数字行（`1`〜`0`、`-`、`BackSpace`）、`q`〜`p` と `[` `]`、`a`〜`l` と `確定 / Enter`、`Shift` と `z`〜`m` `,` `.` `?` `!`、そして `記号`、`英 / あ`、`Space / 変換`、`←`、`→`、`取消`。`記号` レイヤーは文字の行を ASCII 記号32種に置き換え、数字行は残します（D5）。記号は ASCII のキーとして送り、日本語での形はエンジンが決めます（例: Mozc では `[` が `「` になります）。
 - `Shift` は1回だけ有効です。450 ms 以内に2回押すと、次に押すまで固定されます。
-- 文節に焦点がある変換で候補が出ている間は、数字キー `1`〜`7` が候補バーの同じ番号の候補を選びます（キーに点で印が付きます）。それ以外では数字を入力します。
+- 文節に焦点がある変換で候補が出ていて、文字レイヤーで `Shift` がオフの間は、数字キー `1`〜`7` が候補バーの同じ番号の候補を選びます（キーに点で印が付きます）。`Shift` がオンのときや `記号` レイヤーでは、最上段のキーは表示どおりの文字を入力します。それ以外でも数字を入力します。
 - 候補バーにはエンジンの現在のページから最大7件を表示します。`▼ 他の候補` でキーの上に 3 x 5 のグリッドを開き、そのページの最大15件を表示します。
 - ホバーロック: レーザーが候補バー、グリッド、`他の候補` を指している間に、操作なしで候補が変わった場合（Zenz の再評価など）、画面上の候補を最大 1.5 秒、またはレーザーが離れるまで動かしません。固定中の候補を押すと、新しい候補一覧から同じ文字列の候補を選びます。見つからない場合は一覧を更新するだけです。
 - `英 / あ` は変換中に `TransliterateHalfAscii` を送ります。学習付きの双方向の切り替えは M3 の判定層の担当です。2026-12-09 以降、キーボードの後ろにあるエンジンは M3 の `ModelessEngine` で、この操作を受けると語を英語と日本語の間で切り替え、選択を学習します（8節）。

@@ -343,7 +343,8 @@ pub struct KeyboardView {
     pub preview: PreviewView,
     /// Candidates of the current page.
     pub candidates: Vec<CandidateView>,
-    /// `true` while digit keys pick candidates (conversion is active).
+    /// `true` while unshifted digit keys on the letter layer pick candidates
+    /// (conversion is active).
     pub digits_select: bool,
     /// The draft was kept when the keyboard was closed (D6).
     pub draft_kept: bool,
