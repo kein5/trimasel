@@ -415,3 +415,58 @@ fn word_underline_tracks_the_selected_half_during_hover_and_press() {
         }
     }
 }
+
+#[test]
+fn candidate_dots_hide_when_top_row_is_shifted_or_on_symbols() {
+    use trimasel_ui::{Item, ShiftState};
+
+    let layout = Layout::standard();
+    let theme = Theme::default();
+    let strings = Strings::japanese();
+    let mut view = sample(&layout, "preedit_segments");
+    assert!(view.digits_select);
+
+    let count_dots = |v: &KeyboardView| {
+        build_scene(&layout, v, &theme, &strings)
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    Item::Fill {
+                        rect,
+                        radius,
+                        color,
+                    } if rect.y >= layout.keys_area.y
+                        && (rect.w - 12.0).abs() < 1e-3
+                        && (rect.h - 12.0).abs() < 1e-3
+                        && (*radius - 6.0).abs() < 1e-3
+                        && *color == theme.focus
+                )
+            })
+            .count()
+    };
+
+    assert_eq!(count_dots(&view), 7);
+
+    for shift in [ShiftState::Once, ShiftState::Locked] {
+        view.shift = shift;
+        let scene = build_scene(&layout, &view, &theme, &strings);
+        assert_eq!(count_dots(&view), 0, "no dots under {shift:?}");
+        for (i, expected) in ['!', '@', '#', '$', '%', '^', '&'].into_iter().enumerate() {
+            let cap = layout.cap_rect(Target::Key(i));
+            assert!(
+                scene.items.iter().any(|item| matches!(
+                    item,
+                    Item::Text { rect, text, .. }
+                        if *rect == cap && text == &expected.to_string()
+                )),
+                "top-row key {i} shows {expected} under {shift:?}"
+            );
+        }
+    }
+
+    view.shift = ShiftState::Off;
+    view.layer = Layer::Symbols;
+    assert_eq!(count_dots(&view), 0, "no dots on symbols layer");
+}

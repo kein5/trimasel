@@ -724,6 +724,77 @@ fn number_keys_pick_candidates_while_converting() {
 }
 
 #[test]
+fn shifted_number_row_types_symbols_instead_of_picking_candidates() {
+    use trimasel_ui::ShiftState;
+
+    let mut rig = Rig::new();
+    let shift = rig.kind(KeyKind::Shift);
+    let symbols = rig.kind(KeyKind::Symbols);
+    let space = rig.kind(KeyKind::Space);
+    let clear = rig.kind(KeyKind::Clear);
+
+    // One-shot Shift turns `1`..`7` into `!`..`&`; pressing `#` types `#`
+    // and releases Shift instead of picking candidate 3.
+    rig.click(Hand::Right, rig.key('a'));
+    rig.click(Hand::Right, space);
+    assert!(rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, shift);
+    assert!(!rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, rig.key('3'));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("a0".into())));
+    assert_eq!(rig.preedit(), "#");
+    assert_eq!(
+        rig.calls().last(),
+        Some(&EngineCall::Key(KeyStroke::plain(Key::Char('#'))))
+    );
+    assert_eq!(rig.app.shown_view().unwrap().shift, ShiftState::Off);
+
+    // Turning Shift back off restores candidate selection on the number row.
+    rig.click(Hand::Right, clear);
+    rig.click(Hand::Right, rig.key('b'));
+    rig.click(Hand::Right, space);
+    rig.click(Hand::Right, shift);
+    assert!(!rig.app.shown_view().unwrap().digits_select);
+    rig.run_ms(500);
+    rig.click(Hand::Right, shift);
+    assert_eq!(rig.app.shown_view().unwrap().shift, ShiftState::Off);
+    assert!(rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, rig.key('2'));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("b1".into())));
+
+    // Caps Lock keeps typing symbols from the number row while converting.
+    rig.click(Hand::Right, rig.key('c'));
+    rig.click(Hand::Right, space);
+    rig.aim(Hand::Right, shift);
+    for _ in 0..2 {
+        rig.trigger(Hand::Right, 1.0);
+        rig.trigger(Hand::Right, 0.0);
+    }
+    assert_eq!(rig.app.shown_view().unwrap().shift, ShiftState::Locked);
+    assert!(!rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, rig.key('1'));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("c0".into())));
+    assert_eq!(rig.preedit(), "!");
+    assert_eq!(rig.app.shown_view().unwrap().shift, ShiftState::Locked);
+
+    // On the Symbols layer, the number row types digits and is not marked
+    // for candidate selection; returning to Letters restores it.
+    rig.click(Hand::Right, shift);
+    rig.click(Hand::Right, clear);
+    rig.click(Hand::Right, rig.key('d'));
+    rig.click(Hand::Right, space);
+    rig.click(Hand::Right, symbols);
+    assert!(!rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, symbols);
+    assert!(rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, symbols);
+    assert!(!rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, rig.key('2'));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("d0".into())));
+    assert_eq!(rig.preedit(), "2");
+}
+
+#[test]
 fn more_opens_the_grid_and_grid_cells_select() {
     let mut rig = Rig::new();
     rig.click(Hand::Right, rig.key('x'));
