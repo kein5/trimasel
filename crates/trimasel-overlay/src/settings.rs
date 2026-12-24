@@ -588,10 +588,64 @@ mod tests {
     }
 
     #[test]
+    fn saving_copies_a_file_with_parts_that_would_be_lost() {
+        let cases: [(&str, &[&str]); 5] = [
+            (
+                r#""font_familly": "Meiryo", "theme": "dark""#,
+                &[r#""font_familly", "theme""#],
+            ),
+            (r#""laser": { "smooth": false }"#, &[r#""laser.smooth""#]),
+            (r#""version": 2"#, &["file version 2"]),
+            // The language is wrong as well.
+            (
+                r#""font_familly": "Meiryo", "language": "en""#,
+                &["`en`", r#""font_familly""#],
+            ),
+            // Half of an emoji: only reading the unknown value finds it.
+            (r#""note": "\ud83d""#, &["not valid"]),
+        ];
+        for (i, (entries, reported)) in cases.into_iter().enumerate() {
+            let d = temp_dir(&format!("lost-{i}"));
+            std::fs::create_dir_all(&d).unwrap();
+            let path = d.join("config.json");
+            let edited = format!(
+                "\u{feff}{{ \"placement\": {{ \"mode\": \"head\", \"distance_m\": 0.9 }}, {entries} }}"
+            );
+            std::fs::write(&path, &edited).unwrap();
+
+            let mut file = SettingsFile::new(&path);
+            let (message, settings) = match file.load() {
+                Ok(settings) => (String::new(), settings),
+                Err(error) => (error.to_string(), error.into_usable()),
+            };
+            let mut expected = Settings::default();
+            expected.placement.mode = PlacementMode::Head;
+            expected.placement.distance_m = 0.9;
+            assert_eq!(settings, expected, "the rest of {entries} stays in effect");
+
+            file.save(&settings).unwrap();
+            file.save(&settings).unwrap();
+            assert_eq!(Settings::load(&path).unwrap(), expected);
+            let copy = std::fs::read_to_string(d.join("config.backup.json")).unwrap_or_default();
+            assert_eq!(copy, edited);
+            assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+            for part in reported {
+                assert!(message.contains(part), "{entries}: {message}");
+            }
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+    }
+
+    #[test]
     fn saving_makes_no_copy_of_a_missing_or_readable_file() {
         let d = temp_dir("readable");
         let path = d.join("config.json");
-        for _ in 0..2 {
+        // No file, the file saved in the first round, and an older one with
+        // fewer fields.
+        for older in [None, None, Some(r#"{ "version": 0, "laser": {} }"#)] {
+            if let Some(text) = older {
+                std::fs::write(&path, text).unwrap();
+            }
             let mut file = SettingsFile::new(&path);
             let settings = file.load().unwrap();
             file.save(&settings).unwrap();
