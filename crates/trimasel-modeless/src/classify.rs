@@ -981,6 +981,71 @@ mod tests {
     }
 
     #[test]
+    fn a_percentage_counts_as_one_number() {
+        for raw in [
+            "50%kurai",
+            "1.5%ijou",
+            "1,000%da",
+            "10-20%no",
+            "10%-20%no",
+            "ato20%de",
+            "80%kara90%made",
+            "50%made",
+            "50%kurai,kana",
+            "hai,50%kurai",
+        ] {
+            let d = final_of(raw, None);
+            assert_eq!(summary(&d), format!("ja:{raw}"));
+            assert_eq!(d.reason, Reason::Romaji, "{raw}");
+        }
+        for (raw, expected) in [
+            ("ok,50%kurai", "en:ok,|ja:50%kurai"),
+            ("50%kurai,ok", "ja:50%kurai,|en:ok"),
+            ("ashita,50%", "ja:ashita,|en:50%"),
+            ("ashita,50%-60%", "ja:ashita,|en:50%-60%"),
+            ("ashita,50%off", "ja:ashita,|en:50%off"),
+        ] {
+            assert_eq!(summary(&final_of(raw, None)), expected);
+        }
+        for raw in [
+            "50%",
+            "50%off",
+            "100%sure",
+            "100%OK",
+            "50%%kurai",
+            "%kurai",
+            "kurai%",
+            "a%b",
+            "sakura%no",
+            "hello%20world",
+            "user1%no",
+            "2024%20nen",
+            "50%/kurai",
+        ] {
+            assert_eq!(summary(&final_of(raw, None)), format!("en:{raw}"));
+        }
+        let typing = Context::new(Stage::Typing);
+        for (raw, expected) in [
+            ("50%", "en:50%"),
+            ("50%k", "ja:50%k"),
+            ("50%off", "en:50%off"),
+        ] {
+            assert_eq!(summary(&classify(raw, &typing)), expected);
+        }
+    }
+
+    #[test]
+    fn an_english_word_after_a_percentage_stays_english() {
+        for raw in ["100%safe", "100%done", "ashita50%off"] {
+            assert_eq!(summary(&final_of(raw, None)), format!("en:{raw}"));
+        }
+        // After other numbers the same letters may be a counter (`度ね`).
+        for raw in ["mou1done", "3sun", "80%kara1done"] {
+            assert_eq!(summary(&final_of(raw, None)), format!("ja:{raw}"));
+        }
+    }
+
+    #[test]
     fn punctuation_separates_numbers_from_other_parts() {
         for raw in [
             "3ji,ikou",
@@ -1043,6 +1108,7 @@ mod tests {
             ("ok,1,000en", "ok,1,000えん"),
             ("ok,1.5jikan.", "ok,1.5じかん。"),
             ("ok,10:30kara11:30made", "ok,10:30から11:30まで"),
+            ("ok,80%kara90%made", "ok,80%から90%まで"),
         ] {
             let shown: String = final_of(raw, None)
                 .runs
@@ -1175,6 +1241,8 @@ mod tests {
         assert_eq!(summary(&classify("trimaselde", &ctx)), "en:trimasel|ja:de");
         // ...but never tokens that do.
         assert_eq!(classify("keinde", &ctx).language, TokenLanguage::Japanese);
+        // A percentage has no counter that a learned word could take over.
+        assert_eq!(classify("50%en", &ctx).language, TokenLanguage::English);
         // Numbers do not weaken the learned choice or the learned word...
         assert_eq!(classify("ima3ji", &ctx).reason, Reason::Learned);
         assert_eq!(classify("kein3de", &ctx).language, TokenLanguage::English);
