@@ -425,10 +425,11 @@ fn split_at_digit(s: &str) -> (&str, &str) {
     s.split_at(s.find(|c: char| c.is_ascii_digit()).unwrap_or(s.len()))
 }
 
-/// Removes the whole or decimal number that `s` starts with. Commas are
-/// allowed in the integer part only, in groups of three digits.
+/// Removes the number that `s` starts with: a whole or decimal number, a
+/// time (`10:30`, `1:23:45`), or a ratio (`16:9`). Commas are allowed in a
+/// single integer part only, in groups of three digits.
 fn strip_number(s: &str) -> Option<&str> {
-    let rest = s.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',');
+    let mut rest = s.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',');
     let integer = &s[..s.len() - rest.len()];
     let valid = match integer.split_once(',') {
         Some((first, groups)) => {
@@ -436,13 +437,22 @@ fn strip_number(s: &str) -> Option<&str> {
         }
         None => !integer.is_empty(),
     };
-    let rest = match rest.strip_prefix('.') {
-        Some(fraction) if fraction.starts_with(|c: char| c.is_ascii_digit()) => {
-            fraction.trim_start_matches(|c: char| c.is_ascii_digit())
+    if !integer.contains(',') {
+        for _ in 0..2 {
+            rest = strip_marked_digits(rest, ':');
         }
-        _ => rest,
-    };
-    valid.then_some(rest)
+    }
+    valid.then_some(strip_marked_digits(rest, '.'))
+}
+
+/// Removes `mark` and the digits after it; `s` as it is without both.
+fn strip_marked_digits(s: &str, mark: char) -> &str {
+    match s.strip_prefix(mark) {
+        Some(digits) if digits.starts_with(|c: char| c.is_ascii_digit()) => {
+            digits.trim_start_matches(|c: char| c.is_ascii_digit())
+        }
+        _ => s,
+    }
 }
 
 /// Class of `word` in the lexicon; a word the user taught is English.
@@ -922,10 +932,16 @@ mod tests {
             assert_eq!(summary(&d), format!("ja:{raw}"));
             assert_eq!(d.reason, Reason::Romaji, "{raw}");
         }
-        assert_eq!(
-            summary(&final_of("ok,10:30kara", None)),
-            "en:ok,|ja:10:30kara"
-        );
+        for (raw, expected) in [
+            ("ok,10:30kara", "en:ok,|ja:10:30kara"),
+            ("10:30kara,ok", "ja:10:30kara,|en:ok"),
+            ("ashita,10:30", "ja:ashita,|en:10:30"),
+            ("ashita,10:30am", "ja:ashita,|en:10:30am"),
+            ("3ji,sakura-1:22", "ja:3ji,|en:sakura-1:22"),
+            ("ashita,10:30-11:30", "ja:ashita,|en:10:30-11:30"),
+        ] {
+            assert_eq!(summary(&final_of(raw, None)), expected);
+        }
         for raw in [
             "10:30",
             "10:30am",
@@ -941,6 +957,10 @@ mod tests {
             "1:1,000de",
             "localhost:8080",
             "main:10kara",
+            "sakura-1:8080",
+            "tokyo-server-1:443",
+            "discord-sakura-1:8080",
+            "ssh,sakura-1:22",
             "user1:30kara",
             "kara:10",
             "re:zero",
