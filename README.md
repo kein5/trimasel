@@ -73,12 +73,12 @@ Follow [M6 packaging](docs/m6-beta-packaging.md#2-windows-package) to create a Z
 
 | Measure | Correct cases | Rate |
 | --- | ---: | ---: |
-| All cases | 362 / 366 | **98.9%** |
-| English words recognized | 159 / 161 | **98.8%** |
+| All cases | 373 / 377 | **98.9%** |
+| English words recognized | 164 / 166 | **98.8%** |
 | Ambiguous short words | 36 / 38 | **94.7%** |
 | Mixed words split exactly | 22 / 24 | **91.7%** |
 
-[Recorded M3 evaluation](docs/m3-modeless-romaji.md#7-evaluation-suite) · 2026-12-01 · Linux x86_64 · Rust 1.100.0.
+[Recorded M3 evaluation](docs/m3-modeless-romaji.md#7-evaluation-suite) · 2026-12-24 · Linux x86_64 · Rust 1.100.1.
 
 The deterministic tests written while tuning the classifier help catch regressions. Their scores can't predict accuracy in everyday chat. For example, TRIMASEL converts `hi` at the start of a message to `ひ`.
 
@@ -179,12 +179,12 @@ ZIPを作るときは[M6のパッケージ手順](docs/m6-beta-packaging.md#日�
 
 | 評価項目 | 正解数 / 件数 | 正解率 |
 | --- | ---: | ---: |
-| 全体 | 362 / 366 | **98.9%** |
-| 英単語を英語と判定 | 159 / 161 | **98.8%** |
+| 全体 | 373 / 377 | **98.9%** |
+| 英単語を英語と判定 | 164 / 166 | **98.8%** |
 | 判定が難しい短い語 | 36 / 38 | **94.7%** |
 | 日英混在の語を正しく分割 | 22 / 24 | **91.7%** |
 
-[M3の評価記録](docs/m3-modeless-romaji.md#7-評価スイート) · 2026-12-01 · Linux x86_64 · Rust 1.100.0。
+[M3の評価記録](docs/m3-modeless-romaji.md#7-評価スイート) · 2026-12-24 · Linux x86_64 · Rust 1.100.1。
 
 判定処理の調整に使った固定のテストケースで変更による精度の低下を調べています。この結果から日常のチャットでの正解率は分かりません。例えば文頭の`hi`は`ひ`と判定されます。
 

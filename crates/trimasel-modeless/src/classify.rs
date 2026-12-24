@@ -255,31 +255,17 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     if ctx.hint == FieldHint::AsciiPreferred {
         return Decision::whole(raw, Language::English, Reason::FieldHint);
     }
+    if reads_with_numbers(core, ctx) {
+        return Decision::whole(raw, Language::Japanese, Reason::Romaji);
+    }
     if let Some(s) = syntax::detect(core) {
         return Decision::whole(raw, Language::English, Reason::Syntax(s));
     }
-    let has_upper = core.chars().any(|c| c.is_ascii_uppercase());
     if core.starts_with(|c: char| c.is_ascii_digit()) {
-        // A number followed by romaji is a Japanese counter (`3ji`, `100en`).
-        let rest = core.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',');
-        let number = &core[..core.len() - rest.len()];
-        let valid_groups = number.split_once(',').is_none_or(|(first, groups)| {
-            first.len() <= 3 && groups.split(',').all(|group| group.len() == 3)
-        });
-        let rest = match rest.strip_prefix('.') {
-            Some(fraction) if fraction.starts_with(|c: char| c.is_ascii_digit()) => {
-                fraction.trim_start_matches(|c: char| c.is_ascii_digit())
-            }
-            _ => rest,
-        };
-        let completion = completion_for(ctx.stage);
-        return if valid_groups && !has_upper && romaji::read(rest, completion).is_some() {
-            Decision::whole(raw, Language::Japanese, Reason::Romaji)
-        } else {
-            Decision::whole(raw, Language::English, Reason::NotRomaji)
-        };
+        return Decision::whole(raw, Language::English, Reason::NotRomaji);
     }
 
+    let has_upper = core.chars().any(|c| c.is_ascii_uppercase());
     let chars: Vec<char> = core.chars().collect();
     let mut spans: Vec<(usize, usize, Language)> = Vec::new();
     let mut english_reason = None;
@@ -347,6 +333,68 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
         runs,
         reason,
     }
+}
+
+/// `true` when `core` is Japanese text with numbers in it (`3ji`,
+/// `ashita9jini`, `10ji20pun`): all the letters read as natural romaji and
+/// some of them follow the last number. An English word (`one2one`) or a
+/// single letter (`e2e`, `i18n`) before a number marks a name or a term.
+fn reads_with_numbers(core: &str, ctx: &Context<'_>) -> bool {
+    let may_precede_number = |letters: &str| {
+        let word = letters.trim_matches(['-', 'ー']);
+        word.len() != 1
+            && lex_class(word, ctx) != Some(LexClass::English)
+            && romaji::read(letters, Completion::Complete).is_some()
+    };
+    let mut rest = core;
+    loop {
+        let (letters, number) = split_at_digit(rest);
+        if number.is_empty() {
+            return rest.len() < core.len()
+                && letters.contains(|c: char| c.is_ascii_alphabetic())
+                && romaji::read(letters, completion_for(ctx.stage)).is_some();
+        }
+        if !letters.is_empty() && !may_precede_number(letters) {
+            return false;
+        }
+        let Some(after) = strip_number(number) else {
+            return false;
+        };
+        rest = after;
+    }
+}
+
+fn split_at_digit(s: &str) -> (&str, &str) {
+    s.split_at(s.find(|c: char| c.is_ascii_digit()).unwrap_or(s.len()))
+}
+
+/// Removes the whole or decimal number that `s` starts with. Commas are
+/// allowed in the integer part only, in groups of three digits.
+fn strip_number(s: &str) -> Option<&str> {
+    let rest = s.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',');
+    let integer = &s[..s.len() - rest.len()];
+    let valid = match integer.split_once(',') {
+        Some((first, groups)) => {
+            first.len() <= 3 && groups.split(',').all(|group| group.len() == 3)
+        }
+        None => !integer.is_empty(),
+    };
+    let rest = match rest.strip_prefix('.') {
+        Some(fraction) if fraction.starts_with(|c: char| c.is_ascii_digit()) => {
+            fraction.trim_start_matches(|c: char| c.is_ascii_digit())
+        }
+        _ => rest,
+    };
+    valid.then_some(rest)
+}
+
+/// Class of `word` in the lexicon; a word the user taught is English.
+fn lex_class(word: &str, ctx: &Context<'_>) -> Option<LexClass> {
+    ctx.lexicon.get(word).or_else(|| {
+        ctx.preferences
+            .is_english_word(word)
+            .then_some(LexClass::English)
+    })
 }
 
 fn completion_for(stage: Stage) -> Completion {
@@ -438,18 +486,11 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
             reason,
         }]
     };
-    let lookup = |word: &str| -> Option<LexClass> {
-        ctx.lexicon.get(word).or_else(|| {
-            ctx.preferences
-                .is_english_word(word)
-                .then_some(LexClass::English)
-        })
-    };
     if natural(0, n) {
         // Letters that read as natural romaji are never split: Japanese,
         // unless the whole piece is an English word.
         let word: String = lower.iter().collect();
-        return match lookup(&word) {
+        return match lex_class(&word, ctx) {
             Some(LexClass::English) => whole(Language::English, Reason::Lexicon),
             Some(LexClass::Ambiguous) if piece.previous == Some(Language::English) => {
                 whole(Language::English, Reason::PreviousEnglish)
@@ -503,7 +544,7 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
                 }
                 if j - i <= MAX_WORD && lower[i..j].iter().all(char::is_ascii_lowercase) {
                     let word: String = lower[i..j].iter().collect();
-                    match lookup(&word) {
+                    match lex_class(&word, ctx) {
                         Some(LexClass::English) => relax(
                             j,
                             STATE_ENGLISH,
