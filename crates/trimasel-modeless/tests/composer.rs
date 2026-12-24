@@ -171,6 +171,8 @@ fn urls_identifiers_uppercase_and_numbers_stay_ascii() {
         "1,234.56en",
         "ashita9jini",
         "10ji20pun",
+        "3ji,ikou",
+        "hai.3ji",
     ] {
         let (mut c, engine) = composer();
         let (_, st) = type_keys(&mut c, input);
@@ -407,6 +409,43 @@ fn backspace_removes_a_romaji_unit_after_a_number() {
             .any(|candidate| candidate.text == "3ji")
     );
     assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "3");
+}
+
+#[test]
+fn a_number_after_punctuation_is_edited_and_converted_like_other_parts() {
+    let (mut c, engine) = composer();
+    let (_, st) = type_keys(&mut c, "ok,3ji");
+    assert_eq!(st.language, Some(TokenLanguage::Mixed));
+    assert_eq!(st.preedit.text(), "ok,3じ");
+    let st = press(&mut c, Key::Space);
+    assert_eq!(st.committed, None);
+    assert_eq!(st.preedit.segments[0].text, "ok,");
+    assert_eq!(
+        engine.log.lock().unwrap().actions.last(),
+        Some(&trimasel_conversion::EngineAction::Convert)
+    );
+
+    // Like other English before Japanese, `ok,` is split off while typing.
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "ok,3jini");
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+    assert_eq!(st.preedit.segments[0].text, "ok,");
+    let st = type_keys(&mut c, "\n").1;
+    assert!(st.committed.is_some_and(|text| text.starts_with("ok,3")));
+
+    for (raw, expected) in [
+        ("3ji,iko", "3ji,i"),
+        ("3ji,", "3ji"),
+        ("hai,3ji", "hai,3"),
+        ("10ji,2", "10ji,"),
+    ] {
+        let (mut c, _) = composer();
+        type_keys(&mut c, raw);
+        let st = press(&mut c, Key::Backspace);
+        let typed = type_keys(&mut composer().0, expected).1;
+        assert_eq!(st.preedit.text(), typed.preedit.text(), "{raw}");
+        assert_eq!(st.language, typed.language, "{raw}");
+    }
 }
 
 #[test]

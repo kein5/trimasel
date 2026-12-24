@@ -730,6 +730,10 @@ mod tests {
             summary(&final_of("githubno", Some(Language::English))),
             "en:github|ja:no"
         );
+        assert_eq!(
+            summary(&final_of("hai,no", Some(Language::English))),
+            "ja:hai,no"
+        );
     }
 
     #[test]
@@ -810,6 +814,78 @@ mod tests {
             classify("ashita9j", &typing).language,
             TokenLanguage::Japanese
         );
+    }
+
+    #[test]
+    fn punctuation_separates_numbers_from_other_parts() {
+        for raw in [
+            "3ji,ikou",
+            "3ji.ikou",
+            "3ji!ikou",
+            "3ji、ikou",
+            "hai,3ji",
+            "hai.3ji",
+            "10ji,20pun",
+            "ashita9jini,ikou",
+            "hai,ashita9jini",
+            "1,000en,kudasai",
+            "hai,1,000en",
+            "1.5jikan?nagai",
+            "hai,ikou,3ji",
+        ] {
+            assert_eq!(summary(&final_of(raw, None)), format!("ja:{raw}"));
+        }
+        for (raw, expected) in [
+            ("ok,3ji", "en:ok,|ja:3ji"),
+            ("ok,ashita9jini", "en:ok,|ja:ashita9jini"),
+            ("3ji,ok", "ja:3ji,|en:ok"),
+            ("3ji。ok", "ja:3ji。|en:ok"),
+            ("3ji,githubde", "ja:3ji,|en:github|ja:de"),
+            ("3ji,user123", "ja:3ji,|en:user123"),
+            ("3ji,@sakuranbo", "ja:3ji,|en:@sakuranbo"),
+            ("3ji,1,00enkudasai", "ja:3ji,|en:1,00enkudasai"),
+            ("3ji,20", "ja:3ji,|en:20"),
+            ("hai,3", "ja:hai,|en:3"),
+        ] {
+            assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
+        }
+        // A period may also start a file extension or a host name, so every
+        // part has to be Japanese.
+        for raw in [
+            "1nen.pdf",
+            "3sai.txt",
+            "neko.mp3",
+            "3ji.ok",
+            "3ji.de",
+            "3ji,1nen.pdf",
+            "3ji@example.com",
+            "@neko,3ji",
+        ] {
+            assert_eq!(summary(&final_of(raw, None)), format!("en:{raw}"));
+        }
+        // Letters may still become kana only at the end of the token.
+        let typing = Context::new(Stage::Typing);
+        assert_eq!(summary(&classify("3ji,ik", &typing)), "ja:3ji,ik");
+        assert_eq!(summary(&classify("hai,3j", &typing)), "ja:hai,3j");
+        assert_eq!(summary(&classify("3j,ikou", &typing)), "en:3j,ikou");
+        assert_eq!(summary(&classify("1nen.pd", &typing)), "en:1nen.pd");
+    }
+
+    #[test]
+    fn mixed_preview_reads_the_letters_around_numbers() {
+        for (raw, expected) in [
+            ("ok,3ji", "ok,3じ"),
+            ("ok,ashita9jini,ikou", "ok,あした9じに、いこう"),
+            ("ok,1,000en", "ok,1,000えん"),
+            ("ok,1.5jikan.", "ok,1.5じかん。"),
+        ] {
+            let shown: String = final_of(raw, None)
+                .runs
+                .iter()
+                .map(|r| display_text(r, Stage::Final))
+                .collect();
+            assert_eq!(shown, expected, "{raw}");
+        }
     }
 
     #[test]
