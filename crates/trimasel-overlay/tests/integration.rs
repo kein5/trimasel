@@ -550,9 +550,9 @@ fn conversion_forgets_text_that_was_refused_and_dropped() {
     assert_eq!(told_context(&mut w), "のhe");
 
     // Text that arrives in the end stays.
-    refuse(&mut w, SinkMode::Block, " ok ", " ok ");
+    refuse(&mut w, SinkMode::Block, "ok ", "ok ");
     w.click(send_again);
-    assert_eq!(told_context(&mut w), "のhe ok ");
+    assert_eq!(told_context(&mut w), "のheok ");
 }
 
 #[test]

@@ -65,6 +65,16 @@ pub trait ConversionEngine: Send {
         Ok(())
     }
 
+    /// Tells the engine that `text`, the end of what it committed, never
+    /// reached the target field and will not be sent again. Conversion
+    /// backends ignore it (the default). The no-mode-switch layer above a
+    /// backend takes the text out of its record of the text before the
+    /// cursor. As with [`key_delivered`](Self::key_delivered), a caller
+    /// that reports the field's real text does not call it.
+    fn text_discarded(&mut self, _session: SessionHandle, _text: &str) -> EngineResult<()> {
+        Ok(())
+    }
+
     /// Sends one key stroke.
     fn send_key(&mut self, session: SessionHandle, key: KeyStroke)
     -> EngineResult<ConversionState>;

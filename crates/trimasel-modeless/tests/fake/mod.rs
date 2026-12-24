@@ -48,6 +48,7 @@ pub struct FakeEngine {
     pub up: Arc<AtomicBool>,
     pub async_delay: Option<AsyncDelay>,
     pub allow_start: Arc<AtomicBool>,
+    pub refuse_delete: Arc<AtomicBool>,
     sessions: Arc<Mutex<HashMap<u64, Session>>>,
     next: Arc<Mutex<u64>>,
 }
@@ -59,6 +60,7 @@ impl Default for FakeEngine {
             log: Arc::default(),
             up: Arc::new(AtomicBool::new(true)),
             allow_start: Arc::new(AtomicBool::new(true)),
+            refuse_delete: Arc::default(),
             sessions: Arc::default(),
             next: Arc::default(),
         }
@@ -122,6 +124,10 @@ pub fn kana(keys: &str) -> String {
 }
 
 impl FakeEngine {
+    pub fn open_sessions(&self) -> usize {
+        self.sessions.lock().unwrap().len()
+    }
+
     fn check(&self) -> EngineResult<()> {
         if self.up.load(Ordering::SeqCst) {
             Ok(())
@@ -248,6 +254,9 @@ impl ConversionEngine for FakeEngine {
     }
     fn delete_session(&mut self, h: SessionHandle) -> EngineResult<()> {
         self.check()?;
+        if self.refuse_delete.load(Ordering::SeqCst) {
+            return Err(EngineError::Rejected("cannot delete".into()));
+        }
         self.sessions.lock().unwrap().remove(&h.0);
         Ok(())
     }
