@@ -95,6 +95,8 @@ struct Session {
     context: Option<Context>,
     /// Callback requested by the last output, and when it is due.
     pending: Option<(SessionCommand, Instant)>,
+    /// The server holds text that is not committed yet.
+    composing: bool,
 }
 
 #[derive(Debug)]
@@ -349,8 +351,77 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
             let delay = Duration::from_millis(u64::from(cb.delay_millisec.unwrap_or(0)));
             Some((command, Instant::now() + delay))
         });
-        self.session(handle)?.pending = pending;
+        let session = self.session(handle)?;
+        session.pending = pending;
+        session.composing = !state.preedit.segments.is_empty();
         Ok(state)
+    }
+
+    /// Sends a key or command of a session.
+    ///
+    /// Mozc drops a session nobody used for an hour and refuses its next
+    /// request. A new server session then takes its place and gets the
+    /// request, unless that would hide the loss of a composition.
+    fn request(
+        &mut self,
+        handle: SessionHandle,
+        mut input: Input,
+    ) -> EngineResult<ConversionState> {
+        let mut result = self.call(&input);
+        if matches!(result, Err(EngineError::Rejected(_))) {
+            use session_command::CommandType as C;
+            let discards = input
+                .command
+                .as_ref()
+                .is_some_and(|c| matches!(c.r#type(), C::Revert | C::ResetContext));
+            if discards || !self.session(handle)?.composing {
+                let id = self.new_server_session()?;
+                self.session(handle)?.id = id;
+                input.id = Some(id);
+                result = self.call(&input);
+            }
+        }
+        self.finish(handle, result?)
+    }
+
+    /// Creates a session on the server, in Hiragana mode.
+    fn new_server_session(&mut self) -> EngineResult<u64> {
+        let out = self.call(&Input {
+            r#type: input::CommandType::CreateSession as i32,
+            ..Input::default()
+        })?;
+        let id = out
+            .id
+            .ok_or_else(|| EngineError::Protocol("CREATE_SESSION returned no id".into()))?;
+        if self.sessions.values().any(|session| session.id == id) {
+            return Err(EngineError::Protocol(
+                "CREATE_SESSION returned an id already in use".into(),
+            ));
+        }
+        let mut on = Self::command(session_command::CommandType::TurnOnIme);
+        on.composition_mode = Some(CompositionMode::Hiragana as i32);
+        let turned_on = self.call(&Input {
+            r#type: input::CommandType::SendCommand as i32,
+            id: Some(id),
+            command: Some(on),
+            ..Input::default()
+        });
+        if let Err(e) = turned_on {
+            if !e.is_backend_failure() {
+                let _ = self.delete_server_session(id);
+            }
+            return Err(e);
+        }
+        Ok(id)
+    }
+
+    fn delete_server_session(&mut self, id: u64) -> EngineResult<()> {
+        self.call(&Input {
+            r#type: input::CommandType::DeleteSession as i32,
+            id: Some(id),
+            ..Input::default()
+        })?;
+        Ok(())
     }
 
     fn send_key_event(
@@ -360,8 +431,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
     ) -> EngineResult<ConversionState> {
         let mut input = self.session_input(handle, input::CommandType::SendKey)?;
         input.key = Some(key);
-        let out = self.call(&input)?;
-        self.finish(handle, out)
+        self.request(handle, input)
     }
 
     fn send_command(
@@ -371,8 +441,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
     ) -> EngineResult<ConversionState> {
         let mut input = self.session_input(handle, input::CommandType::SendCommand)?;
         input.command = Some(command);
-        let out = self.call(&input)?;
-        self.finish(handle, out)
+        self.request(handle, input)
     }
 
     fn command(kind: session_command::CommandType) -> SessionCommand {
@@ -518,18 +587,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
     }
 
     fn create_session(&mut self) -> EngineResult<SessionHandle> {
-        let out = self.call(&Input {
-            r#type: input::CommandType::CreateSession as i32,
-            ..Input::default()
-        })?;
-        let id = out
-            .id
-            .ok_or_else(|| EngineError::Protocol("CREATE_SESSION returned no id".into()))?;
-        if self.sessions.values().any(|session| session.id == id) {
-            return Err(EngineError::Protocol(
-                "CREATE_SESSION returned an id already in use".into(),
-            ));
-        }
+        let id = self.new_server_session()?;
         self.next_handle += 1;
         let handle = SessionHandle(self.next_handle);
         self.sessions.insert(
@@ -538,18 +596,9 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
                 id,
                 context: None,
                 pending: None,
+                composing: false,
             },
         );
-        let mut on = Self::command(session_command::CommandType::TurnOnIme);
-        on.composition_mode = Some(CompositionMode::Hiragana as i32);
-        if let Err(e) = self.send_command(handle, on) {
-            if e.is_backend_failure() {
-                self.sessions.remove(&handle.0);
-            } else {
-                let _ = self.delete_session(handle);
-            }
-            return Err(e);
-        }
         Ok(handle)
     }
 
@@ -559,12 +608,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
             .remove(&handle.0)
             .ok_or(EngineError::UnknownSession(handle))?
             .id;
-        self.call(&Input {
-            r#type: input::CommandType::DeleteSession as i32,
-            id: Some(id),
-            ..Input::default()
-        })?;
-        Ok(())
+        self.delete_server_session(id)
     }
 
     fn set_context(

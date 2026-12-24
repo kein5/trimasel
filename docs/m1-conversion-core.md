@@ -27,6 +27,8 @@ Environment of the server: variables starting with `LLAMA_`, `MOZC_ZENZ_`, or `T
 
 When the server exits or stops answering, the backend ends the whole job (V3 decision 5) and `ResilientEngine` switches to direct ASCII input. By default it retries after 0.25 s, 1 s, and 4 s, then waits for a manual restart. A failure shows at the next request. If a request fails within 10 seconds after a restart, that restart counts as a failed attempt, so a server that fails at every key is not restarted forever. A failure after that starts the count from zero. If the clock cannot represent the next retry time with a custom delay, the engine stays in ASCII mode until a manual restart. A key typed while the server is down is committed as typed and never dropped.
 
+Mozc drops a session that gets no key or command for an hour and refuses its next request (read in `src/session/session_handler.cc` of `kein5/mozkey` at `5381ecda`). If no word is being composed, the backend opens a new session with the same context and sends the key again, so no typed character is lost. An unfinished word is gone with its session, so the backend reports an error until the word is discarded (`Revert` or `ResetContext`). Discarding it opens a new session, too.
+
 ## 3. Build and test
 
 Requirements on your PC: Windows 10 or later x64, Rust as specified in [mise.toml](../mise.toml) ([setup](../README.md#build-from-source)), and the MSVC linker (the V2 portable MSVC 14.44 setup works; run its `setup_x64.bat` first).
@@ -125,6 +127,8 @@ Versions newer than the rule allowed at resolution time were pinned back: `bytes
 サーバーの環境変数: `LLAMA_`、`MOZC_ZENZ_`、`TRIMASEL_MOZC_` で始まる変数を取り除いてから、`TRIMASEL_MOZC_PROFILE_DIR` と `MOZC_ZENZ_THREADS=2`（V3 の判断2）を設定します。サーバーは既定では通常の優先度で動きます。`MozcBackendConfig::below_normal_priority` を有効にすると通常より低い優先度で起動します。
 
 サーバーが終了したり応答しなくなったりすると、バックエンドはジョブ全体を終了させ（V3 の判断5）、`ResilientEngine` は ASCII の直接入力に切り替えます。既定では0.25秒、1秒、4秒の間隔で再起動を試み、それでも失敗した場合は手動の再起動を待ちます。サーバーの失敗には、次に要求を送ったときに気づきます。再起動から10秒以内の要求が失敗したときは、その再起動を失敗として数えます。キーを受けるたびに落ちるサーバーを際限なく再起動しないためです。10秒たったあとの失敗では、回数を最初から数え直します。待ち時間を変更して次の再起動時刻が時計で表せる範囲を超えた場合も、手動で再起動するまで ASCII の直接入力を続けます。サーバーが止まっている間に打ったキーは、打ったとおりに確定され、捨てられることはありません。
+
+Mozc は、キーや操作が1時間届かなかったセッションを破棄し、次の要求を拒みます（`kein5/mozkey` の `5381ecda` にある `src/session/session_handler.cc` で確認）。入力中の語がなければ、バックエンドは同じ文脈で新しいセッションを開き、同じキーを送り直します。このため打った文字は失われません。入力中の語はセッションと一緒に消えているので、その語を破棄する（`Revert` または `ResetContext`）まで、バックエンドはエラーを返します。破棄したときも新しいセッションを開きます。
 
 ## 3. ビルドと試験
 
