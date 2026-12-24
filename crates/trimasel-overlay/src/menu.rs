@@ -34,8 +34,8 @@ pub enum ModelStatus {
     /// A file is in the model folder, but its size or SHA-256 does not
     /// match, so it is not used. The message is a technical detail.
     Invalid(String),
-    /// The last download failed. The message is a technical detail shown
-    /// below the explanation.
+    /// The last download or file check failed. The message is a technical
+    /// detail shown below the explanation.
     Failed(String),
 }
 
@@ -177,6 +177,8 @@ pub struct MenuText {
     pub model_added_title: &'static str,
     pub model_failed_title: &'static str,
     pub model_failed_lines: &'static [&'static str],
+    pub model_check_failed_title: &'static str,
+    pub model_check_failed_lines: &'static [&'static str],
     pub model_not_found_title: &'static str,
     pub model_not_found_lines: &'static [&'static str],
     pub model_invalid_title: &'static str,
@@ -278,8 +280,14 @@ impl MenuText {
             model_added_title: "Zenzモデルを入れました",
             model_failed_title: "Zenzモデルを入れられませんでした",
             model_failed_lines: &[
-                "途中まで取得したファイルは削除しました。日本語入力はそのまま使えます。",
-                "ネットワークを確かめてから、もう一度試してください。",
+                "モデルは使えませんが、日本語入力はそのまま使えます。",
+                "ネットワークと空き容量を確かめてから、もう一度試してください。",
+            ],
+            model_check_failed_title: "ファイルを確認できませんでした",
+            model_check_failed_lines: &[
+                "下のフォルダーのファイルを読み書きできませんでした。日本語入力はそのまま使えます。",
+                "ファイルのコピー中やほかのアプリで使用中のときは、終わってからもう一度試してください。",
+                "モデルのファイルは、下のフォルダーに直接置いてください。",
             ],
             model_not_found_title: "ファイルが見つかりませんでした",
             model_not_found_lines: &[
@@ -389,8 +397,16 @@ impl MenuText {
             model_added_title: "The Zenz model was added",
             model_failed_title: "The Zenz model could not be added",
             model_failed_lines: &[
-                "The partly downloaded file was deleted. Japanese input works without it.",
-                "Check your network, then try again.",
+                "The model is not in use. Japanese input works without it.",
+                "Check your network and free disk space, then try again.",
+            ],
+            model_check_failed_title: "The file could not be checked",
+            model_check_failed_lines: &[
+                "Files in the folder below could not be read or written. Japanese input works \
+                 without them.",
+                "If a file is being copied or is open in another app, wait until that is \
+                 finished, then try again.",
+                "Put the model file directly into the folder below.",
             ],
             model_not_found_title: "The file was not found",
             model_not_found_lines: &[
@@ -670,6 +686,17 @@ impl Menu {
                     format!("{}{detail}", t.detail),
                 ];
                 self.notice(t.model_invalid_title, t.model_invalid_lines, &extra);
+            }
+            ModelStatus::Failed(detail) if file_check => {
+                let extra = [
+                    format!("{}{}", t.model_location, self.services.model_folder()),
+                    format!("{}{detail}", t.detail),
+                ];
+                self.notice(
+                    t.model_check_failed_title,
+                    t.model_check_failed_lines,
+                    &extra,
+                );
             }
             ModelStatus::Failed(detail) => {
                 let detail = format!("{}{detail}", t.detail);
@@ -1707,6 +1734,7 @@ mod tests {
                 t.remove_explanation,
                 t.blocked_lines,
                 t.model_failed_lines,
+                t.model_check_failed_lines,
             ] {
                 assert!(!lines.is_empty());
             }
