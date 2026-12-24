@@ -844,8 +844,9 @@ fn join_hyphenated_english(
 
 /// Text for showing a run while the token is mixed: Japanese runs as
 /// hiragana (sentence punctuation as Japanese punctuation, numbers as
-/// typed), English runs as typed. The run may end in letters that are no kana
-/// yet (`k`): they stay as typed, but [`Stage::Final`] turns an `n` into `ん`.
+/// typed), English runs as typed. Pending letters that do not form kana
+/// yet (`k`) stay as typed without reverting the kana before them, while
+/// [`Stage::Final`] and punctuation turn a trailing `n` into `ん`.
 pub fn display_text(run: &Run, stage: Stage) -> String {
     if run.language == Language::English {
         return run.text.clone();
@@ -864,7 +865,7 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
             Completion::Complete
         };
         let reading = romaji::read(core, completion).or_else(|| {
-            (last && trail.is_empty())
+            (completion == Completion::Complete)
                 .then(|| romaji::read(core, Completion::AllowPending))
                 .flatten()
         });
@@ -1719,5 +1720,54 @@ mod tests {
             language: Language::Japanese,
         };
         assert_eq!(display_text(&run, Stage::Final), "そう、でも");
+    }
+
+    #[test]
+    fn mixed_preview_keeps_kana_before_pending_letters_and_punctuation() {
+        let typing = Context::new(Stage::Typing);
+        for (raw, expected) in [
+            ("kyouhagithubsorekak!", "きょうはgithubそれかk！"),
+            ("kyouhagithubsorekak.", "きょうはgithubそれかk。"),
+            ("kyouhagithubsorekak?", "きょうはgithubそれかk？"),
+            ("kyouhagithubsorekak,", "きょうはgithubそれかk、"),
+            ("kyouhagithubsorekak~", "きょうはgithubそれかk～"),
+            ("kyouhagithubsorekk!", "きょうはgithubそれっk！"),
+            ("kyouhagithubsoreky!", "きょうはgithubそれky！"),
+            ("kyouhagithubsoretc!", "きょうはgithubそれtc！"),
+            ("kyouhagithubharow!", "きょうはgithubはろw！"),
+            ("kyouhagithubharowi!", "きょうはgithubはろうぃ！"),
+            ("ok,3jik!", "ok,3じk！"),
+            ("kyouhagithubsorekak)", "きょうはgithubそれかk)"),
+            ("kyouhagithubsorekak」", "きょうはgithubそれかk」"),
+            ("kyouhagithubsorekak!）", "きょうはgithubそれかk！）"),
+            ("「githubsorekak」", "「githubそれかk」"),
+            // A trailing `n` before punctuation still turns into `ん`.
+            ("kyouhagithubsoren!", "きょうはgithubそれん！"),
+            ("kyouhagithubsoren)", "きょうはgithubそれん)"),
+            ("kyouhagithubsorekak", "きょうはgithubそれかk"),
+        ] {
+            let d = classify(raw, &typing);
+            assert_eq!(d.language, TokenLanguage::Mixed, "{raw}");
+            for stage in [Stage::Typing, Stage::Final] {
+                let shown: String = d.runs.iter().map(|r| display_text(r, stage)).collect();
+                assert_eq!(shown, expected, "{raw} ({stage:?})");
+            }
+        }
+        // Without trailing punctuation, `n` stays pending while typing and
+        // becomes `ん` at `Stage::Final`.
+        let d = classify("kyouhagithubsoren", &typing);
+        assert_eq!(d.language, TokenLanguage::Mixed);
+        let typing_text: String = d
+            .runs
+            .iter()
+            .map(|r| display_text(r, Stage::Typing))
+            .collect();
+        let final_text: String = d
+            .runs
+            .iter()
+            .map(|r| display_text(r, Stage::Final))
+            .collect();
+        assert_eq!(typing_text, "きょうはgithubそれn");
+        assert_eq!(final_text, "きょうはgithubそれん");
     }
 }

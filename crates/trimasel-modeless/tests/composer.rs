@@ -1503,3 +1503,68 @@ fn parenthesized_percentages_and_times_keep_preceding_japanese() {
         assert_eq!(committed, typed, "commit {typed}");
     }
 }
+
+#[test]
+fn mixed_preview_keeps_kana_when_punctuation_follows_a_pending_letter() {
+    for (typed, expected_preedit, expected_mixed) in [
+        (
+            "kyouhagithubsorekak!",
+            "きょうはgithubそれかk！",
+            "きょうはgithubそれかk！",
+        ),
+        (
+            "kyouhagithubsorekak)",
+            "きょうはgithubそれかk)",
+            "きょうはgithubそれかk)",
+        ),
+        (
+            "kyouhagithubsorekak」",
+            "きょうはgithubそれかk」",
+            "きょうはgithubそれかk」",
+        ),
+        (
+            "kyouhagithubsorekak~",
+            "きょうはgithubそれかk～",
+            "きょうはgithubそれかk～",
+        ),
+        (
+            "kyouhagithubsoren!",
+            "きょうはgithubそれん！",
+            "きょうはgithubそれん！",
+        ),
+        (
+            "kyouhagithubsoren",
+            "きょうはgithubそれn",
+            "きょうはgithubそれん",
+        ),
+    ] {
+        let (mut c, _) = composer();
+        let (_, st) = type_keys(&mut c, typed);
+        assert_eq!(st.language, Some(TokenLanguage::Mixed), "{typed}");
+        assert_eq!(st.preedit.text(), expected_preedit, "preedit {typed}");
+        assert_eq!(st.candidates[0].id, ViewCandidateId::Mixed, "{typed}");
+        assert_eq!(
+            st.candidates[0].text, expected_mixed,
+            "mixed candidate {typed}"
+        );
+        let committed = c
+            .select(ViewCandidateId::Mixed)
+            .unwrap()
+            .committed
+            .unwrap_or_default();
+        assert_eq!(committed, expected_mixed, "select mixed {typed}");
+    }
+
+    // Backspace steps back cleanly through the punctuation and pending letter.
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "kyouhagithubsorekak!");
+    assert_eq!(st.preedit.text(), "きょうはgithubそれかk！");
+    assert_eq!(
+        press(&mut c, Key::Backspace).preedit.text(),
+        "きょうはgithubそれかk"
+    );
+    assert_eq!(
+        press(&mut c, Key::Backspace).preedit.text(),
+        "きょうはgithubそれか"
+    );
+}
