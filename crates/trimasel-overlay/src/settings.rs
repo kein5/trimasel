@@ -7,6 +7,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use trimasel_conversion::{HistoryMode, ZenzSettings};
 use trimasel_vr::Hand;
 
@@ -246,20 +247,36 @@ impl Default for Settings {
 #[derive(Debug)]
 pub enum SettingsError {
     Io(io::Error),
-    /// The file is not valid settings JSON; defaults are used instead.
-    Parse(serde_json::Error),
+    /// The file is not valid JSON, or one of its values cannot be used.
+    Parse {
+        /// The first mistake in the file.
+        error: serde_json::Error,
+        /// Every value that can be used, and defaults for the rest.
+        usable: Box<Settings>,
+    },
 }
 
 impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "cannot read settings: {e}"),
-            Self::Parse(e) => write!(f, "settings file is not valid: {e}"),
+            Self::Parse { error, .. } => write!(f, "settings file is not valid: {error}"),
         }
     }
 }
 
 impl std::error::Error for SettingsError {}
+
+impl SettingsError {
+    /// The settings to run with: what could be read, and defaults for the
+    /// rest.
+    pub fn into_usable(self) -> Settings {
+        match self {
+            Self::Io(_) => Settings::default(),
+            Self::Parse { usable, .. } => *usable,
+        }
+    }
+}
 
 fn finite_or(v: f32, default: f32) -> f32 {
     if v.is_finite() { v } else { default }
@@ -309,7 +326,30 @@ impl Settings {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         serde_json::from_str::<Self>(text)
             .map(Self::sanitized)
-            .map_err(SettingsError::Parse)
+            .map_err(|error| SettingsError::Parse {
+                error,
+                usable: Box::new(Self::usable_values(text)),
+            })
+    }
+
+    /// Reads `text` without the values that do not fit their fields, such as
+    /// a misspelled mode. Text that is not JSON gives the defaults.
+    fn usable_values(text: &str) -> Self {
+        let Ok(Value::Object(mut file)) = serde_json::from_str(text) else {
+            return Self::default();
+        };
+        file.retain(|name, value| {
+            let fits = |value: &Value| Self::deserialize(json!({ name: value })).is_ok();
+            if !fits(value)
+                && let Value::Object(section) = value
+            {
+                section.retain(|field, value| fits(&json!({ field: value })));
+            }
+            fits(value)
+        });
+        Self::deserialize(Value::Object(file))
+            .unwrap_or_default()
+            .sanitized()
     }
 
     /// Reads the settings file; a missing file gives the defaults.
@@ -501,8 +541,10 @@ mod tests {
         std::fs::write(d.join("config.backup.json"), b"earlier copy").unwrap();
 
         let mut file = SettingsFile::new(&path);
-        assert!(matches!(file.load(), Err(SettingsError::Io(_))));
-        let settings = Settings::default();
+        let error = file.load().unwrap_err();
+        assert!(matches!(error, SettingsError::Io(_)));
+        let settings = error.into_usable();
+        assert_eq!(settings, Settings::default());
         file.save(&settings).unwrap();
         file.save(&settings).unwrap();
 
@@ -511,6 +553,37 @@ mod tests {
         assert_eq!(read("config.backup.json"), b"earlier copy");
         assert_eq!(read("config.backup.1.json"), edited);
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 3);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_used_leaves_the_others_in_effect() {
+        let d = temp_dir("typo");
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("config.json");
+        let edited = r#"{
+            "language": "en",
+            "placement": { "mode": "controler", "distance_m": 0.9 },
+            "laser": 3,
+            "haptics": { "hover_us": -1, "enabled": false },
+            "conversion": { "delay_ms": 9000, "history": "off" },
+            "future_field": 1
+        }"#;
+        std::fs::write(&path, edited).unwrap();
+
+        let mut file = SettingsFile::new(&path);
+        let settings = file.load().unwrap_err().into_usable();
+        let mut expected = Settings::default();
+        expected.placement.distance_m = 0.9;
+        expected.haptics.enabled = false;
+        expected.conversion.delay_ms = Some(5000);
+        expected.conversion.history = HistoryMode::Off;
+        assert_eq!(settings, expected);
+
+        file.save(&settings).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), expected);
+        let copy = std::fs::read_to_string(d.join("config.backup.json")).unwrap();
+        assert_eq!(copy, edited);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -609,9 +682,8 @@ mod tests {
     fn invalid_json_is_an_error() {
         assert!(Settings::from_json("\u{feff}\u{feff}{}").is_err());
         assert!(Settings::from_json("\u{feff}{ not json").is_err());
-        assert!(matches!(
-            Settings::from_json("{ not json"),
-            Err(SettingsError::Parse(_))
-        ));
+        let error = Settings::from_json("{ not json").unwrap_err();
+        assert!(matches!(error, SettingsError::Parse { .. }));
+        assert_eq!(error.into_usable(), Settings::default());
     }
 }

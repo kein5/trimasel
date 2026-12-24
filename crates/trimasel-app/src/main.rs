@@ -32,7 +32,7 @@ use trimasel_conversion::{AsciiFallbackEngine, ConversionEngine, SharedEngine};
 use trimasel_modeless::{ModelessControl, ModelessEngine, OverrideStore};
 use trimasel_models::ZENZ_V3_2_SMALL;
 use trimasel_overlay::{
-    EngineHost, KeyboardController, OutputSink, OverlayApp, Settings, SettingsFile, UiLanguage,
+    EngineHost, KeyboardController, OutputSink, OverlayApp, SettingsFile, UiLanguage,
 };
 use trimasel_platform::{Downloader, StoragePaths};
 use trimasel_protocol::{ProtocolServer, ServerConfig, ServerRuntime, local};
@@ -248,16 +248,13 @@ fn run_vr() -> Result<(), String> {
     };
 
     let mut settings_file = SettingsFile::new(&paths.config_file);
-    let settings = match settings_file.load() {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!(
-                "trimasel: {e}; using default settings. If a change on the keyboard \
-                 replaces the file, a copy is kept next to it"
-            );
-            Settings::default()
-        }
-    };
+    let settings = settings_file.load().unwrap_or_else(|e| {
+        eprintln!(
+            "trimasel: {e}; using defaults for what could not be read. If a change on \
+             the keyboard replaces the file, a copy is kept next to it"
+        );
+        e.into_usable()
+    });
 
     let fonts = system_fonts(settings.font_family.clone());
     let renderer = Renderer::new(fonts.as_ref());
