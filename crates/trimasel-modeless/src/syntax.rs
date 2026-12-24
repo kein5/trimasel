@@ -173,11 +173,11 @@ fn is_code_symbol(c: char) -> bool {
 
 /// `true` when `chars` ends with a number that no name leads into, so a `:`
 /// after it belongs to a time or a ratio (`hai,10:30`, `10:30-11:30`) and
-/// not to a port (`sakura-1:8080`).
+/// not to a port (`sakura-1:8080`), and a `%` is a percent sign (`hai,50%`).
 fn ends_with_number(chars: &[char]) -> bool {
     chars
         .iter()
-        .rfind(|c| !c.is_ascii_digit() && !matches!(c, ':' | '-'))
+        .rfind(|c| !c.is_ascii_digit() && !matches!(c, ':' | '-' | '%'))
         .is_none_or(|&c| is_sentence_punctuation(c))
 }
 
@@ -229,7 +229,12 @@ pub fn detect(core: &str) -> Option<Syntax> {
     let letters_then_digits = chars
         .windows(2)
         .any(|w| w[0].is_ascii_alphabetic() && w[1].is_ascii_digit());
-    let code = chars.iter().any(|&c| is_code_symbol(c))
+    let percent = |i: usize| {
+        chars[i] == '%'
+            && chars[..i].last().is_some_and(char::is_ascii_digit)
+            && ends_with_number(&chars[..i])
+    };
+    let code = (0..chars.len()).any(|i| is_code_symbol(chars[i]) && !percent(i))
         || chars.windows(3).enumerate().any(|(i, w)| {
             w[1] == ':'
                 && w[0].is_ascii_alphanumeric()
@@ -295,6 +300,12 @@ mod tests {
             ("3ji", None),
             ("hai,10:30", None),
             ("hai,10:30-11:30", None),
+            ("hai,50%", None),
+            ("hai,50%-60%", None),
+            ("50%off", None),
+            ("50%%off", Some(Syntax::Identifier)),
+            ("sakura-1%", Some(Syntax::Identifier)),
+            ("a%b", Some(Syntax::Identifier)),
             ("sakura-1:8080", Some(Syntax::Identifier)),
             ("main:10", Some(Syntax::Identifier)),
             ("10:ji", Some(Syntax::Identifier)),

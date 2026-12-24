@@ -806,8 +806,10 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         let letters: String = second
             .text
             .chars()
-            // In a Japanese run, `:` is part of a number (`10:30`) or comes last.
-            .filter(|&c| !syntax::is_sentence_punctuation(c) && !c.is_ascii_digit() && c != ':')
+            // In a Japanese run, `:` and `%` are part of a number (`10:30`,
+            // `50%`) or come last.
+            .filter(|&c| !syntax::is_sentence_punctuation(c) && !c.is_ascii_digit())
+            .filter(|c| !matches!(c, ':' | '%'))
             .collect();
         // Split only when the Japanese part is clearly under way (two kana
         // or more) and the token cannot still grow into a known English
@@ -1054,7 +1056,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         let remove = if japanese_view {
             let raw = token.raw.trim_start_matches(syntax::is_edge_punctuation);
             let after_number = raw
-                .rsplit_once(|c: char| c.is_ascii_digit())
+                .rsplit_once(|c: char| c.is_ascii_digit() || c == '%')
                 .map_or(raw, |(_, letters)| letters);
             romaji::last_unit_len(&after_number.to_ascii_lowercase())
         } else {

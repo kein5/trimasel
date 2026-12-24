@@ -73,10 +73,10 @@ Follow [M6 packaging](docs/m6-beta-packaging.md#2-windows-package) to create a Z
 
 | Measure | Correct cases | Rate |
 | --- | ---: | ---: |
-| All cases | 384 / 388 | **99.0%** |
-| English words recognized | 166 / 168 | **98.8%** |
+| All cases | 390 / 394 | **99.0%** |
+| English words recognized | 168 / 170 | **98.8%** |
 | Ambiguous short words | 36 / 38 | **94.7%** |
-| Mixed words split exactly | 25 / 27 | **92.6%** |
+| Mixed words split exactly | 26 / 28 | **92.9%** |
 
 [Recorded M3 evaluation](docs/m3-modeless-romaji.md#7-evaluation-suite) · 2026-12-24 · Linux x86_64 · Rust 1.100.1.
 
@@ -179,10 +179,10 @@ ZIPを作るときは[M6のパッケージ手順](docs/m6-beta-packaging.md#日�
 
 | 評価項目 | 正解数 / 件数 | 正解率 |
 | --- | ---: | ---: |
-| 全体 | 384 / 388 | **99.0%** |
-| 英単語を英語と判定 | 166 / 168 | **98.8%** |
+| 全体 | 390 / 394 | **99.0%** |
+| 英単語を英語と判定 | 168 / 170 | **98.8%** |
 | 判定が難しい短い語 | 36 / 38 | **94.7%** |
-| 日英混在の語を正しく分割 | 25 / 27 | **92.6%** |
+| 日英混在の語を正しく分割 | 26 / 28 | **92.9%** |
 
 [M3の評価記録](docs/m3-modeless-romaji.md#7-評価スイート) · 2026-12-24 · Linux x86_64 · Rust 1.100.1。
 

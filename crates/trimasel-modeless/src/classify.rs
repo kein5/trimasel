@@ -395,7 +395,9 @@ fn segment_with_numbers(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
 /// `true` when `core` is Japanese text with numbers in it (`3ji`,
 /// `ashita9jini`, `10ji20pun`): all the letters read as natural romaji and
 /// some of them follow the last number. An English word (`one2one`) or a
-/// single letter (`e2e`, `i18n`) before a number marks a name or a term.
+/// single letter (`e2e`, `i18n`) before a number marks a name or a term. An
+/// English word after a percentage (`100%sure`) is English, but after other
+/// numbers its letters may be a counter (`mou1done`).
 fn reads_with_numbers(core: &str, completion: Completion, ctx: &Context<'_>) -> bool {
     let may_precede_number = |letters: &str| {
         let word = letters.trim_matches(['-', 'ー']);
@@ -407,8 +409,10 @@ fn reads_with_numbers(core: &str, completion: Completion, ctx: &Context<'_>) -> 
     loop {
         let (letters, number) = split_at_digit(rest);
         if number.is_empty() {
+            let after_percent = core[..core.len() - letters.len()].ends_with('%');
             return rest.len() < core.len()
                 && letters.contains(|c: char| c.is_ascii_alphabetic())
+                && !(after_percent && lex_class(letters, ctx) == Some(LexClass::English))
                 && romaji::read(letters, completion).is_some();
         }
         if !letters.is_empty() && !may_precede_number(letters) {
@@ -426,8 +430,9 @@ fn split_at_digit(s: &str) -> (&str, &str) {
 }
 
 /// Removes the number that `s` starts with: a whole or decimal number, a
-/// time (`10:30`, `1:23:45`), or a ratio (`16:9`). Commas are allowed in a
-/// single integer part only, in groups of three digits.
+/// time (`10:30`, `1:23:45`), or a ratio (`16:9`), with a `%` after it unless
+/// more digits follow (`10%20`). Commas are allowed in a single integer part
+/// only, in groups of three digits.
 fn strip_number(s: &str) -> Option<&str> {
     let mut rest = s.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',');
     let integer = &s[..s.len() - rest.len()];
@@ -442,7 +447,13 @@ fn strip_number(s: &str) -> Option<&str> {
             rest = strip_marked_digits(rest, ':');
         }
     }
-    valid.then_some(strip_marked_digits(rest, '.'))
+    rest = strip_marked_digits(rest, '.');
+    if let Some(after) = rest.strip_prefix('%')
+        && !after.starts_with(|c: char| c.is_ascii_digit())
+    {
+        rest = after;
+    }
+    valid.then_some(rest)
 }
 
 /// Removes `mark` and the digits after it; `s` as it is without both.
@@ -733,6 +744,7 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
             ',' => Some('、'),
             '!' => Some('！'),
             '?' => Some('？'),
+            '%' => Some(c), // part of a number
             _ if syntax::is_sentence_punctuation(c) => Some(c),
             _ => None,
         };
@@ -981,6 +993,71 @@ mod tests {
     }
 
     #[test]
+    fn a_percentage_counts_as_one_number() {
+        for raw in [
+            "50%kurai",
+            "1.5%ijou",
+            "1,000%da",
+            "10-20%no",
+            "10%-20%no",
+            "ato20%de",
+            "80%kara90%made",
+            "50%made",
+            "50%kurai,kana",
+            "hai,50%kurai",
+        ] {
+            let d = final_of(raw, None);
+            assert_eq!(summary(&d), format!("ja:{raw}"));
+            assert_eq!(d.reason, Reason::Romaji, "{raw}");
+        }
+        for (raw, expected) in [
+            ("ok,50%kurai", "en:ok,|ja:50%kurai"),
+            ("50%kurai,ok", "ja:50%kurai,|en:ok"),
+            ("ashita,50%", "ja:ashita,|en:50%"),
+            ("ashita,50%-60%", "ja:ashita,|en:50%-60%"),
+            ("ashita,50%off", "ja:ashita,|en:50%off"),
+        ] {
+            assert_eq!(summary(&final_of(raw, None)), expected);
+        }
+        for raw in [
+            "50%",
+            "50%off",
+            "100%sure",
+            "100%OK",
+            "50%%kurai",
+            "%kurai",
+            "kurai%",
+            "a%b",
+            "sakura%no",
+            "hello%20world",
+            "user1%no",
+            "2024%20nen",
+            "50%/kurai",
+        ] {
+            assert_eq!(summary(&final_of(raw, None)), format!("en:{raw}"));
+        }
+        let typing = Context::new(Stage::Typing);
+        for (raw, expected) in [
+            ("50%", "en:50%"),
+            ("50%k", "ja:50%k"),
+            ("50%off", "en:50%off"),
+        ] {
+            assert_eq!(summary(&classify(raw, &typing)), expected);
+        }
+    }
+
+    #[test]
+    fn an_english_word_after_a_percentage_stays_english() {
+        for raw in ["100%safe", "100%done", "ashita50%off"] {
+            assert_eq!(summary(&final_of(raw, None)), format!("en:{raw}"));
+        }
+        // After other numbers the same letters may be a counter (`度ね`).
+        for raw in ["mou1done", "3sun", "80%kara1done"] {
+            assert_eq!(summary(&final_of(raw, None)), format!("ja:{raw}"));
+        }
+    }
+
+    #[test]
     fn punctuation_separates_numbers_from_other_parts() {
         for raw in [
             "3ji,ikou",
@@ -1043,6 +1120,7 @@ mod tests {
             ("ok,1,000en", "ok,1,000えん"),
             ("ok,1.5jikan.", "ok,1.5じかん。"),
             ("ok,10:30kara11:30made", "ok,10:30から11:30まで"),
+            ("ok,80%kara90%made", "ok,80%から90%まで"),
         ] {
             let shown: String = final_of(raw, None)
                 .runs
@@ -1175,6 +1253,8 @@ mod tests {
         assert_eq!(summary(&classify("trimaselde", &ctx)), "en:trimasel|ja:de");
         // ...but never tokens that do.
         assert_eq!(classify("keinde", &ctx).language, TokenLanguage::Japanese);
+        // A percentage has no counter that a learned word could take over.
+        assert_eq!(classify("50%en", &ctx).language, TokenLanguage::English);
         // Numbers do not weaken the learned choice or the learned word...
         assert_eq!(classify("ima3ji", &ctx).reason, Reason::Learned);
         assert_eq!(classify("kein3de", &ctx).language, TokenLanguage::English);
