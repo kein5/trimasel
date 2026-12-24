@@ -613,7 +613,9 @@ mod tests {
         let error = file.load().unwrap_err();
         assert!(matches!(error, SettingsError::Io(_)));
         let settings = error.into_usable();
-        assert_eq!(settings, Settings::default());
+        let mut expected = Settings::default();
+        expected.conversion.history = HistoryMode::Off;
+        assert_eq!(settings, expected);
         file.save(&settings).unwrap();
         file.save(&settings).unwrap();
 
@@ -654,6 +656,66 @@ mod tests {
         let copy = std::fs::read_to_string(d.join("config.backup.json")).unwrap();
         assert_eq!(copy, edited);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_history_choice_that_cannot_be_read_counts_as_off() {
+        let history = |text: &str| {
+            Settings::from_json(text)
+                .unwrap_or_else(SettingsError::into_usable)
+                .conversion
+                .history
+        };
+        for unreadable in [
+            r#"{ "conversion": { "history": "of" } }"#,
+            r#"{ "conversion": { "history": "Off", "delay_ms": 300 } }"#,
+            r#"{ "conversion": { "history": false } }"#,
+            r#"{ "conversion": { "history": null } }"#,
+            r#"{ "conversion": "off" }"#,
+            r#"{ "conversion": { "history": "off", "history": "learn" } }"#,
+            r#"{ "conversion": { "history": "off" }, "conversion": {} }"#,
+            r#"{ "conversion": { "history": "off" } "language": "english" }"#,
+        ] {
+            assert_eq!(history(unreadable), HistoryMode::Off, "{unreadable}");
+        }
+        // The mistake is somewhere else, or nothing was chosen.
+        for (text, expected) in [
+            (
+                r#"{ "conversion": { "delay_ms": "slow" } }"#,
+                HistoryMode::Learn,
+            ),
+            (
+                r#"{ "placement": { "mode": "controler" } }"#,
+                HistoryMode::Learn,
+            ),
+            (
+                r#"{ "placement": 3, "placement": {}, "conversion": {} }"#,
+                HistoryMode::Learn,
+            ),
+            // A number too large for any setting.
+            (
+                r#"{ "laser": { "cancel_margin": 1e999 }, "conversion": { "history": "learn" } }"#,
+                HistoryMode::Learn,
+            ),
+            (
+                r#"{ "conversion": { "delay_ms": "slow", "history": "read_only" } }"#,
+                HistoryMode::ReadOnly,
+            ),
+            (
+                r#"{ "conversion": { "delay_ms": "slow", "history": "learn" } }"#,
+                HistoryMode::Learn,
+            ),
+            ("{}", HistoryMode::Learn),
+        ] {
+            assert_eq!(history(text), expected, "{text}");
+        }
+
+        let typo = r#"{ "conversion": { "history": "of", "delay_ms": 300 } }"#;
+        let mut expected = Settings::default();
+        expected.conversion.delay_ms = Some(300);
+        expected.conversion.history = HistoryMode::Off;
+        let settings = Settings::from_json(typo).unwrap_err().into_usable();
+        assert_eq!(settings, expected);
     }
 
     #[test]
@@ -807,6 +869,8 @@ mod tests {
         assert!(Settings::from_json("\u{feff}{ not json").is_err());
         let error = Settings::from_json("{ not json").unwrap_err();
         assert!(matches!(error, SettingsError::Parse { .. }));
-        assert_eq!(error.into_usable(), Settings::default());
+        let mut expected = Settings::default();
+        expected.conversion.history = HistoryMode::Off;
+        assert_eq!(error.into_usable(), expected);
     }
 }
