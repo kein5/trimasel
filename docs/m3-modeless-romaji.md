@@ -51,9 +51,11 @@ Every key of the active token is also sent to the engine (letters in lowercase),
 | `Enter` | commits as typed | commits what the engine shows | like `Space`, but the last run is committed as shown |
 | `Backspace` | removes one character | removes one romaji unit (`sha`); while converting, returns to composition | removes one character; with nothing left, reopens the last split-off English word |
 | `英 / あ` | flips to Japanese | flips to English (while converting, returns to the typed word) | flips to "everything as typed"; pressed again, to Japanese |
-| Candidate strip | raw ASCII first, then the Japanese reading or Mozc's candidates | Mozc's candidates with the raw ASCII inserted second | the mixed reading (e.g. `githubの、`), the original input (`githubno、`), Mozc's composition |
+| Candidate strip | raw ASCII first, then the Japanese reading or Mozc's candidates | Mozc's candidates with the raw ASCII inserted second | the mixed reading (e.g. `githubの、`; see below), the original input (`githubno、`), Mozc's composition |
 | `Escape` | discards the composition | while converting, returns to composition; otherwise discards | discards |
 | Cursor keys | hand the token to the engine (no learning for that token) | same | same |
+
+Picking the mixed reading commits it as shown, without kanji conversion. The entry shows a last `n` already as `ん`, while the preview keeps the `n` until the next key. It leaves out an English word that was already split off. That word stays in the preview and is committed first.
 
 With nothing composed, `Space` types a half-width space and `Enter`, `Backspace`, `Tab`, and cursor keys are left to the target field (`consumed == false`). When the conversion server is unavailable (`ResilientEngine` in fallback), the active composition is committed as typed and later keys are typed directly, so no key is lost.
 
@@ -154,7 +156,7 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 - Romaji after a date with slashes stays as typed (`12/24ni`). So does a time after a word and a colon (`jikan:10:30kara`). Press `英 / あ` to convert them.
 - While you type a number inside Japanese, the token is shown as typed until the next letter arrives (`ashita9`, then `あした9j`).
 - Ambiguous words at the start of a message are read as Japanese (`hi`, `no`); one press of `英 / あ` fixes the token and is remembered.
-- Japanese runs inside a mixed token, other than the last one, are converted with the engine's first candidate when you press `Space` or `Enter`.
+- Japanese runs inside a mixed token, other than the last one, are converted with the engine's first candidate when you press `Space` or `Enter`. To keep them in hiragana, pick the mixed reading in the candidate strip.
 - `Backspace` in a Japanese token removes a whole romaji unit (`kya`), not one kana.
 - Learning is per token and does not depend on the surrounding words.
 - In Generic mode TRIMASEL cannot read the focused window. The preceding context does not change when you switch windows, move the cursor with the mouse, or edit with another keyboard. An arrow key clears the context.
@@ -219,9 +221,11 @@ By maintainer decision (Issue #8, 2026-12-02), TRIMASEL keeps this hand-written 
 | `Enter` | 打ったとおりに確定 | 変換エンジンの表示どおりに確定 | `Space` と同じですが、最後の区間は表示どおりに確定します |
 | `Backspace` | 1文字削除 | ローマ字1単位（`sha`）を削除。変換中は入力中の状態に戻ります | 1文字削除。何も残っていなければ、最後に切り分けた英単語を編集できる状態に戻します |
 | `英 / あ` | 日本語に切り替え | 英語に切り替え（変換中は打ったとおりの語に戻ります） | 「すべて打ったとおり」に切り替え、もう一度押すと日本語 |
-| 候補バー | 打ったとおりの ASCII が先頭、続いて日本語の読みまたは Mozc の候補 | Mozc の候補の2番目に打ったとおりの ASCII を挿入 | 混在の読み（例 `githubの、`）、入力どおりの文字列（`githubno、`）、Mozc の入力中文字列 |
+| 候補バー | 打ったとおりの ASCII が先頭、続いて日本語の読みまたは Mozc の候補 | Mozc の候補の2番目に打ったとおりの ASCII を挿入 | 混在の読み（例 `githubの、`。下の説明を参照）、入力どおりの文字列（`githubno、`）、Mozc の入力中文字列 |
 | `Escape` | 入力中の文字列を破棄 | 変換中は入力中の状態に戻り、それ以外は破棄 | 破棄 |
 | カーソルキー | トークンを変換エンジンに任せます（そのトークンは学習しません） | 同じ | 同じ |
+
+混在の読みを選ぶと、漢字に変換せず表示どおりに確定します。末尾の `n` は、プレビューでは次のキーまで `n` のままですが、候補では先に `ん` と表示します。すでに切り分けた英単語は候補に含まれません。プレビューには残っており、選んだ読みの前に確定します。
 
 何も入力していないとき、`Space` は半角スペースを入力し、`Enter`、`Backspace`、`Tab`、カーソルキーは入力欄にそのまま任せます（`consumed == false`）。変換サーバーが使えないとき（`ResilientEngine` が代替動作中）は、入力中の文字列を打ったとおりに確定し、以後のキーもそのまま入力するので、キーが失われることはありません。
 
@@ -310,7 +314,7 @@ JSON の各オブジェクト内で、エスケープを展開した後のキー
 - スラッシュで区切った日付のあとのローマ字は打ったままです（`12/24ni`）。語とコロンのあとに時刻を続けた場合も同じです（`jikan:10:30kara`）。変換するには `英 / あ` を押します。
 - 日本語の途中で数字を打っている間は、次の文字を打つまで打ったままの表示になります（`ashita9` の次に `あした9j`）。
 - 文の頭の曖昧な語は日本語として読みます（`hi`、`no`）。`英 / あ` を1回押せばそのトークンは直り、選択は記録されます。
-- 混在トークンの中で最後以外の日本語の区間は、`Space` または `Enter` を押したときに変換エンジンの第1候補で変換します。
+- 混在トークンの中で最後以外の日本語の区間は、`Space` または `Enter` を押したときに変換エンジンの第1候補で変換します。ひらがなのまま残すには、候補バーの混在の読みを選びます。
 - 日本語のトークンでの `Backspace` は、仮名1文字ではなくローマ字1単位（`kya`）を削除します。
 - 学習はトークン単位で、前後の語には依存しません。
 - 汎用モードでは、TRIMASEL は入力先のウィンドウの内容を読めません。ウィンドウの切り替え、マウスでのカーソル移動、別のキーボードでの編集をしても、変換の文脈は変わりません。矢印キーを押すと文脈を消去できます。
