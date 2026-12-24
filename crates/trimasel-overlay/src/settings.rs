@@ -261,6 +261,13 @@ impl fmt::Display for SettingsError {
 
 impl std::error::Error for SettingsError {}
 
+impl SettingsError {
+    /// The settings to run with.
+    pub fn into_usable(self) -> Settings {
+        Settings::default()
+    }
+}
+
 fn finite_or(v: f32, default: f32) -> f32 {
     if v.is_finite() { v } else { default }
 }
