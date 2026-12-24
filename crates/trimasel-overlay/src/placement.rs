@@ -113,6 +113,26 @@ impl Placement {
         };
     }
 
+    /// Updates the pose when the keyboard opens. Playspace mode spawns at the
+    /// default spot in front of you; head and controller modes snap to the
+    /// current head or anchor pose while keeping any offset saved by a drag.
+    pub fn on_open(&mut self, input: &FrameInput, settings: &PlacementSettings) {
+        self.drag = None;
+        match self.mode {
+            PlacementMode::Playspace => self.recenter(input, settings),
+            PlacementMode::Head => {
+                if let Some(h) = input.hmd {
+                    self.pose = Some(level_head(&h).then(&self.head_offset));
+                }
+            }
+            PlacementMode::Controller => {
+                if let Some(a) = self.anchor_pose(input) {
+                    self.pose = Some(a.then(&self.hand_offset));
+                }
+            }
+        }
+    }
+
     /// Switches mode, keeping the keyboard where it is when that makes
     /// sense (head mode keeps the current offset to your head).
     pub fn set_mode(

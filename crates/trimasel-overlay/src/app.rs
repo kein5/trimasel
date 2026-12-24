@@ -325,16 +325,17 @@ impl<B: VrBackend> OverlayApp<B> {
         }
         self.visible = true;
         self.controller.on_open();
-        // Each opening spawns in front of you (design Section 3.2).
-        if self.placement.mode() == PlacementMode::Playspace {
-            let frame = self.last_frame;
-            self.placement.recenter(&frame, &self.settings.placement);
-        }
+        // Position the overlay before showing it so it never flashes at its
+        // pre-close pose (design Section 3.2).
+        let frame = self.last_frame;
+        self.placement.on_open(&frame, &self.settings.placement);
         for l in &mut self.lasers {
             // A trigger still held from the launcher click must not press
             // the key under it.
             l.suspend();
         }
+        let pose = self.placement.pose();
+        self.apply_placement(pose)?;
         self.backend.set_visible(self.launcher, false)?;
         self.backend.set_visible(self.keyboard, true)?;
         Ok(())
