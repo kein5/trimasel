@@ -126,6 +126,43 @@ fn mixed_preedit_and_candidate_keep_the_japanese_comma() {
 }
 
 #[test]
+fn a_wave_dash_stays_in_the_japanese_word() {
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "e~to");
+    assert_eq!(st.preedit.text(), "え～と");
+    assert_eq!(st.candidates[1].text, "e~to");
+    // Backspace takes back a syllable, then the dash.
+    assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "え～");
+    assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "え");
+    let (_, st) = type_keys(&mut c, "~\n");
+    assert_eq!(st.committed.as_deref(), Some("え～"));
+
+    let (_, st) = type_keys(&mut c, "githubdesu~");
+    assert_eq!(st.preedit.text(), "githubです～");
+    assert_eq!(
+        press(&mut c, Key::Enter).committed.as_deref(),
+        Some("githubです～")
+    );
+    // It never splits the word, so `英 / あ` acts on all of it.
+    c.set_context("ok ", "");
+    let (_, st) = type_keys(&mut c, "so~desune");
+    assert_eq!(st.preedit.text(), "そ～ですね");
+    assert_eq!(c.toggle_language().unwrap().preedit.text(), "so~desune");
+    c.revert().unwrap();
+    // The dash does not hide the language of the word before it.
+    for (context, language) in [
+        ("hello~ ", TokenLanguage::English),
+        ("すごい〜 ", TokenLanguage::Japanese),
+        ("すごい～ ", TokenLanguage::Japanese),
+    ] {
+        c.set_context(context, "");
+        let (_, st) = type_keys(&mut c, "no");
+        assert_eq!(st.language, Some(language), "{context}");
+        c.revert().unwrap();
+    }
+}
+
+#[test]
 fn quoted_mixed_preedit_keeps_the_raw_alternative() {
     let (mut c, _) = composer();
     let (_, st) = type_keys(&mut c, "「githubno」");

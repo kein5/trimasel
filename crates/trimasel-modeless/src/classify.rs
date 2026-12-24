@@ -355,18 +355,32 @@ fn split_pieces<'c>(chars: &'c [char], ctx: &Context<'_>) -> Vec<Piece<'c>> {
             pending_allowed: ctx.stage == Stage::Typing && end == chars.len(),
             // Later pieces follow punctuation, not a word boundary.
             previous: ctx.previous.filter(|_| start == 0),
+            stretched: false,
         });
         start = next;
+    }
+    for word in pieces.chunk_by_mut(|p, _| p.punctuation.iter().all(|&c| c == '~')) {
+        let stretched = word.len() > 1
+            && word.iter().all(Piece::reads_as_romaji)
+            && !word
+                .iter()
+                .all(|p| lex_class(&p.text(), ctx) == Some(LexClass::English));
+        for piece in word {
+            piece.stretched = stretched;
+        }
     }
     pieces
 }
 
 /// `true` when punctuation separates Japanese with a number in it from the
 /// rest of the token (`hai,3ji`, `ok,3ji`). A period may also start a file
-/// extension (`1nen.pdf`), so with one every piece has to be Japanese.
+/// extension (`1nen.pdf`) and a `~` a revision (`1234abe~1`), so with one of
+/// them every piece has to be Japanese.
 fn has_numbered_piece(pieces: &[Piece<'_>], ctx: &Context<'_>) -> bool {
     pieces.iter().any(|p| p.reads_with_numbers(ctx))
-        && (!pieces.iter().any(|p| p.punctuation.contains(&'.'))
+        && (!pieces
+            .iter()
+            .any(|p| p.punctuation.iter().any(|c| matches!(c, '.' | '~')))
             || pieces
                 .iter()
                 .flat_map(|p| segment_with_numbers(p, ctx))
@@ -393,11 +407,12 @@ fn segment_with_numbers(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
 }
 
 /// `true` when `core` is Japanese text with numbers in it (`3ji`,
-/// `ashita9jini`, `10ji20pun`): all the letters read as natural romaji and
-/// some of them follow the last number. An English word (`one2one`) or a
-/// single letter (`e2e`, `i18n`) before a number marks a name or a term. An
-/// English word after a percentage (`100%sure`) is English, but after other
-/// numbers its letters may be a counter (`mou1done`).
+/// `ashita9jini`, `10ji20pun`, `3~4nin`): all the letters read as natural
+/// romaji and some of them follow the last number. An English word
+/// (`one2one`) or a single letter (`e2e`, `i18n`) before a number marks a
+/// name or a term. An English word after a percentage (`100%sure`) is
+/// English, but after other numbers its letters may be a counter
+/// (`mou1done`).
 fn reads_with_numbers(core: &str, completion: Completion, ctx: &Context<'_>) -> bool {
     let may_precede_number = |letters: &str| {
         let word = letters.trim_matches(['-', 'ー']);
@@ -421,7 +436,11 @@ fn reads_with_numbers(core: &str, completion: Completion, ctx: &Context<'_>) -> 
         let Some(after) = strip_number(number) else {
             return false;
         };
-        rest = after;
+        // A range (`3~4nin`) goes on with its second number.
+        rest = after
+            .strip_prefix('~')
+            .filter(|end| end.starts_with(|c: char| c.is_ascii_digit()))
+            .unwrap_or(after);
     }
 }
 
@@ -503,6 +522,9 @@ struct Piece<'c> {
     punctuation: &'c [char],
     pending_allowed: bool,
     previous: Option<Language>,
+    /// Part of a Japanese word that `~` stretches (`one~chan`), so not an
+    /// English word of its own.
+    stretched: bool,
 }
 
 impl Piece<'_> {
@@ -516,6 +538,10 @@ impl Piece<'_> {
         } else {
             Completion::Complete
         }
+    }
+
+    fn reads_as_romaji(&self) -> bool {
+        romaji::read(&self.text(), self.completion()).is_some()
     }
 
     fn reads_with_numbers(&self, ctx: &Context<'_>) -> bool {
@@ -563,6 +589,9 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
     let n = chars.len();
     if n == 0 {
         return Vec::new();
+    }
+    if piece.stretched {
+        return piece.whole(Language::Japanese, Reason::Romaji);
     }
     let lower: String = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
     let lower: Vec<char> = lower.chars().collect();
@@ -745,6 +774,8 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
                 && chars[i - 1].is_ascii_digit()
                 && chars.get(i + 1).is_some_and(char::is_ascii_digit));
         let mapped = match c {
+            // U+FF5E, which Mozc also uses for this key on Windows.
+            '~' => Some('～'),
             _ if in_number => Some(c),
             '.' => Some('。'),
             ',' => Some('、'),
@@ -1116,6 +1147,91 @@ mod tests {
         assert_eq!(summary(&classify("hai,3j", &typing)), "ja:hai,3j");
         assert_eq!(summary(&classify("3j,ikou", &typing)), "en:3j,ikou");
         assert_eq!(summary(&classify("1nen.pd", &typing)), "en:1nen.pd");
+    }
+
+    #[test]
+    fn a_wave_dash_belongs_to_the_word_before_it() {
+        for (raw, expected, shown) in [
+            ("sugoi~", "ja:sugoi~", "すごい～"),
+            ("arigatou~!!", "ja:arigatou~!!", "ありがとう～！！"),
+            ("un~", "ja:un~", "うん～"),
+            ("n~", "ja:n~", "ん～"),
+            ("e~to", "ja:e~to", "え～と"),
+            ("ne~ne~", "ja:ne~ne~", "ね～ね～"),
+            // `one` alone is an English word.
+            ("one~chandayo", "ja:one~chandayo", "おね～ちゃんだよ"),
+            ("sou~,demo", "ja:sou~,demo", "そう～、でも"),
+            ("~kawaii~", "ja:~kawaii~", "～かわいい～"),
+            ("githubdesu~", "en:github|ja:desu~", "githubです～"),
+            ("sugoi~www", "ja:sugoi~|en:www", "すごい～www"),
+            // English keeps the key as typed.
+            ("hello~", "en:hello~", "hello~"),
+            ("game~time", "en:game~time", "game~time"),
+            ("game~,desu", "en:game~,|ja:desu", "game~,です"),
+            ("nice~desu", "en:nice~|ja:desu", "nice~です"),
+            ("Tokyo~", "en:Tokyo~", "Tokyo~"),
+            // It may also follow a number.
+            ("3ji~", "ja:3ji~", "3じ～"),
+            ("3ji~4ji", "ja:3ji~4ji", "3じ～4じ"),
+            ("ashita~3ji", "ja:ashita~3ji", "あした～3じ"),
+            ("3~4nin", "ja:3~4nin", "3～4にん"),
+            ("10%~20%gurai", "ja:10%~20%gurai", "10%～20%ぐらい"),
+            ("10:00~11:30ni", "ja:10:00~11:30ni", "10:00～11:30に"),
+        ] {
+            let d = final_of(raw, None);
+            assert_eq!(summary(&d), expected, "{raw}");
+            let text: String = d
+                .runs
+                .iter()
+                .map(|r| display_text(r, Stage::Final))
+                .collect();
+            assert_eq!(text, shown, "{raw}");
+        }
+        // Paths, revisions, and ranges without a counter stay as typed.
+        for raw in [
+            "~",
+            "~/",
+            "~/notes",
+            "~/nihon",
+            "a/~neko",
+            "https://example.com/~neko",
+            "10~20",
+            "~10",
+            "10:00~",
+            "HEAD~1",
+            "main~2",
+            "1234abe~1",
+            "ashita~3",
+            "3ji~4",
+            "1~n",
+            "100%~sure",
+        ] {
+            assert_eq!(
+                final_of(raw, None).language,
+                TokenLanguage::English,
+                "{raw}"
+            );
+        }
+        assert_eq!(
+            final_of("~", Some(Language::Japanese)).language,
+            TokenLanguage::Japanese
+        );
+        // `so`, `go`, and `me` follow the previous word only on their own.
+        let after_english = Some(Language::English);
+        for raw in ["so~desune", "go~men", "me~ccha", "hai,so~desune"] {
+            let d = final_of(raw, after_english);
+            assert_eq!(d.language, TokenLanguage::Japanese, "{raw}");
+        }
+        for raw in ["so~", "no~problem"] {
+            let d = final_of(raw, after_english);
+            assert_eq!(d.language, TokenLanguage::English, "{raw}");
+        }
+        // The word is Japanese at every key, also in the middle of `to`.
+        for raw in ["e~", "e~t", "e~to", "3~4n"] {
+            let d = classify(raw, &Context::new(Stage::Typing));
+            assert_eq!(d.language, TokenLanguage::Japanese, "{raw}");
+        }
+        assert_eq!(learning_key("sugoi~!"), "sugoi");
     }
 
     #[test]
