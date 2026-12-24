@@ -401,3 +401,210 @@ fn clearing_learning_deletes_a_store_file_that_could_not_be_read() {
     assert!(e.store().is_empty());
     assert_eq!(fake.log.lock().unwrap().clears, 1);
 }
+
+#[test]
+fn composer_preserves_and_offsets_engine_preedit_cursor() {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    use trimasel_conversion::{
+        AsyncDelay, EngineCapabilities, EngineFlavor, EngineHealth, EngineResult, SegmentDirection,
+    };
+
+    #[derive(Clone, Default)]
+    struct CursorEngine {
+        inner: FakeEngine,
+        cursors: Arc<Mutex<HashMap<u64, usize>>>,
+        forced_cursor: Arc<Mutex<Option<usize>>>,
+    }
+
+    impl CursorEngine {
+        fn apply_cursor(&self, h: SessionHandle, mut state: ConversionState) -> ConversionState {
+            if state.preedit.segments.is_empty() {
+                self.cursors.lock().unwrap().remove(&h.0);
+                return state;
+            }
+            if let Some(forced) = *self.forced_cursor.lock().unwrap() {
+                state.preedit.cursor = forced;
+                return state;
+            }
+            let len = state.preedit.text().chars().count();
+            let cursor = *self.cursors.lock().unwrap().get(&h.0).unwrap_or(&len);
+            state.preedit.cursor = cursor.min(len);
+            state
+        }
+    }
+
+    impl ConversionEngine for CursorEngine {
+        fn flavor(&self) -> EngineFlavor {
+            self.inner.flavor()
+        }
+        fn start(&mut self) -> EngineResult<()> {
+            self.inner.start()
+        }
+        fn stop(&mut self) {
+            self.cursors.lock().unwrap().clear();
+            self.inner.stop();
+        }
+        fn health(&self) -> EngineHealth {
+            self.inner.health()
+        }
+        fn capabilities(&self) -> EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn create_session(&mut self) -> EngineResult<SessionHandle> {
+            self.inner.create_session()
+        }
+        fn delete_session(&mut self, h: SessionHandle) -> EngineResult<()> {
+            self.cursors.lock().unwrap().remove(&h.0);
+            self.inner.delete_session(h)
+        }
+        fn set_context(&mut self, h: SessionHandle, p: &str, f: &str) -> EngineResult<()> {
+            self.inner.set_context(h, p, f)
+        }
+        fn send_key(&mut self, h: SessionHandle, key: KeyStroke) -> EngineResult<ConversionState> {
+            let state = self.inner.send_key(h, key)?;
+            let len = state.preedit.text().chars().count();
+            let mut cursors = self.cursors.lock().unwrap();
+            match key.key {
+                Key::Left => {
+                    let c = cursors.entry(h.0).or_insert(len);
+                    *c = c.saturating_sub(1);
+                }
+                Key::Right => {
+                    let c = cursors.entry(h.0).or_insert(len);
+                    *c = (*c + 1).min(len);
+                }
+                Key::Home => {
+                    cursors.insert(h.0, 0);
+                }
+                Key::End => {
+                    cursors.insert(h.0, len);
+                }
+                _ => {
+                    cursors.remove(&h.0);
+                }
+            }
+            drop(cursors);
+            Ok(self.apply_cursor(h, state))
+        }
+        fn send_action(
+            &mut self,
+            h: SessionHandle,
+            action: EngineAction,
+        ) -> EngineResult<ConversionState> {
+            if matches!(
+                action,
+                EngineAction::Revert | EngineAction::ResetContext | EngineAction::Submit
+            ) {
+                self.cursors.lock().unwrap().remove(&h.0);
+            }
+            let state = self.inner.send_action(h, action)?;
+            Ok(self.apply_cursor(h, state))
+        }
+        fn next_async_delay(&self, h: SessionHandle) -> Option<AsyncDelay> {
+            self.inner.next_async_delay(h)
+        }
+        fn poll_async(&mut self, h: SessionHandle) -> EngineResult<Option<ConversionState>> {
+            self.inner.poll_async(h)
+        }
+    }
+
+    let cursor_engine = CursorEngine::default();
+    let forced = cursor_engine.forced_cursor.clone();
+    let mut e = ModelessEngine::new(cursor_engine, OverrideStore::in_memory());
+    let s = e.create_session().unwrap();
+    let press = |e: &mut ModelessEngine<CursorEngine>, key: Key| {
+        e.send_key(s, KeyStroke::plain(key)).unwrap()
+    };
+    let type_text = |e: &mut ModelessEngine<CursorEngine>, text: &str| {
+        let mut last = ConversionState::default();
+        for ch in text.chars() {
+            let key = match ch {
+                ' ' => Key::Space,
+                '\n' => Key::Enter,
+                c => Key::Char(c),
+            };
+            last = e.send_key(s, KeyStroke::plain(key)).unwrap();
+        }
+        last
+    };
+
+    // 1. Cursor editing inside a Japanese composition (`token.managed`).
+    let state = type_text(&mut e, "kyouha");
+    assert_eq!(state.preedit.text(), "きょうは");
+    assert_eq!(state.preedit.cursor, 4);
+    assert_eq!(press(&mut e, Key::Left).preedit.cursor, 3);
+    assert_eq!(press(&mut e, Key::Left).preedit.cursor, 2);
+    assert_eq!(press(&mut e, Key::Home).preedit.cursor, 0);
+    assert_eq!(press(&mut e, Key::Right).preedit.cursor, 1);
+    assert_eq!(press(&mut e, Key::End).preedit.cursor, 4);
+    e.revert(s).unwrap();
+
+    // 2. Cursor editing inside an English token handed off to the engine.
+    let state = type_text(&mut e, "hello");
+    assert_eq!(state.preedit.text(), "hello");
+    assert_eq!(state.preedit.cursor, 5);
+    let state = press(&mut e, Key::Left);
+    assert_eq!(state.preedit.text(), "hello");
+    assert_eq!(state.preedit.cursor, 4);
+    e.revert(s).unwrap();
+
+    // 3. Cursor editing after an auto-pinned English prefix (`github` + `きょうは`).
+    let state = type_text(&mut e, "githubkyouha");
+    assert_eq!(state.preedit.text(), "githubきょうは");
+    assert_eq!(state.preedit.cursor, 10);
+    assert_eq!(press(&mut e, Key::Left).preedit.cursor, 9);
+    assert_eq!(press(&mut e, Key::Left).preedit.cursor, 8);
+    assert_eq!(press(&mut e, Key::Home).preedit.cursor, 6);
+    e.revert(s).unwrap();
+
+    // 4. Multi-byte Japanese pinned prefix + conversion (`TokenLanguage::Japanese`, unmanaged),
+    //    plus clamping an out-of-range engine cursor.
+    let state = type_text(&mut e, "kyouhagithubkyouha ");
+    assert_eq!(state.preedit.text(), "今日はgithub今日は");
+    // Pinned text is "今日は" (3 chars, 9 bytes) + "github" (6 chars) = 9 chars.
+    *forced.lock().unwrap() = Some(1);
+    let state = e
+        .send_action(s, EngineAction::MoveSegment(SegmentDirection::Left))
+        .unwrap();
+    assert_eq!(state.preedit.text(), "今日はgithub今日は");
+    assert_eq!(state.preedit.cursor, 10);
+    *forced.lock().unwrap() = Some(0);
+    let state = e
+        .send_action(s, EngineAction::MoveSegment(SegmentDirection::Left))
+        .unwrap();
+    assert_eq!(state.preedit.cursor, 9);
+    *forced.lock().unwrap() = Some(usize::MAX);
+    let state = e
+        .send_action(s, EngineAction::MoveSegment(SegmentDirection::Right))
+        .unwrap();
+    assert_eq!(state.preedit.cursor, 12);
+    *forced.lock().unwrap() = None;
+    e.revert(s).unwrap();
+
+    // 5. Non-engine display modes (English, Mixed, pinned-only) keep cursor at the end
+    //    even if the underlying engine reports a different cursor.
+    *forced.lock().unwrap() = Some(1);
+    let state = type_text(&mut e, "hello");
+    assert_eq!(state.preedit.text(), "hello");
+    assert_eq!(state.preedit.cursor, 5);
+    e.revert(s).unwrap();
+
+    let state = type_text(&mut e, "kyouhagithub");
+    assert_eq!(state.preedit.text(), "きょうはgithub");
+    assert_eq!(state.preedit.cursor, 10);
+    e.revert(s).unwrap();
+    *forced.lock().unwrap() = None;
+
+    // Pinned-only state (active token deleted back to empty while `github` stays pinned).
+    type_text(&mut e, "githubkyouha");
+    let mut state = ConversionState::default();
+    for _ in 0..3 {
+        state = press(&mut e, Key::Backspace);
+    }
+    assert_eq!(state.preedit.text(), "github");
+    assert_eq!(state.preedit.cursor, 6);
+    let state = press(&mut e, Key::Left);
+    assert_eq!(state.preedit.text(), "github");
+    assert_eq!(state.preedit.cursor, 6);
+}
