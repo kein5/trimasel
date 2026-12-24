@@ -738,7 +738,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         let letters: String = second
             .text
             .chars()
-            .filter(|c| !syntax::is_sentence_punctuation(*c))
+            .filter(|c| !syntax::is_sentence_punctuation(*c) && !c.is_ascii_digit())
             .collect();
         // Split only when the Japanese part is clearly under way (two kana
         // or more) and the token cannot still grow into a known English

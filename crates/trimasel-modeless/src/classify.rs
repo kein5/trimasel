@@ -255,50 +255,44 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     if ctx.hint == FieldHint::AsciiPreferred {
         return Decision::whole(raw, Language::English, Reason::FieldHint);
     }
-    if reads_with_numbers(core, ctx) {
+    if reads_with_numbers(core, completion_for(ctx.stage), ctx) {
         return Decision::whole(raw, Language::Japanese, Reason::Romaji);
     }
-    if let Some(s) = syntax::detect(core) {
-        return Decision::whole(raw, Language::English, Reason::Syntax(s));
-    }
-    if core.starts_with(|c: char| c.is_ascii_digit()) {
-        return Decision::whole(raw, Language::English, Reason::NotRomaji);
+    let chars: Vec<char> = core.chars().collect();
+    let pieces = split_pieces(&chars, ctx);
+    let syntax = syntax::detect(core);
+    // `ashita9jini` looks like an identifier (`user123`) to the syntax rules.
+    let numbered =
+        matches!(syntax, None | Some(Syntax::Identifier)) && has_numbered_piece(&pieces, ctx);
+    if !numbered {
+        if let Some(s) = syntax {
+            return Decision::whole(raw, Language::English, Reason::Syntax(s));
+        }
+        if core.starts_with(|c: char| c.is_ascii_digit()) {
+            return Decision::whole(raw, Language::English, Reason::NotRomaji);
+        }
     }
 
     let has_upper = core.chars().any(|c| c.is_ascii_uppercase());
-    let chars: Vec<char> = core.chars().collect();
     let mut spans: Vec<(usize, usize, Language)> = Vec::new();
     let mut english_reason = None;
-    let mut previous = ctx.previous;
     let mut start = 0;
-    while start < chars.len() {
-        let mut end = start;
-        while end < chars.len() && !syntax::is_sentence_punctuation(chars[end]) {
-            end += 1;
-        }
-        let mut sep_end = end;
-        while sep_end < chars.len() && syntax::is_sentence_punctuation(chars[sep_end]) {
-            sep_end += 1;
-        }
-        let last_piece = sep_end == chars.len();
-        let piece = Piece {
-            chars: &chars[start..end],
-            pending_allowed: ctx.stage == Stage::Typing && last_piece && end == chars.len(),
-            previous,
+    for piece in &pieces {
+        let segments = if numbered {
+            segment_with_numbers(piece, ctx)
+        } else {
+            segment(piece, ctx)
         };
-        let segments = segment(&piece, ctx);
         for seg in &segments {
             if seg.language == Language::English {
                 english_reason = Some(weaker(english_reason, seg.reason));
             }
             spans.push((start + seg.start, start + seg.end, seg.language));
         }
+        start += piece.chars.len() + piece.punctuation.len();
         if let Some(last) = spans.last_mut() {
-            last.1 = sep_end; // punctuation joins the run before it
+            last.1 = start; // punctuation joins the run before it
         }
-        // Later pieces follow punctuation, not a word boundary.
-        previous = None;
-        start = sep_end;
     }
 
     let mut runs: Vec<Run> = Vec::new();
@@ -335,11 +329,74 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     }
 }
 
+/// Divides a token at its sentence punctuation. Punctuation between two
+/// digits belongs to the number (`1,000`).
+fn split_pieces<'c>(chars: &'c [char], ctx: &Context<'_>) -> Vec<Piece<'c>> {
+    let is_mark = |i: usize| syntax::is_sentence_punctuation(chars[i]);
+    let is_digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
+    let skip = |mut i: usize, mark: bool| {
+        while i < chars.len() && is_mark(i) == mark {
+            i += 1;
+        }
+        i
+    };
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        let mut end = skip(start, false);
+        let mut next = skip(end, true);
+        while end > start && is_digit(end - 1) && is_digit(next) {
+            end = skip(next, false);
+            next = skip(end, true);
+        }
+        pieces.push(Piece {
+            chars: &chars[start..end],
+            punctuation: &chars[end..next],
+            pending_allowed: ctx.stage == Stage::Typing && end == chars.len(),
+            // Later pieces follow punctuation, not a word boundary.
+            previous: ctx.previous.filter(|_| start == 0),
+        });
+        start = next;
+    }
+    pieces
+}
+
+/// `true` when punctuation separates Japanese with a number in it from the
+/// rest of the token (`hai,3ji`, `ok,3ji`). A period may also start a file
+/// extension (`1nen.pdf`), so with one every piece has to be Japanese.
+fn has_numbered_piece(pieces: &[Piece<'_>], ctx: &Context<'_>) -> bool {
+    pieces.iter().any(|p| p.reads_with_numbers(ctx))
+        && (!pieces.iter().any(|p| p.punctuation.contains(&'.'))
+            || pieces
+                .iter()
+                .flat_map(|p| segment_with_numbers(p, ctx))
+                .all(|s| s.language == Language::Japanese))
+}
+
+/// Judges one piece of a token that has numbers in it by the same rules as
+/// a token of its own.
+fn segment_with_numbers(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
+    let text = piece.text();
+    if let Some(language) = ctx.preferences.preference(&text) {
+        return piece.whole(language, Reason::Learned);
+    }
+    if piece.reads_with_numbers(ctx) {
+        return piece.whole(Language::Japanese, Reason::Romaji);
+    }
+    if let Some(s) = syntax::detect(&text) {
+        return piece.whole(Language::English, Reason::Syntax(s));
+    }
+    if piece.chars[0].is_ascii_digit() {
+        return piece.whole(Language::English, Reason::NotRomaji);
+    }
+    segment(piece, ctx)
+}
+
 /// `true` when `core` is Japanese text with numbers in it (`3ji`,
 /// `ashita9jini`, `10ji20pun`): all the letters read as natural romaji and
 /// some of them follow the last number. An English word (`one2one`) or a
 /// single letter (`e2e`, `i18n`) before a number marks a name or a term.
-fn reads_with_numbers(core: &str, ctx: &Context<'_>) -> bool {
+fn reads_with_numbers(core: &str, completion: Completion, ctx: &Context<'_>) -> bool {
     let may_precede_number = |letters: &str| {
         let word = letters.trim_matches(['-', 'ー']);
         word.len() != 1
@@ -352,7 +409,7 @@ fn reads_with_numbers(core: &str, ctx: &Context<'_>) -> bool {
         if number.is_empty() {
             return rest.len() < core.len()
                 && letters.contains(|c: char| c.is_ascii_alphabetic())
-                && romaji::read(letters, completion_for(ctx.stage)).is_some();
+                && romaji::read(letters, completion).is_some();
         }
         if !letters.is_empty() && !may_precede_number(letters) {
             return false;
@@ -418,10 +475,40 @@ fn weaker(a: Option<Reason>, b: Reason) -> Reason {
     }
 }
 
+/// A part of the token between sentence punctuation.
 struct Piece<'c> {
     chars: &'c [char],
+    /// The punctuation after it.
+    punctuation: &'c [char],
     pending_allowed: bool,
     previous: Option<Language>,
+}
+
+impl Piece<'_> {
+    fn text(&self) -> String {
+        self.chars.iter().collect()
+    }
+
+    fn completion(&self) -> Completion {
+        if self.pending_allowed {
+            Completion::AllowPending
+        } else {
+            Completion::Complete
+        }
+    }
+
+    fn reads_with_numbers(&self, ctx: &Context<'_>) -> bool {
+        reads_with_numbers(&self.text(), self.completion(), ctx)
+    }
+
+    fn whole(&self, language: Language, reason: Reason) -> Vec<Segment> {
+        vec![Segment {
+            start: 0,
+            end: self.chars.len(),
+            language,
+            reason,
+        }]
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -449,7 +536,7 @@ fn better(new: (u32, u32), old: Option<&Cell>) -> bool {
     old.is_none_or(|c| new < (c.cost, c.segments))
 }
 
-/// Lowest-cost split of one piece (no sentence punctuation inside).
+/// Lowest-cost split of one piece.
 fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
     let chars = piece.chars;
     let n = chars.len();
@@ -469,8 +556,8 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
         if has_upper(i, j) {
             return false;
         }
-        let completion = if j == n && piece.pending_allowed {
-            Completion::AllowPending
+        let completion = if j == n {
+            piece.completion()
         } else {
             Completion::Complete
         };
@@ -478,28 +565,20 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
         romaji::read(&s, completion).is_some()
     };
 
-    let whole = |language: Language, reason: Reason| {
-        vec![Segment {
-            start: 0,
-            end: n,
-            language,
-            reason,
-        }]
-    };
     if natural(0, n) {
         // Letters that read as natural romaji are never split: Japanese,
         // unless the whole piece is an English word.
         let word: String = lower.iter().collect();
         return match lex_class(&word, ctx) {
-            Some(LexClass::English) => whole(Language::English, Reason::Lexicon),
+            Some(LexClass::English) => piece.whole(Language::English, Reason::Lexicon),
             Some(LexClass::Ambiguous) if piece.previous == Some(Language::English) => {
-                whole(Language::English, Reason::PreviousEnglish)
+                piece.whole(Language::English, Reason::PreviousEnglish)
             }
-            _ => whole(Language::Japanese, Reason::Romaji),
+            _ => piece.whole(Language::Japanese, Reason::Romaji),
         };
     }
     if n > MAX_SEGMENTED {
-        return whole(Language::English, Reason::NotRomaji);
+        return piece.whole(Language::English, Reason::NotRomaji);
     }
 
     // table[i][state]: best way to explain chars[..i] ending in `state`.
@@ -605,8 +684,8 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
 }
 
 /// Text for showing a run while the token is mixed: Japanese runs as
-/// hiragana (sentence punctuation as Japanese punctuation), English runs as
-/// typed.
+/// hiragana (sentence punctuation as Japanese punctuation, numbers as
+/// typed), English runs as typed.
 pub fn display_text(run: &Run, stage: Stage) -> String {
     if run.language == Language::English {
         return run.text.clone();
@@ -631,8 +710,15 @@ pub fn display_text(run: &Run, stage: Stage) -> String {
         out.push_str(trail);
         letters.clear();
     };
-    for c in run.text.chars() {
+    let chars: Vec<char> = run.text.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        let in_number = c.is_ascii_digit()
+            || (syntax::is_sentence_punctuation(c)
+                && i > 0
+                && chars[i - 1].is_ascii_digit()
+                && chars.get(i + 1).is_some_and(char::is_ascii_digit));
         let mapped = match c {
+            _ if in_number => Some(c),
             '.' => Some('。'),
             ',' => Some('、'),
             '!' => Some('！'),
@@ -985,7 +1071,7 @@ mod tests {
         struct Learned;
         impl Preferences for Learned {
             fn preference(&self, token: &str) -> Option<Language> {
-                matches!(token, "kein" | "ima3ji").then_some(Language::English)
+                matches!(token, "kein" | "ima3ji" | "me2you").then_some(Language::English)
             }
             fn is_english_word(&self, w: &str) -> bool {
                 matches!(w, "kein" | "trimasel" | "en")
@@ -1013,6 +1099,10 @@ mod tests {
         // Numbers do not weaken the learned choice or the learned word...
         assert_eq!(classify("ima3ji", &ctx).reason, Reason::Learned);
         assert_eq!(classify("kein3de", &ctx).language, TokenLanguage::English);
+        assert_eq!(
+            summary(&classify("hai,me2you,3ji", &ctx)),
+            "ja:hai,|en:me2you,|ja:3ji"
+        );
         // ...and a learned word does not take over a counter.
         assert_eq!(classify("100en", &ctx).language, TokenLanguage::Japanese);
     }
