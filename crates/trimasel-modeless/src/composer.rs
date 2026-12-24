@@ -984,12 +984,10 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         let japanese_view = self.decide(&token, Stage::Typing).language == TokenLanguage::Japanese;
         let remove = if japanese_view {
             let raw = token.raw.trim_start_matches(syntax::is_edge_punctuation);
-            let suffix = if raw.starts_with(|c: char| c.is_ascii_digit()) {
-                raw.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, ',' | '.'))
-            } else {
-                raw
-            };
-            romaji::last_unit_len(&suffix.to_ascii_lowercase())
+            let after_number = raw
+                .rsplit_once(|c: char| c.is_ascii_digit())
+                .map_or(raw, |(_, letters)| letters);
+            romaji::last_unit_len(&after_number.to_ascii_lowercase())
         } else {
             1
         };

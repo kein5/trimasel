@@ -255,31 +255,17 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     if ctx.hint == FieldHint::AsciiPreferred {
         return Decision::whole(raw, Language::English, Reason::FieldHint);
     }
+    if reads_with_numbers(core, ctx) {
+        return Decision::whole(raw, Language::Japanese, Reason::Romaji);
+    }
     if let Some(s) = syntax::detect(core) {
         return Decision::whole(raw, Language::English, Reason::Syntax(s));
     }
-    let has_upper = core.chars().any(|c| c.is_ascii_uppercase());
     if core.starts_with(|c: char| c.is_ascii_digit()) {
-        // A number followed by romaji is a Japanese counter (`3ji`, `100en`).
-        let rest = core.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',');
-        let number = &core[..core.len() - rest.len()];
-        let valid_groups = number.split_once(',').is_none_or(|(first, groups)| {
-            first.len() <= 3 && groups.split(',').all(|group| group.len() == 3)
-        });
-        let rest = match rest.strip_prefix('.') {
-            Some(fraction) if fraction.starts_with(|c: char| c.is_ascii_digit()) => {
-                fraction.trim_start_matches(|c: char| c.is_ascii_digit())
-            }
-            _ => rest,
-        };
-        let completion = completion_for(ctx.stage);
-        return if valid_groups && !has_upper && romaji::read(rest, completion).is_some() {
-            Decision::whole(raw, Language::Japanese, Reason::Romaji)
-        } else {
-            Decision::whole(raw, Language::English, Reason::NotRomaji)
-        };
+        return Decision::whole(raw, Language::English, Reason::NotRomaji);
     }
 
+    let has_upper = core.chars().any(|c| c.is_ascii_uppercase());
     let chars: Vec<char> = core.chars().collect();
     let mut spans: Vec<(usize, usize, Language)> = Vec::new();
     let mut english_reason = None;
@@ -347,6 +333,68 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
         runs,
         reason,
     }
+}
+
+/// `true` when `core` is Japanese text with numbers in it (`3ji`,
+/// `ashita9jini`, `10ji20pun`): all the letters read as natural romaji and
+/// some of them follow the last number. An English word (`one2one`) or a
+/// single letter (`e2e`, `i18n`) before a number marks a name or a term.
+fn reads_with_numbers(core: &str, ctx: &Context<'_>) -> bool {
+    let may_precede_number = |letters: &str| {
+        let word = letters.trim_matches(['-', 'ー']);
+        word.len() != 1
+            && lex_class(word, ctx) != Some(LexClass::English)
+            && romaji::read(letters, Completion::Complete).is_some()
+    };
+    let mut rest = core;
+    loop {
+        let (letters, number) = split_at_digit(rest);
+        if number.is_empty() {
+            return rest.len() < core.len()
+                && letters.contains(|c: char| c.is_ascii_alphabetic())
+                && romaji::read(letters, completion_for(ctx.stage)).is_some();
+        }
+        if !letters.is_empty() && !may_precede_number(letters) {
+            return false;
+        }
+        let Some(after) = strip_number(number) else {
+            return false;
+        };
+        rest = after;
+    }
+}
+
+fn split_at_digit(s: &str) -> (&str, &str) {
+    s.split_at(s.find(|c: char| c.is_ascii_digit()).unwrap_or(s.len()))
+}
+
+/// Removes the whole or decimal number that `s` starts with. Commas are
+/// allowed in the integer part only, in groups of three digits.
+fn strip_number(s: &str) -> Option<&str> {
+    let rest = s.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',');
+    let integer = &s[..s.len() - rest.len()];
+    let valid = match integer.split_once(',') {
+        Some((first, groups)) => {
+            first.len() <= 3 && groups.split(',').all(|group| group.len() == 3)
+        }
+        None => !integer.is_empty(),
+    };
+    let rest = match rest.strip_prefix('.') {
+        Some(fraction) if fraction.starts_with(|c: char| c.is_ascii_digit()) => {
+            fraction.trim_start_matches(|c: char| c.is_ascii_digit())
+        }
+        _ => rest,
+    };
+    valid.then_some(rest)
+}
+
+/// Class of `word` in the lexicon; a word the user taught is English.
+fn lex_class(word: &str, ctx: &Context<'_>) -> Option<LexClass> {
+    ctx.lexicon.get(word).or_else(|| {
+        ctx.preferences
+            .is_english_word(word)
+            .then_some(LexClass::English)
+    })
 }
 
 fn completion_for(stage: Stage) -> Completion {
@@ -438,18 +486,11 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
             reason,
         }]
     };
-    let lookup = |word: &str| -> Option<LexClass> {
-        ctx.lexicon.get(word).or_else(|| {
-            ctx.preferences
-                .is_english_word(word)
-                .then_some(LexClass::English)
-        })
-    };
     if natural(0, n) {
         // Letters that read as natural romaji are never split: Japanese,
         // unless the whole piece is an English word.
         let word: String = lower.iter().collect();
-        return match lookup(&word) {
+        return match lex_class(&word, ctx) {
             Some(LexClass::English) => whole(Language::English, Reason::Lexicon),
             Some(LexClass::Ambiguous) if piece.previous == Some(Language::English) => {
                 whole(Language::English, Reason::PreviousEnglish)
@@ -503,7 +544,7 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
                 }
                 if j - i <= MAX_WORD && lower[i..j].iter().all(char::is_ascii_lowercase) {
                     let word: String = lower[i..j].iter().collect();
-                    match lookup(&word) {
+                    match lex_class(&word, ctx) {
                         Some(LexClass::English) => relax(
                             j,
                             STATE_ENGLISH,
@@ -702,7 +743,9 @@ mod tests {
         assert_eq!(final_of("3ji", None).language, TokenLanguage::Japanese);
         assert_eq!(final_of("Tokyo", None).reason, Reason::Uppercase);
         let ctx = Context::new(Stage::Final).with_hint(FieldHint::AsciiPreferred);
-        assert_eq!(classify("kyouha", &ctx).language, TokenLanguage::English);
+        for raw in ["kyouha", "ashita9jini"] {
+            assert_eq!(classify(raw, &ctx).reason, Reason::FieldHint, "{raw}");
+        }
         let ctx = Context::new(Stage::Final).with_hint(FieldHint::Password);
         assert_eq!(classify("kyouha", &ctx).reason, Reason::FieldHint);
     }
@@ -737,6 +780,61 @@ mod tests {
             "1,00.5en",
             "1.5,000en",
             "1..5ji",
+        ] {
+            assert_eq!(
+                final_of(raw, None).language,
+                TokenLanguage::English,
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn numbers_among_romaji_are_japanese() {
+        for raw in [
+            "ashita9jini",
+            "10ji20pun",
+            "5gatsu3nichi",
+            "kin3ji",
+            "2-3nin",
+            "ato1.5jikan",
+            "zenbude1,000en",
+            "(ima3ji)",
+        ] {
+            let d = final_of(raw, None);
+            assert_eq!(summary(&d), format!("ja:{raw}"));
+            assert_eq!(d.reason, Reason::Romaji, "{raw}");
+        }
+        let typing = Context::new(Stage::Typing);
+        assert_eq!(
+            classify("ashita9j", &typing).language,
+            TokenLanguage::Japanese
+        );
+    }
+
+    #[test]
+    fn names_and_terms_with_digits_stay_english() {
+        for raw in [
+            "user123",
+            "mario64",
+            "1on1",
+            "e2e",
+            "i18n",
+            "one2one",
+            "e-2-e",
+            "one-2-one",
+            "5a3e",
+            "10-",
+            "090-",
+            "1,000-",
+            "ch3de",
+            "1h30de",
+            "quest3de",
+            "ashita9j",
+            "Ashita9jini",
+            "ato1,00en",
+            "kana2.de",
+            "kana2@example.com",
         ] {
             assert_eq!(
                 final_of(raw, None).language,
@@ -811,10 +909,10 @@ mod tests {
         struct Learned;
         impl Preferences for Learned {
             fn preference(&self, token: &str) -> Option<Language> {
-                (token == "kein").then_some(Language::English)
+                matches!(token, "kein" | "ima3ji").then_some(Language::English)
             }
             fn is_english_word(&self, w: &str) -> bool {
-                w == "kein" || w == "trimasel"
+                matches!(w, "kein" | "trimasel" | "en")
             }
         }
         let ctx = Context::new(Stage::Final).with_preferences(&Learned);
@@ -836,6 +934,11 @@ mod tests {
         assert_eq!(summary(&classify("trimaselde", &ctx)), "en:trimasel|ja:de");
         // ...but never tokens that do.
         assert_eq!(classify("keinde", &ctx).language, TokenLanguage::Japanese);
+        // Numbers do not weaken the learned choice or the learned word...
+        assert_eq!(classify("ima3ji", &ctx).reason, Reason::Learned);
+        assert_eq!(classify("kein3de", &ctx).language, TokenLanguage::English);
+        // ...and a learned word does not take over a counter.
+        assert_eq!(classify("100en", &ctx).language, TokenLanguage::Japanese);
     }
 
     #[test]
