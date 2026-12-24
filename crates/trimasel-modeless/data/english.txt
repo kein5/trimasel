@@ -12,11 +12,12 @@
 #          "no" -> "の"). Japanese wins unless the previous word was English.
 # Words without a marker do not read as natural romaji.
 #
-# Leave out "-s" and "-d" forms of a word without a marker: the ending would
-# take the first letter of the Japanese after it ("resourcesuru" as
-# "resources" + "uru"). Typed alone, most such forms stay English through the
-# word itself ("eggs" does not). Some older entries, such as "files" and
-# "friends", do not follow this yet.
+# Leave out "-d" forms of a word without a marker: the ending would take the
+# first letter of the Japanese after it. "-s" plurals of a listed word yield
+# their "s" to Japanese s-syllables in classify.rs, so existing plurals such as
+# "files" and "friends" still split as "file" + "sakusei" and "friend" + "suru",
+# while new "-s" forms are still omitted when the singular already keeps them
+# English ("eggs" needs its own entry).
 
 # --- Function words and short chat words ---
 ?a
