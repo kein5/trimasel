@@ -217,6 +217,97 @@ fn english_word_before_a_particle_is_split_off() {
     assert_eq!(committed, "ok分かった");
 }
 
+/// Types `keys` in a new composer, presses `Enter`, and returns all the text.
+fn typed_and_entered(keys: &str) -> String {
+    let (mut c, _) = composer();
+    let (mut out, _) = type_keys(&mut c, keys);
+    out.push_str(&press(&mut c, Key::Enter).committed.unwrap_or_default());
+    out
+}
+
+#[test]
+fn everyday_english_words_are_not_cut_into_kana() {
+    for word in [
+        "unknown",
+        "definitely",
+        "monday",
+        "baby",
+        "beautiful",
+        "different",
+        "question",
+        "information",
+        "language",
+        "history",
+        "continue",
+        "delete",
+        "design",
+        "return",
+        "report",
+        "reset",
+        "monitor",
+        "notification",
+        "messages",
+        "features",
+        "finished",
+        "changing",
+        "premium",
+        "pre-release",
+        // Endings that are not in the list follow the listed word.
+        "continued",
+        "conditions",
+        "extensions",
+        "resources",
+    ] {
+        assert_eq!(typed_and_entered(word), word);
+    }
+}
+
+#[test]
+fn everyday_english_words_split_from_the_japanese_around_them() {
+    for (typed, expected) in [
+        ("unknownno", "unknownの"),
+        ("tuesdayni", "tuesdayに"),
+        ("deletesuru", "deleteする"),
+        ("requestshita", "requestした"),
+        ("resetshitai", "resetしたい"),
+        ("monitorwo", "monitorを"),
+        ("robotga", "robotが"),
+        ("anohistory", "あのhistory"),
+        ("atarashiidesignwo", "あたらしいdesignを"),
+        // The list has no `continues`, `continued`, or `extensions`: they
+        // would take the first letter of the Japanese.
+        ("continuesuru", "continueする"),
+        ("continuedesu", "continueです"),
+        ("extensionshita", "extensionした"),
+        ("resourcesuru", "resourceする"),
+    ] {
+        assert_eq!(typed_and_entered(typed), expected, "{typed}");
+    }
+}
+
+#[test]
+fn everyday_english_words_take_nothing_from_the_japanese_before_them() {
+    for (typed, expected) in [
+        // `request`, `reset`, and `research` are in the list too.
+        ("orequestda", "おれquestだ"),
+        ("korequestno", "これquestの"),
+        ("demo,soresetshite", "でも、それsetして"),
+        ("karesearch", "かれsearch"),
+        // Without a pronoun, the longer word wins.
+        ("requestda", "requestだ"),
+        ("norequest", "のrequest"),
+        ("anorequest", "あのrequest"),
+        ("korestore", "こrestore"),
+        // `alive` is not in the list.
+        ("sukinalive", "すきなlive"),
+    ] {
+        assert_eq!(typed_and_entered(typed), expected, "{typed}");
+    }
+    // `suit` is not in the list: it would flash up in every `suita`.
+    let (mut c, _) = composer();
+    assert_eq!(type_keys(&mut c, "suit").1.preedit.text(), "すいt");
+}
+
 #[test]
 fn english_words_joined_by_a_hyphen_stay_as_typed() {
     // Nothing must be split off while the last word is on its way.
