@@ -15,7 +15,7 @@
 //!   typing, erasing learning, the optional model's consent, licenses, and
 //!   erasing saved data).
 //! - [`Settings`] and [`SettingsFile`]: `config.json` with atomic writes that
-//!   keep a copy of a file that could not be read.
+//!   keep a copy of a file that could not be read in full.
 //! - [`OverlayApp`]: the per-frame loop over any `VrBackend`.
 
 mod app;
