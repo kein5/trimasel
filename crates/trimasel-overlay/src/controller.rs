@@ -615,10 +615,13 @@ impl KeyboardController {
         }
     }
 
-    /// `true` when digit keys pick candidates: a conversion with a focused
-    /// segment is showing candidates.
+    /// `true` when digit keys pick candidates: the letter layer is unshifted
+    /// and a conversion with a focused segment is showing candidates.
     fn digits_select(&self) -> bool {
-        self.state.preedit.focused_segment().is_some() && self.has_shown_candidates()
+        self.layer == Layer::Letters
+            && self.shift == ShiftState::Off
+            && self.state.preedit.focused_segment().is_some()
+            && self.has_shown_candidates()
     }
 
     fn apply(
@@ -986,8 +989,7 @@ impl KeyboardController {
                 let kind = layout.keys.get(i)?.kind(self.layer);
                 match kind {
                     KeyKind::Char { base, shifted } => {
-                        if self.layer == Layer::Letters
-                            && self.digits_select()
+                        if self.digits_select()
                             && let Some(n) = base.to_digit(10)
                             && (1..=trimasel_ui::layout::STRIP_SLOTS as u32).contains(&n)
                             && self
