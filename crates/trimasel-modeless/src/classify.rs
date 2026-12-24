@@ -969,6 +969,102 @@ mod tests {
     }
 
     #[test]
+    fn plural_english_words_yield_trailing_s_to_japanese_s_syllables() {
+        let cases = [
+            // `s` + vowel and `shi`/`shu`/`sho` belong to the Japanese word.
+            ("friendsuru", "en:friend|ja:suru"),
+            ("friendshita", "en:friend|ja:shita"),
+            ("friendshite", "en:friend|ja:shite"),
+            ("friendsan", "en:friend|ja:san"),
+            ("friendsettei", "en:friend|ja:settei"),
+            ("friendsou", "en:friend|ja:sou"),
+            ("friendsita", "en:friend|ja:sita"),
+            ("settingsuru", "en:setting|ja:suru"),
+            ("settingshita", "en:setting|ja:shita"),
+            ("filesakusei", "en:file|ja:sakusei"),
+            ("fileshusei", "en:file|ja:shusei"),
+            ("appsuru", "en:app|ja:suru"),
+            ("modshita", "en:mod|ja:shita"),
+            ("modshokai", "en:mod|ja:shokai"),
+            ("avatarshita", "en:avatar|ja:shita"),
+            ("trackersettei", "en:tracker|ja:settei"),
+            ("statsuru", "en:stat|ja:suru"),
+            ("ggsuru", "en:gg|ja:suru"),
+            ("Friendsuru", "en:Friend|ja:suru"),
+            // Uppercase `S` is kept in English.
+            ("FRIENDSuru", "en:FRIENDS|ja:uru"),
+            // Non-plural words ending in `s` keep their `s`.
+            ("httpsaru", "en:https|ja:aru"),
+            ("thanksarigatou", "en:thanks|ja:arigatou"),
+            // Particles and non-combining starts stay after the plural.
+            ("friendsha", "en:friends|ja:ha"),
+            ("settingsha", "en:settings|ja:ha"),
+            ("filesha", "en:files|ja:ha"),
+            ("settingshenkou", "en:settings|ja:henkou"),
+            ("fileshyouji", "en:files|ja:hyouji"),
+            ("friendsga", "en:friends|ja:ga"),
+            ("settingswo", "en:settings|ja:wo"),
+            ("filesno", "en:files|ja:no"),
+            ("appsga", "en:apps|ja:ga"),
+            ("modswo", "en:mods|ja:wo"),
+            ("filesya", "en:files|ja:ya"),
+            ("friendsyo", "en:friends|ja:yo"),
+            ("friendssuru", "en:friends|ja:suru"),
+            // Plurals alone and in English compounds stay English.
+            ("friends", "en:friends"),
+            ("settings", "en:settings"),
+            ("games", "en:games"),
+            ("areas", "en:areas"),
+            ("ideas", "en:ideas"),
+            ("eyes", "en:eyes"),
+            ("friends-only", "en:friends-only"),
+            ("hands-on", "en:hands-on"),
+            ("friendsuse", "en:friendsuse"),
+            ("friendsonly", "en:friendsonly"),
+            ("friendsok", "en:friendsok"),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
+        }
+        // Ambiguous singular (`?hi`) does not make `his` a plural.
+        assert_eq!(
+            summary(&final_of("Hisuru", Some(Language::English))),
+            "en:His|ja:uru"
+        );
+
+        let typing = Context::new(Stage::Typing);
+        for (raw, expected) in [
+            ("friends", "en:friends"),
+            ("friendsu", "en:friend|ja:su"),
+            ("friendshi", "en:friend|ja:shi"),
+            ("friendsha", "en:friends|ja:ha"),
+        ] {
+            assert_eq!(summary(&classify(raw, &typing)), expected, "{raw}");
+        }
+
+        struct LearnedPlural;
+        impl Preferences for LearnedPlural {
+            fn preference(&self, _: &str) -> Option<Language> {
+                None
+            }
+            fn is_english_word(&self, w: &str) -> bool {
+                matches!(w, "discords" | "x" | "xs")
+            }
+        }
+        let learned = Context::new(Stage::Final).with_preferences(&LearnedPlural);
+        assert_eq!(
+            summary(&classify("discordsuru", &learned)),
+            "en:discord|ja:suru"
+        );
+        assert_eq!(
+            summary(&classify("discordsga", &learned)),
+            "en:discords|ja:ga"
+        );
+        // A one-letter learned word (`x`) does not make `xs` a plural.
+        assert_eq!(summary(&classify("Xsuru", &learned)), "en:Xs|ja:uru");
+    }
+
+    #[test]
     fn everyday_loanwords_with_wi_are_japanese() {
         let cases = [
             ("harowin", "ja:harowin"),

@@ -1336,3 +1336,38 @@ fn fallback_keeps_the_key_typed_during_conversion_or_cursor_editing() {
         assert_eq!(type_keys(&mut c, "a").0, "a");
     }
 }
+
+#[test]
+fn typing_english_word_before_suru_keeps_singular_and_japanese_s() {
+    for (raw, expected) in [
+        ("friendsuru", "friendする"),
+        ("friendshita", "friendした"),
+        ("friendshimasu", "friendします"),
+        ("settingshita", "settingした"),
+        ("filesakusei", "fileさくせい"),
+        ("modshokai", "modしょかい"),
+        ("avatarshita", "avatarした"),
+        ("settingsha", "settingsは"),
+        ("settingshenkou", "settingsへんこう"),
+        ("friendsga", "friendsが"),
+        ("friendssuru", "friendsする"),
+        ("friends", "friends"),
+        ("friends-only", "friends-only"),
+        ("friendsuse", "friendsuse"),
+        ("friendsonly", "friendsonly"),
+        ("friendsok", "friendsok"),
+    ] {
+        let (mut c, _) = composer();
+        let (early, _) = type_keys(&mut c, raw);
+        let commit = press(&mut c, Key::Enter).committed.unwrap_or_default();
+        assert_eq!(format!("{early}{commit}"), expected, "{raw}");
+    }
+
+    // While typing `settingshita`, `settingsh` waits for the next vowel before
+    // deciding between `settingsは` and `settingした`.
+    let (mut c, _) = composer();
+    assert_eq!(type_keys(&mut c, "settings").1.preedit.text(), "settings");
+    assert_eq!(type_keys(&mut c, "h").1.preedit.text(), "settingsh");
+    assert_eq!(type_keys(&mut c, "i").1.preedit.text(), "settingし");
+    assert_eq!(type_keys(&mut c, "ta").1.preedit.text(), "settingした");
+}
