@@ -1454,3 +1454,52 @@ fn unknown_english_prefixes_are_not_split_off_while_typing() {
         c.revert().unwrap();
     }
 }
+
+#[test]
+fn parenthesized_percentages_and_times_keep_preceding_japanese() {
+    for (typed, expected_preedit, expected_committed) in [
+        ("wakatta(50%)", "わかった(50%)", "分かった(50%)"),
+        ("wakatta(10:30)", "わかった(10:30)", "分かった(10:30)"),
+        ("wakatta(50%-60%)", "わかった(50%-60%)", "分かった(50%-60%)"),
+        (
+            "wakatta(10:30-11:30)",
+            "わかった(10:30-11:30)",
+            "分かった(10:30-11:30)",
+        ),
+        ("wakatta(16:9)", "わかった(16:9)", "分かった(16:9)"),
+        ("wakatta（50%）", "わかった（50%）", "分かった（50%）"),
+        ("wakatta「10:30」", "わかった「10:30」", "分かった「10:30」"),
+        ("wakatta『10:30』", "わかった『10:30』", "分かった『10:30』"),
+        ("wakatta【50%】", "わかった【50%】", "分かった【50%】"),
+        (
+            "wakatta(50%),sorede",
+            "わかった(50%),それで",
+            "分かった(50%),それで",
+        ),
+    ] {
+        let (mut c, _) = composer();
+        let (_, st) = type_keys(&mut c, typed);
+        assert_eq!(st.preedit.text(), expected_preedit, "typing {typed}");
+        let committed = press(&mut c, Key::Enter).committed.unwrap_or_default();
+        assert_eq!(committed, expected_committed, "commit {typed}");
+    }
+
+    // English words, function calls, ports, code brackets, and malformed
+    // percentages stay as typed.
+    for typed in [
+        "foo(50%)",
+        "foo(10:30)",
+        "print(50%)",
+        "foo(sakura-1:8080)",
+        "wakatta(50%%)",
+        "wakatta(a:10)",
+        "wakatta[50%]",
+        "wakatta(50)50%",
+    ] {
+        let (mut c, _) = composer();
+        let (_, st) = type_keys(&mut c, typed);
+        assert_eq!(st.preedit.text(), typed, "typing {typed}");
+        let committed = press(&mut c, Key::Enter).committed.unwrap_or_default();
+        assert_eq!(committed, typed, "commit {typed}");
+    }
+}

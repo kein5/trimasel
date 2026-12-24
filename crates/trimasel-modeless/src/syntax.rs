@@ -175,13 +175,15 @@ fn is_code_symbol(c: char) -> bool {
 }
 
 /// `true` when `chars` ends with a number that no name leads into, so a `:`
-/// after it belongs to a time or a ratio (`hai,10:30`, `10:30-11:30`) and
-/// not to a port (`sakura-1:8080`), and a `%` is a percent sign (`hai,50%`).
+/// after it belongs to a time or a ratio (`hai,10:30`, `10:30-11:30`,
+/// `wakatta(10:30)`) and not to a port (`sakura-1:8080`), and a `%` is a
+/// percent sign (`hai,50%`, `wakatta(50%)`). Square and curly brackets stay
+/// code symbols (`is_code_symbol`).
 fn ends_with_number(chars: &[char]) -> bool {
     chars
         .iter()
         .rfind(|c| !c.is_ascii_digit() && !matches!(c, ':' | '-' | '%'))
-        .is_none_or(|&c| is_sentence_punctuation(c))
+        .is_none_or(|&c| is_sentence_punctuation(c) || matches!(c, '(' | '（' | '「' | '『' | '【'))
 }
 
 /// Detects a syntax pattern in `core` (a token without edge punctuation).
@@ -312,6 +314,24 @@ mod tests {
             ("hai,10:30-11:30", None),
             ("hai,50%", None),
             ("hai,50%-60%", None),
+            ("wakatta(50%", None),
+            ("wakatta(50%-60%", None),
+            ("wakatta(10:30", None),
+            ("wakatta(10:30-11:30", None),
+            ("wakatta(16:9", None),
+            ("wakatta（50%", None),
+            ("wakatta「10:30", None),
+            ("wakatta『10:30", None),
+            ("wakatta【50%", None),
+            ("wakatta(50%%", Some(Syntax::Identifier)),
+            ("wakatta(foo-50%", Some(Syntax::Identifier)),
+            ("wakatta(sakura-1:8080", Some(Syntax::Identifier)),
+            ("wakatta(a:10", Some(Syntax::Identifier)),
+            ("wakatta(10:ji", Some(Syntax::Identifier)),
+            ("wakatta(50)50%", Some(Syntax::Identifier)),
+            ("wakatta(50)10:30", Some(Syntax::Identifier)),
+            ("wakatta[50%", Some(Syntax::Identifier)),
+            ("wakatta{10:30", Some(Syntax::Identifier)),
             ("50%off", None),
             ("50%%off", Some(Syntax::Identifier)),
             ("sakura-1%", Some(Syntax::Identifier)),
