@@ -903,6 +903,64 @@ mod tests {
     }
 
     #[test]
+    fn times_and_ratios_count_as_one_number() {
+        for raw in [
+            "10:30kara",
+            "9:00made",
+            "25:00goro",
+            "1:23:45de",
+            "1:23.45de",
+            "16:9no",
+            "3:2de",
+            "10:30-11:30made",
+            "ashitano21:00kara",
+            "10:30kara11:30made",
+            "10:30kara,ikou",
+            "ashita,10:30kara",
+        ] {
+            let d = final_of(raw, None);
+            assert_eq!(summary(&d), format!("ja:{raw}"));
+            assert_eq!(d.reason, Reason::Romaji, "{raw}");
+        }
+        assert_eq!(
+            summary(&final_of("ok,10:30kara", None)),
+            "en:ok,|ja:10:30kara"
+        );
+        for raw in [
+            "10:30",
+            "10:30am",
+            "10:30pm",
+            "10:30-",
+            "10:kara",
+            "10::30kara",
+            ":30:kara",
+            "1:2:3:4kara",
+            "10:20:30:40:50:6a",
+            "1.5:1de",
+            "1,000:1de",
+            "1:1,000de",
+            "localhost:8080",
+            "main:10kara",
+            "user1:30kara",
+            "kara:10",
+            "re:zero",
+            "10:30/kara",
+        ] {
+            assert_eq!(summary(&final_of(raw, None)), format!("en:{raw}"));
+        }
+        let typing = Context::new(Stage::Typing);
+        for (raw, expected) in [
+            ("10:3", "en:10:3"),
+            ("10:30", "en:10:30"),
+            ("10:30k", "ja:10:30k"),
+            ("10:30kara1", "en:10:30kara1"),
+            ("10:30kara11:30m", "ja:10:30kara11:30m"),
+        ] {
+            assert_eq!(summary(&classify(raw, &typing)), expected);
+        }
+    }
+
+    #[test]
     fn punctuation_separates_numbers_from_other_parts() {
         for raw in [
             "3ji,ikou",
@@ -964,6 +1022,7 @@ mod tests {
             ("ok,ashita9jini,ikou", "ok,あした9じに、いこう"),
             ("ok,1,000en", "ok,1,000えん"),
             ("ok,1.5jikan.", "ok,1.5じかん。"),
+            ("ok,10:30kara11:30made", "ok,10:30から11:30まで"),
         ] {
             let shown: String = final_of(raw, None)
                 .runs
