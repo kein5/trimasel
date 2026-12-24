@@ -731,3 +731,261 @@ fn upload<B: VrBackend>(backend: &mut B, id: OverlayId, image: &RgbaImage) -> Re
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controller::{EngineHost, RecordingSink};
+    use crate::placement::{default_hand_offset, default_head_offset, level_head};
+    use trimasel_conversion::AsciiFallbackEngine;
+    use trimasel_ui::NoFonts;
+    use trimasel_vr::MockVrBackend;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum BackendOp {
+        Transform(OverlayId, Pose),
+        Visible(OverlayId, bool),
+    }
+
+    struct OrderBackend {
+        inner: MockVrBackend,
+        ops: Vec<BackendOp>,
+    }
+
+    impl OrderBackend {
+        fn new() -> Self {
+            Self {
+                inner: MockVrBackend::new(),
+                ops: Vec::new(),
+            }
+        }
+    }
+
+    impl VrBackend for OrderBackend {
+        fn runtime_name(&self) -> &str {
+            self.inner.runtime_name()
+        }
+        fn create_overlay(&mut self, spec: &OverlaySpec) -> Result<OverlayId, VrError> {
+            self.inner.create_overlay(spec)
+        }
+        fn destroy_overlay(&mut self, id: OverlayId) {
+            self.inner.destroy_overlay(id);
+        }
+        fn set_texture(&mut self, id: OverlayId, texture: &Texture<'_>) -> Result<(), VrError> {
+            self.inner.set_texture(id, texture)
+        }
+        fn set_width(&mut self, id: OverlayId, width_m: f32) -> Result<(), VrError> {
+            self.inner.set_width(id, width_m)
+        }
+        fn set_curvature(&mut self, id: OverlayId, curvature: f32) -> Result<(), VrError> {
+            self.inner.set_curvature(id, curvature)
+        }
+        fn set_transform(&mut self, id: OverlayId, pose: &Pose) -> Result<(), VrError> {
+            self.ops.push(BackendOp::Transform(id, *pose));
+            self.inner.set_transform(id, pose)
+        }
+        fn set_visible(&mut self, id: OverlayId, visible: bool) -> Result<(), VrError> {
+            self.ops.push(BackendOp::Visible(id, visible));
+            self.inner.set_visible(id, visible)
+        }
+        fn poll(&mut self) -> Result<FrameInput, VrError> {
+            self.inner.poll()
+        }
+        fn intersect(&mut self, id: OverlayId, ray: &Ray) -> Option<Hit> {
+            self.inner.intersect(id, ray)
+        }
+        fn haptic(&mut self, hand: Hand, pulse: HapticPulse) {
+            self.inner.haptic(hand, pulse);
+        }
+        fn wait_frame(&mut self, timeout: Duration) {
+            self.inner.wait_frame(timeout);
+        }
+    }
+
+    fn make_app(mode: PlacementMode) -> OverlayApp<OrderBackend> {
+        let mut settings = Settings::default();
+        settings.placement.mode = mode;
+        let controller = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        OverlayApp::new(
+            OrderBackend::new(),
+            controller,
+            Renderer::new(&NoFonts),
+            settings,
+            None,
+        )
+        .unwrap()
+    }
+
+    fn close_vec(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-3
+    }
+
+    fn close_pose(a: Pose, b: Pose) -> bool {
+        close_vec(a.position(), b.position()) && close_vec(a.forward(), b.forward())
+    }
+
+    fn assert_transform_before_show(ops: &[BackendOp], kb: OverlayId, expected: Pose) {
+        let show = ops
+            .iter()
+            .position(|op| matches!(op, BackendOp::Visible(id, true) if *id == kb))
+            .expect("keyboard was shown");
+        let last_transform = ops[..show].iter().rev().find_map(|op| match op {
+            BackendOp::Transform(id, pose) if *id == kb => Some(*pose),
+            _ => None,
+        });
+        assert!(
+            last_transform.is_some_and(|pose| close_pose(pose, expected)),
+            "last keyboard transform before show was {last_transform:?}, expected {expected:?}: {ops:?}"
+        );
+    }
+
+    #[test]
+    fn reopening_positions_the_keyboard_before_showing_it() {
+        let mut now = Instant::now();
+        let mut step = |app: &mut OverlayApp<OrderBackend>| {
+            now += Duration::from_millis(16);
+            app.tick(now).unwrap();
+        };
+
+        // Playspace mode: launcher click places the keyboard in front of the
+        // new heading on the same frame, before showing it.
+        let mut app = make_app(PlacementMode::Playspace);
+        let kb = app.keyboard_overlay();
+        let launcher = app.launcher_overlay();
+        step(&mut app);
+        app.close().unwrap();
+        let turned = Pose::from_yaw(2.0, Vec3::new(0.4, 1.6, 0.3));
+        app.backend_mut().inner.frame.hmd = Some(turned);
+        step(&mut app);
+        let lp = app.backend().inner.overlay(launcher).pose.unwrap();
+        app.backend_mut().inner.frame.controllers[1].aim =
+            Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+        assert!(
+            app.backend_mut()
+                .inner
+                .aim_at(Hand::Right, launcher, [0.5, 0.5])
+        );
+        app.backend_mut().ops.clear();
+        app.backend_mut().inner.set_trigger(Hand::Right, 1.0);
+        step(&mut app);
+        assert!(app.is_visible());
+        let expected = level_head(&turned).then(&default_head_offset(&app.settings().placement));
+        let shown_pose = app.backend().inner.overlay(kb).pose.unwrap();
+        assert!(
+            close_pose(shown_pose, expected),
+            "playspace pose stale on reopen frame: got {shown_pose:?}, expected {expected:?}"
+        );
+        assert_transform_before_show(&app.backend().ops, kb, expected);
+
+        // Head mode: reopening snaps to the new heading while keeping a custom
+        // offset from a grip drag, and updates transform before showing.
+        let mut app = make_app(PlacementMode::Head);
+        let kb = app.keyboard_overlay();
+        step(&mut app);
+        let start_pose = app.placement().pose().unwrap();
+        let grab_at = Pose::translation(Vec3::new(0.2, 1.1, -0.3));
+        assert!(app.placement.begin_drag(Hand::Right, &grab_at));
+        let moved_hand = Pose::translation(Vec3::new(0.2, 1.25, -0.3));
+        app.backend_mut().inner.frame.controllers[1].aim = Some(moved_hand);
+        app.backend_mut().inner.frame.controllers[1].grip = true;
+        step(&mut app);
+        let dragged = app.placement().pose().unwrap();
+        assert!(dragged.position().y > start_pose.position().y + 0.1);
+        let head0 = app.backend().inner.frame.hmd.unwrap();
+        let custom_head_offset = level_head(&head0).inverse().then(&dragged);
+        app.backend_mut().inner.frame.controllers[1].grip = false;
+        step(&mut app);
+        app.close().unwrap();
+
+        let half_turn = Pose::from_yaw(std::f32::consts::PI, Vec3::new(-0.3, 1.6, 0.4));
+        app.backend_mut().inner.frame.hmd = Some(half_turn);
+        step(&mut app);
+        app.backend_mut().ops.clear();
+        let frame = app.last_frame;
+        app.run_command(AppCommand::Show, &frame).unwrap();
+        assert!(app.is_visible());
+        let expected_head = level_head(&half_turn).then(&custom_head_offset);
+        let shown_head = app.backend().inner.overlay(kb).pose.unwrap();
+        assert!(
+            close_pose(shown_head, expected_head),
+            "head pose stale on reopen: got {shown_head:?}, expected {expected_head:?}"
+        );
+        assert_transform_before_show(&app.backend().ops, kb, expected_head);
+
+        // Losing HMD tracking on reopen keeps the previous pose and custom offset.
+        app.close().unwrap();
+        app.backend_mut().inner.frame.hmd = None;
+        step(&mut app);
+        app.open().unwrap();
+        assert!(close_pose(app.placement().pose().unwrap(), expected_head));
+        assert!(close_pose(
+            app.backend().inner.overlay(kb).pose.unwrap(),
+            expected_head
+        ));
+        app.backend_mut().inner.frame.hmd = Some(half_turn);
+        step(&mut app);
+        assert!(
+            close_pose(app.backend().inner.overlay(kb).pose.unwrap(), expected_head),
+            "custom head offset must survive tracking recovery"
+        );
+
+        // Controller mode: reopening snaps to the anchor hand's current pose
+        // while keeping a custom offset from a grip drag.
+        let mut app = make_app(PlacementMode::Controller);
+        let kb = app.keyboard_overlay();
+        step(&mut app);
+        let hand0 = app.backend().inner.frame.controllers[0].aim.unwrap();
+        let default_ctrl = hand0.then(&default_hand_offset());
+        assert!(close_pose(app.placement().pose().unwrap(), default_ctrl));
+        let grab_at = Pose::translation(Vec3::new(0.2, 1.1, -0.3));
+        assert!(app.placement.begin_drag(Hand::Right, &grab_at));
+        app.backend_mut().inner.frame.controllers[1].aim =
+            Some(Pose::translation(Vec3::new(0.2, 1.22, -0.3)));
+        app.backend_mut().inner.frame.controllers[1].grip = true;
+        step(&mut app);
+        let dragged_ctrl = app.placement().pose().unwrap();
+        let custom_hand_offset = hand0.inverse().then(&dragged_ctrl);
+        app.backend_mut().inner.frame.controllers[1].grip = false;
+        step(&mut app);
+        app.close().unwrap();
+
+        let hand1 = Pose::from_yaw(0.9, Vec3::new(0.5, 1.3, -0.4));
+        app.backend_mut().inner.frame.controllers[0].aim = Some(hand1);
+        step(&mut app);
+        app.backend_mut().ops.clear();
+        app.open().unwrap();
+        let expected_ctrl = hand1.then(&custom_hand_offset);
+        let shown_ctrl = app.backend().inner.overlay(kb).pose.unwrap();
+        assert!(
+            close_pose(shown_ctrl, expected_ctrl),
+            "controller pose stale on reopen: got {shown_ctrl:?}, expected {expected_ctrl:?}"
+        );
+        assert_transform_before_show(&app.backend().ops, kb, expected_ctrl);
+
+        // Disconnected anchor controller on reopen keeps the previous pose and
+        // custom offset after reconnecting.
+        app.close().unwrap();
+        app.backend_mut().inner.frame.controllers[0].connected = false;
+        step(&mut app);
+        app.open().unwrap();
+        assert!(close_pose(app.placement().pose().unwrap(), expected_ctrl));
+        assert!(close_pose(
+            app.backend().inner.overlay(kb).pose.unwrap(),
+            expected_ctrl
+        ));
+        let hand2 = Pose::from_yaw(-0.5, Vec3::new(-0.2, 1.15, -0.25));
+        app.backend_mut().inner.frame.controllers[0].connected = true;
+        app.backend_mut().inner.frame.controllers[0].aim = Some(hand2);
+        step(&mut app);
+        assert!(
+            close_pose(
+                app.backend().inner.overlay(kb).pose.unwrap(),
+                hand2.then(&custom_hand_offset)
+            ),
+            "custom hand offset must survive anchor reconnection"
+        );
+    }
+}
