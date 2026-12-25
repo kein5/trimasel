@@ -2065,3 +2065,56 @@ fn crash_before_follow_up_engine_call_flushes_composition() {
         assert_eq!(st.preedit.text(), "か", "select recover {initial}");
     }
 }
+
+#[test]
+fn japanese_words_keep_a_trailing_heart_or_smile() {
+    for (raw, shown, committed) in [
+        ("suki<3", "すき<3", "すき<3"),
+        ("suki~<3", "すき～<3", "すき～<3"),
+        ("kawaii(^o^)", "かわいい(^o^)", "かわいい(^o^)"),
+        ("kawaii~(^o^)", "かわいい～(^o^)", "かわいい～(^o^)"),
+        ("wakatta(^o^)", "わかった(^o^)", "分かった(^o^)"),
+        ("a(^o^)", "あ(^o^)", "あ(^o^)"),
+    ] {
+        let (mut c, _) = composer();
+        let (early, st) = type_keys(&mut c, raw);
+        assert!(early.is_empty());
+        assert_eq!(st.preedit.text(), shown, "{raw}");
+        assert_eq!(
+            press(&mut c, Key::Enter).committed.as_deref(),
+            Some(committed),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn comparisons_english_and_other_suffixes_stay_literal() {
+    for raw in [
+        "i<3",
+        "a<3",
+        "n<3",
+        "x<3",
+        "suki<30",
+        "suki<3desu",
+        "suki~<3<3",
+        "hello<3",
+        "hello~(^o^)",
+        "suki~(^^)",
+        "suki~(T_T)",
+        "suki~^_^",
+        "suki~<3!",
+        "suki~~<3",
+        "<3",
+        "(^o^)",
+    ] {
+        let (mut c, _) = composer();
+        let (_, st) = type_keys(&mut c, raw);
+        assert_eq!(st.preedit.text(), raw, "{raw}");
+        assert_eq!(
+            press(&mut c, Key::Enter).committed.as_deref(),
+            Some(raw),
+            "{raw}"
+        );
+    }
+}
