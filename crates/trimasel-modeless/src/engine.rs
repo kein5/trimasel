@@ -415,8 +415,12 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
         if let Some(discarded) = discarded {
             return Ok(Some(conversion_state(discarded)));
         }
-        let state = composer.poll_async()?;
-        Ok(state.map(|s| self.finish(session, s)))
+        let Some(state) = composer.poll_async()? else {
+            return Ok(None);
+        };
+        self.control
+            .update_word_if(&self.sessions[&session.0].lifetime, state.language);
+        Ok(Some(conversion_state(state)))
     }
 
     fn zenz(&mut self) -> Option<&mut dyn ZenzExtension> {
