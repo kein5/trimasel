@@ -77,6 +77,17 @@ impl Default for ServerConfig {
     }
 }
 
+/// Identity of one retry list in one open field. Clones refer to the same
+/// list even when another field or a later refusal has identical text.
+#[derive(Clone, Debug, Default, Eq)]
+pub struct RetryRevision(Arc<()>);
+
+impl PartialEq for RetryRevision {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// What the keyboard overlay needs to show for the open field.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionInfo {
@@ -93,6 +104,7 @@ pub struct SessionInfo {
     /// Commit texts the client refused or never acknowledged, kept for this
     /// field (D6). [`ProtocolServer::resend_undelivered`] sends them again.
     pub undelivered: Vec<String>,
+    pub retry_revision: RetryRevision,
 }
 
 /// What the overlay reacts to.
@@ -114,9 +126,18 @@ pub enum HostEvent {
     /// field is private or its contents are no longer known.
     ContextUpdated { preceding_text: String },
     /// Insert the refused text at this index in the retry list.
-    CommitRefused { index: usize, text: String },
+    CommitRefused {
+        index: usize,
+        text: String,
+        revision: RetryRevision,
+    },
     /// Remove the accepted entry at this index in the restored retry list.
-    RestoredCommitAccepted { index: usize },
+    RestoredCommitAccepted {
+        index: usize,
+        revision: RetryRevision,
+    },
+    /// The runtime processed a retry, discard or clear for this list.
+    RetryListCleared,
     /// Hide the keyboard.
     Closed {
         session_id: String,
@@ -298,6 +319,7 @@ impl Active {
     }
 
     fn sync_undelivered(&mut self) {
+        self.info.retry_revision = RetryRevision::default();
         self.info.undelivered = self.undelivered.iter().map(|u| u.text.clone()).collect();
     }
 }
@@ -791,6 +813,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             max_length: open.max_length,
             anchor_pose: open.anchor_pose,
             preceding_text,
+            retry_revision: RetryRevision::default(),
             undelivered: undelivered.iter().map(|u| u.text.clone()).collect(),
         };
         let restored = !state.is_idle();
@@ -919,6 +942,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 );
                 a.sync_undelivered();
                 out.events.push(HostEvent::CommitRefused {
+                    revision: a.info.retry_revision.clone(),
                     index,
                     text: p.text,
                 });
@@ -944,7 +968,10 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             {
                 if ack.accepted {
                     a.sync_undelivered();
-                    out.events.push(HostEvent::RestoredCommitAccepted { index });
+                    out.events.push(HostEvent::RestoredCommitAccepted {
+                        index,
+                        revision: a.info.retry_revision.clone(),
+                    });
                 }
                 return;
             }

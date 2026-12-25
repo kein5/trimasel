@@ -18,7 +18,7 @@ use trimasel_platform::{IpcListener, IpcStream, TransportError};
 
 use crate::frame::{FrameError, FrameReader, write_frame};
 use crate::message::WireMessage;
-use crate::server::{ConnId, HostEvent, Output, ProtocolServer};
+use crate::server::{ConnId, HostEvent, Output, ProtocolServer, RetryRevision};
 
 /// Frames queued for one client before it counts as stuck.
 const OUTBOX: usize = 256;
@@ -39,6 +39,11 @@ pub enum HostCommand {
     Clear,
     ResendUndelivered,
     DiscardUndelivered,
+    /// Apply the button only to the retry list displayed by the overlay.
+    AnswerNotice {
+        revision: RetryRevision,
+        resend: bool,
+    },
 }
 
 enum Event {
@@ -313,6 +318,38 @@ impl Links {
     }
 }
 
+fn host_command<E: ConversionEngine>(
+    server: &mut ProtocolServer<E>,
+    command: HostCommand,
+) -> Output {
+    let session = server.active_session();
+    let had_retries = session.is_some_and(|s| !s.undelivered.is_empty());
+    if let HostCommand::AnswerNotice { revision, .. } = &command
+        && session.is_none_or(|s| &s.retry_revision != revision)
+    {
+        // The event that invalidated this notice is already queued for the overlay.
+        return Output::default();
+    }
+    let mut out = match command {
+        HostCommand::Key(k) => return server.key(k),
+        HostCommand::Action(a) => return server.action(a),
+        HostCommand::Submit => return server.submit(),
+        HostCommand::Dismiss => return server.dismiss(),
+        HostCommand::Cancel => return server.cancel(),
+        HostCommand::Clear => server.clear(),
+        HostCommand::ResendUndelivered | HostCommand::AnswerNotice { resend: true, .. } => {
+            server.resend_undelivered()
+        }
+        HostCommand::DiscardUndelivered | HostCommand::AnswerNotice { resend: false, .. } => {
+            server.discard_undelivered()
+        }
+    };
+    if had_retries {
+        out.events.push(HostEvent::RetryListCleared);
+    }
+    out
+}
+
 fn core_loop<E: ConversionEngine>(
     mut server: ProtocolServer<E>,
     rx: Receiver<Event>,
@@ -353,16 +390,7 @@ fn core_loop<E: ConversionEngine>(
                 links.abort(id);
                 server.disconnect(id)
             }
-            Some(Event::Host(command)) => match command {
-                HostCommand::Key(k) => server.key(k),
-                HostCommand::Action(a) => server.action(a),
-                HostCommand::Submit => server.submit(),
-                HostCommand::Dismiss => server.dismiss(),
-                HostCommand::Cancel => server.cancel(),
-                HostCommand::Clear => server.clear(),
-                HostCommand::ResendUndelivered => server.resend_undelivered(),
-                HostCommand::DiscardUndelivered => server.discard_undelivered(),
-            },
+            Some(Event::Host(command)) => host_command(&mut server, command),
             Some(Event::Shutdown) => {
                 let out = server.shutdown();
                 apply(&mut server, &mut links, out, &events);

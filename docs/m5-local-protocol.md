@@ -126,9 +126,11 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 
    `HostEvent::Committed` carries `preceding_text`, the field text before the cursor after the commit (empty for a `password` field), so the keyboard can show what was typed. When a `commit_ack` changes that preceding text (for example through `updated_text` or private mode), `HostEvent::ContextUpdated` sends the new `preceding_text` to the overlay as well.
 
+   Retry and discard apply only to the field and the exact retry list at the time the notice appeared. If either changes before the action takes effect, TRIMASEL cancels the action. Check the updated notice and press again if any text remains.
+
    If the client refuses a commit without returning `updated_text`, the preview hides the text before the cursor. The composition and retry notice remain visible. A successful retry alone does not restore the preview context. TRIMASEL restores it when it can apply a newer field snapshot.
 
-   `HostHandle::discard_undelivered` drops the kept texts of refused commits and keeps the composition and the session; the overlay calls it when the user chooses to drop them. `{discard}` in a `trimasel-protocol-host` script does the same.
+   The overlay sends `HostCommand::AnswerNotice` with the retry revision from `SessionInfo`, `CommitRefused` or `RestoredCommitAccepted`. The runtime checks the revision before acting and reports `RetryListCleared` when it clears the list. The host script commands `{resend}` and `{discard}` still act directly on the current list. Discard keeps the composition and the session.
 
 ## 5. Differences from design Section 4.5
 
@@ -331,9 +333,13 @@ Rust クライアントの `send` と `send_frame` は、1 MiB を超えるフ�
 
    `HostEvent::Committed` は確定後のカーソルより前の `preceding_text`（`password` 欄では空）を持ちます。`commit_ack` でその文字列が変わったとき（`updated_text` の反映やプライベート入力など）は、`HostEvent::ContextUpdated` でも新しい `preceding_text` を送ります。
 
+   再送と破棄は通知を表示したときの入力欄と一覧にだけ適用します。操作が反映される前に欄が切り替わるか一覧が変わると、TRIMASEL は操作を取り消します。再送待ちの文字が残っていれば最新の通知を確認して押し直してください。
+
    アプリが確定を拒否して `updated_text` を返さなかった場合は、プレビューでカーソルより前の文字を隠します。未確定の文字と再送の通知は隠しません。再送の成否にかかわらず、新しい応答の本文を入力欄に反映できた時点で表示を戻します。
 
-   `HostHandle::discard_undelivered` は拒否された確定の保持分だけを捨て、変換中文字列とセッションは保ちます。利用者が捨てることを選んだときにオーバーレイが呼び、`trimasel-protocol-host` のスクリプトでは `{discard}` が同じ動作です。
+   オーバーレイは `SessionInfo`、`CommitRefused` または `RestoredCommitAccepted` から得た一覧の識別子を `HostCommand::AnswerNotice` に添えます。サーバーは操作の直前に識別子を照合し、一覧を空にしたら `RetryListCleared` を通知します。
+
+   ホストのスクリプトの `{resend}` と `{discard}` は引き続き現在の一覧を直接操作します。破棄しても変換中の文字とセッションは残ります。
 
 ## 5. 設計書 4.5節との違い
 

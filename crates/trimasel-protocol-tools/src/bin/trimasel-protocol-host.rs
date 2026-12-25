@@ -131,9 +131,10 @@ fn run() -> Result<(), String> {
                 println!("context preceding={preceding_text:?}");
             }
             HostEvent::CommitRefused { text, .. } => println!("refused {text:?} (kept as draft)"),
-            HostEvent::RestoredCommitAccepted { index } => {
+            HostEvent::RestoredCommitAccepted { index, .. } => {
                 println!("late acceptance removed retry at index {index}");
             }
+            HostEvent::RetryListCleared => {}
             HostEvent::KeyUnhandled(k) => println!("unhandled key {:?}", k.key),
             HostEvent::Closed {
                 session_id,

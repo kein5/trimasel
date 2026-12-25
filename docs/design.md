@@ -324,6 +324,8 @@ Fields marked `?` are optional.
    Reuse returns `invalid_field` and leaves the current session open. Send each `commit_ack` on the connection that received the commit.
 3. **Typing and committing**: TRIMASEL handles all laser input, composition, candidate selection, and Zenz context correction (feeding up to 256 characters of `initial_text` before `cursor_pos` into Mozc's `preceding_text`, and after it into `following_text`, unless the field is typed directly: `password`, `ascii_only`, or `url`). On commit, TRIMASEL sends `commit`; ASTAROT applies the text to its field, optionally triggers send if `submit_field` is true, and replies with `commit_ack`.
 
+   Retry and discard apply only to the field and the exact retry list at the time the notice appeared. If either changes before the action takes effect, TRIMASEL cancels the action. Check the updated notice and press again if any text remains.
+
    If the client refuses a commit without returning `updated_text`, the preview hides the text before the cursor. The composition and retry notice remain visible. A successful retry alone does not restore the preview context. TRIMASEL restores it when it can apply a newer field snapshot.
 
    If the client accepts an edit without returning the field text and an older snapshot arrives later, TRIMASEL ignores that snapshot. It hides the preview context and suspends whole-field replacements by `Backspace` and `Delete` until it can apply a snapshot newer than the accepted edit.
@@ -1050,6 +1052,8 @@ ASTAROT（および将来対応する他VRアプリ）が薄い受信側だけ�
 
    使用済みのIDを指定すると、TRIMASELは現在のセッションを保ったまま`invalid_field`を返します。`commit_ack`は確定を受け取った接続で返します。
 3. **入力と確定**: レーザー入力、かな漢字変換、候補選択、Zenz文脈補正（キーをそのまま入力する`password`、`ascii_only`、`url`の欄を除き、`initial_text`のうち`cursor_pos`の前後それぞれ最大256文字を、Mozcの`preceding_text`と`following_text`へ渡す）はすべてTRIMASELが処理します。確定時にTRIMASELが`commit`を送り、ASTAROTは入力欄へ反映して`commit_ack`を返します。
+
+   再送と破棄は通知を表示したときの入力欄と一覧にだけ適用します。操作が反映される前に欄が切り替わるか一覧が変わると、TRIMASEL は操作を取り消します。再送待ちの文字が残っていれば最新の通知を確認して押し直してください。
 
    アプリが確定を拒否して `updated_text` を返さなかった場合は、プレビューでカーソルより前の文字を隠します。未確定の文字と再送の通知は隠しません。再送の成否にかかわらず、新しい応答の本文を入力欄に反映できた時点で表示を戻します。
 

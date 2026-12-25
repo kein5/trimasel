@@ -30,7 +30,7 @@ use trimasel_conversion::{
 };
 use trimasel_modeless::{ModelessControl, TokenLanguage};
 use trimasel_protocol::message::FieldHint;
-use trimasel_protocol::{HostEvent, HostHandle, SessionInfo};
+use trimasel_protocol::{HostCommand, HostEvent, HostHandle, SessionInfo};
 use trimasel_ui::{
     CandidateView, DeliveryMode, EngineStatus, KeyKind, KeyboardView, Layer, Layout, PreviewView,
     SegmentLook, SegmentView, ShiftState, Target, WordSide,
@@ -597,6 +597,13 @@ impl KeyboardController {
         self.remote_session().map(|s| &s.info)
     }
 
+    pub(crate) fn retry_notice(&self) -> Option<&trimasel_protocol::server::RetryRevision> {
+        if self.problem != Some(DeliveryProblem::Refused) {
+            return None;
+        }
+        Some(&self.remote_field()?.retry_revision)
+    }
+
     /// The menu's "type a password or secret" switch.
     fn switch_on(&self) -> bool {
         self.control
@@ -856,16 +863,17 @@ impl KeyboardController {
                 let Some(remote) = self.remote.as_mut() else {
                     return;
                 };
-                if let Some(session) = remote.session.as_mut() {
-                    session.info.undelivered.clear();
+                let Some(session) = &remote.session else {
+                    return;
+                };
+                // Hide immediately, but keep the entries until the server confirms.
+                // A queued list change needs the old entries to update the notice.
+                if remote.handle.send(HostCommand::AnswerNotice {
+                    revision: session.info.retry_revision.clone(),
+                    resend: button == 0,
+                }) {
+                    self.problem = None;
                 }
-                if button == 0 {
-                    // A second refusal comes back as a new event.
-                    remote.handle.resend_undelivered();
-                } else {
-                    remote.handle.discard_undelivered();
-                }
-                self.problem = None;
             }
             _ => {}
         }
@@ -1242,24 +1250,35 @@ impl KeyboardController {
                     self.context = context_tail(&preceding_text);
                 }
             }
-            HostEvent::CommitRefused { index, text } => {
+            HostEvent::CommitRefused {
+                index,
+                text,
+                revision,
+            } => {
                 let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) else {
                     return;
                 };
                 let texts = &mut session.info.undelivered;
-                // A local retry or discard can clear the notice before this event arrives.
+                session.info.retry_revision = revision;
                 texts.insert(index.min(texts.len()), text);
                 self.problem = Some(DeliveryProblem::Refused);
             }
-            HostEvent::RestoredCommitAccepted { index } => {
+            HostEvent::RestoredCommitAccepted { index, revision } => {
                 let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) else {
                     return;
                 };
                 let texts = &mut session.info.undelivered;
+                session.info.retry_revision = revision;
                 if index < texts.len() {
                     texts.remove(index);
                 }
-                if texts.is_empty() && self.problem == Some(DeliveryProblem::Refused) {
+                self.problem = (!texts.is_empty()).then_some(DeliveryProblem::Refused);
+            }
+            HostEvent::RetryListCleared => {
+                if let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) {
+                    session.info.undelivered.clear();
+                }
+                if self.problem == Some(DeliveryProblem::Refused) {
                     self.problem = None;
                 }
             }
@@ -1659,6 +1678,7 @@ mod tests {
             max_length: None,
             anchor_pose: None,
             preceding_text: "hello".into(),
+            retry_revision: Default::default(),
             undelivered: Vec::new(),
         }))
         .unwrap();
