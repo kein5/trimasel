@@ -1675,8 +1675,7 @@ mod tests {
         runtime.stop();
     }
 
-    #[test]
-    fn async_commit_clears_draft_kept_badge() {
+    fn async_host(updates: impl IntoIterator<Item = ConversionState>) -> EngineHost {
         use std::collections::VecDeque;
         use trimasel_conversion::{AsyncDelay, EngineCapabilities, EngineFlavor, PreeditSegment};
 
@@ -1728,7 +1727,7 @@ mod tests {
                         cursor: 3,
                     },
                     consumed: true,
-                    async_pending: true,
+                    async_pending: !self.queued.is_empty(),
                     ..ConversionState::default()
                 })
             }
@@ -1743,16 +1742,27 @@ mod tests {
                 (!self.queued.is_empty()).then_some(Duration::ZERO)
             }
             fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
-                Ok(self.queued.pop_front())
+                Ok(self.queued.pop_front().map(|mut state| {
+                    state.async_pending = !self.queued.is_empty();
+                    state
+                }))
             }
             fn clear_user_history(&mut self) -> EngineResult<()> {
                 Ok(())
             }
         }
 
-        let mut engine = AsyncQueueEngine::default();
-        // First async update rescores in place while keeping the draft.
-        engine.queued.push_back(ConversionState {
+        EngineHost::ready(Box::new(AsyncQueueEngine {
+            queued: updates.into_iter().collect(),
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn async_commit_clears_draft_kept_badge() {
+        use trimasel_conversion::PreeditSegment;
+
+        let rescore = ConversionState {
             preedit: trimasel_conversion::Preedit {
                 segments: vec![PreeditSegment {
                     text: "今日".into(),
@@ -1762,20 +1772,17 @@ mod tests {
                 cursor: 2,
             },
             consumed: true,
-            async_pending: true,
             ..ConversionState::default()
-        });
-        // Second async update commits and clears the draft (for example after fallback).
-        engine.queued.push_back(ConversionState {
+        };
+        let commit = ConversionState {
             committed: Some("kyou".into()),
             consumed: true,
             ..ConversionState::default()
-        });
+        };
 
         let sink = RecordingSink::new();
         let events = sink.handle();
-        let mut controller =
-            KeyboardController::new(EngineHost::ready(Box::new(engine)), Box::new(sink));
+        let mut controller = KeyboardController::new(async_host([rescore, commit]), Box::new(sink));
         let now = Instant::now();
         controller.send_key(Key::Char('k').into(), now);
         controller.on_close();
@@ -1792,6 +1799,45 @@ mod tests {
         assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("kyou".into())]);
         assert!(controller.view().preview.segments.is_empty());
         assert!(!controller.view().draft_kept);
+    }
+
+    #[test]
+    fn async_commits_retry_only_the_unsent_suffix_in_order() {
+        let updates = ["今日は", "晴れ"].map(|text| ConversionState {
+            committed: Some(text.into()),
+            consumed: true,
+            ..ConversionState::default()
+        });
+        let sink = RecordingSink::new();
+        let events = sink.handle();
+        let mode = sink.mode();
+        *mode.lock().unwrap() = SinkMode::BlockAfter(1);
+        let mut controller = KeyboardController::new(async_host(updates), Box::new(sink));
+        let now = Instant::now();
+        controller.send_key(Key::Char('k').into(), now);
+        controller.poll(now, false);
+        assert_eq!(controller.undelivered(), "日は");
+        assert_eq!(controller.view().preview.context, "今");
+        assert!(controller.view().panel.is_some());
+
+        // The window accepts input again before the next async commit arrives.
+        *mode.lock().unwrap() = SinkMode::Deliver;
+        controller.poll(now, false);
+        assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("今".into())]);
+        assert_eq!(controller.undelivered(), "日は晴れ");
+
+        controller.activate(&Layout::standard(), Target::PanelButton(0), now);
+        controller.poll(now, false);
+        assert_eq!(
+            *events.lock().unwrap(),
+            [
+                SinkEvent::Text("今".into()),
+                SinkEvent::Text("日は晴れ".into())
+            ]
+        );
+        assert_eq!(controller.view().preview.context, "今日は晴れ");
+        assert!(controller.undelivered().is_empty());
+        assert!(controller.view().panel.is_none());
     }
 
     #[test]
