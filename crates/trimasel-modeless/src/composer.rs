@@ -41,7 +41,7 @@ pub struct ComposerConfig {
     /// Append committed text to the preceding context sent to the engine,
     /// so Mozc and Zenz see what was typed before in this session.
     pub track_context: bool,
-    /// Longest preceding context kept, in characters.
+    /// Longest preceding context kept, in characters including delivered line breaks.
     pub context_limit: usize,
 }
 
@@ -384,7 +384,14 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                 self.previous = language_of_text(&self.preceding);
             }
             // The earlier line stays useful for the next one.
-            Key::Enter => self.preceding.push(LINE_BREAK),
+            Key::Enter => {
+                self.preceding.push(LINE_BREAK);
+                let before = self.preceding.len();
+                keep_last_chars(&mut self.preceding, self.config.context_limit);
+                if self.preceding.len() < before {
+                    self.previous = language_of_text(&self.preceding);
+                }
+            }
             // Other text, or none, stands before the cursor now.
             Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
                 self.preceding.clear();

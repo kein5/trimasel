@@ -879,6 +879,33 @@ fn a_delivered_backspace_takes_the_last_character_out_of_the_context() {
 }
 
 #[test]
+fn delivered_line_breaks_count_toward_the_context_limit() {
+    let engine = FakeEngine::default();
+    let mut c = ModelessComposer::with_config(
+        engine.clone(),
+        OverrideStore::in_memory(),
+        ComposerConfig {
+            context_limit: 3,
+            ..Default::default()
+        },
+    );
+    c.set_context("前🦀I", "後");
+    for (text, language) in [
+        ("🦀I", TokenLanguage::English),
+        ("I", TokenLanguage::English),
+        ("", TokenLanguage::Japanese),
+    ] {
+        c.key_delivered(Key::Enter);
+        assert_eq!(
+            context_and_language(&mut c, &engine),
+            (around(text, "後"), Some(language))
+        );
+    }
+    c.key_delivered(Key::Backspace);
+    assert_eq!(context_and_language(&mut c, &engine).0, around("", "後"));
+}
+
+#[test]
 fn a_delivered_enter_keeps_the_context_and_backspace_takes_it_back_first() {
     let (mut c, engine) = composer();
     let hello = (around("hello ", ""), Some(TokenLanguage::English));
