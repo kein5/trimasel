@@ -1503,6 +1503,52 @@ mod tests {
     }
 
     #[test]
+    fn minutes_stay_english_while_typing_and_on_commit() {
+        for stage in [Stage::Typing, Stage::Final] {
+            let ctx = Context::new(stage);
+            for raw in [
+                "5min",
+                "10min",
+                "0.5min",
+                "1.5min",
+                "1,000.25min",
+                "(5min)!",
+                "ok,5min",
+            ] {
+                assert_eq!(
+                    summary(&classify(raw, &ctx)),
+                    format!("en:{raw}"),
+                    "{stage:?}"
+                );
+            }
+            for (raw, expected) in [
+                ("ato,5min", "ja:ato,|en:5min"),
+                ("1.5min,ikou", "en:1.5min,|ja:ikou"),
+                ("3ji、5min", "ja:3ji、|en:5min"),
+            ] {
+                assert_eq!(summary(&classify(raw, &ctx)), expected, "{stage:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_min_after_a_plain_number_gets_the_unit_reading() {
+        for stage in [Stage::Typing, Stage::Final] {
+            let ctx = Context::new(stage);
+            for raw in [
+                "min", "5minami", "1minna", "ato5min", "5-10min", "5~10min", "10:30min", "50%min",
+                "100en", "5fun", "2page", "3sun", "mou1done",
+            ] {
+                assert_eq!(
+                    summary(&classify(raw, &ctx)),
+                    format!("ja:{raw}"),
+                    "{stage:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn an_english_word_after_a_percentage_stays_english() {
         for raw in ["100%safe", "100%done", "ashita50%off"] {
             assert_eq!(summary(&final_of(raw, None)), format!("en:{raw}"));
@@ -1866,6 +1912,9 @@ mod tests {
         struct Learned;
         impl Preferences for Learned {
             fn preference(&self, token: &str) -> Option<Language> {
+                if token == "5min" {
+                    return Some(Language::Japanese);
+                }
                 matches!(token, "kein" | "ima3ji" | "me2you").then_some(Language::English)
             }
             fn is_english_word(&self, w: &str) -> bool {
@@ -1901,6 +1950,8 @@ mod tests {
             summary(&classify("hai,me2you,3ji", &ctx)),
             "ja:hai,|en:me2you,|ja:3ji"
         );
+        assert_eq!(summary(&classify("5min", &ctx)), "ja:5min");
+        assert_eq!(summary(&classify("ok,5min", &ctx)), "en:ok,|ja:5min");
         // ...and a learned word does not take over a counter.
         assert_eq!(classify("100en", &ctx).language, TokenLanguage::Japanese);
     }
