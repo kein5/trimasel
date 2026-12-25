@@ -1195,6 +1195,7 @@ fn refused_commits_are_kept_and_can_be_sent_again() {
                 preceding_text: String::new()
             },
             HostEvent::CommitRefused {
+                index: 0,
                 text: "long".into()
             },
         ]
@@ -1414,7 +1415,10 @@ fn commit_ack_emits_context_updated_when_preceding_text_changes() {
             HostEvent::ContextUpdated {
                 preceding_text: "hello wo".into(),
             },
-            HostEvent::CommitRefused { text: "z".into() },
+            HostEvent::CommitRefused {
+                index: 0,
+                text: "z".into()
+            },
         ]
     );
 
@@ -1428,7 +1432,10 @@ fn commit_ack_emits_context_updated_when_preceding_text_changes() {
             HostEvent::ContextUpdated {
                 preceding_text: String::new()
             },
-            HostEvent::CommitRefused { text: "q".into() },
+            HostEvent::CommitRefused {
+                index: 1,
+                text: "q".into()
+            },
         ]
     );
 
@@ -2359,4 +2366,29 @@ fn original_connection_can_ack_a_draft_restored_on_another_connection() {
         [HostEvent::RestoredCommitAccepted { index: 0 }]
     ));
     assert!(h.server.active_session().unwrap().undelivered.is_empty());
+}
+
+#[test]
+fn active_retries_keep_restored_text_first_then_follow_typing_order() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("old", "chat");
+    open.field_hint = FieldHint::AsciiOnly;
+    h.open_with(1, open);
+    h.type_text("xy");
+    h.close(1, "old");
+    let mut open = open_msg("new", "chat");
+    open.field_hint = FieldHint::AsciiOnly;
+    h.open_with(1, open);
+    h.type_text("abcd");
+    h.ack(1, "new", 4, false);
+    h.ack(1, "new", 1, false);
+    h.ack(1, "old", 1, true);
+    h.ack(1, "new", 3, false);
+    let waiting = h.server.active_session().unwrap().undelivered.concat();
+    let retry = commits(&h.server.resend_undelivered())
+        .into_iter()
+        .map(|c| c.text)
+        .collect::<String>();
+    assert_eq!((waiting.as_str(), retry.as_str()), ("yacd", "yacd"));
 }

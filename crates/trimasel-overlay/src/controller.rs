@@ -1242,11 +1242,13 @@ impl KeyboardController {
                     self.context = context_tail(&preceding_text);
                 }
             }
-            HostEvent::CommitRefused { text } => {
+            HostEvent::CommitRefused { index, text } => {
                 let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) else {
                     return;
                 };
-                session.info.undelivered.push(text);
+                let texts = &mut session.info.undelivered;
+                // A local retry or discard can clear the notice before this event arrives.
+                texts.insert(index.min(texts.len()), text);
                 self.problem = Some(DeliveryProblem::Refused);
             }
             HostEvent::RestoredCommitAccepted { index } => {

@@ -114,6 +114,8 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 
    It stores, in memory and per client name and `field_id`, a non-empty composition (with its conversion session) and the texts of commits that the client refused or had not acknowledged.
 
+   The retry notice and the next resend keep restored text first. While the field stays open, newly refused commits follow in typing order even if replies arrive out of order.
+
    Opening the same field again restores the composition, and the overlay can send the kept texts again. Drafts survive reconnection. A late `commit_ack` (`accepted: true`) removes the matching text only when it arrives on the connection that received the commit.
 
    The server keeps drafts for up to 16 fields by default and drops the least recently used draft first. With `max_drafts` set to zero, it discards drafts and reports `has_draft: false` on close.
@@ -316,6 +318,8 @@ Rust クライアントの `send` と `send_frame` は、1 MiB を超えるフ�
 7. **下書き（D6）。** セッションが `cancelled` 以外の理由で終わると、TRIMASEL はクライアント名と `field_id` ごとに下書きをメモリーに残します。
 
    未確定の文字があれば変換セッションごと残します。クライアントが拒否した確定や応答がなかった確定の文字も残します。
+
+   再送の通知と実際の再送では、下書きから戻った文字が先頭に来ます。入力欄を開いたまま複数の確定が拒否された場合は、応答が前後しても入力順にその後ろに並びます。
 
    同じ入力欄をもう一度開くと未確定の文字が戻り、オーバーレイは保持した文字を送り直せます。再接続しても下書きは戻ります。遅れて届く `commit_ack`（`accepted: true`）で下書きの文字を消せるのは、確定を受け取った接続だけです。
 

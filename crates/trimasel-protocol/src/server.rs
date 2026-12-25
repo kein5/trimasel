@@ -113,8 +113,8 @@ pub enum HostEvent {
     /// A `commit_ack` changed the visible preview context. Empty when the
     /// field is private or its contents are no longer known.
     ContextUpdated { preceding_text: String },
-    /// The client refused a commit; its text is kept as undelivered.
-    CommitRefused { text: String },
+    /// Insert the refused text at this index in the retry list.
+    CommitRefused { index: usize, text: String },
     /// Remove the accepted entry at this index in the restored retry list.
     RestoredCommitAccepted { index: usize },
     /// Hide the keyboard.
@@ -903,15 +903,25 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 && p.mode != EditMode::ReplaceAll
                 && !p.text.is_empty()
             {
-                a.undelivered.push(Undelivered {
-                    origin: a.origin.clone(),
-                    commit_id: p.commit_id,
-                    text: p.text.clone(),
-                    restored: false,
-                    refused: true,
-                });
+                // Restored entries belong to earlier sessions. Commit IDs restart at one.
+                let index = a
+                    .undelivered
+                    .partition_point(|u| u.restored || u.commit_id < p.commit_id);
+                a.undelivered.insert(
+                    index,
+                    Undelivered {
+                        origin: a.origin.clone(),
+                        commit_id: p.commit_id,
+                        text: p.text.clone(),
+                        restored: false,
+                        refused: true,
+                    },
+                );
                 a.sync_undelivered();
-                out.events.push(HostEvent::CommitRefused { text: p.text });
+                out.events.push(HostEvent::CommitRefused {
+                    index,
+                    text: p.text,
+                });
             }
             if !a.suppresses_context(private_now)
                 && let Some(h) = a.engine
