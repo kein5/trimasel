@@ -1531,3 +1531,29 @@ fn async_fallback_clears_only_the_polled_sessions_word_language() {
         assert_eq!(e.poll_async(a).unwrap(), None);
     }
 }
+
+#[test]
+fn async_candidates_do_not_take_over_the_active_word_language() {
+    use std::time::Duration;
+
+    for switch_session in [false, true] {
+        let mut fake = FakeEngine::default();
+        fake.async_delay = Some(Duration::ZERO);
+        fake.async_result = Some(ConversionState {
+            zenz_applied: true,
+            ..ConversionState::default()
+        });
+        let mut e = ModelessEngine::new(fake, OverrideStore::in_memory());
+        let a = e.create_session().unwrap();
+        type_keys(&mut e, a, "kyou");
+        if switch_session {
+            let b = e.create_session().unwrap();
+            type_keys(&mut e, b, "hello");
+        }
+        let before = e.control().word_language();
+        assert!(before.is_some());
+        assert!(e.poll_async(a).unwrap().unwrap().zenz_applied);
+        assert_eq!(e.control().word_language(), before);
+        assert_eq!(e.poll_async(a).unwrap(), None);
+    }
+}
