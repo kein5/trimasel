@@ -237,10 +237,12 @@ struct Active {
     conn: ConnId,
     info: SessionInfo,
     field: FieldText,
-    /// The field model may differ from the client's field (a refusal without
-    /// `updated_text`); deletions outside a composition are not sent then.
+    /// An acknowledgement left the field contents uncertain. Hide the
+    /// preview context and block whole-field edits until a usable snapshot.
     field_stale: bool,
     last_field_ack: u64,
+    /// An accepted edit leaves `pending` and cannot be replayed over an older snapshot.
+    last_textless_edit: u64,
     /// `None` for password fields.
     engine: Option<SessionHandle>,
     /// `true` once this session was opened or committed in manual private
@@ -782,6 +784,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             field,
             field_stale: false,
             last_field_ack: 0,
+            last_textless_edit: 0,
             engine,
             private_used: private,
             state: state.clone(),
@@ -830,10 +833,22 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             if private_now {
                 a.info.preceding_text.clear();
             }
+            // Submitting a field sends an empty insertion. An empty replacement
+            // still edits the field (for example deleting its last character).
+            if ack.accepted
+                && ack.updated_text.is_none()
+                && (p.mode != EditMode::InsertAtCursor || !p.text.is_empty())
+            {
+                a.last_textless_edit = a.last_textless_edit.max(ack.commit_id);
+            }
             if ack.commit_id > a.last_field_ack && (ack.updated_text.is_some() || !ack.accepted) {
                 a.last_field_ack = ack.commit_id;
                 let later_commits = &a.pending[pos..];
-                match &ack.updated_text {
+                let snapshot = ack
+                    .updated_text
+                    .as_ref()
+                    .filter(|_| ack.commit_id > a.last_textless_edit);
+                match snapshot {
                     None => {
                         a.field_stale = true;
                         a.info.preceding_text.clear();
