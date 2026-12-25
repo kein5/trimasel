@@ -189,6 +189,66 @@ mod tests {
     }
 
     #[test]
+    fn remove_user_data_refuses_parent_traversal_and_unchecked_paths() {
+        let base = scratch("traversal");
+        let root = base.join("trimasel");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("keep.txt"), b"x").unwrap();
+        let mozc = base.join("Mozc");
+        std::fs::create_dir_all(&mozc).unwrap();
+        std::fs::write(mozc.join("config1.db"), b"x").unwrap();
+
+        // `..` in models, mozc_profile, overrides_file, config_file, or root.
+        let mut cases: Vec<(&str, StoragePaths)> = Vec::new();
+        let mut p = StoragePaths::under(&root);
+        p.models = root.join("..").join("Mozc");
+        cases.push(("models parent traversal", p));
+
+        let mut p = StoragePaths::under(&root);
+        p.mozc_profile = root.join("..").join("Mozc");
+        cases.push(("mozc_profile parent traversal", p));
+
+        let mut p = StoragePaths::under(&root);
+        p.overrides_file = base.join("elsewhere").join("overrides.json");
+        cases.push(("overrides_file outside root", p));
+
+        let mut p = StoragePaths::under(&root);
+        p.overrides_file = root.join("..").join("elsewhere").join("overrides.json");
+        cases.push(("overrides_file parent traversal", p));
+
+        let mut p = StoragePaths::under(&root);
+        p.config_file = root.join("..").join("elsewhere").join("config.json");
+        cases.push(("config_file parent traversal", p));
+
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        cases.push((
+            "root parent traversal",
+            StoragePaths::under(other.join("..").join("trimasel")),
+        ));
+
+        let mut p = StoragePaths::under(&root);
+        p.config_file = PathBuf::new();
+        cases.push(("empty config_file", p));
+
+        let nested_root = base.join("trimasel").join("sub").join("trimasel");
+        std::fs::create_dir_all(&nested_root).unwrap();
+        let mut p = StoragePaths::under(&nested_root);
+        p.config_file = base.join("trimasel").join("config.json");
+        cases.push(("config_dir is ancestor of root", p));
+
+        for (label, paths) in cases {
+            let Err(err) = paths.remove_user_data() else {
+                panic!("expected refusal for {label}");
+            };
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{label}");
+            assert!(root.join("keep.txt").is_file(), "{label}");
+            assert!(mozc.join("config1.db").is_file(), "{label}");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn remove_user_data_includes_a_separate_config_folder() {
         let base = scratch("xdg");
         let mut paths = StoragePaths::under(base.join("data").join("trimasel"));
