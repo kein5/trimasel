@@ -1393,3 +1393,101 @@ fn private_mode_clears_async_delay_and_word_language() {
     control.set_private(false);
     assert_eq!(control.word_language(), None);
 }
+
+#[test]
+fn word_language_tracks_field_hints_and_failed_discards_without_clobbering_other_sessions() {
+    use std::sync::atomic::Ordering;
+
+    let fake = FakeEngine::default();
+    let refuse_revert = fake.refuse_revert.clone();
+    let mut e = ModelessEngine::new(fake, OverrideStore::in_memory());
+    let control = e.control();
+    let a = e.create_session().unwrap();
+    let b = e.create_session().unwrap();
+
+    // 1. Setting a field hint on an idle session must not clobber another
+    //    session's active word language.
+    type_keys(&mut e, a, "kyouha");
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    e.set_field_hint(b, FieldHint::Chat).unwrap();
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    e.set_field_hint(b, FieldHint::Password).unwrap();
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+
+    // 2. Setting a field hint on the owning session updates its word language
+    //    (Chat -> AsciiPreferred -> Password), including when backend
+    //    revert fails after discarding the composition.
+    e.set_field_hint(a, FieldHint::AsciiPreferred).unwrap();
+    assert_eq!(control.word_language(), Some(TokenLanguage::English));
+    e.set_field_hint(a, FieldHint::Chat).unwrap();
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    e.set_field_hint(a, FieldHint::Password).unwrap();
+    assert_eq!(control.word_language(), None);
+
+    e.set_field_hint(a, FieldHint::Chat).unwrap();
+    type_keys(&mut e, a, "kyouha");
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    refuse_revert.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        e.set_field_hint(a, FieldHint::Password),
+        Err(EngineError::Rejected(_))
+    ));
+    refuse_revert.store(false, Ordering::SeqCst);
+    assert_eq!(control.word_language(), None);
+
+    // 3. Setting a field hint on a non-owning composing session must not
+    //    overwrite the most recently used session's word language.
+    e.set_field_hint(a, FieldHint::Chat).unwrap();
+    e.set_field_hint(b, FieldHint::Chat).unwrap();
+    type_keys(&mut e, a, "kyouha");
+    type_keys(&mut e, b, "kyouha");
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    e.set_field_hint(a, FieldHint::AsciiPreferred).unwrap();
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    e.set_field_hint(a, FieldHint::Password).unwrap();
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+
+    // 4. Failed send_key (Escape) and send_action (Revert, ResetContext) that
+    //    already discarded the owning session's composition clear word_language
+    //    without clobbering another owning session.
+    e.set_field_hint(a, FieldHint::Chat).unwrap();
+    for op in ["escape", "revert", "reset_context"] {
+        type_keys(&mut e, a, "kyouha");
+        assert_eq!(
+            control.word_language(),
+            Some(TokenLanguage::Japanese),
+            "{op}"
+        );
+        refuse_revert.store(true, Ordering::SeqCst);
+        let res = match op {
+            "escape" => e.send_key(a, KeyStroke::plain(Key::Escape)),
+            "revert" => e.send_action(a, EngineAction::Revert),
+            "reset_context" => e.send_action(a, EngineAction::ResetContext),
+            _ => unreachable!(),
+        };
+        refuse_revert.store(false, Ordering::SeqCst);
+        assert!(matches!(res, Err(EngineError::Rejected(_))), "{op}");
+        assert_eq!(control.word_language(), None, "{op}");
+    }
+
+    // A failed revert on non-owning session `a` leaves owning session `b` intact.
+    for op in ["revert", "escape"] {
+        type_keys(&mut e, a, "kyouha");
+        e.revert(b).unwrap();
+        type_keys(&mut e, b, "hello");
+        assert_eq!(control.word_language(), Some(TokenLanguage::English));
+        refuse_revert.store(true, Ordering::SeqCst);
+        let res = match op {
+            "revert" => e.send_action(a, EngineAction::Revert),
+            "escape" => e.send_key(a, KeyStroke::plain(Key::Escape)),
+            _ => unreachable!(),
+        };
+        refuse_revert.store(false, Ordering::SeqCst);
+        assert!(matches!(res, Err(EngineError::Rejected(_))), "{op}");
+        assert_eq!(
+            control.word_language(),
+            Some(TokenLanguage::English),
+            "{op}"
+        );
+    }
+}
