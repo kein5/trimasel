@@ -87,7 +87,7 @@ pub struct SessionInfo {
     pub max_length: Option<u32>,
     pub anchor_pose: Option<AnchorPose>,
     /// Field text before the cursor, for the muted preview (design Section
-    /// 3.4). Empty for password fields.
+    /// 3.4). Empty for private or stale fields.
     pub preceding_text: String,
     /// Commit texts the client refused or never acknowledged, kept for this
     /// field (D6). [`ProtocolServer::resend_undelivered`] sends them again.
@@ -106,12 +106,11 @@ pub enum HostEvent {
         text: String,
         submit_field: bool,
         /// Field text before the cursor after this commit, for the muted
-        /// preview. Empty for password fields.
+        /// preview. Empty for private or stale fields.
         preceding_text: String,
     },
-    /// A `commit_ack` changed the field text before the cursor (for example
-    /// truncation, refusal with `updated_text`, or private mode clearing it),
-    /// for the muted preview. Empty when context is suppressed.
+    /// A `commit_ack` changed the visible preview context. Empty when the
+    /// field is private or its contents are no longer known.
     ContextUpdated { preceding_text: String },
     /// The client refused a commit; its text is kept as undelivered.
     CommitRefused { text: String },
@@ -271,10 +270,19 @@ impl Active {
     }
 
     fn sync_preceding_text(&mut self, n: usize, private_now: bool) {
-        if self.suppresses_context(private_now) {
+        if self.field_stale || self.suppresses_context(private_now) {
             self.info.preceding_text.clear();
         } else {
             self.info.preceding_text = self.field.preceding(n);
+        }
+    }
+
+    /// Hiding an uncertain preview does not change the conversion context.
+    fn engine_preceding(&self, n: usize) -> std::borrow::Cow<'_, str> {
+        if self.field_stale {
+            self.field.preceding(n).into()
+        } else {
+            self.info.preceding_text.as_str().into()
         }
     }
 
@@ -824,18 +832,26 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             }
             if ack.commit_id > a.last_field_ack && (ack.updated_text.is_some() || !ack.accepted) {
                 a.last_field_ack = ack.commit_id;
-                a.field_stale = ack.updated_text.is_none();
                 let later_commits = &a.pending[pos..];
-                if let Some(text) = &ack.updated_text
-                    && later_commits
-                        .iter()
-                        .all(|later| later.mode == EditMode::InsertAtCursor)
-                {
-                    a.field.replace(text, ack.updated_cursor_pos);
-                    for later in later_commits {
-                        a.field.insert(&later.text);
+                match &ack.updated_text {
+                    None => {
+                        a.field_stale = true;
+                        a.info.preceding_text.clear();
                     }
-                    a.sync_preceding_text(n, private_now);
+                    Some(text)
+                        if later_commits
+                            .iter()
+                            .all(|later| later.mode == EditMode::InsertAtCursor) =>
+                    {
+                        a.field.replace(text, ack.updated_cursor_pos);
+                        for later in later_commits {
+                            a.field.insert(&later.text);
+                        }
+                        a.field_stale = false;
+                        a.sync_preceding_text(n, private_now);
+                    }
+                    // A pending replacement supersedes this snapshot.
+                    Some(_) => {}
                 }
             }
             if a.info.preceding_text != before {
@@ -864,7 +880,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             {
                 let _ = self
                     .engine
-                    .set_context(h, &a.info.preceding_text, &a.field.following(n));
+                    .set_context(h, &a.engine_preceding(n), &a.field.following(n));
             }
             return;
         }
@@ -1211,7 +1227,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         {
             let _ = self
                 .engine
-                .set_context(h, &a.info.preceding_text, &a.field.following(n));
+                .set_context(h, &a.engine_preceding(n), &a.field.following(n));
         }
     }
 
