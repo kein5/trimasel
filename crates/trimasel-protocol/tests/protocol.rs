@@ -2239,3 +2239,103 @@ fn late_snapshot_after_textless_acceptance_does_not_rewind_conversion_context() 
         }]
     );
 }
+
+#[test]
+fn late_ack_after_reopen_does_not_replace_the_new_field() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("old");
+    let old = commits(&h.key(Key::Enter)).remove(0);
+    h.close(1, "s1");
+    let rejected = h.open(1, "s1", "chat");
+    assert_eq!(error_of(&only(&rejected, 1)).code, ErrorCode::InvalidField);
+    assert!(h.server.active_session().is_none());
+    let mut open = open_msg("s2", "chat");
+    open.initial_text = "new".into();
+    h.open_with(1, open);
+    h.type_text("x");
+    let new = commits(&h.key(Key::Enter)).remove(0);
+    let out = h.send(1, snapshot(old.commit_id, "old", 3));
+    let info = h.server.active_session().unwrap();
+    let preview = info.preceding_text.clone();
+    let waiting = info.undelivered.clone();
+    let edits = commits(&h.key(Key::Backspace));
+    let replacement = edits.first().map(|edit| edit.text.as_str());
+    assert_eq!(old.commit_id, new.commit_id);
+    assert!(matches!(
+        out.events.as_slice(),
+        [HostEvent::RestoredCommitAccepted { index: 0 }]
+    ));
+    assert_eq!(preview, "newx");
+    assert!(waiting.is_empty());
+    assert_eq!(replacement, Some("new"));
+}
+
+#[test]
+fn late_ack_on_another_connection_resolves_only_its_own_draft() {
+    let mut h = Harness::new();
+    for (conn, field) in [(1, "left"), (2, "right")] {
+        h.client(conn, "astarot");
+        h.open(conn, "s1", field);
+        h.type_text(field);
+        assert_eq!(commits(&h.key(Key::Enter))[0].commit_id, 1);
+        h.close(conn, "s1");
+    }
+    h.open(1, "s2", "left");
+    let out = h.ack(2, "s1", 1, true);
+    let left = h.server.active_session().unwrap().undelivered.clone();
+    h.close(1, "s2");
+    h.open(2, "s3", "right");
+    let right = h.server.active_session().unwrap().undelivered.clone();
+    assert!(out.events.is_empty());
+    assert_eq!(left, ["left"]);
+    assert!(right.is_empty());
+}
+
+#[test]
+fn duplicate_open_preserves_the_active_session_even_after_many_opens() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let invalid = h.open(1, "s0", "");
+    assert_eq!(error_of(&only(&invalid, 1)).code, ErrorCode::InvalidField);
+    for i in 0..=20 {
+        h.open(1, &format!("s{i}"), "chat");
+        assert_eq!(
+            h.server.active_session().unwrap().session_id,
+            format!("s{i}")
+        );
+    }
+    h.type_text("keep");
+    for id in ["s20", "s0"] {
+        let mut open = open_msg(id, "other");
+        open.request_id = Some("retry".into());
+        let out = h.open_with(1, open);
+        assert!(out.events.is_empty());
+        let reply = only(&out, 1);
+        let error = error_of(&reply);
+        assert_eq!(error.code, ErrorCode::InvalidField);
+        assert!(error.recoverable);
+        assert_eq!(error.session_id.as_deref(), Some(id));
+        assert_eq!(error.request_id.as_deref(), Some("retry"));
+    }
+    let commit = commits(&h.key(Key::Enter)).remove(0);
+    assert_eq!(commit.session_id, "s20");
+    assert_eq!(commit.text, "keep");
+}
+
+#[test]
+fn reconnect_can_restore_a_draft_but_cannot_ack_the_previous_connections_commit() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("before");
+    h.key(Key::Enter);
+    h.server.disconnect(1);
+    h.client(1, "astarot");
+    h.open(1, "s1", "other");
+    h.close(1, "s1");
+    h.ack(1, "s1", 1, true);
+    h.open(1, "s2", "chat");
+    assert_eq!(h.server.active_session().unwrap().undelivered, ["before"]);
+}
