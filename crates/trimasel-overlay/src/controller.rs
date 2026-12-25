@@ -314,10 +314,11 @@ const CONTEXT_CHARS: usize = 24;
 /// reports (asynchronous rescoring) respect the hover-lock.
 const REMOTE_ANSWER: Duration = Duration::from_millis(1000);
 
-/// The last `CONTEXT_CHARS` characters of `text`.
+/// The last `CONTEXT_CHARS` characters of the last line of `text`.
 fn context_tail(text: &str) -> String {
-    let n = text.chars().count();
-    text.chars().skip(n.saturating_sub(CONTEXT_CHARS)).collect()
+    let line = text.rsplit(['\n', '\r']).next().unwrap_or(text);
+    let n = line.chars().count();
+    line.chars().skip(n.saturating_sub(CONTEXT_CHARS)).collect()
 }
 
 #[test]
@@ -681,12 +682,7 @@ impl KeyboardController {
         if self.is_private() {
             return;
         }
-        if let Some((_, line)) = text.rsplit_once('\n') {
-            self.context.clear();
-            self.context.push_str(line);
-        } else {
-            self.context.push_str(text);
-        }
+        self.context.push_str(text);
         self.context = context_tail(&self.context);
     }
 
