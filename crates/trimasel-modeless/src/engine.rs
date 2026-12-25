@@ -110,13 +110,13 @@ impl ModelessControl {
         *word = language.map(|language| (Arc::downgrade(session), language));
     }
 
-    fn clear_word_if(&self, session: &Arc<()>) {
+    fn update_word_if(&self, session: &Arc<()>, language: Option<TokenLanguage>) {
         let mut word = self.state.word.lock().unwrap_or_else(|e| e.into_inner());
         if word
             .as_ref()
             .is_some_and(|(owner, _)| owner.ptr_eq(&Arc::downgrade(session)))
         {
-            *word = None;
+            *word = language.map(|language| (Arc::downgrade(session), language));
         }
     }
 }
@@ -207,7 +207,7 @@ impl<E: ConversionEngine + Clone> ModelessEngine<E> {
         let had_ui = !before.is_idle() || !before.candidates.is_empty();
         let result = composer.set_private(private);
         if private {
-            self.control.clear_word_if(&entry.lifetime);
+            self.control.update_word_if(&entry.lifetime, None);
         }
         let state = result?;
         let discarded = (private && had_ui).then_some(state);
@@ -223,6 +223,22 @@ impl<E: ConversionEngine + Clone> ModelessEngine<E> {
         self.control
             .set_word(&self.sessions[&session.0].lifetime, state.language);
         conversion_state(state)
+    }
+
+    fn finish_result(
+        &self,
+        session: SessionHandle,
+        result: EngineResult<ComposerState>,
+    ) -> EngineResult<ConversionState> {
+        match result {
+            Ok(state) => Ok(self.finish(session, state)),
+            Err(error) => {
+                let entry = &self.sessions[&session.0];
+                self.control
+                    .update_word_if(&entry.lifetime, entry.composer.state().language);
+                Err(error)
+            }
+        }
     }
 }
 
@@ -316,9 +332,11 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
     }
 
     fn set_field_hint(&mut self, session: SessionHandle, hint: FieldHint) -> EngineResult<()> {
-        let state = self.composer(session)?.set_field_hint(hint)?;
+        let result = self.composer(session)?.set_field_hint(hint);
+        let entry = &self.sessions[&session.0];
         self.control
-            .set_word(&self.sessions[&session.0].lifetime, state.language);
+            .update_word_if(&entry.lifetime, entry.composer.state().language);
+        result?;
         Ok(())
     }
 
@@ -341,8 +359,8 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
         session: SessionHandle,
         key: KeyStroke,
     ) -> EngineResult<ConversionState> {
-        let state = self.composer(session)?.key(key)?;
-        Ok(self.finish(session, state))
+        let result = self.composer(session)?.key(key);
+        self.finish_result(session, result)
     }
 
     fn send_action(
@@ -351,39 +369,38 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
         action: EngineAction,
     ) -> EngineResult<ConversionState> {
         let composer = self.composer(session)?;
-        let state = match action {
-            EngineAction::Convert => composer.key(KeyStroke::plain(Key::Space))?,
-            EngineAction::Submit => {
+        let result = match action {
+            EngineAction::Convert => composer.key(KeyStroke::plain(Key::Space)),
+            EngineAction::Submit => composer.key(KeyStroke::plain(Key::Enter)).map(|mut state| {
                 // `Enter` with nothing composed belongs to the target field;
                 // as an action it is simply done.
-                let mut state = composer.key(KeyStroke::plain(Key::Enter))?;
                 state.consumed = true;
                 state
-            }
-            EngineAction::Revert => composer.revert()?,
-            EngineAction::SelectCandidate(id) => composer.select(view_id(id))?,
+            }),
+            EngineAction::Revert => composer.revert(),
+            EngineAction::SelectCandidate(id) => composer.select(view_id(id)),
             EngineAction::HighlightCandidate(id) => match view_id(id) {
-                ViewCandidateId::Engine(c) => composer.highlight(c)?,
+                ViewCandidateId::Engine(c) => composer.highlight(c),
                 // The other entries have no focus of their own to move.
-                _ => composer.state(),
+                _ => Ok(composer.state()),
             },
-            EngineAction::MoveSegment(direction) => composer.move_segment(direction)?,
-            EngineAction::ResizeSegment(delta) => composer.resize_segment(delta)?,
+            EngineAction::MoveSegment(direction) => composer.move_segment(direction),
+            EngineAction::ResizeSegment(delta) => composer.resize_segment(delta),
             // The `英 / あ` key: the two-way override instead of a one-way
             // transliteration.
-            EngineAction::TransliterateHalfAscii => composer.toggle_language()?,
+            EngineAction::TransliterateHalfAscii => composer.toggle_language(),
             // The romaji keyboard has no katakana key; the engine's
             // candidates already offer katakana.
-            EngineAction::TransliterateKatakana => composer.state(),
+            EngineAction::TransliterateKatakana => Ok(composer.state()),
             EngineAction::ResetContext => {
-                composer.revert()?;
                 // Ending the engine session forgets its conversion history.
-                composer.close()?;
-                composer.set_context("", "");
-                composer.state()
+                composer.revert().and_then(|_| composer.close()).map(|()| {
+                    composer.set_context("", "");
+                    composer.state()
+                })
             }
         };
-        Ok(self.finish(session, state))
+        self.finish_result(session, result)
     }
 
     fn next_async_delay(&self, session: SessionHandle) -> Option<AsyncDelay> {
