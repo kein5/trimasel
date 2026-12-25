@@ -2074,6 +2074,8 @@ fn japanese_words_keep_a_trailing_heart_or_smile() {
         ("kawaii(^o^)", "かわいい(^o^)", "かわいい(^o^)"),
         ("kawaii~(^o^)", "かわいい～(^o^)", "かわいい～(^o^)"),
         ("wakatta(^o^)", "わかった(^o^)", "分かった(^o^)"),
+        ("e~to<3", "え～と<3", "え～と<3"),
+        ("ko-hi-<3", "こーひー<3", "こーひー<3"),
         ("a(^o^)", "あ(^o^)", "あ(^o^)"),
     ] {
         let (mut c, _) = composer();

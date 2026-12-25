@@ -43,6 +43,9 @@ Rules that keep the decision predictable:
 - **Pronouns** (`ore`, `kore`, `sore`, `are`, `dore`, `dare`, `kare`) at the start of a token keep their `re` when an English word follows: `orequestda` is `おれquestだ`, although `request` is a lexicon word too.
 - **Plurals in `-s`**: when both a singular English word and its `-s` plural are known (`friend` and `friends`, `setting` and `settings`), the plural yields its `s` before a Japanese run starting with a vowel or `hi`/`hu`/`ho` (`friendsuru` is `friendする`, `settingshita` is `settingした`, `modshokai` is `modしょかい`). Non-plural words (`https`, `thanks`), plurals before `ha` (`は`), `he`-started Japanese words (`settingshenkou` is `settingsへんこう`), or other particles (`friendsga` is `friendsが`), and plurals alone or in English compounds (`friends`, `friends-only`) keep the `s`.
 - **Punctuation only** (`.`, `!`, `~`) follows the previous word's language.
+- **Emoticons at the end of a word.** If a romaji word reads as Japanese, a final `<3` or `(^o^)` stays as typed. You can include one `~` before the emoticon. For example, `suki<3` reads as `すき<3` and `kawaii~(^o^)` as `かわいい～(^o^)`.
+
+  A single letter followed directly by `<3` stays as typed (`i<3`). A comparison with a longer variable name can still look like Japanese followed by a heart.
 - **A tilde** (`~`) counts as sentence punctuation. A Japanese word stays Japanese with it, and the tilde becomes `～` (`sugoi~` is `すごい～`, `e~to` is `え～と`). An English word keeps it as typed (`hello~`). When every part around a tilde reads as romaji, the parts are one Japanese word (`one~chan` is `おね～ちゃん`), unless each of them is an English word (`game~time`). Paths (`~/notes`) stay as typed, and so does a token in which a number follows the tilde and no romaji follows the number (`HEAD~1`, `10~20`).
 - Costs: every run costs 6 plus 2 per letter (1 per letter for lexicon words, so the longer English word wins a tie); unknown English costs 16 plus 3 per letter.
 
@@ -233,6 +236,9 @@ A word is worth adding when it comes out partly in kana although no Japanese wor
 - **代名詞**（`ore`、`kore`、`sore`、`are`、`dore`、`dare`、`kare`）がトークンの先頭にあり、その後に英単語が続くときは、代名詞の `re` を英単語に渡しません。`request` もリストの語ですが、`orequestda` は `おれquestだ` になります。
 - **`-s` の複数形**: 単数形と `-s` の複数形が両方知られている英単語（`friend` と `friends` など）では、母音または `hi`／`hu`／`ho` で始まる日本語の区間の前で末尾の `s` を日本語へ渡します。たとえば `friendsuru` は `friendする`、`settingshita` は `settingした`、`modshokai` は `modしょかい` です。複数形ではない語（`https` と `thanks`）では残します。`ha`（は）や `he` で始まる語（`settingsha` は `settingsは`、`settingshenkou` は `settingsへんこう`）と助詞（`friendsga` は `friendsが`）、単独や英語の複合語（`friends` や `friends-only`）でも `s` を残します。
 - **記号だけのトークン**（`.`、`!`、`~`）は直前の語の言語に合わせます。
+- **語末の顔文字**。ローマ字を日本語と判定したときは、末尾の `<3` と `(^o^)` を打ったまま残します。顔文字の前に `~` を1つ挟めます。`suki<3` は「すき<3」、`kawaii~(^o^)` は「かわいい～(^o^)」になります。
+
+  `i<3` のように英字1文字の直後に `<3` が続く比較式はそのまま残します。変数名が2文字以上でローマ字として読める場合は、比較式でも日本語にハートを添えた形になることがあります。
 - **チルダ**（`~`）は文の句読点として扱います。日本語の語は `~` が付いても日本語のままで、`~` は `～` になります（`sugoi~` は `すごい～`、`e~to` は `え～と`）。英語の語では打ったままです（`hello~`）。`~` で区切った部分がすべてローマ字として読めるなら、全体を1つの日本語の語として扱います（`one~chan` は `おね～ちゃん`）。ただし、どの部分も英語の語であれば英語のままです（`game~time`）。パス（`~/notes`）は打ったままです。`~` のあとに数字が続き、その数字のあとにローマ字がないトークンも打ったままです（`HEAD~1`、`10~20`）。
 - 費用: どの区間も 6 に1文字あたり 2 を加えます（英単語リストの語は1文字あたり 1 なので、同点のときは長い英単語が勝ちます）。未知の英語は 16 に1文字あたり 3 を加えます。
 

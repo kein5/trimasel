@@ -245,6 +245,40 @@ const MAX_WORD: usize = 32;
 /// Longest piece segmented; longer pieces are judged as a whole.
 const MAX_SEGMENTED: usize = 64;
 
+fn with_emoticon(raw: &str, ctx: &Context<'_>) -> Option<Decision> {
+    let (prefix, face) = ["<3", "(^o^)"]
+        .into_iter()
+        .find_map(|face| raw.strip_suffix(face).map(|prefix| (prefix, face)))?;
+    if face == "<3" && prefix.len() == 1 {
+        return None;
+    }
+    // The face ends the word even while typing. Complete romaji cannot
+    // itself contain a face, so classification stops at the prefix.
+    let word = prefix.strip_suffix('~').unwrap_or(prefix);
+    for part in word.split('~') {
+        if !part.bytes().any(|b| b.is_ascii_lowercase()) {
+            return None;
+        }
+        romaji::read(part, Completion::Complete)?;
+    }
+    let mut decision = classify(
+        prefix,
+        &Context {
+            stage: Stage::Final,
+            ..*ctx
+        },
+    );
+    if decision.language != TokenLanguage::Japanese {
+        return None;
+    }
+    decision.language = TokenLanguage::Mixed;
+    decision.runs.push(Run {
+        text: face.to_owned(),
+        language: Language::English,
+    });
+    Some(decision)
+}
+
 /// Decides the language of `raw`.
 pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     if ctx.hint.is_direct() {
@@ -260,6 +294,9 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     }
     if ctx.hint == FieldHint::AsciiPreferred {
         return Decision::whole(raw, Language::English, Reason::FieldHint);
+    }
+    if let Some(decision) = with_emoticon(raw, ctx) {
+        return decision;
     }
     if let Some((language, reason)) = numbered_reading(core, completion_for(ctx.stage), ctx) {
         return Decision::whole(raw, language, reason);
@@ -1628,6 +1665,16 @@ mod tests {
     }
 
     #[test]
+    fn punctuation_before_a_face_does_not_inherit_a_japanese_reading() {
+        for raw in ["--<3", "-(^o^)", "ー~<3"] {
+            assert_eq!(
+                summary(&final_of(raw, Some(Language::Japanese))),
+                format!("en:{raw}")
+            );
+        }
+    }
+
+    #[test]
     fn a_wave_dash_belongs_to_the_word_before_it() {
         for (raw, expected, shown) in [
             ("sugoi~", "ja:sugoi~", "すごい～"),
@@ -1963,6 +2010,7 @@ mod tests {
             summary(&classify("hai,me2you,3ji", &ctx)),
             "ja:hai,|en:me2you,|ja:3ji"
         );
+        assert_eq!(summary(&classify("kein~<3", &ctx)), "en:kein~<3");
         assert_eq!(summary(&classify("5min", &ctx)), "ja:5min");
         assert_eq!(summary(&classify("ok,5min", &ctx)), "en:ok,|ja:5min");
         // ...and a learned word does not take over a counter.
