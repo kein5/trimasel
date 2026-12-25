@@ -537,6 +537,18 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
             other => other,
         }
     }
+
+    fn commit_candidate(
+        &mut self,
+        session: SessionHandle,
+        candidate: crate::CandidateId,
+    ) -> EngineResult<ConversionState> {
+        self.route(
+            session,
+            |e, h| e.commit_candidate(h, candidate),
+            |f, h| f.commit_candidate(h, candidate),
+        )
+    }
 }
 
 #[cfg(test)]
