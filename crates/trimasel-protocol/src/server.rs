@@ -822,11 +822,14 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 a.field_stale = ack.updated_text.is_none();
                 let later_commits = &a.pending[pos..];
                 if let Some(text) = &ack.updated_text
-                    && !later_commits
+                    && later_commits
                         .iter()
-                        .any(|later| later.mode == EditMode::ReplaceAll)
+                        .all(|later| later.mode == EditMode::InsertAtCursor)
                 {
                     a.field.replace(text, ack.updated_cursor_pos);
+                    for later in later_commits {
+                        a.field.insert(&later.text);
+                    }
                     a.sync_preceding_text(n, private_now);
                 }
             }

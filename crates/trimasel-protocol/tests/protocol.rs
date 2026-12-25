@@ -794,6 +794,136 @@ fn an_earlier_field_report_cannot_undo_a_pending_replacement() {
 }
 
 #[test]
+fn an_earlier_field_report_replays_pending_insertions() {
+    // Chat field with cursor in the middle and multiple pipelined inserts.
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "前後".into();
+    open.cursor_pos = Some(1);
+    h.open_with(1, open);
+    h.type_text("a");
+    let first = commits(&h.key(Key::Enter))[0].commit_id;
+    h.type_text("b");
+    let _second = commits(&h.key(Key::Enter))[0].commit_id;
+    h.type_text("c");
+    let _third = commits(&h.key(Key::Enter))[0].commit_id;
+
+    h.clear_log();
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: first,
+            accepted: true,
+            updated_text: Some("前a後".into()),
+            updated_cursor_pos: Some(2),
+        }),
+    );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "前abc");
+    assert!(h.calls().contains(&EngineCall::SetContext {
+        session: SessionHandle(1),
+        preceding: "前abc".into(),
+        following: "後".into(),
+    }));
+    let edit = commits(&h.key(Key::Backspace)).remove(0);
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "前ab後");
+    assert_eq!(edit.cursor_pos, Some(3));
+
+    // A refused earlier insert with updated_text still drops the refused text
+    // while keeping later pending inserts on top of the client snapshot.
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s2", "chat");
+    open.initial_text = "前後".into();
+    open.cursor_pos = Some(1);
+    h.open_with(1, open);
+    h.type_text("a");
+    let first = commits(&h.key(Key::Enter))[0].commit_id;
+    h.type_text("b");
+    let _second = commits(&h.key(Key::Enter))[0].commit_id;
+
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s2".into(),
+            commit_id: first,
+            accepted: false,
+            updated_text: Some("前後".into()),
+            updated_cursor_pos: Some(1),
+        }),
+    );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "前b");
+    let edit = commits(&h.key(Key::Backspace)).remove(0);
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "前後");
+    assert_eq!(edit.cursor_pos, Some(1));
+
+    // Direct fields commit one character per key and frequently pipeline acks.
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s3", "code");
+    open.field_hint = FieldHint::AsciiOnly;
+    h.open_with(1, open);
+    let first = commits(&h.key('a'))[0].commit_id;
+    let _second = commits(&h.key('b'))[0].commit_id;
+
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s3".into(),
+            commit_id: first,
+            accepted: true,
+            updated_text: Some("a".into()),
+            updated_cursor_pos: Some(1),
+        }),
+    );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "ab");
+    let edit = commits(&h.key(Key::Backspace)).remove(0);
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "a");
+    assert_eq!(edit.cursor_pos, Some(1));
+}
+
+#[test]
+fn an_earlier_field_report_cannot_undo_a_pending_selection_replacement() {
+    let mut h = Harness::with(ServerConfig {
+        close_on_submit: false,
+        ..ServerConfig::default()
+    });
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "hello world".into();
+    open.cursor_pos = Some(6);
+    open.selection_end = Some(11);
+    h.open_with(1, open);
+    let submit = commits(&h.key(Key::Enter))[0].commit_id;
+    h.type_text("you");
+    let replace = commits(&h.key(Key::Enter)).remove(0);
+    assert_eq!(replace.edit_mode, EditMode::ReplaceSelection);
+
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: submit,
+            accepted: true,
+            updated_text: Some("hello world".into()),
+            updated_cursor_pos: Some(6),
+        }),
+    );
+    assert_eq!(
+        h.server.active_session().unwrap().preceding_text,
+        "hello you"
+    );
+    let edit = commits(&h.key(Key::Backspace)).remove(0);
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "hello yo");
+    assert_eq!(edit.cursor_pos, Some(8));
+}
+
+#[test]
 fn older_text_cannot_reenable_deletion_after_a_newer_refusal() {
     let mut h = Harness::new();
     h.client(1, "astarot");
