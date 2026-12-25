@@ -873,3 +873,409 @@ fn converting_printable_key_follows_engine_commit_and_preedit() {
     assert_eq!(flipped_back.preedit.text(), "あ");
     assert_eq!(e.control().word_language(), Some(TokenLanguage::Japanese));
 }
+
+#[test]
+fn converting_keys_and_actions_follow_engine_state() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use trimasel_conversion::{
+        AsyncDelay, CandidateId, EngineCapabilities, EngineFlavor, EngineHealth, EngineResult,
+        Preedit, PreeditSegment, SegmentDirection, SegmentStyle, SessionHandle,
+    };
+
+    #[derive(Clone, Default)]
+    struct ScriptedEngine {
+        inner: FakeEngine,
+        next_key: Arc<Mutex<Option<(Key, ConversionState)>>>,
+        next_action: Arc<Mutex<Option<ConversionState>>>,
+        degrade_next: Arc<AtomicBool>,
+        degraded: Arc<AtomicBool>,
+    }
+
+    impl ConversionEngine for ScriptedEngine {
+        fn flavor(&self) -> EngineFlavor {
+            self.inner.flavor()
+        }
+        fn capabilities(&self) -> EngineCapabilities {
+            if self.degraded.load(Ordering::SeqCst) {
+                EngineCapabilities::default()
+            } else {
+                self.inner.capabilities()
+            }
+        }
+        fn start(&mut self) -> EngineResult<()> {
+            self.inner.start()
+        }
+        fn stop(&mut self) {
+            self.inner.stop()
+        }
+        fn health(&self) -> EngineHealth {
+            self.inner.health()
+        }
+        fn create_session(&mut self) -> EngineResult<SessionHandle> {
+            self.inner.create_session()
+        }
+        fn delete_session(&mut self, h: SessionHandle) -> EngineResult<()> {
+            self.inner.delete_session(h)
+        }
+        fn set_context(
+            &mut self,
+            h: SessionHandle,
+            preceding: &str,
+            following: &str,
+        ) -> EngineResult<()> {
+            self.inner.set_context(h, preceding, following)
+        }
+        fn send_key(&mut self, h: SessionHandle, key: KeyStroke) -> EngineResult<ConversionState> {
+            if self.degrade_next.swap(false, Ordering::SeqCst) {
+                self.degraded.store(true, Ordering::SeqCst);
+                let _ = self.inner.revert(h);
+                return Ok(ConversionState::default());
+            }
+            let mut slot = self.next_key.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == key.key) {
+                let (_, reply) = slot.take().unwrap();
+                drop(slot);
+                if reply.preedit.segments.is_empty() {
+                    let _ = self.inner.revert(h);
+                }
+                return Ok(reply);
+            }
+            drop(slot);
+            self.inner.send_key(h, key)
+        }
+        fn send_action(
+            &mut self,
+            h: SessionHandle,
+            action: EngineAction,
+        ) -> EngineResult<ConversionState> {
+            if !matches!(action, EngineAction::Revert | EngineAction::ResetContext)
+                && let Some(reply) = self.next_action.lock().unwrap().take()
+            {
+                if reply.preedit.segments.is_empty() {
+                    let _ = self.inner.revert(h);
+                }
+                return Ok(reply);
+            }
+            self.inner.send_action(h, action)
+        }
+        fn commit_candidate(
+            &mut self,
+            h: SessionHandle,
+            id: CandidateId,
+        ) -> EngineResult<ConversionState> {
+            self.inner.commit_candidate(h, id)
+        }
+        fn next_async_delay(&self, h: SessionHandle) -> Option<AsyncDelay> {
+            self.inner.next_async_delay(h)
+        }
+        fn poll_async(&mut self, h: SessionHandle) -> EngineResult<Option<ConversionState>> {
+            self.inner.poll_async(h)
+        }
+    }
+
+    let scripted = ScriptedEngine::default();
+    let next_key = scripted.next_key.clone();
+    let next_action = scripted.next_action.clone();
+    let degrade_next = scripted.degrade_next.clone();
+    let degraded = scripted.degraded.clone();
+    let mut e = ModelessEngine::new(scripted, OverrideStore::in_memory());
+    let s = e.create_session().unwrap();
+    let press = |e: &mut ModelessEngine<ScriptedEngine>, key: Key| {
+        e.send_key(s, KeyStroke::plain(key)).unwrap()
+    };
+    let type_text = |e: &mut ModelessEngine<ScriptedEngine>, text: &str| {
+        let mut last = ConversionState::default();
+        for ch in text.chars() {
+            let key = match ch {
+                ' ' => Key::Space,
+                '\n' => Key::Enter,
+                c => Key::Char(c),
+            };
+            last = e.send_key(s, KeyStroke::plain(key)).unwrap();
+        }
+        last
+    };
+    let seg = |text: &str, style: SegmentStyle| PreeditSegment {
+        text: text.into(),
+        reading: None,
+        style,
+    };
+    let empty_reply = || ConversionState {
+        consumed: true,
+        ..ConversionState::default()
+    };
+
+    // 1. Escape while converting empties preedit: discards both the token and
+    //    any pinned prefix without leaving phantom candidates.
+    for input in ["kyouha ", "githubkyouha "] {
+        type_text(&mut e, input);
+        *next_key.lock().unwrap() = Some((Key::Escape, empty_reply()));
+        let state = press(&mut e, Key::Escape);
+        assert!(state.is_idle(), "{input}");
+        assert!(state.candidates.is_none(), "{input}");
+        assert_eq!(e.control().word_language(), None, "{input}");
+        assert!(!press(&mut e, Key::Enter).consumed, "{input}");
+    }
+
+    // 2a. Backspace while converting empties preedit: clears the active token
+    //     (becoming idle alone, or keeping a pinned prefix without phantom candidates).
+    type_text(&mut e, "kyouha ");
+    *next_key.lock().unwrap() = Some((Key::Backspace, empty_reply()));
+    let state = press(&mut e, Key::Backspace);
+    assert!(state.is_idle());
+    assert!(state.candidates.is_none());
+    assert_eq!(e.control().word_language(), None);
+    assert!(!press(&mut e, Key::Backspace).consumed);
+
+    type_text(&mut e, "githubkyouha ");
+    *next_key.lock().unwrap() = Some((Key::Backspace, empty_reply()));
+    let state = press(&mut e, Key::Backspace);
+    assert_eq!(state.preedit.text(), "github");
+    assert!(state.candidates.is_none());
+    assert_eq!(e.control().word_language(), None);
+    let reopened = press(&mut e, Key::Backspace);
+    assert_eq!(reopened.preedit.text(), "githu");
+    e.revert(s).unwrap();
+
+    // 2b. Backspace cancelling conversion back to the reading keeps the token
+    //     unmanaged so `英 / あ` still flips both ways.
+    type_text(&mut e, "kyouha ");
+    let reading = press(&mut e, Key::Backspace);
+    assert_eq!(reading.preedit.text(), "きょうは");
+    let flipped = e
+        .send_action(s, EngineAction::TransliterateHalfAscii)
+        .unwrap();
+    assert_eq!(flipped.preedit.text(), "kyouha");
+    assert_eq!(e.control().word_language(), Some(TokenLanguage::English));
+    let flipped_back = e
+        .send_action(s, EngineAction::TransliterateHalfAscii)
+        .unwrap();
+    assert_eq!(flipped_back.preedit.text(), "きょうは");
+    assert_eq!(e.control().word_language(), Some(TokenLanguage::Japanese));
+    e.revert(s).unwrap();
+
+    // 2c. Backspace while converting committing text delivers pinned + committed.
+    type_text(&mut e, "githubkyouha ");
+    *next_key.lock().unwrap() = Some((
+        Key::Backspace,
+        ConversionState {
+            committed: Some("今日は".into()),
+            consumed: true,
+            ..ConversionState::default()
+        },
+    ));
+    let state = press(&mut e, Key::Backspace);
+    assert_eq!(state.committed.as_deref(), Some("github今日は"));
+    assert!(state.is_idle());
+    assert!(state.candidates.is_none());
+
+    // 3a. Navigation key (Delete) emptying preedit while converting becomes idle.
+    type_text(&mut e, "kyouha ");
+    *next_key.lock().unwrap() = Some((Key::Delete, empty_reply()));
+    let state = press(&mut e, Key::Delete);
+    assert!(state.is_idle());
+    assert!(state.candidates.is_none());
+    assert_eq!(e.control().word_language(), None);
+    assert!(!press(&mut e, Key::Enter).consumed);
+
+    // 3b. Navigation key exiting conversion into an edited preedit keeps the
+    //     pinned prefix and hands the edited token to engine management.
+    type_text(&mut e, "githubkyouha ");
+    *next_key.lock().unwrap() = Some((
+        Key::Delete,
+        ConversionState {
+            preedit: Preedit {
+                segments: vec![seg("きょう", SegmentStyle::Underline)],
+                cursor: 3,
+            },
+            consumed: true,
+            ..ConversionState::default()
+        },
+    ));
+    let state = press(&mut e, Key::Delete);
+    assert_eq!(state.committed, None);
+    assert_eq!(state.preedit.text(), "githubきょう");
+    assert!(state.candidates.is_none());
+    *next_key.lock().unwrap() = Some((
+        Key::Enter,
+        ConversionState {
+            committed: Some("きょう".into()),
+            consumed: true,
+            ..ConversionState::default()
+        },
+    ));
+    let committed = press(&mut e, Key::Enter);
+    assert_eq!(committed.committed.as_deref(), Some("githubきょう"));
+
+    // 3c. Navigation key committing during conversion (full commit and partial
+    //     commit leaving a highlighted segment).
+    type_text(&mut e, "githubkyouha ");
+    *next_key.lock().unwrap() = Some((
+        Key::Right,
+        ConversionState {
+            committed: Some("今日は".into()),
+            consumed: true,
+            ..ConversionState::default()
+        },
+    ));
+    let state = press(&mut e, Key::Right);
+    assert_eq!(state.committed.as_deref(), Some("github今日は"));
+    assert!(state.is_idle());
+
+    type_text(&mut e, "githubkyouha ");
+    *next_key.lock().unwrap() = Some((
+        Key::Right,
+        ConversionState {
+            committed: Some("今日".into()),
+            preedit: Preedit {
+                segments: vec![seg("は", SegmentStyle::Highlight)],
+                cursor: 1,
+            },
+            consumed: true,
+            ..ConversionState::default()
+        },
+    ));
+    let state = press(&mut e, Key::Right);
+    assert_eq!(state.committed.as_deref(), Some("github今日"));
+    assert_eq!(state.preedit.text(), "は");
+    assert!(state.candidates.is_none());
+    *next_key.lock().unwrap() = Some((
+        Key::Enter,
+        ConversionState {
+            committed: Some("は".into()),
+            consumed: true,
+            ..ConversionState::default()
+        },
+    ));
+    assert_eq!(press(&mut e, Key::Enter).committed.as_deref(), Some("は"));
+
+    // 4a. Converting actions (MoveSegment, ResizeSegment, HighlightCandidate)
+    //     on an unmanaged converting token follow commits, empty preedit, and
+    //     exiting conversion.
+    type_text(&mut e, "githubkyouha ");
+    *next_action.lock().unwrap() = Some(ConversionState {
+        committed: Some("今日は".into()),
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let state = e
+        .send_action(s, EngineAction::MoveSegment(SegmentDirection::Right))
+        .unwrap();
+    assert_eq!(state.committed.as_deref(), Some("github今日は"));
+    assert!(state.is_idle());
+
+    type_text(&mut e, "kyouha ");
+    *next_action.lock().unwrap() = Some(empty_reply());
+    let state = e.send_action(s, EngineAction::ResizeSegment(-1)).unwrap();
+    assert!(state.is_idle());
+    assert!(state.candidates.is_none());
+    assert_eq!(e.control().word_language(), None);
+
+    type_text(&mut e, "githubkyouha ");
+    *next_action.lock().unwrap() = Some(ConversionState {
+        preedit: Preedit {
+            segments: vec![seg("きょうは", SegmentStyle::Underline)],
+            cursor: 4,
+        },
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let state = e
+        .send_action(s, EngineAction::HighlightCandidate(CandidateId(0)))
+        .unwrap();
+    assert_eq!(state.preedit.text(), "githubきょうは");
+    assert!(state.candidates.is_none());
+    *next_key.lock().unwrap() = Some((
+        Key::Enter,
+        ConversionState {
+            committed: Some("きょうは".into()),
+            consumed: true,
+            ..ConversionState::default()
+        },
+    ));
+    assert_eq!(
+        press(&mut e, Key::Enter).committed.as_deref(),
+        Some("githubきょうは")
+    );
+
+    // 4b. Converting actions on a managed token also follow commits and empty
+    //     preedit through `after_managed`.
+    type_text(&mut e, "kyouha");
+    press(&mut e, Key::Left);
+    *next_action.lock().unwrap() = Some(ConversionState {
+        committed: Some("今日は".into()),
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let state = e
+        .send_action(s, EngineAction::MoveSegment(SegmentDirection::Right))
+        .unwrap();
+    assert_eq!(state.committed.as_deref(), Some("今日は"));
+    assert!(state.is_idle());
+    assert!(state.candidates.is_none());
+
+    type_text(&mut e, "kyouha");
+    press(&mut e, Key::Left);
+    *next_action.lock().unwrap() = Some(empty_reply());
+    let state = e
+        .send_action(s, EngineAction::MoveSegment(SegmentDirection::Right))
+        .unwrap();
+    assert!(state.is_idle());
+    assert!(state.candidates.is_none());
+    assert_eq!(e.control().word_language(), None);
+
+    // 5. Space during conversion follows commits, empty preedit, and stays
+    //    unmanaged when returning a non-highlighted reading.
+    type_text(&mut e, "githubkyouha ");
+    *next_key.lock().unwrap() = Some((
+        Key::Space,
+        ConversionState {
+            committed: Some("今日は".into()),
+            consumed: true,
+            ..ConversionState::default()
+        },
+    ));
+    let state = press(&mut e, Key::Space);
+    assert_eq!(state.committed.as_deref(), Some("github今日は"));
+    assert!(state.is_idle());
+
+    type_text(&mut e, "kyouha ");
+    *next_key.lock().unwrap() = Some((Key::Space, empty_reply()));
+    let state = press(&mut e, Key::Space);
+    assert!(state.is_idle());
+    assert!(state.candidates.is_none());
+    assert_eq!(e.control().word_language(), None);
+
+    type_text(&mut e, "kyouha");
+    *next_action.lock().unwrap() = Some(ConversionState {
+        preedit: Preedit {
+            segments: vec![seg("きょうは", SegmentStyle::Underline)],
+            cursor: 4,
+        },
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let state = press(&mut e, Key::Space);
+    assert_eq!(state.preedit.text(), "きょうは");
+    let flipped = e
+        .send_action(s, EngineAction::TransliterateHalfAscii)
+        .unwrap();
+    assert_eq!(flipped.preedit.text(), "kyouha");
+    assert_eq!(e.control().word_language(), Some(TokenLanguage::English));
+    let flipped_back = e
+        .send_action(s, EngineAction::TransliterateHalfAscii)
+        .unwrap();
+    assert_eq!(flipped_back.preedit.text(), "きょうは");
+    assert_eq!(e.control().word_language(), Some(TokenLanguage::Japanese));
+    e.revert(s).unwrap();
+
+    // 6. Degrading to direct input during conversion flushes pinned + raw keys.
+    type_text(&mut e, "githubkyouha ");
+    degrade_next.store(true, Ordering::SeqCst);
+    let state = press(&mut e, Key::Backspace);
+    assert_eq!(state.committed.as_deref(), Some("githubkyouha"));
+    assert!(state.is_idle());
+    assert!(state.candidates.is_none());
+    degraded.store(false, Ordering::SeqCst);
+}

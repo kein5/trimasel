@@ -819,6 +819,39 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         Ok(step)
     }
 
+    /// Follows an engine response while converting an unmanaged token
+    /// (`Space`, `Backspace`, navigation, segment or candidate actions).
+    fn after_converting(
+        &mut self,
+        state: ConversionState,
+        step: &mut Step,
+        hand_off_on_exit: bool,
+    ) {
+        if !self.engine_ready() {
+            self.flush_degraded(step);
+            return;
+        }
+        if let Some(text) = state.committed.clone() {
+            self.finish(step, &text, Language::Japanese);
+        }
+        if state.preedit.segments.is_empty() {
+            self.token = None;
+            self.engine_state = ConversionState::default();
+            return;
+        }
+        if let Some(t) = self.token.as_mut() {
+            t.converting = state.preedit.focused_segment().is_some();
+            if hand_off_on_exit && !t.converting {
+                t.managed = true;
+            }
+        } else {
+            let mut t = Token::new(String::new(), self.previous);
+            t.managed = true;
+            self.token = Some(t);
+        }
+        self.engine_state = state;
+    }
+
     /// Splits a known English prefix off the token while typing (`githubno` ->
     /// `github` + `の`), so the engine composes only the Japanese part.
     fn after_typing(&mut self) -> EngineResult<()> {
@@ -920,14 +953,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         } else {
             self.engine.send_action(s, EngineAction::Convert)?
         };
-        if !self.engine_ready() {
-            self.flush_degraded(step);
-            return Ok(());
-        }
-        if let Some(t) = self.token.as_mut() {
-            t.converting = state.preedit.focused_segment().is_some();
-        }
-        self.engine_state = state;
+        self.after_converting(state, step, false);
         Ok(())
     }
 
@@ -1084,17 +1110,10 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         let s = self.session()?;
         if token.managed || token.converting {
             let state = self.engine.send_key(s, KeyStroke::plain(Key::Backspace))?;
-            if !self.engine_ready() {
-                self.flush_degraded(&mut step);
-                return Ok(step);
-            }
             if token.managed {
                 return self.after_managed(state, step);
             }
-            if let Some(t) = self.token.as_mut() {
-                t.converting = state.preedit.focused_segment().is_some();
-            }
-            self.engine_state = state;
+            self.after_converting(state, &mut step, false);
             return Ok(step);
         }
         let japanese_view = self.decide(&token, Stage::Typing).language == TokenLanguage::Japanese;
@@ -1172,7 +1191,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                     self.flush_degraded(&mut step);
                     return Ok(step);
                 }
-                if token.managed && state.preedit.segments.is_empty() {
+                if state.preedit.segments.is_empty() {
                     self.discard()?;
                     return Ok(step);
                 }
@@ -1210,11 +1229,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         if self.token.as_ref().is_some_and(|t| t.managed) {
             return self.after_managed(state, step);
         }
-        if !self.engine_ready() {
-            self.flush_degraded(&mut step);
-            return Ok(step);
-        }
-        self.engine_state = state;
+        self.after_converting(state, &mut step, true);
         Ok(step)
     }
 
@@ -1362,20 +1377,24 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     }
 
     fn converting_action(&mut self, action: EngineAction) -> EngineResult<ComposerState> {
-        let converting = self
-            .token
-            .as_ref()
-            .is_some_and(|t| t.converting || t.managed);
-        if self.is_direct() || !converting {
+        if self.is_direct() {
             return Ok(self.view(Step::default()));
         }
+        let Some(managed) = self
+            .token
+            .as_ref()
+            .filter(|t| t.converting || t.managed)
+            .map(|t| t.managed)
+        else {
+            return Ok(self.view(Step::default()));
+        };
         let s = self.session()?;
         let state = self.engine.send_action(s, action)?;
         let mut step = Step::used();
-        if !self.engine_ready() {
-            self.flush_degraded(&mut step);
+        if managed {
+            step = self.after_managed(state, step)?;
         } else {
-            self.engine_state = state;
+            self.after_converting(state, &mut step, true);
         }
         Ok(self.view(step))
     }
