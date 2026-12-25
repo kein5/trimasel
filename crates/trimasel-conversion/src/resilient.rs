@@ -12,7 +12,7 @@ use crate::ascii::AsciiFallbackEngine;
 use crate::engine::{ConversionEngine, ZenzExtension};
 use crate::types::{
     AsyncDelay, ConversionState, EngineAction, EngineCapabilities, EngineError, EngineFlavor,
-    EngineHealth, EngineResult, KeyStroke, SessionHandle,
+    EngineHealth, EngineResult, FieldHint, KeyStroke, SessionHandle,
 };
 
 /// How long after a restart a failure still counts against that restart. The
@@ -79,6 +79,7 @@ struct OuterSession {
     fallback: Option<SessionHandle>,
     preceding: String,
     following: String,
+    hint: FieldHint,
 }
 
 /// Wraps a primary engine and an [`AsciiFallbackEngine`].
@@ -232,7 +233,7 @@ impl<C: Clock> ResilientEngine<C> {
     }
 
     /// Returns the primary session for `session`, creating it (and replaying
-    /// the context) after a restart.
+    /// its field hint and context) after a restart.
     fn primary_session(&mut self, session: SessionHandle) -> EngineResult<SessionHandle> {
         let generation = self.primary_generation;
         let stale = self.session_generation.get(&session.0) != Some(&generation);
@@ -240,11 +241,19 @@ impl<C: Clock> ResilientEngine<C> {
         if let (Some(h), false) = (outer.primary, stale) {
             return Ok(h);
         }
-        let (preceding, following) = (outer.preceding.clone(), outer.following.clone());
+        let (preceding, following, hint) =
+            (outer.preceding.clone(), outer.following.clone(), outer.hint);
         let handle = self.primary.create_session()?;
-        if (!preceding.is_empty() || !following.is_empty())
-            && let Err(e) = self.primary.set_context(handle, &preceding, &following)
-        {
+        let setup: EngineResult<()> = (|| {
+            if hint != FieldHint::default() {
+                self.primary.set_field_hint(handle, hint)?;
+            }
+            if !preceding.is_empty() || !following.is_empty() {
+                self.primary.set_context(handle, &preceding, &following)?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = setup {
             // The handle is still untracked. On backend failure, route stops the primary.
             if !e.is_backend_failure() {
                 let _ = self.primary.delete_session(handle);
@@ -290,6 +299,32 @@ impl<C: Clock> ResilientEngine<C> {
         }
         let h = self.fallback_session(session)?;
         fallback_op(&mut self.fallback, h)
+    }
+
+    /// Forwards a session-local notification to an already-open primary
+    /// session of the current generation without starting or recreating it.
+    fn forward_active_primary(
+        &mut self,
+        session: SessionHandle,
+        op: impl FnOnce(&mut dyn ConversionEngine, SessionHandle) -> EngineResult<()>,
+    ) -> EngineResult<()> {
+        let primary = self.outer(session)?.primary;
+        if !self.is_primary_active()
+            || self.session_generation.get(&session.0) != Some(&self.primary_generation)
+        {
+            return Ok(());
+        }
+        let Some(h) = primary else {
+            return Ok(());
+        };
+        match op(self.primary.as_mut(), h) {
+            Ok(()) => Ok(()),
+            Err(e) if e.is_backend_failure() => {
+                self.on_backend_failure(&e);
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -348,6 +383,34 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
 
     fn is_private(&self) -> bool {
         self.primary.is_private()
+    }
+
+    fn set_field_hint(&mut self, session: SessionHandle, hint: FieldHint) -> EngineResult<()> {
+        let outer = self.outer(session)?;
+        outer.hint = hint;
+        // New primary sessions replay non-default hints, including after a scheduled restart.
+        let reuse_primary = outer.primary.is_some()
+            && self.is_primary_active()
+            && self.session_generation.get(&session.0) == Some(&self.primary_generation);
+        self.route(
+            session,
+            |e, h| {
+                if reuse_primary || hint == FieldHint::default() {
+                    e.set_field_hint(h, hint)
+                } else {
+                    Ok(())
+                }
+            },
+            |_, _| Ok(()),
+        )
+    }
+
+    fn key_delivered(&mut self, session: SessionHandle, key: KeyStroke) -> EngineResult<()> {
+        self.forward_active_primary(session, |e, h| e.key_delivered(h, key))
+    }
+
+    fn text_discarded(&mut self, session: SessionHandle, text: &str) -> EngineResult<()> {
+        self.forward_active_primary(session, |e, h| e.text_discarded(h, text))
     }
 
     fn create_session(&mut self) -> EngineResult<SessionHandle> {
@@ -510,7 +573,7 @@ mod tests {
         context_error: Arc<Mutex<Option<EngineError>>>,
         hint_error: Arc<Mutex<Option<EngineError>>>,
         delivery_error: Arc<Mutex<Option<EngineError>>>,
-        hints: Arc<Mutex<Vec<(SessionHandle, crate::types::FieldHint)>>>,
+        hints: Arc<Mutex<Vec<(SessionHandle, FieldHint)>>>,
         delivered: Arc<Mutex<Vec<(SessionHandle, KeyStroke)>>>,
         discarded: Arc<Mutex<Vec<(SessionHandle, String)>>>,
         deleted: Arc<Mutex<Vec<SessionHandle>>>,
@@ -556,11 +619,7 @@ mod tests {
         fn is_private(&self) -> bool {
             self.sw.private.load(Ordering::SeqCst)
         }
-        fn set_field_hint(
-            &mut self,
-            session: SessionHandle,
-            hint: crate::types::FieldHint,
-        ) -> EngineResult<()> {
+        fn set_field_hint(&mut self, session: SessionHandle, hint: FieldHint) -> EngineResult<()> {
             self.up()?;
             if let Some(error) = self.sw.hint_error.lock().unwrap().take() {
                 return Err(error);
@@ -1016,7 +1075,7 @@ mod tests {
 
     #[test]
     fn field_hint_and_delivery_hooks_forward_and_survive_restart() {
-        use crate::types::{FieldHint, Key};
+        use crate::types::Key;
 
         let (mut engine, sw, clock) = setup();
         let unknown = SessionHandle(99);
@@ -1036,6 +1095,7 @@ mod tests {
         // Set hint while primary is down; delivery hooks do not start primary.
         *sw.allow_start.lock().unwrap() = false;
         engine.start().unwrap();
+        let unused = engine.create_session().unwrap();
         let s = engine.create_session().unwrap();
         engine.set_field_hint(s, FieldHint::AsciiPreferred).unwrap();
         clock.advance(Duration::from_secs(1));
@@ -1046,7 +1106,8 @@ mod tests {
         assert!(sw.hints.lock().unwrap().is_empty());
 
         // Once primary recovers, the saved non-default hint replays once on
-        // first primary session creation, and later updates forward directly.
+        // first primary session creation (outer handle 2 -> inner handle 1),
+        // and later updates forward directly including resetting to Chat.
         *sw.allow_start.lock().unwrap() = true;
         engine.send_key(s, 'a'.into()).unwrap();
         assert_eq!(
@@ -1062,7 +1123,14 @@ mod tests {
             ]
         );
 
-        // Active primary session receives key_delivered and text_discarded.
+        // Unopened session while primary is active skips delivery hooks.
+        engine.key_delivered(unused, Key::Backspace.into()).unwrap();
+        engine.text_discarded(unused, "skip").unwrap();
+        assert!(sw.delivered.lock().unwrap().is_empty());
+        assert!(sw.discarded.lock().unwrap().is_empty());
+
+        // Active primary session receives key_delivered and text_discarded
+        // with the mapped inner handle.
         engine.key_delivered(s, Key::Backspace.into()).unwrap();
         engine.text_discarded(s, "dropped").unwrap();
         assert_eq!(
@@ -1082,10 +1150,17 @@ mod tests {
         ));
         assert!(engine.is_primary_active());
 
-        // Non-backend error during hint replay cleans up the untracked primary handle.
+        // Setting a non-default hint on a fresh session while primary is active
+        // sends set_field_hint exactly once (no duplicate after primary_session).
+        sw.hints.lock().unwrap().clear();
         let s2 = engine.create_session().unwrap();
         engine.set_field_hint(s2, FieldHint::Password).unwrap();
-        sw.hints.lock().unwrap().clear();
+        assert_eq!(
+            *sw.hints.lock().unwrap(),
+            vec![(SessionHandle(2), FieldHint::Password)]
+        );
+
+        // Non-backend error during hint replay cleans up the untracked primary handle.
         sw.deleted.lock().unwrap().clear();
         let s3 = engine.create_session().unwrap();
         *sw.hint_error.lock().unwrap() = Some(EngineError::Rejected("hint rejected".into()));
@@ -1101,10 +1176,22 @@ mod tests {
         engine.text_discarded(s, "lost").unwrap();
         assert!(!engine.is_primary_active());
 
-        // After restart, non-default hint on s2 replays on the new primary session.
+        // After restart, stale-generation delivery hooks on `s` do not forward
+        // to the restarted primary until `s` reopens; reopening `s` (reset to
+        // Chat) does not replay the older AsciiPreferred, while reopening `s2`
+        // replays Password once.
         sw.hints.lock().unwrap().clear();
+        sw.delivered.lock().unwrap().clear();
+        sw.discarded.lock().unwrap().clear();
         *sw.allow_start.lock().unwrap() = true;
         engine.restart_now().unwrap();
+        engine.key_delivered(s, Key::Backspace.into()).unwrap();
+        engine.text_discarded(s, "stale").unwrap();
+        assert!(sw.delivered.lock().unwrap().is_empty());
+        assert!(sw.discarded.lock().unwrap().is_empty());
+
+        engine.send_key(s, 'y'.into()).unwrap();
+        assert!(sw.hints.lock().unwrap().is_empty());
         engine.send_key(s2, 'x'.into()).unwrap();
         assert_eq!(sw.hints.lock().unwrap().len(), 1);
         assert_eq!(sw.hints.lock().unwrap()[0].1, FieldHint::Password);

@@ -276,6 +276,28 @@ impl ConversionEngine for SharedEngine {
         self.lock().engine.is_private()
     }
 
+    fn key_delivered(&mut self, session: SessionHandle, key: KeyStroke) -> EngineResult<()> {
+        let mut inner = self.lock();
+        if !inner.sessions.contains_key(&session.0) {
+            return Err(EngineError::UnknownSession(session));
+        }
+        match inner.current(session) {
+            Some(h) => inner.engine.key_delivered(h, key),
+            None => Ok(()),
+        }
+    }
+
+    fn text_discarded(&mut self, session: SessionHandle, text: &str) -> EngineResult<()> {
+        let mut inner = self.lock();
+        if !inner.sessions.contains_key(&session.0) {
+            return Err(EngineError::UnknownSession(session));
+        }
+        match inner.current(session) {
+            Some(h) => inner.engine.text_discarded(h, text),
+            None => Ok(()),
+        }
+    }
+
     fn send_key(
         &mut self,
         session: SessionHandle,
@@ -747,12 +769,15 @@ mod tests {
         );
 
         // Before an inner session exists, hooks succeed without opening one.
+        let unused = engine.create_session().unwrap();
         let s = engine.create_session().unwrap();
+        engine.key_delivered(unused, Key::Backspace.into()).unwrap();
         engine.key_delivered(s, Key::Backspace.into()).unwrap();
         engine.text_discarded(s, "abc").unwrap();
         assert!(log.lock().unwrap().is_empty());
 
-        // Once opened on the current engine, hooks forward with the inner handle.
+        // Once opened on the current engine, hooks forward with the inner
+        // handle (outer SessionHandle(2) maps to inner SessionHandle(1)).
         engine.send_key(s, 'a'.into()).unwrap();
         engine.key_delivered(s, Key::Backspace.into()).unwrap();
         engine.text_discarded(s, "hi").unwrap();
