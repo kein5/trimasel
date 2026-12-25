@@ -1798,7 +1798,7 @@ fn password_fields_never_reach_the_engine() {
 fn reopened_draft_retries_pending_and_refused_text_in_typing_order() {
     let mut h = Harness::new();
     h.client(1, "astarot");
-    for (session, text) in [("s1", "abc"), ("s2", "def"), ("s2", "ghi")] {
+    for (session, text) in [("s1", "abc"), ("s2", "def"), ("s3", "ghi")] {
         let mut open = open_msg(session, "address");
         open.field_hint = FieldHint::Url;
         h.open_with(1, open);
@@ -1808,7 +1808,7 @@ fn reopened_draft_retries_pending_and_refused_text_in_typing_order() {
         h.close(1, session);
     }
 
-    h.open(1, "s3", "address");
+    h.open(1, "s4", "address");
     assert_eq!(
         h.server.active_session().unwrap().undelivered.concat(),
         "abcdefghi"
@@ -1827,9 +1827,12 @@ fn reopened_draft_retries_pending_and_refused_text_in_typing_order() {
 fn ascii_only_and_url_fields_are_typed_directly_but_keep_drafts() {
     let mut h = Harness::new();
     h.client(1, "astarot");
-    for (hint, wide_ok) in [(FieldHint::AsciiOnly, false), (FieldHint::Url, true)] {
+    for (hint, wide_ok, first, second) in [
+        (FieldHint::AsciiOnly, false, "ascii", "ascii2"),
+        (FieldHint::Url, true, "url", "url2"),
+    ] {
         h.clear_log();
-        let mut open = open_msg("s1", "address");
+        let mut open = open_msg(first, "address");
         open.initial_text = "https://".into();
         open.field_hint = hint;
         let out = h.open_with(1, open);
@@ -1844,12 +1847,12 @@ fn ascii_only_and_url_fields_are_typed_directly_but_keep_drafts() {
         let out = h.key('ä');
         assert_eq!(!commits(&out).is_empty(), wide_ok, "{hint:?}");
         // A refused commit is kept for this field.
-        h.ack(1, "s1", 1, false);
-        let out = h.close(1, "s1");
+        h.ack(1, first, 1, false);
+        let out = h.close(1, first);
         assert!(closed(&out, 1).has_draft);
         assert!(h.calls().is_empty(), "{hint:?}: {:?}", h.calls());
         // Reopening shows the kept text; then clear it.
-        let mut open = open_msg("s2", "address");
+        let mut open = open_msg(second, "address");
         open.field_hint = hint;
         let out = h.open_with(1, open);
         let HostEvent::Opened(info) = &out.events[0] else {
@@ -2066,9 +2069,9 @@ fn manual_private_mode_suppresses_context_preview_and_drafts() {
     h.server.cancel();
 
     // Direct non-password fields (url, ascii_only) also honor manual private mode.
-    for hint in [FieldHint::Url, FieldHint::AsciiOnly] {
+    for (hint, session) in [(FieldHint::Url, "url"), (FieldHint::AsciiOnly, "ascii")] {
         private.store(true, Ordering::SeqCst);
-        let mut open = open_msg("s3", "direct");
+        let mut open = open_msg(session, "direct");
         open.field_hint = hint;
         open.initial_text = "token".into();
         let out = h.open_with(1, open);
@@ -2079,14 +2082,14 @@ fn manual_private_mode_suppresses_context_preview_and_drafts() {
         let out = h.key('k');
         let c = commits(&out)[0].clone();
         assert_eq!(preceding(&out), [""]);
-        let out = h.ack(1, "s3", c.commit_id, false);
+        let out = h.ack(1, session, c.commit_id, false);
         assert!(
             !out.events
                 .iter()
                 .any(|e| matches!(e, HostEvent::CommitRefused { .. }))
         );
         let _ = h.key('m');
-        let out = h.close(1, "s3");
+        let out = h.close(1, session);
         assert!(!closed(&out, 1).has_draft);
         assert_eq!(h.server.draft_count(), 0);
         private.store(false, Ordering::SeqCst);
@@ -2238,4 +2241,122 @@ fn late_snapshot_after_textless_acceptance_does_not_rewind_conversion_context() 
             following: "後".into(),
         }]
     );
+}
+
+#[test]
+fn late_ack_after_reopen_does_not_replace_the_new_field() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("old");
+    let old = commits(&h.key(Key::Enter)).remove(0);
+    h.close(1, "s1");
+    let rejected = h.open(1, "s1", "chat");
+    assert_eq!(error_of(&only(&rejected, 1)).code, ErrorCode::InvalidField);
+    assert!(h.server.active_session().is_none());
+    let mut open = open_msg("s2", "chat");
+    open.initial_text = "new".into();
+    h.open_with(1, open);
+    h.type_text("x");
+    let new = commits(&h.key(Key::Enter)).remove(0);
+    let out = h.send(1, snapshot(old.commit_id, "old", 3));
+    let info = h.server.active_session().unwrap();
+    let preview = info.preceding_text.clone();
+    let waiting = info.undelivered.clone();
+    let edits = commits(&h.key(Key::Backspace));
+    let replacement = edits.first().map(|edit| edit.text.as_str());
+    assert_eq!(old.commit_id, new.commit_id);
+    assert!(matches!(
+        out.events.as_slice(),
+        [HostEvent::RestoredCommitAccepted { index: 0 }]
+    ));
+    assert_eq!(preview, "newx");
+    assert!(waiting.is_empty());
+    assert_eq!(replacement, Some("new"));
+}
+
+#[test]
+fn late_ack_on_another_connection_resolves_only_its_own_draft() {
+    let mut h = Harness::new();
+    for (conn, field) in [(1, "left"), (2, "right")] {
+        h.client(conn, "astarot");
+        h.open(conn, "s1", field);
+        h.type_text(field);
+        assert_eq!(commits(&h.key(Key::Enter))[0].commit_id, 1);
+        h.close(conn, "s1");
+    }
+    h.open(1, "s2", "left");
+    let out = h.ack(2, "s1", 1, true);
+    let left = h.server.active_session().unwrap().undelivered.clone();
+    h.close(1, "s2");
+    h.open(2, "s3", "right");
+    let right = h.server.active_session().unwrap().undelivered.clone();
+    assert!(out.events.is_empty());
+    assert_eq!(left, ["left"]);
+    assert!(right.is_empty());
+}
+
+#[test]
+fn duplicate_open_preserves_the_active_session_even_after_many_opens() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let invalid = h.open(1, "s0", "");
+    assert_eq!(error_of(&only(&invalid, 1)).code, ErrorCode::InvalidField);
+    for i in 0..=20 {
+        h.open(1, &format!("s{i}"), "chat");
+        assert_eq!(
+            h.server.active_session().unwrap().session_id,
+            format!("s{i}")
+        );
+    }
+    h.type_text("keep");
+    for id in ["s20", "s0"] {
+        let mut open = open_msg(id, "other");
+        open.request_id = Some("retry".into());
+        let out = h.open_with(1, open);
+        assert!(out.events.is_empty());
+        let reply = only(&out, 1);
+        let error = error_of(&reply);
+        assert_eq!(error.code, ErrorCode::InvalidField);
+        assert!(error.recoverable);
+        assert_eq!(error.session_id.as_deref(), Some(id));
+        assert_eq!(error.request_id.as_deref(), Some("retry"));
+    }
+    let commit = commits(&h.key(Key::Enter)).remove(0);
+    assert_eq!(commit.session_id, "s20");
+    assert_eq!(commit.text, "keep");
+}
+
+#[test]
+fn reconnect_can_restore_a_draft_but_cannot_ack_the_previous_connections_commit() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("before");
+    h.key(Key::Enter);
+    h.server.disconnect(1);
+    h.client(1, "astarot");
+    h.open(1, "s1", "other");
+    h.close(1, "s1");
+    h.ack(1, "s1", 1, true);
+    h.open(1, "s2", "chat");
+    assert_eq!(h.server.active_session().unwrap().undelivered, ["before"]);
+}
+
+#[test]
+fn original_connection_can_ack_a_draft_restored_on_another_connection() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.client(2, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("old");
+    h.key(Key::Enter);
+    h.open(2, "s1", "chat");
+    assert_eq!(h.server.active_session().unwrap().undelivered, ["old"]);
+    let out = h.ack(1, "s1", 1, true);
+    assert!(matches!(
+        out.events.as_slice(),
+        [HostEvent::RestoredCommitAccepted { index: 0 }]
+    ));
+    assert!(h.server.active_session().unwrap().undelivered.is_empty());
 }

@@ -69,7 +69,7 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 |---|---|---|
 | `unsupported_version` | `v` is not 1 | closed |
 | `busy` | 8 connections are already open | closed |
-| `invalid_field` | `open_keyboard` has an empty `session_id` or `field_id`, an ID or `purpose` over its limit, a cursor or selection beyond the text, or an invalid `anchor_pose` | kept |
+| `invalid_field` | `open_keyboard` reuses a session ID on this connection, has an empty `session_id` or `field_id`, an ID or `purpose` over its limit, a cursor or selection beyond the text, or an invalid `anchor_pose` | kept |
 | `engine_unavailable` | No conversion session could be created | kept |
 | `invalid_message` | Not JSON, not an object, missing `v` or `type`, unknown `type`, missing or mistyped field, invalid UTF-8, empty `client_name`, oversized `client_name` or `client_version`, repeated `hello` after `welcome` | kept |
 | `handshake_required` | Another message came before `hello` | kept |
@@ -95,7 +95,11 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 
 ## 4. Session rules
 
-1. **One session at a time.** A new `open_keyboard` from any connection ends the current session: its client gets `keyboard_closed` (`superseded`) before the new client gets `keyboard_opened`.
+1. **One session at a time.** Choose a fresh `session_id` for each `open_keyboard` on a connection. Once a field opens, its ID stays reserved until disconnect, even after the field closes.
+
+   Reuse returns a recoverable `invalid_field` and leaves the current session intact. A failed open does not reserve a new ID.
+
+   A valid request from any connection ends the current session. Its client gets `keyboard_closed` (`superseded`) before the new client gets `keyboard_opened`.
 2. **Disconnects.** When a client disconnects or stays silent for 30 s (no frame, including no `pong` to TRIMASEL's `ping`), TRIMASEL ends its session (`client_closed`) and keeps serving everyone else. Nothing is sent to the gone client. When TRIMASEL closes a connection itself, the client has 2 s to read the last frames before the stream is shut down; a client that stops reading cannot hold the connection open.
 3. **Field context.** For every field except `password`, `ascii_only`, and `url` (fields without a conversion session), the text before the cursor (or selection) goes to `ConversionEngine::set_context` as `preceding_text`, and the text after it as `following_text`, each trimmed to 256 characters next to the cursor. TRIMASEL refreshes the context after each commit. TRIMASEL ignores field reports older than the latest `commit_id` that supplied `updated_text` or a refusal. When newer `insert_at_cursor` commits are still awaiting acknowledgement, TRIMASEL replays them on top of the snapshot; a snapshot does not overwrite a newer `replace_all` or `replace_selection` that is still awaiting acknowledgement. Older acknowledgements still settle delivery of their own commits.
 
@@ -106,7 +110,15 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
    **`ascii_only` and `url` fields** (Issue #8) are typed directly in the same way: no conversion session, nothing sent to the engine, nothing learned, no `composition_update`. `ascii_only` commits printable ASCII only; `url` commits any printable character. These fields are not secret, so their preceding text is shown and refused commits are kept as drafts.
 5. **Keys outside a composition.** `Enter` submits (`commit` with `submit_field: true`), or inserts `\n` in a `multiline` field. `Backspace` and `Delete` edit TRIMASEL's model of the field and send a `replace_all` commit with the new text and `cursor_pos`. When a commit was refused without `updated_text`, the model may be wrong, so these keys are not sent until an acknowledgement with a higher `commit_id` supplies `updated_text`. Arrow keys, `Home`, `End`, and `Tab` are not sent to the client in `v1`.
 6. **Submit.** After `submit_field: true`, TRIMASEL ends the session with `keyboard_closed` (`submitted`). `ServerConfig::close_on_submit` turns this off.
-7. **Drafts (D6).** While the server is running, TRIMASEL keeps drafts for sessions that end without `cancelled`. It stores, in memory and per client name and `field_id`, a non-empty composition (with its conversion session) and the texts of commits that the client refused or had not acknowledged. Opening the same field again restores the composition, and the overlay can send the kept texts again. A late `commit_ack` (`accepted: true`) for a session that already ended removes its text from the draft. The server keeps drafts for up to 16 fields by default and drops the least recently used draft first. With `max_drafts` set to zero, it discards drafts and reports `has_draft: false` on close. Drafts never leave memory. On shutdown the server discards all drafts, releases their conversion sessions and reports `has_draft: false` for the open field.
+7. **Drafts (D6).** While the server is running, TRIMASEL keeps drafts for sessions that end without `cancelled`.
+
+   It stores, in memory and per client name and `field_id`, a non-empty composition (with its conversion session) and the texts of commits that the client refused or had not acknowledged.
+
+   Opening the same field again restores the composition, and the overlay can send the kept texts again. Drafts survive reconnection. A late `commit_ack` (`accepted: true`) removes the matching text only when it arrives on the connection that received the commit.
+
+   The server keeps drafts for up to 16 fields by default and drops the least recently used draft first. With `max_drafts` set to zero, it discards drafts and reports `has_draft: false` on close.
+
+   Drafts never leave memory. On shutdown the server discards all drafts, releases their conversion sessions and reports `has_draft: false` for the open field.
 8. **Late messages.** `close_keyboard` and `commit_ack` for one of the last 16 sessions a connection had are accepted silently, so a client and TRIMASEL closing at the same moment cause no error.
 9. **What the overlay needs from the server (added 2026-12-09; updated 2026-12-25; the wire format is unchanged).** `ProtocolServer::on_open` passes the field kind to the engine with `ConversionEngine::set_field_hint`.
 
@@ -260,7 +272,7 @@ Rust クライアントの `send` と `send_frame` は、1 MiB を超えるフ�
 |---|---|---|
 | `unsupported_version` | `v` が 1 でない | 閉じる |
 | `busy` | すでに8本の接続がある | 閉じる |
-| `invalid_field` | `open_keyboard` の `session_id` か `field_id` が空、いずれかの ID または `purpose` が上限超過、カーソルや選択範囲が文字列の外、`anchor_pose` が不正 | 保つ |
+| `invalid_field` | `open_keyboard` の `session_id` か `field_id` が空。同じ接続でセッション ID を再利用。いずれかの ID または `purpose` が上限超過。カーソルや選択範囲が文字列の外。`anchor_pose` が不正 | 保つ |
 | `engine_unavailable` | 変換セッションを作れなかった | 保つ |
 | `invalid_message` | JSON でない、オブジェクトでない、`v` か `type` がない、知らない `type`、項目の欠落や型の誤り、UTF-8 として不正、空の `client_name`、`client_name` か `client_version` が上限超過、`welcome` 後の `hello` の再送 | 保つ |
 | `handshake_required` | `hello` より前に他のメッセージが来た | 保つ |
@@ -286,7 +298,11 @@ Rust クライアントの `send` と `send_frame` は、1 MiB を超えるフ�
 
 ## 4. セッションの規則
 
-1. **同時に1セッション。** どの接続から `open_keyboard` が来ても、今のセッションは終わります。前のクライアントに `keyboard_closed`（`superseded`）を送ってから、新しいクライアントに `keyboard_opened` を送ります。
+1. **同時に1セッション。** 同じ接続では `open_keyboard` ごとに新しい `session_id` を指定します。入力欄を閉じても切断するまでその ID は使えません。
+
+   再利用すると TRIMASEL は現在のセッションを保ったまま、再試行できる `invalid_field` を返します。新しい ID で開けなかった場合は同じ ID で再試行できます。
+
+   どの接続からでも有効な要求を受けると今のセッションは終わります。前のクライアントに `keyboard_closed`（`superseded`）を送ってから、新しいクライアントに `keyboard_opened` を送ります。
 2. **切断。** クライアントが切断したとき、または30秒間何も送ってこないとき（TRIMASEL の `ping` への `pong` がない場合を含む）、TRIMASEL はそのセッションを終えて（`client_closed`）、ほかの接続への提供を続けます。切断したクライアントには何も送りません。TRIMASEL の側から接続を閉じるときは、クライアントが最後のフレームを読むために2秒待ってから通信路を閉じます。読むのをやめたクライアントが接続を開いたままにすることはできません。
 3. **入力欄の文脈。** `password`、`ascii_only`、`url` 以外の入力欄（変換セッションを作る入力欄）では、カーソル（または選択範囲）より前の文字を `preceding_text`、後ろの文字を `following_text` として `ConversionEngine::set_context` に渡します。どちらもカーソルに近い側の256文字までに切り詰めます。確定のたびに文脈を更新します。`updated_text` を含む応答と拒否のうち、最大の `commit_id` より古い本文は採用しません。より新しい `insert_at_cursor` が応答待ちの間は、その挿入を応答の文字列に重ねて反映します。より新しい `replace_all` か `replace_selection` が応答待ちの間は、応答に含まれる文字列で入力欄を上書きしません。古い応答も、その確定内容の配信結果には反映します。
 
@@ -297,7 +313,15 @@ Rust クライアントの `send` と `send_frame` は、1 MiB を超えるフ�
    **`ascii_only` と `url` の入力欄**（Issue #8）も同じようにキーをそのまま確定します。変換セッションを作らず、エンジンには何も送らず、何も学習せず、`composition_update` も送りません。`ascii_only` は印字可能な ASCII だけを、`url` は印字可能な文字すべてを確定します。秘密の欄ではないため、カーソルより前の文字を表示し、拒否された確定は下書きとして残します。
 5. **未確定の文字がないときのキー。** `Enter` は送信（`submit_field: true` の `commit`）になり、`multiline` の入力欄では `\n` を挿入します。`Backspace` と `Delete` は TRIMASEL の入力欄モデルを編集し、新しい文字列と `cursor_pos` を `replace_all` の確定で送ります。`updated_text` なしで確定が拒否された後はモデルがずれている可能性があるため、より大きな `commit_id` の応答で `updated_text` が届くまでこれらのキーは送りません。矢印キー、`Home`、`End`、`Tab` は `v1` ではクライアントへ送りません。
 6. **送信。** `submit_field: true` を送った後、TRIMASEL は `keyboard_closed`（`submitted`）でセッションを終えます。`ServerConfig::close_on_submit` で無効にできます。
-7. **下書き（D6）。** サーバーの稼働中に `cancelled` 以外の理由でセッションが終わると、TRIMASEL はクライアント名と `field_id` ごとに、空でない未確定の文字（その変換セッションごと）と、クライアントが拒否した確定や確認応答のなかった確定の文字をメモリーに保持します。同じ入力欄をもう一度開くと未確定の文字が戻り、オーバーレイは保持した文字を送り直せます。終わったセッションに対して遅れて届いた `commit_ack`（`accepted: true`）は、その文字を下書きから消します。既定では最大16個の入力欄の下書きを保持し、最も長く使われていないものから捨てます。`max_drafts` が0の場合は下書きを破棄し、閉じるときに `has_draft: false` を通知します。下書きはメモリーの外に出ません。サーバーは終了時にすべての下書きを破棄し、変換セッションを解放します。開いている入力欄には `has_draft: false` を通知します。
+7. **下書き（D6）。** セッションが `cancelled` 以外の理由で終わると、TRIMASEL はクライアント名と `field_id` ごとに下書きをメモリーに残します。
+
+   未確定の文字があれば変換セッションごと残します。クライアントが拒否した確定や応答がなかった確定の文字も残します。
+
+   同じ入力欄をもう一度開くと未確定の文字が戻り、オーバーレイは保持した文字を送り直せます。再接続しても下書きは戻ります。遅れて届く `commit_ack`（`accepted: true`）で下書きの文字を消せるのは、確定を受け取った接続だけです。
+
+   既定では最大16個の入力欄の下書きを保持し、最も長く使われていないものから捨てます。`max_drafts` が0の場合は下書きを破棄し、閉じるときに `has_draft: false` を通知します。
+
+   下書きはメモリーの外に出ません。サーバーは終了時にすべての下書きを破棄し、変換セッションを解放します。開いている入力欄には `has_draft: false` を通知します。
 8. **遅れて届くメッセージ。** 接続ごとに直近16個のセッションについては、終了後に届いた `close_keyboard` と `commit_ack` を黙って受け付けます。クライアントと TRIMASEL が同時に閉じてもエラーになりません。
 9. **オーバーレイがサーバーから受け取るもの（2026-12-09 追加・2026-12-25 更新。通信の形式は変わりません）。** `ProtocolServer::on_open` は入力欄の種類を `ConversionEngine::set_field_hint` でエンジンに渡します。
 
