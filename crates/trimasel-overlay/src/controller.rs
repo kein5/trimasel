@@ -724,6 +724,21 @@ impl KeyboardController {
 
     /// Presses a key the engine did not use in the focused window.
     fn forward(&mut self, key: KeyStroke) {
+        if !self.undelivered.is_empty() {
+            // Earlier text still waits; forwarding this key now would land
+            // ahead of it in the focused window.
+            match key.key {
+                _ if key.modifiers.ctrl || key.modifiers.alt => {
+                    self.problem = Some(DeliveryProblem::Blocked);
+                }
+                Key::Space => self.deliver(" "),
+                Key::Char(c) if !c.is_control() => {
+                    self.deliver(c.encode_utf8(&mut [0; 4]));
+                }
+                _ => self.problem = Some(DeliveryProblem::Blocked),
+            }
+            return;
+        }
         match self.sink.0.forward_key(key) {
             Ok(()) => {
                 match key.key {
@@ -1853,11 +1868,32 @@ mod tests {
         assert!(delivered_keys.lock().unwrap().is_empty());
         assert!(controller.view().panel.is_some());
 
-        // 2. Further control keys while text is waiting must not overtake it
-        //    or clear the preview context.
+        // 2. Further control, navigation, and modified keys while text is
+        //    waiting must not overtake it, queue literal text, or clear context.
         controller.send_key(Key::Backspace.into(), now);
         controller.send_key(Key::Enter.into(), now);
+        controller.send_key(Key::Left.into(), now);
         controller.send_key(Key::Char('\n').into(), now);
+        controller.send_key(
+            KeyStroke {
+                key: Key::Char('c'),
+                modifiers: trimasel_conversion::Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            },
+            now,
+        );
+        controller.send_key(
+            KeyStroke {
+                key: Key::Space,
+                modifiers: trimasel_conversion::Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+            },
+            now,
+        );
         assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("he".into())]);
         assert_eq!(controller.undelivered(), "llo");
         assert_eq!(controller.view().preview.context, "he");
@@ -1894,6 +1930,13 @@ mod tests {
         controller.send_key(Key::Char('?').into(), now);
         assert_eq!(controller.undelivered(), "hello?");
         control.set_private(false);
+        let notice = controller
+            .view()
+            .panel
+            .expect("waiting notice stays visible")
+            .lines
+            .join("\n");
+        assert!(!notice.contains("hello") && !notice.contains('?'));
         controller.activate(&layout, Target::PanelButton(0), now);
         assert!(controller.undelivered().is_empty());
         assert_eq!(controller.view().preview.context, "hello !");
