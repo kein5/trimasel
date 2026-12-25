@@ -94,8 +94,12 @@ impl ModelessControl {
     }
 
     /// Language of the word being typed in the session used last, for the
-    /// `英 / あ` key. `None` when nothing is being typed.
+    /// `英 / あ` key. `None` when nothing is being typed or manual private
+    /// mode is on.
     pub fn word_language(&self) -> Option<TokenLanguage> {
+        if self.is_private() {
+            return None;
+        }
         let word = self.state.word.lock().unwrap_or_else(|e| e.into_inner());
         let (session, language) = word.as_ref()?;
         (session.strong_count() > 0).then_some(*language)
@@ -104,6 +108,16 @@ impl ModelessControl {
     fn set_word(&self, session: &Arc<()>, language: Option<TokenLanguage>) {
         let mut word = self.state.word.lock().unwrap_or_else(|e| e.into_inner());
         *word = language.map(|language| (Arc::downgrade(session), language));
+    }
+
+    fn clear_word_if(&self, session: &Arc<()>) {
+        let mut word = self.state.word.lock().unwrap_or_else(|e| e.into_inner());
+        if word
+            .as_ref()
+            .is_some_and(|(owner, _)| owner.ptr_eq(&Arc::downgrade(session)))
+        {
+            *word = None;
+        }
     }
 }
 
@@ -173,18 +187,36 @@ impl<E: ConversionEngine + Clone> ModelessEngine<E> {
         }
     }
 
-    /// The composer of `session`, with the private switch applied.
-    fn composer(&mut self, session: SessionHandle) -> EngineResult<&mut ModelessComposer<E>> {
+    /// Applies the private switch to `session`'s composer. Returns the
+    /// composer and, when enabling private mode discards a visible
+    /// composition or candidate list, the resulting idle view.
+    fn sync_private(
+        &mut self,
+        session: SessionHandle,
+    ) -> EngineResult<(&mut ModelessComposer<E>, Option<ComposerState>)> {
         let private = self.control.is_private();
-        let session = self
+        let entry = self
             .sessions
             .get_mut(&session.0)
             .ok_or(EngineError::UnknownSession(session))?;
-        let composer = &mut session.composer;
-        if composer.private_toggle() != private {
-            composer.set_private(private)?;
+        let composer = &mut entry.composer;
+        if composer.private_toggle() == private {
+            return Ok((composer, None));
         }
-        Ok(composer)
+        let before = composer.state();
+        let had_ui = !before.is_idle() || !before.candidates.is_empty();
+        let result = composer.set_private(private);
+        if private {
+            self.control.clear_word_if(&entry.lifetime);
+        }
+        let state = result?;
+        let discarded = (private && had_ui).then_some(state);
+        Ok((composer, discarded))
+    }
+
+    /// The composer of `session`, with the private switch applied.
+    fn composer(&mut self, session: SessionHandle) -> EngineResult<&mut ModelessComposer<E>> {
+        Ok(self.sync_private(session)?.0)
     }
 
     fn finish(&self, session: SessionHandle, state: ComposerState) -> ConversionState {
@@ -355,11 +387,18 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
     }
 
     fn next_async_delay(&self, session: SessionHandle) -> Option<AsyncDelay> {
+        if self.control.is_private() {
+            return None;
+        }
         self.sessions.get(&session.0)?.composer.next_async_delay()
     }
 
     fn poll_async(&mut self, session: SessionHandle) -> EngineResult<Option<ConversionState>> {
-        let state = self.composer(session)?.poll_async()?;
+        let (composer, discarded) = self.sync_private(session)?;
+        if let Some(discarded) = discarded {
+            return Ok(Some(conversion_state(discarded)));
+        }
+        let state = composer.poll_async()?;
         Ok(state.map(|s| self.finish(session, s)))
     }
 

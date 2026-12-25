@@ -1279,3 +1279,117 @@ fn converting_keys_and_actions_follow_engine_state() {
     assert!(state.candidates.is_none());
     degraded.store(false, Ordering::SeqCst);
 }
+
+#[test]
+fn private_mode_clears_async_delay_and_word_language() {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    let mut fake = FakeEngine::default();
+    fake.async_delay = Some(Duration::from_millis(50));
+    let refuse_revert = fake.refuse_revert.clone();
+    let mut e = ModelessEngine::new(fake, OverrideStore::in_memory());
+    let control = e.control();
+    let s = e.create_session().unwrap();
+    type_keys(&mut e, s, "kyouha");
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    assert_eq!(e.next_async_delay(s), Some(Duration::from_millis(50)));
+
+    // Turning private mode on hides word language and suppresses async polling.
+    control.set_private(true);
+    assert_eq!(control.word_language(), None);
+    assert_eq!(e.next_async_delay(s), None);
+
+    // Turning it right back off before any session call restores both.
+    control.set_private(false);
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    assert_eq!(e.next_async_delay(s), Some(Duration::from_millis(50)));
+
+    // A racing poll_async while private discards the composition and reports
+    // the idle state once, without resurrecting word_language later.
+    control.set_private(true);
+    let discarded = e
+        .poll_async(s)
+        .unwrap()
+        .expect("discarded composition should notify caller");
+    assert!(discarded.is_idle());
+    assert!(discarded.candidates.is_none());
+    assert_eq!(e.poll_async(s).unwrap(), None);
+    control.set_private(false);
+    assert_eq!(control.word_language(), None);
+    assert_eq!(e.next_async_delay(s), None);
+
+    // Non-state calls (set_context, key_delivered, text_discarded) while
+    // private discard only that session's word language.
+    let a = e.create_session().unwrap();
+    let b = e.create_session().unwrap();
+    type_keys(&mut e, a, "kyouha");
+    type_keys(&mut e, b, "hello");
+    assert_eq!(control.word_language(), Some(TokenLanguage::English));
+
+    control.set_private(true);
+    e.set_context(a, "", "").unwrap();
+    control.set_private(false);
+    assert_eq!(control.word_language(), Some(TokenLanguage::English));
+
+    // A racing poll_async on session `a` discards `a`'s composition without
+    // clobbering session `b`'s word language.
+    type_keys(&mut e, a, "kyouha");
+    e.revert(b).unwrap();
+    type_keys(&mut e, b, "hello");
+    control.set_private(true);
+    let discarded = e
+        .poll_async(a)
+        .unwrap()
+        .expect("discarded composition on `a` should notify caller");
+    assert!(discarded.is_idle());
+    control.set_private(false);
+    assert_eq!(control.word_language(), Some(TokenLanguage::English));
+
+    for op in ["set_context", "key_delivered", "text_discarded"] {
+        type_keys(&mut e, a, "kyouha");
+        assert_eq!(
+            control.word_language(),
+            Some(TokenLanguage::Japanese),
+            "{op}"
+        );
+        control.set_private(true);
+        match op {
+            "set_context" => e.set_context(a, "", "").unwrap(),
+            "key_delivered" => e
+                .key_delivered(a, KeyStroke::plain(Key::Backspace))
+                .unwrap(),
+            "text_discarded" => e.text_discarded(a, "x").unwrap(),
+            _ => unreachable!(),
+        }
+        control.set_private(false);
+        assert_eq!(control.word_language(), None, "{op}");
+    }
+
+    // A racing poll_async on a non-private idle session entering private mode
+    // returns None, and an unknown session still returns UnknownSession.
+    let idle = e.create_session().unwrap();
+    control.set_private(true);
+    assert_eq!(e.poll_async(idle).unwrap(), None);
+    let unknown = SessionHandle(99);
+    assert_eq!(e.next_async_delay(unknown), None);
+    assert_eq!(
+        e.poll_async(unknown),
+        Err(EngineError::UnknownSession(unknown))
+    );
+
+    // Even if reverting the backend fails while entering private mode, the
+    // composer has already dropped the composition so word_language is cleared.
+    control.set_private(false);
+    type_keys(&mut e, a, "kyouha");
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    refuse_revert.store(true, Ordering::SeqCst);
+    control.set_private(true);
+    assert!(matches!(
+        e.set_context(a, "", ""),
+        Err(EngineError::Rejected(_))
+    ));
+    refuse_revert.store(false, Ordering::SeqCst);
+    control.set_private(false);
+    assert_eq!(control.word_language(), None);
+}
