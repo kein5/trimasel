@@ -314,10 +314,11 @@ const CONTEXT_CHARS: usize = 24;
 /// reports (asynchronous rescoring) respect the hover-lock.
 const REMOTE_ANSWER: Duration = Duration::from_millis(1000);
 
-/// The last `CONTEXT_CHARS` characters of `text`.
+/// The last `CONTEXT_CHARS` characters of the last line of `text`.
 fn context_tail(text: &str) -> String {
-    let n = text.chars().count();
-    text.chars().skip(n.saturating_sub(CONTEXT_CHARS)).collect()
+    let line = text.rsplit(['\n', '\r']).next().unwrap_or(text);
+    let n = line.chars().count();
+    line.chars().skip(n.saturating_sub(CONTEXT_CHARS)).collect()
 }
 
 #[test]
@@ -681,12 +682,7 @@ impl KeyboardController {
         if self.is_private() {
             return;
         }
-        if let Some((_, line)) = text.rsplit_once('\n') {
-            self.context.clear();
-            self.context.push_str(line);
-        } else {
-            self.context.push_str(text);
-        }
+        self.context.push_str(text);
         self.context = context_tail(&self.context);
     }
 
@@ -1492,5 +1488,33 @@ mod tests {
         assert!(panel.lines.iter().all(|l| !l.contains('k')));
         controller.answer_notice(1);
         assert!(discarded.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn preview_context_keeps_only_the_last_line_from_set_context_and_bare_cr() {
+        let mut controller = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        for (input, expected) in [
+            ("1行目\n2行目", "2行目"),
+            ("1行目\r\n2行目", "2行目"),
+            ("1行目\r2行目", "2行目"),
+            ("1行目\n", ""),
+            ("1行目\r\n", ""),
+            ("1行目\r", ""),
+        ] {
+            controller.set_context(input);
+            assert_eq!(controller.view().preview.context, expected, "{input:?}");
+        }
+        let long_line = "あ".repeat(30);
+        controller.set_context(&format!("1行目\n{long_line}"));
+        assert_eq!(controller.view().preview.context, "あ".repeat(24));
+
+        controller.set_context("前");
+        controller.deliver("行\r後");
+        assert_eq!(controller.view().preview.context, "後");
+        controller.deliver("字\r");
+        assert_eq!(controller.view().preview.context, "");
     }
 }
