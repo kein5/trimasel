@@ -1552,3 +1552,63 @@ fn blocked_private_text_stays_hidden_after_turning_private_off_in_a_field() {
     w.type_keys("ok ");
     assert_eq!(w.panel().lines.last().unwrap(), "まだ送れていない文字：ok");
 }
+
+#[test]
+fn multiline_remote_field_shows_only_the_current_line_in_preview() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(
+        &client,
+        "s1",
+        "notes",
+        FieldHint::Multiline,
+        "1行目\r\n2行目",
+    );
+    w.until("multiline field to open", |w| {
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .is_some_and(|f| f.session_id == "s1")
+    });
+    assert_eq!(w.view().preview.context, "2行目");
+
+    // Enter in a multiline field inserts a newline and starts an empty preview line.
+    w.type_keys("\n");
+    let c = match next_event(&client) {
+        ServerMessage::Commit(c) => c,
+        other => panic!("expected commit, got {other:?}"),
+    };
+    assert_eq!(c.text, "\n");
+    assert!(!c.submit_field);
+    ack(&client, &c, true);
+    w.until("preview clears after newline", |w| {
+        w.view().preview.context.is_empty()
+    });
+
+    // Typing on the new line shows only that line in the preview bar.
+    w.type_keys("ok ");
+    let c = match next_event(&client) {
+        ServerMessage::Commit(c) => c,
+        other => panic!("expected commit, got {other:?}"),
+    };
+    assert_eq!(c.text, "ok ");
+    ack(&client, &c, true);
+    w.until("preview shows new line only", |w| {
+        w.view().preview.context == "ok "
+    });
+
+    // Backspacing across the newline returns the previous line to the preview.
+    let bs = w.rig.kind(KeyKind::Backspace);
+    for _ in 0..4 {
+        w.click(bs);
+        let c = match next_event(&client) {
+            ServerMessage::Commit(c) => c,
+            other => panic!("expected commit, got {other:?}"),
+        };
+        ack(&client, &c, true);
+    }
+    w.until("preview returns to line 2", |w| {
+        w.view().preview.context == "2行目"
+    });
+}
