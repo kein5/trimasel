@@ -972,4 +972,69 @@ mod tests {
         assert!(paths.models.is_dir());
         let _ = std::fs::remove_dir_all(paths.root.parent().unwrap());
     }
+
+    #[test]
+    fn panicking_worker_releases_busy_and_reports_failure() {
+        struct PanicOnceDownloader {
+            panicked: AtomicBool,
+            body: Vec<u8>,
+        }
+
+        impl Downloader for PanicOnceDownloader {
+            fn download(
+                &self,
+                _request: &DownloadRequest<'_>,
+                sink: &mut dyn DownloadSink,
+            ) -> Result<(), DownloadError> {
+                if !self.panicked.swap(true, Ordering::SeqCst) {
+                    panic!("simulated downloader panic");
+                }
+                let _ = sink.on_response(Some(self.body.len() as u64));
+                let _ = sink.on_data(&self.body);
+                Ok(())
+            }
+        }
+
+        let paths = StoragePaths::under(scratch("panic-worker"));
+        let services = AppServices::new(
+            spec(),
+            paths.clone(),
+            Box::new(PanicOnceDownloader {
+                panicked: AtomicBool::new(false),
+                body: BODY.to_vec(),
+            }),
+            true,
+            Box::new(|| Ok(())),
+        );
+        assert!(services.check_at_startup().is_none());
+        assert_eq!(services.model_status(), ModelStatus::Missing);
+
+        services.accept_model_download();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&services.inner) > 1 {
+            assert!(Instant::now() < deadline, "panicking worker did not exit");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        assert!(
+            !services.inner.busy.load(Ordering::SeqCst),
+            "busy flag must be cleared when a worker panics"
+        );
+        assert!(
+            matches!(services.model_status(), ModelStatus::Failed(_)),
+            "expected Failed after worker panic, got {:?}",
+            services.model_status()
+        );
+
+        // Retrying the download and erasing saved data both work afterwards.
+        services.accept_model_download();
+        services.wait_idle();
+        assert_eq!(
+            services.model_status(),
+            ModelStatus::Ready { active: false }
+        );
+        services.remove_user_data().unwrap();
+        assert!(!paths.root.exists());
+        let _ = std::fs::remove_dir_all(paths.root.parent().unwrap());
+    }
 }
