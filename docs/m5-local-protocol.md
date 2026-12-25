@@ -105,7 +105,11 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 6. **Submit.** After `submit_field: true`, TRIMASEL ends the session with `keyboard_closed` (`submitted`). `ServerConfig::close_on_submit` turns this off.
 7. **Drafts (D6).** While the server is running, TRIMASEL keeps drafts for sessions that end without `cancelled`. It stores, in memory and per client name and `field_id`, a non-empty composition (with its conversion session) and the texts of commits that the client refused or had not acknowledged. Opening the same field again restores the composition, and the overlay can send the kept texts again. A late `commit_ack` (`accepted: true`) for a session that already ended removes its text from the draft. The server keeps drafts for up to 16 fields by default and drops the least recently used draft first. With `max_drafts` set to zero, it discards drafts and reports `has_draft: false` on close. Drafts never leave memory. On shutdown the server discards all drafts, releases their conversion sessions and reports `has_draft: false` for the open field.
 8. **Late messages.** `close_keyboard` and `commit_ack` for one of the last 16 sessions a connection had are accepted silently, so a client and TRIMASEL closing at the same moment cause no error.
-9. **What the overlay needs from the server (added 2026-12-09; the wire format is unchanged).** `ProtocolServer::on_open` passes the field kind to the engine with `ConversionEngine::set_field_hint`. `HostEvent::Committed` carries `preceding_text`, the field text before the cursor after the commit (empty for a `password` field), so the keyboard can show what was typed. `HostHandle::discard_undelivered` drops the kept texts of refused commits and keeps the composition and the session; the overlay calls it when the user chooses to drop them. `{discard}` in a `trimasel-protocol-host` script does the same.
+9. **What the overlay needs from the server (added 2026-12-09; updated 2026-12-25; the wire format is unchanged).** `ProtocolServer::on_open` passes the field kind to the engine with `ConversionEngine::set_field_hint`.
+
+   `HostEvent::Committed` carries `preceding_text`, the field text before the cursor after the commit (empty for a `password` field), so the keyboard can show what was typed. When a `commit_ack` changes that preceding text (for example through `updated_text` or private mode), `HostEvent::ContextUpdated` sends the new `preceding_text` to the overlay as well.
+
+   `HostHandle::discard_undelivered` drops the kept texts of refused commits and keeps the composition and the session; the overlay calls it when the user chooses to drop them. `{discard}` in a `trimasel-protocol-host` script does the same.
 
 ## 5. Differences from design Section 4.5
 
@@ -287,7 +291,11 @@ Rust クライアントの `send` と `send_frame` は、1 MiB を超えるフ�
 6. **送信。** `submit_field: true` を送った後、TRIMASEL は `keyboard_closed`（`submitted`）でセッションを終えます。`ServerConfig::close_on_submit` で無効にできます。
 7. **下書き（D6）。** サーバーの稼働中に `cancelled` 以外の理由でセッションが終わると、TRIMASEL はクライアント名と `field_id` ごとに、空でない未確定の文字（その変換セッションごと）と、クライアントが拒否した確定や確認応答のなかった確定の文字をメモリーに保持します。同じ入力欄をもう一度開くと未確定の文字が戻り、オーバーレイは保持した文字を送り直せます。終わったセッションに対して遅れて届いた `commit_ack`（`accepted: true`）は、その文字を下書きから消します。既定では最大16個の入力欄の下書きを保持し、最も長く使われていないものから捨てます。`max_drafts` が0の場合は下書きを破棄し、閉じるときに `has_draft: false` を通知します。下書きはメモリーの外に出ません。サーバーは終了時にすべての下書きを破棄し、変換セッションを解放します。開いている入力欄には `has_draft: false` を通知します。
 8. **遅れて届くメッセージ。** 接続ごとに直近16個のセッションについては、終了後に届いた `close_keyboard` と `commit_ack` を黙って受け付けます。クライアントと TRIMASEL が同時に閉じてもエラーになりません。
-9. **オーバーレイがサーバーから受け取るもの（2026-12-09 追加。通信の形式は変わりません）。** `ProtocolServer::on_open` は、入力欄の種類を `ConversionEngine::set_field_hint` でエンジンに渡します。`HostEvent::Committed` は `preceding_text`（確定後の、カーソルより前の入力欄の文字列。`password` 欄では空）を持ち、キーボードは入力済みの文字を表示できます。`HostHandle::discard_undelivered` は、拒否された確定の保持分だけを捨て、変換中文字列とセッションは保ちます。利用者が捨てることを選んだときに、オーバーレイが呼びます。`trimasel-protocol-host` のスクリプトでは `{discard}` が同じ動作です。
+9. **オーバーレイがサーバーから受け取るもの（2026-12-09 追加・2026-12-25 更新。通信の形式は変わりません）。** `ProtocolServer::on_open` は入力欄の種類を `ConversionEngine::set_field_hint` でエンジンに渡します。
+
+   `HostEvent::Committed` は確定後のカーソルより前の `preceding_text`（`password` 欄では空）を持ちます。`commit_ack` でその文字列が変わったとき（`updated_text` の反映やプライベート入力など）は、`HostEvent::ContextUpdated` でも新しい `preceding_text` を送ります。
+
+   `HostHandle::discard_undelivered` は拒否された確定の保持分だけを捨て、変換中文字列とセッションは保ちます。利用者が捨てることを選んだときにオーバーレイが呼び、`trimasel-protocol-host` のスクリプトでは `{discard}` が同じ動作です。
 
 ## 5. 設計書 4.5節との違い
 

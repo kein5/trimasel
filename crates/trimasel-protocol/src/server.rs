@@ -109,6 +109,10 @@ pub enum HostEvent {
         /// preview. Empty for password fields.
         preceding_text: String,
     },
+    /// A `commit_ack` changed the field text before the cursor (for example
+    /// truncation, refusal with `updated_text`, or private mode clearing it),
+    /// for the muted preview. Empty when context is suppressed.
+    ContextUpdated { preceding_text: String },
     /// The client refused a commit; its text is kept as undelivered.
     CommitRefused { text: String },
     /// Remove the accepted entry at this index in the restored retry list.
@@ -814,6 +818,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 return;
             };
             let p = a.pending.remove(pos);
+            let before = a.info.preceding_text.clone();
             if private_now {
                 a.info.preceding_text.clear();
             }
@@ -832,6 +837,11 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                     }
                     a.sync_preceding_text(n, private_now);
                 }
+            }
+            if a.info.preceding_text != before {
+                out.events.push(HostEvent::ContextUpdated {
+                    preceding_text: a.info.preceding_text.clone(),
+                });
             }
             if !ack.accepted
                 && !a.is_password()

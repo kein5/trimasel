@@ -1274,6 +1274,234 @@ fn commit_events_carry_the_field_text_before_the_cursor() {
 }
 
 #[test]
+fn commit_ack_emits_context_updated_when_preceding_text_changes() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "hello ".into();
+    h.open_with(1, open);
+
+    // Matching `updated_text` does not emit a redundant ContextUpdated.
+    h.type_text("world");
+    h.key(Key::Enter);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 1,
+            accepted: true,
+            updated_text: Some("hello world".into()),
+            updated_cursor_pos: Some(11),
+        }),
+    );
+    assert!(out.events.is_empty());
+
+    // Accepted ack with truncated text and moved cursor emits ContextUpdated.
+    h.type_text("!");
+    h.key(Key::Enter);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 2,
+            accepted: true,
+            updated_text: Some("hello wo!".into()),
+            updated_cursor_pos: Some(8),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![HostEvent::ContextUpdated {
+            preceding_text: "hello wo".into(),
+        }]
+    );
+
+    // Refused ack with `updated_text` emits both ContextUpdated and CommitRefused.
+    h.type_text("z");
+    h.key(Key::Enter);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 3,
+            accepted: false,
+            updated_text: Some("hello wo!".into()),
+            updated_cursor_pos: Some(8),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![
+            HostEvent::ContextUpdated {
+                preceding_text: "hello wo".into(),
+            },
+            HostEvent::CommitRefused { text: "z".into() },
+        ]
+    );
+
+    // Refused ack without `updated_text` emits only CommitRefused.
+    h.type_text("q");
+    h.key(Key::Enter); // commit 4
+    let out = h.ack(1, "s1", 4, false);
+    assert_eq!(
+        out.events,
+        vec![HostEvent::CommitRefused { text: "q".into() }]
+    );
+
+    // Two pending InsertAtCursor commits: acking the first replays the second
+    // on top of `updated_text`.
+    h.type_text("a");
+    h.key(Key::Enter); // commit 5
+    h.type_text("b");
+    h.key(Key::Enter); // commit 6
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 5,
+            accepted: true,
+            updated_text: Some("HELLO A!".into()),
+            updated_cursor_pos: Some(7),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![HostEvent::ContextUpdated {
+            preceding_text: "HELLO Ab".into(),
+        }]
+    );
+    // Out-of-order: ack commit 7 first with `updated_text`, then ack older
+    // commit 6 with conflicting `updated_text`; older ack must be ignored.
+    h.type_text("x");
+    h.key(Key::Enter); // commit 7
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 7,
+            accepted: true,
+            updated_text: Some("NEWER".into()),
+            updated_cursor_pos: Some(5),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![HostEvent::ContextUpdated {
+            preceding_text: "NEWER".into(),
+        }]
+    );
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 6,
+            accepted: true,
+            updated_text: Some("OLDER".into()),
+            updated_cursor_pos: Some(5),
+        }),
+    );
+    assert!(out.events.is_empty());
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "NEWER");
+
+    // A pending ReplaceAll commit prevents an older ack from overwriting the
+    // model or emitting a stale ContextUpdated.
+    h.type_text("c");
+    h.key(Key::Enter); // commit 8 (InsertAtCursor) -> "NEWERc"
+    h.key(Key::Backspace); // commit 9 (ReplaceAll) -> "NEWER"
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 8,
+            accepted: true,
+            updated_text: Some("STALE".into()),
+            updated_cursor_pos: Some(5),
+        }),
+    );
+    assert!(out.events.is_empty());
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "NEWER");
+    h.ack(1, "s1", 9, true);
+
+    // Password fields never emit ContextUpdated.
+    let mut open = open_msg("s2", "password");
+    open.field_hint = FieldHint::Password;
+    h.open_with(1, open);
+    h.key('x');
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s2".into(),
+            commit_id: 1,
+            accepted: true,
+            updated_text: Some("hidden".into()),
+            updated_cursor_pos: Some(6),
+        }),
+    );
+    assert!(out.events.is_empty());
+
+    // Once a session commits in manual private mode (`private_used == true`),
+    // toggling private mode back off still keeps context suppressed for later
+    // acks with `updated_text`.
+    let mut open = open_msg("s3", "chat");
+    open.initial_text = "abc".into();
+    h.open_with(1, open);
+    h.type_text("d");
+    h.key(Key::Enter); // commit 1 (non-private)
+    let private = h.server.engine().private_flag();
+    private.store(true, std::sync::atomic::Ordering::SeqCst);
+    h.type_text("e"); // commit 2 (sets private_used = true, clears preceding)
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s3".into(),
+            commit_id: 1,
+            accepted: true,
+            updated_text: Some("secret1".into()),
+            updated_cursor_pos: Some(7),
+        }),
+    );
+    assert!(out.events.is_empty());
+    private.store(false, std::sync::atomic::Ordering::SeqCst);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s3".into(),
+            commit_id: 2,
+            accepted: true,
+            updated_text: Some("secret2".into()),
+            updated_cursor_pos: Some(7),
+        }),
+    );
+    assert!(out.events.is_empty());
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+
+    // Turning manual private mode on while preceding_text is still non-empty
+    // clears it via ContextUpdated on the next ack.
+    let mut open = open_msg("s4", "chat");
+    open.initial_text = "abc".into();
+    h.open_with(1, open);
+    h.type_text("d");
+    h.key(Key::Enter); // commit 1
+    private.store(true, std::sync::atomic::Ordering::SeqCst);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s4".into(),
+            commit_id: 1,
+            accepted: true,
+            updated_text: Some("secret".into()),
+            updated_cursor_pos: Some(6),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![HostEvent::ContextUpdated {
+            preceding_text: String::new(),
+        }]
+    );
+}
+
+#[test]
 fn late_acceptance_after_reopening_removes_only_the_matching_retry() {
     let mut h = Harness::new();
     h.client(1, "astarot");

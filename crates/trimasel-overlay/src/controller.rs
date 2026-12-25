@@ -1156,6 +1156,16 @@ impl KeyboardController {
                     self.context = context_tail(&preceding_text);
                 }
             }
+            HostEvent::ContextUpdated { preceding_text } => {
+                if self.remote_session().is_none() {
+                    return;
+                }
+                if self.is_private() {
+                    self.context.clear();
+                } else {
+                    self.context = context_tail(&preceding_text);
+                }
+            }
             HostEvent::CommitRefused { text } => {
                 let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) else {
                     return;
@@ -1516,5 +1526,73 @@ mod tests {
         assert_eq!(controller.view().preview.context, "後");
         controller.deliver("字\r");
         assert_eq!(controller.view().preview.context, "");
+    }
+
+    #[test]
+    fn context_updated_stays_hidden_in_private_mode() {
+        #[derive(Debug)]
+        struct ClosedListener;
+        impl trimasel_platform::IpcListener for ClosedListener {
+            type Stream = trimasel_protocol::local::LocalStream;
+            fn endpoint(&self) -> &str {
+                "closed"
+            }
+            fn accept(&self) -> Result<Self::Stream, trimasel_platform::TransportError> {
+                Err(trimasel_platform::TransportError::Closed)
+            }
+            fn close(&self) {}
+        }
+
+        let server = trimasel_protocol::ProtocolServer::new(
+            AsciiFallbackEngine::new(),
+            trimasel_protocol::ServerConfig::default(),
+            Instant::now(),
+        );
+        let (runtime, _server_events) =
+            trimasel_protocol::ServerRuntime::start(ClosedListener, server);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut controller = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        let control = ModelessControl::new();
+        controller.set_modeless_control(control.clone());
+        controller.attach_host(runtime.host(), rx);
+
+        let now = Instant::now();
+        // Without an open remote session, ContextUpdated does not overwrite Generic context.
+        controller.set_context("generic");
+        tx.send(HostEvent::ContextUpdated {
+            preceding_text: "remote".into(),
+        })
+        .unwrap();
+        controller.poll(now, false);
+        assert_eq!(controller.view().preview.context, "generic");
+
+        tx.send(HostEvent::Opened(SessionInfo {
+            session_id: "s1".into(),
+            field_id: "chat".into(),
+            client_name: "astarot".into(),
+            field_hint: FieldHint::Chat,
+            purpose: None,
+            max_length: None,
+            anchor_pose: None,
+            preceding_text: "hello".into(),
+            undelivered: Vec::new(),
+        }))
+        .unwrap();
+        controller.poll(now, false);
+        assert_eq!(controller.view().preview.context, "hello");
+
+        // An in-flight ContextUpdated that arrives after private mode turns on
+        // clears the preview instead of showing the text.
+        control.set_private(true);
+        tx.send(HostEvent::ContextUpdated {
+            preceding_text: "secret".into(),
+        })
+        .unwrap();
+        controller.poll(now, false);
+        assert_eq!(controller.view().preview.context, "");
+        runtime.stop();
     }
 }
