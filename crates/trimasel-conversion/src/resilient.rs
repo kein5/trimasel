@@ -537,6 +537,18 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
             other => other,
         }
     }
+
+    fn commit_candidate(
+        &mut self,
+        session: SessionHandle,
+        candidate: crate::CandidateId,
+    ) -> EngineResult<ConversionState> {
+        self.route(
+            session,
+            |e, h| e.commit_candidate(h, candidate),
+            |f, h| f.commit_candidate(h, candidate),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -577,6 +589,7 @@ mod tests {
         delivered: Arc<Mutex<Vec<(SessionHandle, KeyStroke)>>>,
         discarded: Arc<Mutex<Vec<(SessionHandle, String)>>>,
         deleted: Arc<Mutex<Vec<SessionHandle>>>,
+        actions: Arc<Mutex<Vec<EngineAction>>>,
         clock: FakeClock,
         /// How long each start and stop takes.
         delay: Arc<Mutex<Duration>>,
@@ -691,9 +704,10 @@ mod tests {
         fn send_action(
             &mut self,
             _: SessionHandle,
-            _: EngineAction,
+            action: EngineAction,
         ) -> EngineResult<ConversionState> {
             self.up()?;
+            self.sw.actions.lock().unwrap().push(action);
             Ok(ConversionState::default())
         }
         fn next_async_delay(&self, _: SessionHandle) -> Option<AsyncDelay> {
@@ -1195,5 +1209,48 @@ mod tests {
         engine.send_key(s2, 'x'.into()).unwrap();
         assert_eq!(sw.hints.lock().unwrap().len(), 1);
         assert_eq!(sw.hints.lock().unwrap()[0].1, FieldHint::Password);
+    }
+
+    #[test]
+    fn commit_candidate_degrades_without_mid_call_restart() {
+        let sw = Switch::default();
+        *sw.allow_start.lock().unwrap() = true;
+        let clock = sw.clock.clone();
+        let mut engine = ResilientEngine::with_clock(
+            Box::new(FakePrimary {
+                sw: sw.clone(),
+                next: 0,
+                contexts: HashMap::new(),
+            }),
+            RestartPolicy {
+                backoff: vec![Duration::ZERO],
+            },
+            clock,
+        );
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 1);
+
+        // Primary goes down before commit_candidate; with zero backoff the
+        // second half (Submit) must not restart primary onto an empty session.
+        *sw.up.lock().unwrap() = false;
+        let state = engine.commit_candidate(s, crate::CandidateId(0)).unwrap();
+        assert!(!engine.is_primary_active());
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 1);
+        assert!(sw.actions.lock().unwrap().is_empty());
+        assert_eq!(state, ConversionState::default());
+
+        // The next call restarts primary cleanly and forwards both actions.
+        let state = engine.commit_candidate(s, crate::CandidateId(2)).unwrap();
+        assert!(engine.is_primary_active());
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            *sw.actions.lock().unwrap(),
+            vec![
+                EngineAction::SelectCandidate(crate::CandidateId(2)),
+                EngineAction::Submit,
+            ]
+        );
+        assert_eq!(state, ConversionState::default());
     }
 }

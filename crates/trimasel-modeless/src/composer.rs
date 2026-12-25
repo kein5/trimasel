@@ -719,6 +719,11 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         }
         let s = self.session()?;
         self.sync_context(s)?;
+        if !self.engine_ready() {
+            self.flush_degraded(&mut step);
+            self.push_committed(&mut step, &c.to_string());
+            return Ok(step);
+        }
 
         let Some((managed, converting)) = self.token.as_ref().map(|t| (t.managed, t.converting))
         else {
@@ -964,6 +969,10 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     /// candidate while converting.
     fn convert(&mut self, s: SessionHandle, token: &Token, step: &mut Step) -> EngineResult<()> {
         self.sync_context(s)?;
+        if !self.engine_ready() {
+            self.flush_degraded(step);
+            return Ok(());
+        }
         let state = if token.converting {
             self.engine.send_key(s, KeyStroke::plain(Key::Space))?
         } else {
@@ -1003,6 +1012,10 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     /// Commits the engine's composition (or conversion) as it is shown.
     fn commit_japanese(&mut self, s: SessionHandle, step: &mut Step) -> EngineResult<()> {
         self.sync_context(s)?;
+        if !self.engine_ready() {
+            self.flush_degraded(step);
+            return Ok(());
+        }
         let state = self.engine.send_key(s, KeyStroke::plain(Key::Enter))?;
         if !self.engine_ready() {
             self.flush_degraded(step);
@@ -1258,6 +1271,10 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             if self.decide(&token, Stage::Typing).language != TokenLanguage::Japanese {
                 self.engine
                     .send_action(s, EngineAction::TransliterateHalfAscii)?;
+                if !self.engine_ready() {
+                    self.flush_degraded(&mut step);
+                    return Ok(step);
+                }
             }
             if let Some(t) = self.token.as_mut() {
                 t.managed = true;
