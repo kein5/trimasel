@@ -876,6 +876,7 @@ fn converting_printable_key_follows_engine_commit_and_preedit() {
 
 #[test]
 fn converting_keys_and_actions_follow_engine_state() {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use trimasel_conversion::{
         AsyncDelay, CandidateId, EngineCapabilities, EngineFlavor, EngineHealth, EngineResult,
@@ -887,6 +888,8 @@ fn converting_keys_and_actions_follow_engine_state() {
         inner: FakeEngine,
         next_key: Arc<Mutex<Option<(Key, ConversionState)>>>,
         next_action: Arc<Mutex<Option<ConversionState>>>,
+        degrade_next: Arc<AtomicBool>,
+        degraded: Arc<AtomicBool>,
     }
 
     impl ConversionEngine for ScriptedEngine {
@@ -894,7 +897,11 @@ fn converting_keys_and_actions_follow_engine_state() {
             self.inner.flavor()
         }
         fn capabilities(&self) -> EngineCapabilities {
-            self.inner.capabilities()
+            if self.degraded.load(Ordering::SeqCst) {
+                EngineCapabilities::default()
+            } else {
+                self.inner.capabilities()
+            }
         }
         fn start(&mut self) -> EngineResult<()> {
             self.inner.start()
@@ -920,6 +927,11 @@ fn converting_keys_and_actions_follow_engine_state() {
             self.inner.set_context(h, preceding, following)
         }
         fn send_key(&mut self, h: SessionHandle, key: KeyStroke) -> EngineResult<ConversionState> {
+            if self.degrade_next.swap(false, Ordering::SeqCst) {
+                self.degraded.store(true, Ordering::SeqCst);
+                let _ = self.inner.revert(h);
+                return Ok(ConversionState::default());
+            }
             let mut slot = self.next_key.lock().unwrap();
             if slot.as_ref().is_some_and(|(k, _)| *k == key.key) {
                 let (_, reply) = slot.take().unwrap();
@@ -965,6 +977,8 @@ fn converting_keys_and_actions_follow_engine_state() {
     let scripted = ScriptedEngine::default();
     let next_key = scripted.next_key.clone();
     let next_action = scripted.next_action.clone();
+    let degrade_next = scripted.degrade_next.clone();
+    let degraded = scripted.degraded.clone();
     let mut e = ModelessEngine::new(scripted, OverrideStore::in_memory());
     let s = e.create_session().unwrap();
     let press = |e: &mut ModelessEngine<ScriptedEngine>, key: Key| {
@@ -1109,7 +1123,7 @@ fn converting_keys_and_actions_follow_engine_state() {
     assert_eq!(state.committed.as_deref(), Some("github今日は"));
     assert!(state.is_idle());
 
-    type_text(&mut e, "kyouha ");
+    type_text(&mut e, "githubkyouha ");
     *next_key.lock().unwrap() = Some((
         Key::Right,
         ConversionState {
@@ -1123,7 +1137,7 @@ fn converting_keys_and_actions_follow_engine_state() {
         },
     ));
     let state = press(&mut e, Key::Right);
-    assert_eq!(state.committed.as_deref(), Some("今日"));
+    assert_eq!(state.committed.as_deref(), Some("github今日"));
     assert_eq!(state.preedit.text(), "は");
     assert!(state.candidates.is_none());
     *next_key.lock().unwrap() = Some((
@@ -1201,6 +1215,16 @@ fn converting_keys_and_actions_follow_engine_state() {
     assert!(state.is_idle());
     assert!(state.candidates.is_none());
 
+    type_text(&mut e, "kyouha");
+    press(&mut e, Key::Left);
+    *next_action.lock().unwrap() = Some(empty_reply());
+    let state = e
+        .send_action(s, EngineAction::MoveSegment(SegmentDirection::Right))
+        .unwrap();
+    assert!(state.is_idle());
+    assert!(state.candidates.is_none());
+    assert_eq!(e.control().word_language(), None);
+
     // 5. Space during conversion follows commits, empty preedit, and stays
     //    unmanaged when returning a non-highlighted reading.
     type_text(&mut e, "githubkyouha ");
@@ -1244,4 +1268,14 @@ fn converting_keys_and_actions_follow_engine_state() {
         .unwrap();
     assert_eq!(flipped_back.preedit.text(), "きょうは");
     assert_eq!(e.control().word_language(), Some(TokenLanguage::Japanese));
+    e.revert(s).unwrap();
+
+    // 6. Degrading to direct input during conversion flushes pinned + raw keys.
+    type_text(&mut e, "githubkyouha ");
+    degrade_next.store(true, Ordering::SeqCst);
+    let state = press(&mut e, Key::Backspace);
+    assert_eq!(state.committed.as_deref(), Some("githubkyouha"));
+    assert!(state.is_idle());
+    assert!(state.candidates.is_none());
+    degraded.store(false, Ordering::SeqCst);
 }
