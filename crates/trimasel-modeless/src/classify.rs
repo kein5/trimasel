@@ -267,11 +267,15 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     let chars: Vec<char> = core.chars().collect();
     let pieces = split_pieces(&chars, ctx);
     let syntax = syntax::detect(core);
-    // `ashita9jini` looks like an identifier (`user123`) to the syntax rules.
+    // `ashita9jini` and `quest3de` look like identifiers (`user123`) to the
+    // syntax rules.
     let numbered =
         matches!(syntax, None | Some(Syntax::Identifier)) && has_numbered_piece(&pieces, ctx);
+    let plain_alnum = syntax == Some(Syntax::Identifier) && syntax::is_plain_alnum_identifier(core);
     if !numbered {
-        if let Some(s) = syntax {
+        if let Some(s) = syntax
+            && !plain_alnum
+        {
             return Decision::whole(raw, Language::English, Reason::Syntax(s));
         }
         if core.starts_with(|c: char| c.is_ascii_digit()) {
@@ -325,6 +329,7 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     };
     let reason = match language {
         TokenLanguage::Japanese => Reason::Romaji,
+        TokenLanguage::English if let Some(s) = syntax => Reason::Syntax(s),
         _ if has_upper => Reason::Uppercase,
         _ => english_reason.unwrap_or(Reason::NotRomaji),
     };
@@ -403,7 +408,9 @@ fn segment_with_numbers(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
     if piece.reads_with_numbers(ctx) {
         return piece.whole(Language::Japanese, Reason::Romaji);
     }
-    if let Some(s) = syntax::detect(&text) {
+    if let Some(s) = syntax::detect(&text)
+        && !(s == Syntax::Identifier && syntax::is_plain_alnum_identifier(&text))
+    {
         return piece.whole(Language::English, Reason::Syntax(s));
     }
     if piece.chars[0].is_ascii_digit() {
@@ -550,17 +557,44 @@ fn is_hyphenated_english(word: &str, ctx: &Context<'_>) -> bool {
         && words.iter().all(|w| lex_class(w, ctx).is_some())
 }
 
+/// Splits `chars` into `(letters, digits)` when `chars` is one or more ASCII
+/// lowercase letters followed by one or more ASCII digits.
+fn split_numbered_word(chars: &[char]) -> Option<(&[char], &[char])> {
+    let first_digit = chars.iter().position(char::is_ascii_digit)?;
+    if first_digit == 0 {
+        return None;
+    }
+    let (letters, digits) = chars.split_at(first_digit);
+    (letters.iter().all(char::is_ascii_lowercase) && digits.iter().all(char::is_ascii_digit))
+        .then_some((letters, digits))
+}
+
+/// `true` when `chars` is a known English word (in the lexicon as English or
+/// learned as English) followed by one or more ASCII digits (`quest3`,
+/// `windows11`).
+fn is_numbered_english(chars: &[char], ctx: &Context<'_>) -> bool {
+    let Some((letters, _)) = split_numbered_word(chars) else {
+        return false;
+    };
+    let word: String = letters.iter().collect();
+    lex_class(&word, ctx) == Some(LexClass::English)
+}
+
 /// `true` when `raw` (ignoring surrounding punctuation) is a known English
-/// word: in the lexicon as English, learned as English, or known words joined
-/// by hyphens. Unknown runs (`anoc` in `anocondition`, `Inter` in
-/// `International`) return `false` so typing does not split them off early.
+/// word: in the lexicon as English, learned as English, known words joined by
+/// hyphens, or a known English word followed by digits (`quest3`). Unknown runs
+/// (`anoc` in `anocondition`, `Inter` in `International`) return `false` so
+/// typing does not split them off early.
 pub(crate) fn is_known_english(raw: &str, ctx: &Context<'_>) -> bool {
     let (_, core, _) = syntax::trim_edges(raw);
     if core.is_empty() {
         return false;
     }
     let lower = core.to_ascii_lowercase();
-    lex_class(&lower, ctx) == Some(LexClass::English) || is_hyphenated_english(&lower, ctx)
+    let chars: Vec<char> = lower.chars().collect();
+    lex_class(&lower, ctx) == Some(LexClass::English)
+        || is_hyphenated_english(&lower, ctx)
+        || is_numbered_english(&chars, ctx)
 }
 
 fn completion_for(stage: Stage) -> Completion {
@@ -648,6 +682,7 @@ const STATE_START: usize = 0;
 const STATE_JAPANESE: usize = 1;
 const STATE_ENGLISH: usize = 2;
 const STATE_PLURAL_S: usize = 3;
+const STATE_ENGLISH_DIGIT: usize = 4;
 
 fn better(new: (u32, u32), old: Option<&Cell>) -> bool {
     old.is_none_or(|c| new < (c.cost, c.segments))
@@ -705,7 +740,7 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
     }
 
     // table[i][state]: best way to explain chars[..i] ending in `state`.
-    let mut table: Vec<[Option<Cell>; 4]> = vec![[None; 4]; n + 1];
+    let mut table: Vec<[Option<Cell>; 5]> = vec![[None; 5]; n + 1];
     table[0][STATE_START] = Some(Cell {
         cost: 0,
         segments: 0,
@@ -714,7 +749,7 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
         reason: Reason::Romaji,
     });
     for i in 0..n {
-        for state in 0..4 {
+        for state in 0..5 {
             let Some(cell) = table[i][state] else {
                 continue;
             };
@@ -736,7 +771,7 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
             };
             for j in i + 1..=n {
                 let len = u32::try_from(j - i).unwrap_or(u32::MAX);
-                if natural(i, j) {
+                if natural(i, j) && (state != STATE_ENGLISH_DIGIT || j - i >= 2) {
                     let plural_penalty = if state == STATE_PLURAL_S && takes_s_onset(&lower[i..j]) {
                         COST_PLURAL_S_PENALTY
                     } else {
@@ -749,51 +784,74 @@ fn segment(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
                         Reason::Romaji,
                     );
                 }
-                if j - i <= MAX_WORD
-                    && lower[i..j].iter().all(char::is_ascii_lowercase)
-                    && !cuts_a_pronoun(&lower, i, j, ctx)
-                {
-                    let word: String = lower[i..j].iter().collect();
-                    match lex_class(&word, ctx) {
-                        Some(LexClass::English) => {
-                            let to = if is_plural_s(&word, ctx) {
-                                STATE_PLURAL_S
-                            } else {
-                                STATE_ENGLISH
-                            };
-                            relax(j, to, COST_RUN + COST_LEXICON_CHAR * len, Reason::Lexicon);
+                if j - i <= MAX_WORD {
+                    if lower[i..j].iter().all(char::is_ascii_lowercase)
+                        && !cuts_a_pronoun(&lower, i, j, ctx)
+                    {
+                        let word: String = lower[i..j].iter().collect();
+                        match lex_class(&word, ctx) {
+                            Some(LexClass::English) => {
+                                let to = if is_plural_s(&word, ctx) {
+                                    STATE_PLURAL_S
+                                } else {
+                                    STATE_ENGLISH
+                                };
+                                relax(j, to, COST_RUN + COST_LEXICON_CHAR * len, Reason::Lexicon);
+                            }
+                            // Ambiguous words (`to`, `no`, `a`) are English only
+                            // right after an English word; inside a token they
+                            // would anchor false splits (`Tokyo` -> `To` + `kyo`).
+                            Some(LexClass::Ambiguous) if previous_english => relax(
+                                j,
+                                STATE_ENGLISH,
+                                COST_RUN + COST_LEXICON_CHAR * len,
+                                Reason::PreviousEnglish,
+                            ),
+                            _ => {}
                         }
-                        // Ambiguous words (`to`, `no`, `a`) are English only
-                        // right after an English word; inside a token they
-                        // would anchor false splits (`Tokyo` -> `To` + `kyo`).
-                        Some(LexClass::Ambiguous) if previous_english => relax(
-                            j,
-                            STATE_ENGLISH,
-                            COST_RUN + COST_LEXICON_CHAR * len,
-                            Reason::PreviousEnglish,
-                        ),
-                        _ => {}
+                    } else if let Some((letters, _)) = split_numbered_word(&lower[i..j])
+                        && !cuts_a_pronoun(&lower, i, i + letters.len(), ctx)
+                    {
+                        let word: String = letters.iter().collect();
+                        if lex_class(&word, ctx) == Some(LexClass::English) {
+                            relax(
+                                j,
+                                STATE_ENGLISH_DIGIT,
+                                COST_RUN + COST_LEXICON_CHAR * len,
+                                Reason::Lexicon,
+                            );
+                        }
                     }
                 }
-                relax(
-                    j,
-                    STATE_ENGLISH,
-                    COST_UNKNOWN_RUN + COST_UNKNOWN_CHAR * len,
-                    Reason::NotRomaji,
-                );
+                if !(i > 0
+                    && lower[i].is_ascii_alphanumeric()
+                    && lower[i..j].iter().any(char::is_ascii_digit))
+                {
+                    relax(
+                        j,
+                        STATE_ENGLISH,
+                        COST_UNKNOWN_RUN + COST_UNKNOWN_CHAR * len,
+                        Reason::NotRomaji,
+                    );
+                }
             }
         }
     }
 
     // Prefer the cheapest; on a tie, fewer segments, then Japanese.
-    let end_state = [STATE_JAPANESE, STATE_ENGLISH, STATE_PLURAL_S]
-        .into_iter()
-        .filter(|&s| table[n][s].is_some())
-        .min_by_key(|&s| {
-            let c = table[n][s].expect("filtered");
-            (c.cost, c.segments, usize::from(s != STATE_JAPANESE))
-        })
-        .expect("an unknown English run always explains the piece");
+    let end_state = [
+        STATE_JAPANESE,
+        STATE_ENGLISH,
+        STATE_PLURAL_S,
+        STATE_ENGLISH_DIGIT,
+    ]
+    .into_iter()
+    .filter(|&s| table[n][s].is_some())
+    .min_by_key(|&s| {
+        let c = table[n][s].expect("filtered");
+        (c.cost, c.segments, usize::from(s != STATE_JAPANESE))
+    })
+    .expect("an unknown English run always explains the piece");
 
     let mut segments = Vec::new();
     let (mut j, mut state) = (n, end_state);
@@ -1575,6 +1633,7 @@ mod tests {
             "takeshi1",
             "yamamoto12",
             "arigatou1",
+            "arigatou1x",
             "konnichiha1",
             "ruby3",
             "saas2",
@@ -1583,6 +1642,7 @@ mod tests {
             "sakuracat1",
             "no1",
             "test-server1",
+            "test-server1de",
             "oculus-quest3",
             "friend-only2",
             "quest3-only",
@@ -1616,6 +1676,10 @@ mod tests {
         );
         assert_eq!(
             final_of("quest3", None).reason,
+            Reason::Syntax(Syntax::Identifier)
+        );
+        assert_eq!(
+            final_of("iphone16e", None).reason,
             Reason::Syntax(Syntax::Identifier)
         );
     }
