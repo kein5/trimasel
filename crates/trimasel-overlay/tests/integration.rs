@@ -1699,6 +1699,6 @@ fn remote_commit_ack_updates_preview_context() {
             updated_cursor_pos: Some(6),
         }))
         .unwrap();
-    w.rig.tick();
+    sync_server(&client, &mut w);
     assert_eq!(w.view().preview.context, "");
 }
