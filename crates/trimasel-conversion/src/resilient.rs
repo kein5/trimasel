@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use crate::ascii::AsciiFallbackEngine;
 use crate::engine::{ConversionEngine, ZenzExtension};
 use crate::types::{
-    AsyncDelay, ConversionState, EngineAction, EngineCapabilities, EngineError, EngineFlavor,
-    EngineHealth, EngineResult, FieldHint, KeyStroke, SessionHandle,
+    AsyncDelay, CandidateId, ConversionState, EngineAction, EngineCapabilities, EngineError,
+    EngineFlavor, EngineHealth, EngineResult, FieldHint, KeyStroke, SessionHandle,
 };
 
 /// How long after a restart a failure still counts against that restart. The
@@ -538,16 +538,31 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
         }
     }
 
+    // Route one-step trait methods in a single call so a backend failure
+    // degrades cleanly without a mid-call restart and custom primary
+    // overrides are preserved.
+
     fn commit_candidate(
         &mut self,
         session: SessionHandle,
-        candidate: crate::CandidateId,
+        candidate: CandidateId,
     ) -> EngineResult<ConversionState> {
         self.route(
             session,
             |e, h| e.commit_candidate(h, candidate),
             |f, h| f.commit_candidate(h, candidate),
         )
+    }
+
+    fn revert(&mut self, session: SessionHandle) -> EngineResult<ConversionState> {
+        self.route(session, |e, h| e.revert(h), |f, h| f.revert(h))
+    }
+
+    fn reset(&mut self, session: SessionHandle) -> EngineResult<ConversionState> {
+        let outer = self.outer(session)?;
+        outer.preceding.clear();
+        outer.following.clear();
+        self.route(session, |e, h| e.reset(h), |f, h| f.reset(h))
     }
 }
 
@@ -583,6 +598,9 @@ mod tests {
         allow_start: Arc<Mutex<bool>>,
         clears: Arc<AtomicU32>,
         context_error: Arc<Mutex<Option<EngineError>>>,
+        action_error: Arc<Mutex<Option<EngineError>>>,
+        crash_on_submit: Arc<std::sync::atomic::AtomicBool>,
+        select_committed: Arc<Mutex<Option<String>>>,
         hint_error: Arc<Mutex<Option<EngineError>>>,
         delivery_error: Arc<Mutex<Option<EngineError>>>,
         hints: Arc<Mutex<Vec<(SessionHandle, FieldHint)>>>,
@@ -707,8 +725,25 @@ mod tests {
             action: EngineAction,
         ) -> EngineResult<ConversionState> {
             self.up()?;
+            if let Some(error) = self.sw.action_error.lock().unwrap().take() {
+                return Err(error);
+            }
+            if matches!(action, EngineAction::Submit)
+                && self.sw.crash_on_submit.swap(false, Ordering::SeqCst)
+            {
+                *self.sw.up.lock().unwrap() = false;
+                return Err(EngineError::Unavailable("down on submit".into()));
+            }
+            let committed = if matches!(action, EngineAction::SelectCandidate(_)) {
+                self.sw.select_committed.lock().unwrap().take()
+            } else {
+                None
+            };
             self.sw.actions.lock().unwrap().push(action);
-            Ok(ConversionState::default())
+            Ok(ConversionState {
+                committed,
+                ..ConversionState::default()
+            })
         }
         fn next_async_delay(&self, _: SessionHandle) -> Option<AsyncDelay> {
             None
@@ -1223,35 +1258,64 @@ mod tests {
                 contexts: HashMap::new(),
             }),
             RestartPolicy {
-                backoff: vec![Duration::ZERO],
+                backoff: vec![Duration::ZERO, Duration::ZERO],
             },
             clock,
         );
         engine.start().unwrap();
         let s = engine.create_session().unwrap();
+        // Open the primary session before crashing so commit_candidate fails
+        // on an active session rather than during create_session.
+        engine.send_key(s, 'a'.into()).unwrap();
         assert_eq!(sw.starts.load(Ordering::SeqCst), 1);
 
         // Primary goes down before commit_candidate; with zero backoff the
         // second half (Submit) must not restart primary onto an empty session.
         *sw.up.lock().unwrap() = false;
-        let state = engine.commit_candidate(s, crate::CandidateId(0)).unwrap();
+        let state = engine.commit_candidate(s, CandidateId(0)).unwrap();
         assert!(!engine.is_primary_active());
         assert_eq!(sw.starts.load(Ordering::SeqCst), 1);
         assert!(sw.actions.lock().unwrap().is_empty());
         assert_eq!(state, ConversionState::default());
 
-        // The next call restarts primary cleanly and forwards both actions.
-        let state = engine.commit_candidate(s, crate::CandidateId(2)).unwrap();
+        // The next call restarts primary cleanly, forwards both actions, and
+        // preserves an early commit returned by SelectCandidate.
+        *sw.select_committed.lock().unwrap() = Some("漢字".into());
+        let state = engine.commit_candidate(s, CandidateId(2)).unwrap();
         assert!(engine.is_primary_active());
         assert_eq!(sw.starts.load(Ordering::SeqCst), 2);
         assert_eq!(
             *sw.actions.lock().unwrap(),
             vec![
-                EngineAction::SelectCandidate(crate::CandidateId(2)),
+                EngineAction::SelectCandidate(CandidateId(2)),
                 EngineAction::Submit,
             ]
         );
+        assert_eq!(state.committed.as_deref(), Some("漢字"));
+
+        // A crash between SelectCandidate and Submit degrades cleanly without
+        // restarting mid-call.
+        sw.actions.lock().unwrap().clear();
+        sw.crash_on_submit.store(true, Ordering::SeqCst);
+        let state = engine.commit_candidate(s, CandidateId(3)).unwrap();
+        assert!(!engine.is_primary_active());
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            *sw.actions.lock().unwrap(),
+            vec![EngineAction::SelectCandidate(CandidateId(3))]
+        );
         assert_eq!(state, ConversionState::default());
+
+        // Recover, then verify a non-backend error propagates without degrading.
+        engine.send_key(s, 'b'.into()).unwrap();
+        assert!(engine.is_primary_active());
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 3);
+        *sw.action_error.lock().unwrap() = Some(EngineError::Rejected("bad candidate".into()));
+        assert_eq!(
+            engine.commit_candidate(s, CandidateId(4)),
+            Err(EngineError::Rejected("bad candidate".into()))
+        );
+        assert!(engine.is_primary_active());
     }
 
     #[test]
@@ -1284,10 +1348,227 @@ mod tests {
         assert!(sw.actions.lock().unwrap().is_empty());
         assert_eq!(state, ConversionState::default());
 
+        // An unknown session while degraded must fail without triggering restart.
+        let unknown = SessionHandle(99);
+        assert_eq!(
+            engine.reset(unknown),
+            Err(EngineError::UnknownSession(unknown))
+        );
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 1);
+
         // The next call restarts primary cleanly without replaying cleared context.
         let out = engine.send_key(s, 'a'.into()).unwrap();
         assert!(engine.is_primary_active());
         assert_eq!(sw.starts.load(Ordering::SeqCst), 2);
         assert_eq!(out.committed.as_deref(), Some("jp:Char('a')"));
+
+        // A non-backend error during reset propagates without degrading.
+        engine.set_context(s, "前2", "後2").unwrap();
+        *sw.context_error.lock().unwrap() = Some(EngineError::Rejected("reset rejected".into()));
+        assert_eq!(
+            engine.reset(s),
+            Err(EngineError::Rejected("reset rejected".into()))
+        );
+        assert!(engine.is_primary_active());
+
+        // Healthy reset on an already-open session clears both the active
+        // primary's context and saved context for future restarts.
+        engine.set_context(s, "前3", "後3").unwrap();
+        sw.actions.lock().unwrap().clear();
+        engine.reset(s).unwrap();
+        assert_eq!(
+            *sw.actions.lock().unwrap(),
+            vec![EngineAction::ResetContext]
+        );
+        assert_eq!(
+            engine.send_key(s, 'b'.into()).unwrap().committed.as_deref(),
+            Some("jp:Char('b')")
+        );
+        engine.restart_now().unwrap();
+        assert_eq!(
+            engine.send_key(s, 'c'.into()).unwrap().committed.as_deref(),
+            Some("jp:Char('c')")
+        );
+
+        // On a stale session with saved context, reset does not replay the old
+        // context before resetting the new primary session.
+        engine.set_context(s, "前4", "後4").unwrap();
+        engine.restart_now().unwrap();
+        sw.context_calls.store(0, Ordering::SeqCst);
+        sw.actions.lock().unwrap().clear();
+        engine.reset(s).unwrap();
+        assert_eq!(sw.context_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            *sw.actions.lock().unwrap(),
+            vec![EngineAction::ResetContext]
+        );
+        assert_eq!(
+            engine.send_key(s, 'd'.into()).unwrap().committed.as_deref(),
+            Some("jp:Char('d')")
+        );
+    }
+
+    #[test]
+    fn one_step_methods_preserve_primary_overrides() {
+        struct CustomOneStep {
+            inner: FakePrimary,
+            commits: Arc<AtomicU32>,
+            reverts: Arc<AtomicU32>,
+            resets: Arc<AtomicU32>,
+        }
+
+        impl ConversionEngine for CustomOneStep {
+            fn flavor(&self) -> EngineFlavor {
+                self.inner.flavor()
+            }
+            fn start(&mut self) -> EngineResult<()> {
+                self.inner.start()
+            }
+            fn stop(&mut self) {
+                self.inner.stop()
+            }
+            fn health(&self) -> EngineHealth {
+                self.inner.health()
+            }
+            fn capabilities(&self) -> EngineCapabilities {
+                self.inner.capabilities()
+            }
+            fn create_session(&mut self) -> EngineResult<SessionHandle> {
+                self.inner.create_session()
+            }
+            fn delete_session(&mut self, session: SessionHandle) -> EngineResult<()> {
+                self.inner.delete_session(session)
+            }
+            fn set_context(
+                &mut self,
+                session: SessionHandle,
+                preceding: &str,
+                following: &str,
+            ) -> EngineResult<()> {
+                self.inner.set_context(session, preceding, following)
+            }
+            fn send_key(
+                &mut self,
+                session: SessionHandle,
+                key: KeyStroke,
+            ) -> EngineResult<ConversionState> {
+                self.inner.send_key(session, key)
+            }
+            fn send_action(
+                &mut self,
+                session: SessionHandle,
+                action: EngineAction,
+            ) -> EngineResult<ConversionState> {
+                self.inner.send_action(session, action)
+            }
+            fn next_async_delay(&self, session: SessionHandle) -> Option<AsyncDelay> {
+                self.inner.next_async_delay(session)
+            }
+            fn poll_async(
+                &mut self,
+                session: SessionHandle,
+            ) -> EngineResult<Option<ConversionState>> {
+                self.inner.poll_async(session)
+            }
+            fn commit_candidate(
+                &mut self,
+                _: SessionHandle,
+                candidate: CandidateId,
+            ) -> EngineResult<ConversionState> {
+                self.inner.up()?;
+                self.commits.fetch_add(1, Ordering::SeqCst);
+                Ok(ConversionState {
+                    committed: Some(format!("custom:commit:{}", candidate.0)),
+                    consumed: true,
+                    ..ConversionState::default()
+                })
+            }
+            fn revert(&mut self, _: SessionHandle) -> EngineResult<ConversionState> {
+                self.inner.up()?;
+                self.reverts.fetch_add(1, Ordering::SeqCst);
+                Ok(ConversionState {
+                    committed: Some("custom:revert".into()),
+                    consumed: true,
+                    ..ConversionState::default()
+                })
+            }
+            fn reset(&mut self, _: SessionHandle) -> EngineResult<ConversionState> {
+                self.inner.up()?;
+                self.resets.fetch_add(1, Ordering::SeqCst);
+                Ok(ConversionState {
+                    committed: Some("custom:reset".into()),
+                    consumed: true,
+                    ..ConversionState::default()
+                })
+            }
+        }
+
+        let sw = Switch::default();
+        *sw.allow_start.lock().unwrap() = true;
+        let clock = sw.clock.clone();
+        let commits = Arc::new(AtomicU32::new(0));
+        let reverts = Arc::new(AtomicU32::new(0));
+        let resets = Arc::new(AtomicU32::new(0));
+        let mut engine = ResilientEngine::with_clock(
+            Box::new(CustomOneStep {
+                inner: FakePrimary {
+                    sw: sw.clone(),
+                    next: 0,
+                    contexts: HashMap::new(),
+                },
+                commits: commits.clone(),
+                reverts: reverts.clone(),
+                resets: resets.clone(),
+            }),
+            RestartPolicy {
+                backoff: vec![Duration::ZERO],
+            },
+            clock,
+        );
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "前", "後").unwrap();
+
+        assert_eq!(
+            engine
+                .commit_candidate(s, CandidateId(5))
+                .unwrap()
+                .committed
+                .as_deref(),
+            Some("custom:commit:5")
+        );
+        assert_eq!(
+            engine.revert(s).unwrap().committed.as_deref(),
+            Some("custom:revert")
+        );
+        assert_eq!(
+            engine.reset(s).unwrap().committed.as_deref(),
+            Some("custom:reset")
+        );
+        assert_eq!(commits.load(Ordering::SeqCst), 1);
+        assert_eq!(reverts.load(Ordering::SeqCst), 1);
+        assert_eq!(resets.load(Ordering::SeqCst), 1);
+        assert!(sw.actions.lock().unwrap().is_empty());
+
+        // Custom reset still clears ResilientEngine's saved context for future restarts.
+        engine.restart_now().unwrap();
+        assert_eq!(
+            engine.send_key(s, 'x'.into()).unwrap().committed.as_deref(),
+            Some("jp:Char('x')")
+        );
+
+        // Backend failure in revert degrades cleanly without restarting mid-call,
+        // and unknown sessions while degraded do not trigger a restart.
+        let starts_before = sw.starts.load(Ordering::SeqCst);
+        *sw.up.lock().unwrap() = false;
+        assert_eq!(engine.revert(s).unwrap(), ConversionState::default());
+        assert!(!engine.is_primary_active());
+        assert_eq!(sw.starts.load(Ordering::SeqCst), starts_before);
+        let unknown = SessionHandle(99);
+        assert_eq!(
+            engine.revert(unknown),
+            Err(EngineError::UnknownSession(unknown))
+        );
+        assert_eq!(sw.starts.load(Ordering::SeqCst), starts_before);
     }
 }
