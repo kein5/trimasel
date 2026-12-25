@@ -608,3 +608,268 @@ fn composer_preserves_and_offsets_engine_preedit_cursor() {
     assert_eq!(state.preedit.text(), "github");
     assert_eq!(state.preedit.cursor, 6);
 }
+
+#[test]
+fn converting_printable_key_follows_engine_commit_and_preedit() {
+    use std::sync::{Arc, Mutex};
+    use trimasel_conversion::{
+        AsyncDelay, CandidateId, EngineCapabilities, EngineFlavor, EngineHealth, EngineResult,
+        Preedit, PreeditSegment, SegmentDirection, SegmentStyle,
+    };
+
+    #[derive(Clone, Default)]
+    struct ScriptedConvertingEngine {
+        inner: FakeEngine,
+        override_next_char: Arc<Mutex<Option<ConversionState>>>,
+        enter_reply: Arc<Mutex<Option<ConversionState>>>,
+    }
+
+    impl ConversionEngine for ScriptedConvertingEngine {
+        fn flavor(&self) -> EngineFlavor {
+            self.inner.flavor()
+        }
+        fn capabilities(&self) -> EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn start(&mut self) -> EngineResult<()> {
+            self.inner.start()
+        }
+        fn stop(&mut self) {
+            self.inner.stop()
+        }
+        fn health(&self) -> EngineHealth {
+            self.inner.health()
+        }
+        fn create_session(&mut self) -> EngineResult<SessionHandle> {
+            self.inner.create_session()
+        }
+        fn delete_session(&mut self, h: SessionHandle) -> EngineResult<()> {
+            self.inner.delete_session(h)
+        }
+        fn set_context(
+            &mut self,
+            h: SessionHandle,
+            preceding: &str,
+            following: &str,
+        ) -> EngineResult<()> {
+            self.inner.set_context(h, preceding, following)
+        }
+        fn send_key(&mut self, h: SessionHandle, key: KeyStroke) -> EngineResult<ConversionState> {
+            if matches!(key.key, Key::Char(_))
+                && let Some(reply) = self.override_next_char.lock().unwrap().take()
+            {
+                if reply.preedit.segments.is_empty() {
+                    let _ = self.inner.revert(h);
+                }
+                return Ok(reply);
+            }
+            if key.key == Key::Enter
+                && let Some(reply) = self.enter_reply.lock().unwrap().take()
+            {
+                let _ = self.inner.revert(h);
+                return Ok(reply);
+            }
+            self.inner.send_key(h, key)
+        }
+        fn send_action(
+            &mut self,
+            h: SessionHandle,
+            action: EngineAction,
+        ) -> EngineResult<ConversionState> {
+            self.inner.send_action(h, action)
+        }
+        fn commit_candidate(
+            &mut self,
+            h: SessionHandle,
+            id: CandidateId,
+        ) -> EngineResult<ConversionState> {
+            self.inner.commit_candidate(h, id)
+        }
+        fn next_async_delay(&self, h: SessionHandle) -> Option<AsyncDelay> {
+            self.inner.next_async_delay(h)
+        }
+        fn poll_async(&mut self, h: SessionHandle) -> EngineResult<Option<ConversionState>> {
+            self.inner.poll_async(h)
+        }
+    }
+
+    let scripted = ScriptedConvertingEngine::default();
+    let next_char = scripted.override_next_char.clone();
+    let enter_reply = scripted.enter_reply.clone();
+    let mut e = ModelessEngine::new(scripted, OverrideStore::in_memory());
+    let s = e.create_session().unwrap();
+    let press = |e: &mut ModelessEngine<ScriptedConvertingEngine>, key: Key| {
+        e.send_key(s, KeyStroke::plain(key)).unwrap()
+    };
+    let type_text = |e: &mut ModelessEngine<ScriptedConvertingEngine>, text: &str| {
+        let mut last = ConversionState::default();
+        for ch in text.chars() {
+            let key = match ch {
+                ' ' => Key::Space,
+                '\n' => Key::Enter,
+                c => Key::Char(c),
+            };
+            last = e.send_key(s, KeyStroke::plain(key)).unwrap();
+        }
+        last
+    };
+    let seg = |text: &str, style: SegmentStyle| PreeditSegment {
+        text: text.into(),
+        reading: None,
+        style,
+    };
+
+    // 1. Engine commits both the conversion and the typed punctuation, leaving
+    //    no preedit: composer must become idle without leaving a phantom token.
+    let state = type_text(&mut e, "githubkyouha ");
+    assert_eq!(state.preedit.text(), "github今日は");
+    *next_char.lock().unwrap() = Some(ConversionState {
+        committed: Some("今日は。".into()),
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let state = press(&mut e, Key::Char('。'));
+    assert_eq!(state.committed.as_deref(), Some("github今日は。"));
+    assert!(state.is_idle());
+    assert_eq!(e.control().word_language(), None);
+    let enter = press(&mut e, Key::Enter);
+    assert!(!enter.consumed);
+    assert_eq!(enter.committed, None);
+    let bs = press(&mut e, Key::Backspace);
+    assert!(!bs.consumed);
+    let next = press(&mut e, Key::Char('a'));
+    assert_eq!(next.preedit.text(), "あ");
+    e.revert(s).unwrap();
+
+    // 2. Engine keeps converting without committing: pinned prefix and active
+    //    conversion stay intact and unmanaged (`英 / あ` still flips `raw`).
+    let state = type_text(&mut e, "githubkyouha ");
+    assert_eq!(state.preedit.text(), "github今日は");
+    *next_char.lock().unwrap() = Some(ConversionState {
+        preedit: Preedit {
+            segments: vec![seg("今日は", SegmentStyle::Highlight)],
+            cursor: 3,
+        },
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let state = press(&mut e, Key::Char('?'));
+    assert_eq!(state.committed, None);
+    assert_eq!(state.preedit.text(), "github今日は");
+    let flipped = e
+        .send_action(s, EngineAction::TransliterateHalfAscii)
+        .unwrap();
+    assert_eq!(flipped.preedit.text(), "githubkyouha");
+    assert_eq!(e.control().word_language(), Some(TokenLanguage::English));
+    let flipped_back = e
+        .send_action(s, EngineAction::TransliterateHalfAscii)
+        .unwrap();
+    assert_eq!(flipped_back.preedit.text(), "githubきょうは");
+    assert_eq!(e.control().word_language(), Some(TokenLanguage::Japanese));
+    let committed = press(&mut e, Key::Enter);
+    assert_eq!(committed.committed.as_deref(), Some("githubきょうは"));
+
+    // 3. Engine exits conversion into an edited non-highlighted preedit without
+    //    committing: pinned prefix stays, composer hands the edited preedit to
+    //    the engine (`managed`), and segment actions and Enter go through it.
+    let state = type_text(&mut e, "githubkyouha ");
+    assert_eq!(state.preedit.text(), "github今日は");
+    *next_char.lock().unwrap() = Some(ConversionState {
+        preedit: Preedit {
+            segments: vec![seg("きょうは！", SegmentStyle::Underline)],
+            cursor: 5,
+        },
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let state = press(&mut e, Key::Char('!'));
+    assert_eq!(state.committed, None);
+    assert_eq!(state.preedit.text(), "githubきょうは！");
+    let action = e
+        .send_action(s, EngineAction::MoveSegment(SegmentDirection::Right))
+        .unwrap();
+    assert!(action.consumed);
+    *enter_reply.lock().unwrap() = Some(ConversionState {
+        committed: Some("きょうは！".into()),
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let committed = press(&mut e, Key::Enter);
+    assert_eq!(committed.committed.as_deref(), Some("githubきょうは！"));
+
+    // 4. Engine commits part of the conversion and leaves a highlighted segment:
+    //    composer hands the remaining conversion to the engine instead of
+    //    recording `c` as the raw token.
+    let state = type_text(&mut e, "kyouha ");
+    assert_eq!(state.preedit.text(), "今日は");
+    *next_char.lock().unwrap() = Some(ConversionState {
+        committed: Some("今日".into()),
+        preedit: Preedit {
+            segments: vec![seg("は", SegmentStyle::Highlight)],
+            cursor: 1,
+        },
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let state = press(&mut e, Key::Char('a'));
+    assert_eq!(state.committed.as_deref(), Some("今日"));
+    assert_eq!(state.preedit.text(), "は");
+    assert!(state.candidates.is_none());
+    let action = e
+        .send_action(s, EngineAction::MoveSegment(SegmentDirection::Right))
+        .unwrap();
+    assert!(action.consumed);
+    *enter_reply.lock().unwrap() = Some(ConversionState {
+        committed: Some("は".into()),
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let committed = press(&mut e, Key::Enter);
+    assert_eq!(committed.committed.as_deref(), Some("は"));
+
+    // 5. Engine clears preedit without committing: active token clears while
+    //    any pinned prefix survives, and without pinned text composer is idle.
+    let state = type_text(&mut e, "githubkyouha ");
+    assert_eq!(state.preedit.text(), "github今日は");
+    *next_char.lock().unwrap() = Some(ConversionState {
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let state = press(&mut e, Key::Char('~'));
+    assert_eq!(state.committed, None);
+    assert_eq!(state.preedit.text(), "github");
+    assert_eq!(e.control().word_language(), None);
+    assert!(state.candidates.is_none());
+    let committed = press(&mut e, Key::Enter);
+    assert_eq!(committed.committed.as_deref(), Some("github"));
+
+    let state = type_text(&mut e, "kyouha ");
+    assert_eq!(state.preedit.text(), "今日は");
+    *next_char.lock().unwrap() = Some(ConversionState {
+        consumed: true,
+        ..ConversionState::default()
+    });
+    let state = press(&mut e, Key::Char('~'));
+    assert_eq!(state.committed, None);
+    assert!(state.is_idle());
+    assert_eq!(e.control().word_language(), None);
+    assert!(!press(&mut e, Key::Enter).consumed);
+
+    // 6. Normal conversion commit + new non-highlighted composition starts a
+    //    fresh unmanaged token that flips both ways between Japanese and English.
+    let state = type_text(&mut e, "kyouha ");
+    assert_eq!(state.preedit.text(), "今日は");
+    let state = press(&mut e, Key::Char('a'));
+    assert_eq!(state.committed.as_deref(), Some("今日は"));
+    assert_eq!(state.preedit.text(), "あ");
+    let flipped = e
+        .send_action(s, EngineAction::TransliterateHalfAscii)
+        .unwrap();
+    assert_eq!(flipped.preedit.text(), "a");
+    assert_eq!(e.control().word_language(), Some(TokenLanguage::English));
+    let flipped_back = e
+        .send_action(s, EngineAction::TransliterateHalfAscii)
+        .unwrap();
+    assert_eq!(flipped_back.preedit.text(), "あ");
+    assert_eq!(e.control().word_language(), Some(TokenLanguage::Japanese));
+}

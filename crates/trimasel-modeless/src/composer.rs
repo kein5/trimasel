@@ -735,11 +735,32 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             if managed {
                 return self.after_managed(state, step);
             }
-            let converted = state.committed.clone().unwrap_or_default();
-            self.finish(&mut step, &converted, Language::Japanese);
-            self.token = Some(Token::new(c.to_string(), self.previous));
-            self.engine_state = state;
-            self.after_typing()?;
+            if let Some(converted) = state.committed.clone() {
+                self.finish(&mut step, &converted, Language::Japanese);
+                if !state.preedit.segments.is_empty() {
+                    if state.preedit.focused_segment().is_some() {
+                        let mut t = Token::new(String::new(), self.previous);
+                        t.managed = true;
+                        self.token = Some(t);
+                        self.engine_state = state;
+                    } else {
+                        self.token = Some(Token::new(c.to_string(), self.previous));
+                        self.engine_state = state;
+                        self.after_typing()?;
+                    }
+                }
+            } else if state.preedit.segments.is_empty() {
+                self.token = None;
+                self.engine_state = ConversionState::default();
+            } else {
+                if let Some(t) = self.token.as_mut() {
+                    t.converting = state.preedit.focused_segment().is_some();
+                    if !t.converting {
+                        t.managed = true;
+                    }
+                }
+                self.engine_state = state;
+            }
             return Ok(step);
         }
         if let Some(t) = self.token.as_mut() {
