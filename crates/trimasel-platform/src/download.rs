@@ -230,6 +230,37 @@ mod tests {
     }
 
     #[test]
+    fn rejects_control_chars_whitespace_and_malformed_authorities() {
+        for url in [
+            "https://example.org/a\r\nX-Injected: 1",
+            "https://example.org/a\nb",
+            "https://example.org/a\rb",
+            "https://example.org/a\tb",
+            "https://example.org/a\x7fb",
+            "https://example.org/a b",
+            "https://ex ample.org/a",
+            "https://example.org/a#frag\n",
+            "https://example.org/a#frag\0",
+            "https://evil.example\\trusted.example/a",
+            "https://example.org\\a",
+            "https://a:b:443/a",
+            "https://a[b]/a",
+            "https://example.org]/a",
+            "https://[example.org]/a",
+            "https://[::1::2]/a",
+        ] {
+            assert_eq!(parse_https_url(url), None, "{url:?}");
+        }
+        let v6 = parse_https_url("https://[2001:db8::1]:8443/a").unwrap();
+        assert_eq!(
+            (v6.host, v6.port, v6.path_and_query),
+            ("2001:db8::1", 8443, "/a")
+        );
+        let encoded = parse_https_url("https://example.org/a%20b%0d%0a").unwrap();
+        assert_eq!(encoded.path_and_query, "/a%20b%0d%0a");
+    }
+
+    #[test]
     fn unsupported_downloader_never_calls_the_sink() {
         struct Panics;
         impl DownloadSink for Panics {
