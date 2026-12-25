@@ -364,6 +364,9 @@ fn urls_identifiers_uppercase_and_numbers_stay_ascii() {
         ("Discord ", "Discord "),
         ("VRChat ", "VRChat "),
         ("123 ", "123 "),
+        ("5min ", "5min "),
+        ("1.5min ", "1.5min "),
+        ("ok,5min ", "ok,5min "),
         ("v1.2.3 ", "v1.2.3 "),
     ] {
         let (committed, st) = type_keys(&mut c, input);
@@ -375,6 +378,7 @@ fn urls_identifiers_uppercase_and_numbers_stay_ascii() {
         "3ji",
         "1,000en",
         "1.5jikan",
+        "5minami",
         "1,234.56en",
         "ashita9jini",
         "10ji20pun",
