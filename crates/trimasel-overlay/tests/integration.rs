@@ -1612,3 +1612,93 @@ fn multiline_remote_field_shows_only_the_current_line_in_preview() {
         w.view().preview.context == "2行目"
     });
 }
+
+#[test]
+fn remote_commit_ack_updates_preview_context() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "hello ");
+    w.until("chat field to open", |w| {
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .is_some_and(|f| f.session_id == "s1")
+    });
+    assert_eq!(w.view().preview.context, "hello ");
+
+    // Refused commit with `updated_text` restores the real field text in the
+    // preview instead of keeping the rejected text.
+    w.type_keys("world ");
+    let c = next_commit(&client);
+    assert_eq!(c.text, "world ");
+    w.until("optimistic preview shows world", |w| {
+        w.view().preview.context == "hello world "
+    });
+    client
+        .send(&ClientMessage::CommitAck(CommitAck {
+            session_id: c.session_id.clone(),
+            commit_id: c.commit_id,
+            accepted: false,
+            updated_text: Some("hello ".into()),
+            updated_cursor_pos: Some(6),
+        }))
+        .unwrap();
+    w.until("refusal notice to appear", |w| w.view().panel.is_some());
+    w.click(Target::PanelButton(1));
+    assert!(w.view().panel.is_none());
+    w.until("preview reverts to field text from ack", |w| {
+        w.view().preview.context == "hello "
+    });
+
+    // Accepted commit with truncated/multiline `updated_text` updates the
+    // preview to the last line before the updated cursor.
+    w.type_keys("world ");
+    let c = next_commit(&client);
+    assert_eq!(c.text, "world ");
+    client
+        .send(&ClientMessage::CommitAck(CommitAck {
+            session_id: c.session_id.clone(),
+            commit_id: c.commit_id,
+            accepted: true,
+            updated_text: Some("line1\r\nhello wo".into()),
+            updated_cursor_pos: Some(15),
+        }))
+        .unwrap();
+    w.until("preview reflects truncated last line from ack", |w| {
+        w.view().preview.context == "hello wo"
+    });
+
+    // Password fields never show `updated_text` in the preview.
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "s1".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    assert!(matches!(
+        next_event(&client),
+        ServerMessage::KeyboardClosed(_)
+    ));
+    open(&client, "s2", "secret", FieldHint::Password, "");
+    w.until("password field to open", |w| {
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .is_some_and(|f| f.session_id == "s2")
+    });
+    w.type_keys("a");
+    let c = next_commit(&client);
+    client
+        .send(&ClientMessage::CommitAck(CommitAck {
+            session_id: c.session_id.clone(),
+            commit_id: c.commit_id,
+            accepted: true,
+            updated_text: Some("secret".into()),
+            updated_cursor_pos: Some(6),
+        }))
+        .unwrap();
+    w.rig.tick();
+    assert_eq!(w.view().preview.context, "");
+}
