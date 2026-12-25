@@ -1660,6 +1660,7 @@ fn crash_during_replay_or_pinned_edit_flushes_composition_without_losing_keys() 
         on_context: Arc<AtomicBool>,
         on_revert: Arc<AtomicBool>,
         on_convert: Arc<AtomicBool>,
+        on_submit: Arc<AtomicBool>,
         /// Crash right before the Nth `send_key` call (1-based; 0 = disabled).
         on_key: Arc<AtomicUsize>,
     }
@@ -1728,6 +1729,7 @@ fn crash_during_replay_or_pinned_edit_flushes_composition_without_losing_keys() 
             let triggered = match action {
                 EngineAction::Revert => self.faults.on_revert.swap(false, Ordering::SeqCst),
                 EngineAction::Convert => self.faults.on_convert.swap(false, Ordering::SeqCst),
+                EngineAction::Submit => self.faults.on_submit.swap(false, Ordering::SeqCst),
                 _ => false,
             };
             if triggered {
@@ -1777,7 +1779,8 @@ fn crash_during_replay_or_pinned_edit_flushes_composition_without_losing_keys() 
     }
 
     // 2. Degrading when Backspace clears the last kana of a split token while
-    //    a pinned English prefix remains.
+    //    a pinned English prefix remains; clearing a standalone token keeps the
+    //    previous language instead of calling `flush_degraded`.
     {
         let (mut c, primary, _) = make(vec![], false);
         type_keys(&mut c, "githubnoka");
@@ -1787,6 +1790,19 @@ fn crash_during_replay_or_pinned_edit_flushes_composition_without_losing_keys() 
         assert_eq!(st.committed.as_deref(), Some("github"));
         assert!(st.is_idle());
         assert_eq!(type_keys(&mut c, "x").0, "x");
+    }
+    {
+        let (mut c, primary, _) = make(vec![Duration::ZERO], true);
+        type_keys(&mut c, "ame");
+        assert_eq!(press(&mut c, Key::Enter).committed.as_deref(), Some("あめ"));
+        type_keys(&mut c, "k");
+        primary.up.store(false, Ordering::SeqCst);
+        let st = press(&mut c, Key::Backspace);
+        assert_eq!(st.committed, None);
+        assert!(st.is_idle());
+        // Recovery preserves `previous == Japanese` so punctuation stays Japanese.
+        let (_, st) = type_keys(&mut c, ".");
+        assert_eq!(st.language, Some(TokenLanguage::Japanese));
     }
 
     // 3. Degrading when Backspace reopens a pinned English run.
@@ -1816,29 +1832,35 @@ fn crash_during_replay_or_pinned_edit_flushes_composition_without_losing_keys() 
         assert_eq!(type_keys(&mut c, "x").0, "x");
     }
 
-    // 5. Degrading mid-replay or during Convert in `resolve_mixed` with zero
-    //    backoff: stops immediately and flushes without restarting onto a
-    //    partial or empty buffer.
-    for (trigger, fault_key, on_convert, expected) in [
+    // 5. Degrading mid-replay, during Convert, or during Submit in
+    //    `resolve_mixed` with zero backoff: stops immediately and flushes
+    //    without restarting onto a partial or empty buffer.
+    for (trigger, fault_key, on_convert, on_submit, expected) in [
         // `de` (keys 1..=2) fails on `'e'` -> entire token flushed as typed.
-        (Key::Space, 2, false, "deworldnihairu"),
-        // `de` converts fail on Convert -> entire token flushed as typed.
-        (Key::Space, 0, true, "deworldnihairu"),
+        (Key::Space, 2, false, false, "deworldnihairu"),
+        // `de` fails on Convert -> entire token flushed as typed.
+        (Key::Space, 0, true, false, "deworldnihairu"),
+        // `de` fails on Submit -> entire token flushed as typed.
+        (Key::Space, 0, false, true, "deworldnihairu"),
         // `de` converts to `で`, then `nihairu` (keys 3..=9) fails on `'i'`.
-        (Key::Space, 4, false, "でworldnihairu"),
-        (Key::Enter, 4, false, "でworldnihairu"),
+        (Key::Space, 4, false, false, "でworldnihairu"),
+        (Key::Enter, 4, false, false, "でworldnihairu"),
     ] {
         let (mut c, _, faults) = make(vec![Duration::ZERO], true);
         let (_, st) = type_keys(&mut c, "deworldnihairu");
         assert_eq!(st.language, Some(TokenLanguage::Mixed));
         faults.on_key.store(fault_key, Ordering::SeqCst);
         faults.on_convert.store(on_convert, Ordering::SeqCst);
+        faults.on_submit.store(on_submit, Ordering::SeqCst);
         let st = press(&mut c, trigger);
         assert_eq!(
             st.committed.as_deref(),
             Some(expected),
-            "{trigger:?}@{fault_key}/{on_convert}"
+            "{trigger:?}@{fault_key}/{on_convert}/{on_submit}"
         );
-        assert!(st.is_idle(), "{trigger:?}@{fault_key}/{on_convert}");
+        assert!(
+            st.is_idle(),
+            "{trigger:?}@{fault_key}/{on_convert}/{on_submit}"
+        );
     }
 }
