@@ -724,6 +724,21 @@ impl KeyboardController {
 
     /// Presses a key the engine did not use in the focused window.
     fn forward(&mut self, key: KeyStroke) {
+        if !self.undelivered.is_empty() {
+            // Earlier text still waits; forwarding this key now would land
+            // ahead of it in the focused window.
+            match key.key {
+                _ if key.modifiers.ctrl || key.modifiers.alt => {
+                    self.problem = Some(DeliveryProblem::Blocked);
+                }
+                Key::Space => self.deliver(" "),
+                Key::Char(c) if !c.is_control() => {
+                    self.deliver(c.encode_utf8(&mut [0; 4]));
+                }
+                _ => self.problem = Some(DeliveryProblem::Blocked),
+            }
+            return;
+        }
         match self.sink.0.forward_key(key) {
             Ok(()) => {
                 match key.key {
@@ -1716,5 +1731,214 @@ mod tests {
         assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("kyou".into())]);
         assert!(controller.view().preview.segments.is_empty());
         assert!(!controller.view().draft_kept);
+    }
+
+    #[test]
+    fn forward_does_not_overtake_waiting_undelivered_text() {
+        use trimasel_conversion::{EngineCapabilities, EngineFlavor};
+
+        struct PartialTextSink {
+            events: Arc<Mutex<Vec<SinkEvent>>>,
+            block_text_after: Arc<Mutex<Option<usize>>>,
+        }
+
+        impl OutputSink for PartialTextSink {
+            fn commit_text(&mut self, text: &str) -> Result<(), DeliveryError> {
+                let limit = self.block_text_after.lock().unwrap().take();
+                let arrived = match limit {
+                    None => text.len(),
+                    Some(n) => text.char_indices().nth(n).map_or(text.len(), |(i, _)| i),
+                };
+                if arrived > 0 {
+                    self.events
+                        .lock()
+                        .unwrap()
+                        .push(SinkEvent::Text(text[..arrived].to_owned()));
+                }
+                if arrived < text.len() {
+                    return Err(DeliveryError::Blocked {
+                        undelivered: text[arrived..].to_owned(),
+                    });
+                }
+                Ok(())
+            }
+
+            fn forward_key(&mut self, key: KeyStroke) -> Result<(), DeliveryError> {
+                self.events.lock().unwrap().push(SinkEvent::Key(key));
+                Ok(())
+            }
+        }
+
+        struct TabAndUnconsumedEngine {
+            delivered_keys: Arc<Mutex<Vec<KeyStroke>>>,
+        }
+
+        impl ConversionEngine for TabAndUnconsumedEngine {
+            fn flavor(&self) -> EngineFlavor {
+                EngineFlavor::Mozkey
+            }
+            fn start(&mut self) -> EngineResult<()> {
+                Ok(())
+            }
+            fn stop(&mut self) {}
+            fn health(&self) -> EngineHealth {
+                EngineHealth::Ready
+            }
+            fn capabilities(&self) -> EngineCapabilities {
+                EngineCapabilities {
+                    kana_kanji: true,
+                    ..EngineCapabilities::default()
+                }
+            }
+            fn create_session(&mut self) -> EngineResult<SessionHandle> {
+                Ok(SessionHandle(1))
+            }
+            fn delete_session(&mut self, _: SessionHandle) -> EngineResult<()> {
+                Ok(())
+            }
+            fn set_context(&mut self, _: SessionHandle, _: &str, _: &str) -> EngineResult<()> {
+                Ok(())
+            }
+            fn key_delivered(&mut self, _: SessionHandle, key: KeyStroke) -> EngineResult<()> {
+                self.delivered_keys.lock().unwrap().push(key);
+                Ok(())
+            }
+            fn send_key(
+                &mut self,
+                _: SessionHandle,
+                key: KeyStroke,
+            ) -> EngineResult<ConversionState> {
+                match key.key {
+                    // Matches `ModelessComposer::key(Key::Tab)`: commits the
+                    // composition and leaves Tab unconsumed for the caller.
+                    Key::Tab => Ok(ConversionState {
+                        committed: Some("hello".into()),
+                        consumed: false,
+                        ..ConversionState::default()
+                    }),
+                    _ => Ok(ConversionState {
+                        consumed: false,
+                        ..ConversionState::default()
+                    }),
+                }
+            }
+            fn send_action(
+                &mut self,
+                _: SessionHandle,
+                _: EngineAction,
+            ) -> EngineResult<ConversionState> {
+                Ok(ConversionState::default())
+            }
+            fn next_async_delay(
+                &self,
+                _: SessionHandle,
+            ) -> Option<trimasel_conversion::AsyncDelay> {
+                None
+            }
+            fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
+                Ok(None)
+            }
+            fn clear_user_history(&mut self) -> EngineResult<()> {
+                Ok(())
+            }
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let block_text_after = Arc::new(Mutex::new(Some(2)));
+        let delivered_keys = Arc::new(Mutex::new(Vec::new()));
+        let control = ModelessControl::new();
+        let mut controller = KeyboardController::new(
+            EngineHost::ready(Box::new(TabAndUnconsumedEngine {
+                delivered_keys: Arc::clone(&delivered_keys),
+            })),
+            Box::new(PartialTextSink {
+                events: Arc::clone(&events),
+                block_text_after: Arc::clone(&block_text_after),
+            }),
+        );
+        controller.set_modeless_control(control.clone());
+        let now = Instant::now();
+
+        // 1. Tab commits "hello" (only "he" lands, "llo" waits) and leaves Tab
+        //    unconsumed. Tab must not be sent ahead of "llo".
+        controller.send_key(Key::Tab.into(), now);
+        assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("he".into())]);
+        assert_eq!(controller.undelivered(), "llo");
+        assert_eq!(controller.view().preview.context, "he");
+        assert!(delivered_keys.lock().unwrap().is_empty());
+        assert!(controller.view().panel.is_some());
+
+        // 2. Further control, navigation, and modified keys while text is
+        //    waiting must not overtake it, queue literal text, or clear context.
+        controller.send_key(Key::Backspace.into(), now);
+        controller.send_key(Key::Enter.into(), now);
+        controller.send_key(Key::Left.into(), now);
+        controller.send_key(Key::Char('\n').into(), now);
+        controller.send_key(
+            KeyStroke {
+                key: Key::Char('c'),
+                modifiers: trimasel_conversion::Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            },
+            now,
+        );
+        controller.send_key(
+            KeyStroke {
+                key: Key::Space,
+                modifiers: trimasel_conversion::Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+            },
+            now,
+        );
+        assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("he".into())]);
+        assert_eq!(controller.undelivered(), "llo");
+        assert_eq!(controller.view().preview.context, "he");
+        assert!(delivered_keys.lock().unwrap().is_empty());
+
+        // 3. Unconsumed printable keys while text is waiting queue in order
+        //    behind the waiting text instead of forwarding ahead of it.
+        controller.send_key(Key::Space.into(), now);
+        controller.send_key(Key::Char('!').into(), now);
+        assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("he".into())]);
+        assert_eq!(controller.undelivered(), "llo !");
+        assert!(delivered_keys.lock().unwrap().is_empty());
+
+        // Retrying delivers the queued suffix in order and updates context.
+        let layout = Layout::standard();
+        controller.activate(&layout, Target::PanelButton(0), now);
+        assert_eq!(
+            *events.lock().unwrap(),
+            [
+                SinkEvent::Text("he".into()),
+                SinkEvent::Text("llo !".into())
+            ]
+        );
+        assert!(controller.undelivered().is_empty());
+        assert_eq!(controller.view().preview.context, "hello !");
+        assert!(controller.view().panel.is_none());
+
+        // 4. An unconsumed printable key queued during private mode keeps the
+        //    waiting buffer private so retry never leaks into the preview.
+        *block_text_after.lock().unwrap() = Some(0);
+        controller.send_key(Key::Tab.into(), now);
+        assert_eq!(controller.undelivered(), "hello");
+        control.set_private(true);
+        controller.send_key(Key::Char('?').into(), now);
+        assert_eq!(controller.undelivered(), "hello?");
+        control.set_private(false);
+        let notice = controller
+            .view()
+            .panel
+            .expect("waiting notice stays visible")
+            .lines
+            .join("\n");
+        assert!(!notice.contains("hello") && !notice.contains('?'));
+        controller.activate(&layout, Target::PanelButton(0), now);
+        assert!(controller.undelivered().is_empty());
+        assert_eq!(controller.view().preview.context, "hello !");
     }
 }
