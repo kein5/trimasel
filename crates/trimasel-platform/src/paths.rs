@@ -92,16 +92,10 @@ fn has_parent_dir(path: &Path) -> bool {
 /// drive-relative (`C:x`), drive-root-relative (`\x`), and plain relative (`x`)
 /// paths on Windows, and matches `is_absolute()` on Unix.
 fn path_kind(path: &Path) -> (bool, bool) {
-    let mut has_prefix = false;
-    let mut has_root = false;
-    for c in path.components() {
-        match c {
-            Component::Prefix(_) => has_prefix = true,
-            Component::RootDir => has_root = true,
-            _ => break,
-        }
-    }
-    (has_prefix, has_root)
+    (
+        matches!(path.components().next(), Some(Component::Prefix(_))),
+        path.has_root(),
+    )
 }
 
 #[cfg(windows)]
@@ -179,6 +173,18 @@ impl StoragePaths {
     /// delete files that are open. Returns the folders that existed and were
     /// deleted.
     pub fn remove_user_data(&self) -> io::Result<Vec<PathBuf>> {
+        let mut removed = Vec::new();
+        for folder in self.removal_folders()? {
+            match std::fs::remove_dir_all(folder) {
+                Ok(()) => removed.push(folder.to_path_buf()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(removed)
+    }
+
+    fn removal_folders(&self) -> io::Result<Vec<&Path>> {
         let refuse = |what: &str, path: &Path| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -234,15 +240,7 @@ impl StoragePaths {
                 return Err(refuse("a folder not named trimasel:", folder));
             }
         }
-        let mut removed = Vec::new();
-        for folder in folders {
-            match std::fs::remove_dir_all(folder) {
-                Ok(()) => removed.push(folder.to_path_buf()),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(removed)
+        Ok(folders)
     }
 }
 
@@ -348,19 +346,6 @@ mod tests {
         p.config_file = PathBuf::from("config.json");
         cases.push(("bare config_file without folder", p));
 
-        let mut p = StoragePaths::under(&root);
-        p.config_file = PathBuf::from("trimasel").join("config.json");
-        cases.push(("relative config_dir with absolute root", p));
-
-        let mut p = StoragePaths::under(Path::new("trimasel").join("sub").join("trimasel"));
-        p.config_file = Path::new(".").join("trimasel").join("config.json");
-        cases.push(("leading CurDir ancestor config_dir", p));
-
-        let mut p =
-            StoragePaths::under(Path::new(".").join("trimasel").join("sub").join("trimasel"));
-        p.config_file = Path::new("trimasel").join("config.json");
-        cases.push(("leading CurDir on root with ancestor config_dir", p));
-
         let nested_root = base.join("trimasel").join("sub").join("trimasel");
         std::fs::create_dir_all(&nested_root).unwrap();
         let mut p = StoragePaths::under(&nested_root);
@@ -400,30 +385,40 @@ mod tests {
     }
 
     #[test]
+    fn removal_folders_refuses_mixed_and_ancestor_relative_paths() {
+        let root = std::env::current_dir().unwrap().join("trimasel");
+        let mut cases = Vec::new();
+        let mut p = StoragePaths::under(&root);
+        p.config_file = PathBuf::from("trimasel").join("config.json");
+        cases.push(("relative config_dir with absolute root", p));
+
+        let mut p = StoragePaths::under(Path::new("trimasel").join("sub").join("trimasel"));
+        p.config_file = Path::new(".").join("trimasel").join("config.json");
+        cases.push(("leading CurDir ancestor config_dir", p));
+
+        let mut p =
+            StoragePaths::under(Path::new(".").join("trimasel").join("sub").join("trimasel"));
+        p.config_file = Path::new("trimasel").join("config.json");
+        cases.push(("leading CurDir on root with ancestor config_dir", p));
+
+        for (label, paths) in cases {
+            assert_eq!(
+                paths.removal_folders().unwrap_err().kind(),
+                io::ErrorKind::InvalidInput,
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
     fn remove_user_data_deduplicates_curdir_equivalent_config_dir() {
-        let rel = PathBuf::from(format!(
-            "trimasel-nonexistent-curdir-{}",
-            std::process::id()
-        ));
-        let root_plain = rel.join("trimasel");
-        let root_curdir = Path::new(".").join(&root_plain);
-        assert!(!root_plain.exists());
-
-        // Leading CurDir on root with config_file in a non-trimasel subfolder
-        // under the same plain relative path: deduplication must recognize
-        // config_dir as inside root instead of pushing `sub` to `folders`.
-        let mut paths = StoragePaths::under(&root_curdir);
-        paths.config_file = root_plain.join("sub").join("config.json");
-        assert_eq!(paths.remove_user_data().unwrap(), Vec::<PathBuf>::new());
-
-        // Plain relative root with leading CurDir on config_file in `sub`.
-        let mut paths = StoragePaths::under(&root_plain);
-        paths.config_file = root_curdir.join("sub").join("config.json");
-        assert_eq!(paths.remove_user_data().unwrap(), Vec::<PathBuf>::new());
-
-        // Direct path_kind check on relative vs absolute paths.
-        assert_eq!(path_kind(&root_curdir), path_kind(&root_plain));
-        assert_ne!(path_kind(&root_plain), path_kind(&std::env::temp_dir()));
+        let plain = Path::new("data/trimasel");
+        let dotted = Path::new("./data/trimasel");
+        for (root, config_base) in [(plain, dotted), (dotted, plain)] {
+            let mut paths = StoragePaths::under(root);
+            paths.config_file = config_base.join("sub/config.json");
+            assert_eq!(paths.removal_folders().unwrap(), [root]);
+        }
     }
 
     #[test]
@@ -474,7 +469,7 @@ mod tests {
             }),
         ];
         for (label, paths) in cases {
-            let Err(err) = paths.remove_user_data() else {
+            let Err(err) = paths.removal_folders() else {
                 panic!("expected refusal for {label}");
             };
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{label}");
@@ -522,7 +517,7 @@ mod tests {
             }),
         ];
         for (label, paths) in cases {
-            let Err(err) = paths.remove_user_data() else {
+            let Err(err) = paths.removal_folders() else {
                 panic!("expected refusal for {label}");
             };
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{label}");
