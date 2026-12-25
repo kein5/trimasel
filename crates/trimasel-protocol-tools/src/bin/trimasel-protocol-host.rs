@@ -130,7 +130,7 @@ fn run() -> Result<(), String> {
             HostEvent::ContextUpdated { preceding_text } => {
                 println!("context preceding={preceding_text:?}");
             }
-            HostEvent::CommitRefused { text } => println!("refused {text:?} (kept as draft)"),
+            HostEvent::CommitRefused { text, .. } => println!("refused {text:?} (kept as draft)"),
             HostEvent::RestoredCommitAccepted { index } => {
                 println!("late acceptance removed retry at index {index}");
             }

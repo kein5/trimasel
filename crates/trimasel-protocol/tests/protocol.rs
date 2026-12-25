@@ -1195,6 +1195,7 @@ fn refused_commits_are_kept_and_can_be_sent_again() {
                 preceding_text: String::new()
             },
             HostEvent::CommitRefused {
+                index: 0,
                 text: "long".into()
             },
         ]
@@ -1414,7 +1415,10 @@ fn commit_ack_emits_context_updated_when_preceding_text_changes() {
             HostEvent::ContextUpdated {
                 preceding_text: "hello wo".into(),
             },
-            HostEvent::CommitRefused { text: "z".into() },
+            HostEvent::CommitRefused {
+                index: 0,
+                text: "z".into()
+            },
         ]
     );
 
@@ -1428,7 +1432,10 @@ fn commit_ack_emits_context_updated_when_preceding_text_changes() {
             HostEvent::ContextUpdated {
                 preceding_text: String::new()
             },
-            HostEvent::CommitRefused { text: "q".into() },
+            HostEvent::CommitRefused {
+                index: 1,
+                text: "q".into()
+            },
         ]
     );
 
