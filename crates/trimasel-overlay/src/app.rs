@@ -758,6 +758,7 @@ mod tests {
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum BackendOp {
+        Texture(OverlayId),
         Transform(OverlayId, Pose),
         Visible(OverlayId, bool),
         Intersect(OverlayId),
@@ -788,6 +789,7 @@ mod tests {
             self.inner.destroy_overlay(id);
         }
         fn set_texture(&mut self, id: OverlayId, texture: &Texture<'_>) -> Result<(), VrError> {
+            self.ops.push(BackendOp::Texture(id));
             self.inner.set_texture(id, texture)
         }
         fn set_width(&mut self, id: OverlayId, width_m: f32) -> Result<(), VrError> {
@@ -1063,5 +1065,173 @@ mod tests {
             "hidden launcher must not be intersected: {:?}",
             app.backend().ops
         );
+    }
+
+    fn assert_texture_before_show(ops: &[BackendOp], kb: OverlayId) {
+        let show = ops
+            .iter()
+            .position(|op| matches!(op, BackendOp::Visible(id, true) if *id == kb))
+            .expect("keyboard was shown");
+        let before = ops[..show]
+            .iter()
+            .filter(|op| matches!(op, BackendOp::Texture(id) if *id == kb))
+            .count();
+        let after = ops[show + 1..]
+            .iter()
+            .filter(|op| matches!(op, BackendOp::Texture(id) if *id == kb))
+            .count();
+        assert_eq!(
+            before, 1,
+            "expected one keyboard texture upload before show: {ops:?}"
+        );
+        assert_eq!(
+            after, 0,
+            "unexpected keyboard texture upload after show: {ops:?}"
+        );
+    }
+
+    #[test]
+    fn reopening_uploads_fresh_texture_before_showing_keyboard() {
+        use trimasel_platform::{IpcListener, IpcStream, TransportError};
+        use trimasel_protocol::message::FieldHint;
+        use trimasel_protocol::{HostEvent, ProtocolServer, ServerConfig, SessionInfo};
+
+        #[derive(Debug)]
+        struct ClosedStream;
+        impl std::io::Read for ClosedStream {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Ok(0)
+            }
+        }
+        impl std::io::Write for ClosedStream {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        impl IpcStream for ClosedStream {
+            fn try_clone(&self) -> std::io::Result<Self> {
+                Ok(Self)
+            }
+            fn shutdown(&self) {}
+        }
+        #[derive(Debug)]
+        struct ClosedListener;
+        impl IpcListener for ClosedListener {
+            type Stream = ClosedStream;
+            fn endpoint(&self) -> &str {
+                "closed"
+            }
+            fn accept(&self) -> Result<Self::Stream, TransportError> {
+                Err(TransportError::Closed)
+            }
+            fn close(&self) {}
+        }
+
+        let t0 = Instant::now();
+        let mut now = t0;
+        let mut step = |app: &mut OverlayApp<OrderBackend>| {
+            now += Duration::from_millis(16);
+            app.tick(now).unwrap();
+        };
+
+        // Initial startup uploads the keyboard texture once before showing it.
+        let mut app = make_app(PlacementMode::Playspace);
+        let kb = app.keyboard_overlay();
+        let launcher = app.launcher_overlay();
+        assert_texture_before_show(&app.backend().ops, kb);
+
+        // Launcher reopen after closing with the menu open and a hover active:
+        // the cleared texture is uploaded before the overlay becomes visible.
+        step(&mut app);
+        let layout = app.layout().clone();
+        app.controller_mut().activate(&layout, Target::Menu, t0);
+        let close_uv = [
+            layout.close.center().x / layout.width as f32,
+            layout.close.center().y / layout.height as f32,
+        ];
+        assert!(app.backend_mut().inner.aim_at(Hand::Right, kb, close_uv));
+        step(&mut app);
+        assert!(app.shown_view().unwrap().panel.is_some());
+        assert_eq!(app.shown_view().unwrap().hover[1], Some(Target::Close));
+        app.close().unwrap();
+        step(&mut app);
+
+        let lp = app.backend().inner.overlay(launcher).pose.unwrap();
+        app.backend_mut().inner.frame.controllers[1].aim =
+            Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+        assert!(
+            app.backend_mut()
+                .inner
+                .aim_at(Hand::Right, launcher, [0.5, 0.5])
+        );
+        app.backend_mut().ops.clear();
+        app.backend_mut().inner.set_trigger(Hand::Right, 1.0);
+        step(&mut app);
+        assert!(app.is_visible());
+        assert!(app.shown_view().unwrap().panel.is_none());
+        assert_eq!(app.shown_view().unwrap().hover, [None, None]);
+        assert_texture_before_show(&app.backend().ops, kb);
+
+        // Direct open() after closing with the menu open updates the texture
+        // immediately, before any tick().
+        app.controller_mut().activate(&layout, Target::Menu, t0);
+        step(&mut app);
+        assert!(app.shown_view().unwrap().panel.is_some());
+        app.close().unwrap();
+        app.backend_mut().ops.clear();
+        app.open().unwrap();
+        assert!(app.shown_view().unwrap().panel.is_none());
+        assert_texture_before_show(&app.backend().ops, kb);
+
+        // Reopening when nothing changed skips uploading a duplicate texture.
+        step(&mut app);
+        app.close().unwrap();
+        app.backend_mut().ops.clear();
+        app.open().unwrap();
+        assert!(
+            !app.backend().ops.contains(&BackendOp::Texture(kb)),
+            "unchanged reopen should not re-upload texture: {:?}",
+            app.backend().ops
+        );
+
+        // Remote open_keyboard for a password field while hidden uploads the
+        // private, cleared-context texture before showing the keyboard.
+        let server = ProtocolServer::new(
+            AsciiFallbackEngine::new(),
+            ServerConfig::default(),
+            Instant::now(),
+        );
+        let (runtime, _server_events) =
+            trimasel_protocol::ServerRuntime::start(ClosedListener, server);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.controller_mut().attach_host(runtime.host(), rx);
+        app.controller_mut().set_context("previous chat");
+        step(&mut app);
+        assert_eq!(app.shown_view().unwrap().preview.context, "previous chat");
+        app.close().unwrap();
+        step(&mut app);
+
+        tx.send(HostEvent::Opened(SessionInfo {
+            session_id: "s-pw".into(),
+            field_id: "password".into(),
+            client_name: "astarot".into(),
+            field_hint: FieldHint::Password,
+            purpose: None,
+            max_length: None,
+            anchor_pose: None,
+            preceding_text: "secret".into(),
+            undelivered: Vec::new(),
+        }))
+        .unwrap();
+        app.backend_mut().ops.clear();
+        step(&mut app);
+        assert!(app.is_visible());
+        assert!(app.shown_view().unwrap().private);
+        assert_eq!(app.shown_view().unwrap().preview.context, "");
+        assert_texture_before_show(&app.backend().ops, kb);
+        runtime.stop();
     }
 }
