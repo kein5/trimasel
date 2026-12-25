@@ -2121,6 +2121,16 @@ fn manual_private_mode_suppresses_context_preview_and_drafts() {
     assert_eq!(h.server.draft_count(), 0);
 }
 
+fn snapshot(commit_id: u64, text: &str, cursor: u32) -> ClientMessage {
+    ClientMessage::CommitAck(CommitAck {
+        session_id: "s1".into(),
+        commit_id,
+        accepted: true,
+        updated_text: Some(text.into()),
+        updated_cursor_pos: Some(cursor),
+    })
+}
+
 #[test]
 fn late_snapshot_after_a_textless_acceptance_blocks_rewrites_until_resynced() {
     let mut h = Harness::new();
@@ -2135,15 +2145,6 @@ fn late_snapshot_after_a_textless_acceptance_blocks_rewrites_until_resynced() {
     h.ack(1, "s1", second, true);
     assert_eq!(h.server.active_session().unwrap().preceding_text, "ab");
 
-    let snapshot = |commit_id, text: &str, cursor| {
-        ClientMessage::CommitAck(CommitAck {
-            session_id: "s1".into(),
-            commit_id,
-            accepted: true,
-            updated_text: Some(text.into()),
-            updated_cursor_pos: Some(cursor),
-        })
-    };
     let out = h.send(1, snapshot(first, "aZ", 1));
     assert_eq!(
         out.events,
@@ -2173,4 +2174,41 @@ fn late_snapshot_after_a_textless_acceptance_blocks_rewrites_until_resynced() {
     assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
     assert_eq!(edit.text, "abZ");
     assert_eq!(edit.cursor_pos, Some(2));
+}
+
+#[test]
+fn a_textless_ack_for_an_empty_replacement_but_not_submit_supersedes_older_text() {
+    for key in [Key::Backspace, Key::Enter] {
+        let mut h = Harness::with(ServerConfig {
+            close_on_submit: false,
+            ..ServerConfig::default()
+        });
+        h.client(1, "astarot");
+        let mut open = open_msg("s1", "code");
+        open.field_hint = FieldHint::AsciiOnly;
+        h.open_with(1, open);
+        let first = commits(&h.key('a'))[0].commit_id;
+        let second = commits(&h.key(key)).remove(0);
+        assert!(second.text.is_empty());
+        assert_eq!(second.submit_field, key == Key::Enter);
+        h.ack(1, "s1", second.commit_id, true);
+        h.send(1, snapshot(first, "A", 1));
+        let expected = if key == Key::Enter { "A" } else { "" };
+        assert_eq!(h.server.active_session().unwrap().preceding_text, expected);
+    }
+}
+
+#[test]
+fn textless_acceptances_keep_the_highest_edit_id_across_reordered_acks() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "code");
+    open.field_hint = FieldHint::AsciiOnly;
+    h.open_with(1, open);
+    let [first, second, third] = ['a', 'b', 'c'].map(|ch| commits(&h.key(ch))[0].commit_id);
+    h.ack(1, "s1", third, true);
+    h.ack(1, "s1", first, true);
+    h.send(1, snapshot(second, "ab", 2));
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    assert!(commits(&h.key(Key::Backspace)).is_empty());
 }

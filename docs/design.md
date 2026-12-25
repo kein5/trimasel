@@ -323,6 +323,8 @@ Fields marked `?` are optional.
 3. **Typing and committing**: TRIMASEL handles all laser input, composition, candidate selection, and Zenz context correction (feeding up to 256 characters of `initial_text` before `cursor_pos` into Mozc's `preceding_text`, and after it into `following_text`, unless the field is typed directly: `password`, `ascii_only`, or `url`). On commit, TRIMASEL sends `commit`; ASTAROT applies the text to its field, optionally triggers send if `submit_field` is true, and replies with `commit_ack`.
 
    If the client refuses a commit without returning `updated_text`, the preview hides the text before the cursor. The composition and retry notice remain visible. A successful retry alone does not restore the preview context. TRIMASEL restores it when it can apply a newer field snapshot.
+
+   If the client accepts an edit without returning the field text and an older snapshot arrives later, TRIMASEL ignores that snapshot. It hides the preview context and suspends whole-field replacements by `Backspace` and `Delete` until it can apply a snapshot newer than the accepted edit.
 4. **Closing and disconnects**: either side can close the session cleanly. Only one active session owns the keyboard at a time; a new `open_keyboard` from any client supersedes the current session (its client receives `keyboard_closed` with `reason: "superseded"`). If a client disconnects or stays silent for 30 s, TRIMASEL ends its session (`client_closed`) and keeps serving other clients without crashing.
 5. **Boundary on ASTAROT**: ASTAROT only needs to provide (a) connection management, (b) `open_keyboard` / `close_keyboard` triggers from its text fields, and (c) applying `commit` payloads and returning `commit_ack`. ASTAROT does not render candidates, manage romaji, or talk to Mozc.
 
@@ -1046,6 +1048,8 @@ ASTAROT（および将来対応する他VRアプリ）が薄い受信側だけ�
 3. **入力と確定**: レーザー入力、かな漢字変換、候補選択、Zenz文脈補正（キーをそのまま入力する`password`、`ascii_only`、`url`の欄を除き、`initial_text`のうち`cursor_pos`の前後それぞれ最大256文字を、Mozcの`preceding_text`と`following_text`へ渡す）はすべてTRIMASELが処理します。確定時にTRIMASELが`commit`を送り、ASTAROTは入力欄へ反映して`commit_ack`を返します。
 
    アプリが確定を拒否して `updated_text` を返さなかった場合は、プレビューでカーソルより前の文字を隠します。未確定の文字と再送の通知は隠しません。再送の成否にかかわらず、新しい応答の本文を入力欄に反映できた時点で表示を戻します。
+
+   アプリが本文を返さずに編集を承認したあとで、その編集より古い本文が届いても採用しません。プレビューの文脈を隠し、`Backspace` と `Delete` による全置換を止めます。承認済みの編集より新しい本文を反映できた時点で表示と全置換を再開します。
 4. **終了と切断**: どちらからでも正常終了できます。同時に有効なセッションは1つとし、どのクライアントからでも新規`open_keyboard`が届くと現在のセッションを置き換えます（元のクライアントには`reason: "superseded"`の`keyboard_closed`を送ります）。クライアントが切断されるか30秒間何も送ってこない場合、TRIMASELはそのセッションを終了し（`client_closed`）、ほかのクライアントへの対応を止めずに続けます。
 5. **ASTAROT側の責務の限界**: ASTAROTが用意するのは（a）ローカル接続管理、（b）入力欄開閉に伴う`open_keyboard`／`close_keyboard`送信、（c）`commit`の反映と`commit_ack`返却だけです。候補描画、ローマ字処理、Mozc通信はASTAROT側へ持ち込みません。
 
