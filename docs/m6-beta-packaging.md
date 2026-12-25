@@ -141,7 +141,7 @@ Decisions for the maintainer:
 1. **Package format for the first beta.** (a) Portable ZIP only (implemented; no new tool, no administrator rights). (b) Add an installer (WiX or Inno Setup), which needs a 14-day and license check of the tool and a Windows test of install, upgrade, and uninstall. Recommendation: (a) for the first beta.
 2. **Model location.** The build step in Section 3.4 keeps the model outside the program folder.
 
-The keyboard menu includes consent, licenses and data removal (Section 3.5). The ZIP includes the [user guide](user-guide.md). Installation, upgrade and removal of a real Windows package remain unverified because testing used stand-in files on Linux.
+The keyboard menu includes consent, licenses and data removal (Section 3.5). The ZIP includes the [user guide](user-guide.md). On 2026-12-18, the 0.1.0 ZIP passed assembly and manifest checks on Windows 11 x64 build 26320.9877. The extracted executable rendered 28 desktop previews with an empty profile. Replacing the 0.1.0-mozkey.140 test folder with the candidate preserved seven files by SHA-256, including the model and word preferences. A separate test using the conversion bundle loaded the saved preference. Removing the old program folder kept the data. Explicit removal through `StoragePaths::remove_user_data` erased the isolated data folder. Both executables report 0.1.0. Migration between published versions, removal from the VR menu and a fully offline first launch remain unverified.
 
 ---
 
@@ -288,4 +288,4 @@ ZIP 作成時にはアプリ内で開始と終了を明示した NOTICE の全�
 1. **最初のベータの配布形式**: (a) ポータブル ZIP のみ（実装済み。新しいツールも管理者権限も不要）。(b) インストーラー（WiX または Inno Setup）を加える。ツールの14日ルールとライセンスの確認、Windows でのインストール・更新・アンインストールの試験が必要です。推奨は最初のベータでは (a) です。
 2. **モデルの場所**。3.4節のビルド手順で、モデルをプログラムのフォルダー外に保ちます。
 
-同意、ライセンス、保存データの削除はキーボードのメニューにあります（3.5節）。ZIP には[利用者ガイド](user-guide.md#日本語)を同梱します。Linux 上で代用ファイルを使って試験したため、実際の配布物を使った Windows での導入、更新、削除は未検証です。
+同意、ライセンス、保存データの削除はキーボードのメニューにあります（3.5節）。ZIP には[利用者ガイド](user-guide.md#日本語)を同梱します。2026-12-18にWindows 11 x64（ビルド26320.9877）で0.1.0のZIPを組み立て、マニフェストと照合しました。展開した実行ファイルを空のプロファイルで起動し、デスクトップ用のプレビューを28枚出力しました。試験版0.1.0-mozkey.140から候補版にフォルダーを入れ替えた後も、モデルや単語の選択履歴を含む7ファイルのSHA-256が一致しました。変換バンドルを使った別の試験で、保存した選択を読み込めました。古いプログラムのフォルダーを削除してもデータは残り、`StoragePaths::remove_user_data`を明示的に呼ぶと試験用データのフォルダーが消えました。両方の実行ファイルが示す版は0.1.0です。公開版同士の移行、VRメニューからの削除、完全オフラインでの初回起動は未検証です。

@@ -80,18 +80,21 @@ It creates a multi-line edit window without a Windows IME context, types ASCII, 
 
 ## 6. Compatibility matrix
 
-Fill in on a Windows PC with SteamVR. Record the Windows build, SteamVR version, keyboard layout, Windows IME state of the target window, and the exact version of each application.
+On 2026-12-14, build `30fe6db` used the production emitter on Windows 11 x64 build 26320.9877 with SteamVR 2.19.7. The test string was `TRIMASEL かな漢字 😀𠮷`. Focus and the clipboard sequence number stayed unchanged. The keyboard layout and target IME state were not recorded. These desktop checks do not establish delivery from the VR overlay.
 
 | Target | Version | ASCII, kana, kanji | 😀, 𠮷 | Editing keys | Limits found | Status |
 |---|---|---|---|---|---|---|
-| Notepad | | | | | | Not verified |
-| Chromium-based browser (Chrome or Edge) | | | | | | Not verified |
-| Firefox | | | | | | Not verified |
-| Discord (desktop app) | | | | | | Not verified |
-| VRChat (chatbox and in-world text fields, in VR) | | | | | | Not verified |
-| A window running as administrator (UIPI) | | | | | | Not verified |
+| Win32 multiline edit | OS build above | Pass | Pass | Pass | IME context removed | Passed |
+| Notepad | 11.2609.11.0 | Pass | Failed | — | Saved four U+FFFD characters instead of the pair | Failed |
+| Edge Beta | 160.0.4443.13 | Pass | Pass | — | Local textarea only | Partial |
+| Firefox | — | — | — | — | No controlled test window | Not verified |
+| Discord (desktop app) | — | — | — | — | No controlled test window | Not verified |
+| VRChat chatbox and in-world fields | 27327856 (installed on 2026-12-14) | — | — | — | No isolated session for a private test | Not verified |
+| A window running as administrator (UIPI) | — | — | — | — | No controlled test window | Not verified |
 
-Every row is not verified: this package was written and tested on Linux, which can type-check the Windows code but cannot run `SendInput`. If a major target, such as VRChat, drops `KEYEVENTF_UNICODE` input, record it here so D7 (no clipboard fallback) can be revisited.
+On 2026-12-18, the foreground check stopped input to the Win32 edit, Notepad 11.2609.11.0 and Edge 160.0.4443.21 on the same Windows build. No text was sent. The results above are from 2026-12-14. SteamVR was reserved by another task, so overlay focus and VRChat delivery were not tested.
+
+A dash denotes an untested case. Firefox, Discord and an elevated target still need controlled test windows. VRChat acceptance of `KEYEVENTF_UNICODE` remains unknown. Keep D7 in place pending a local test that cannot publish text.
 
 ## 7. Dependencies
 
@@ -181,18 +184,21 @@ cargo test -p trimasel-platform --test send_input_live -- --nocapture
 
 ## 6. 互換性検証表
 
-SteamVR が動く Windows の PC で記入します。Windows のビルド、SteamVR の版、キーボード配列、送り先ウィンドウでの Windows IME の状態、各アプリの正確な版を記録します。
+2026-12-14にWindows 11 x64（ビルド26320.9877）とSteamVR 2.19.7の環境で、`30fe6db`の汎用モードの送信処理を使って`TRIMASEL かな漢字 😀𠮷`を入力しました。フォーカスとクリップボードの連番に変化はありませんでした。キーボード配列と入力先のIMEの状態は記録していません。デスクトップでの試験のため、VRオーバーレイからの入力は未検証です。
 
 | 送り先 | 版 | ASCII、かな、漢字 | 😀、𠮷 | 編集キー | 見つかった制約 | 状態 |
 |---|---|---|---|---|---|---|
-| メモ帳 | | | | | | 未検証 |
-| Chromium 系ブラウザー（Chrome または Edge） | | | | | | 未検証 |
-| Firefox | | | | | | 未検証 |
-| Discord（デスクトップアプリ） | | | | | | 未検証 |
-| VRChat（VR でのチャットボックスとワールド内の入力欄） | | | | | | 未検証 |
-| 管理者として動くウィンドウ（UIPI） | | | | | | 未検証 |
+| Win32 複数行編集欄 | 上記のOS | 合格 | 合格 | 合格 | IMEを切り離して試験 | 合格 |
+| メモ帳 | 11.2609.11.0 | 合格 | 不合格 | — | 末尾の2文字がU+FFFD 4個に変わって保存された | 不合格 |
+| Edge Beta | 160.0.4443.13 | 合格 | 合格 | — | ローカルのテキストエリアのみ | 一部確認 |
+| Firefox | — | — | — | — | 試験専用の入力先なし | 未検証 |
+| Discord（デスクトップアプリ） | — | — | — | — | 試験専用の入力先なし | 未検証 |
+| VRChatのチャットボックスとワールド内の入力欄 | 27327856（2026-12-14の導入版） | — | — | — | 他人に見えない試験環境を用意できず | 未検証 |
+| 管理者として動くウィンドウ（UIPI） | — | — | — | — | 試験専用の入力先なし | 未検証 |
 
-すべての行が未検証です。この作業単位は Linux で書いて試験しました。Linux では Windows 向けのコードの型検査はできますが、`SendInput` は実行できません。VRChat などの主要な送り先が `KEYEVENTF_UNICODE` の入力を受け付けない場合は、D7（クリップボードを使う代替手段を持たない）を見直す材料として、この表に記録します。
+2026-12-18に同じWindowsビルドでWin32編集欄、メモ帳11.2609.11.0、Edge 160.0.4443.21を試しました。入力先が前面にあることを確認できず、文字は送っていません。表の実測値は2026-12-14のものです。SteamVRは別の作業用に予約されていたため、オーバーレイ操作時のフォーカスとVRChatへの入力は未検証です。
+
+「—」は未試験です。Firefox、Discord、管理者権限のウィンドウは試験専用の入力先を用意して確認する必要があります。VRChatが`KEYEVENTF_UNICODE`を受け付けるかは未検証です。外部に投稿されない環境で確認するまでD7の方針を維持します。
 
 ## 7. 依存
 
