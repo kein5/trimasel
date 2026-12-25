@@ -1608,3 +1608,40 @@ fn numbered_english_word_splits_live_while_typing_and_keeps_single_letter_varian
         assert_eq!(committed, typed, "commit {typed}");
     }
 }
+
+#[test]
+fn everyday_romaji_english_words_and_pro_commit_as_typed() {
+    for typed in ["message", "log-in-button", "one-minute", "quest2pro"] {
+        let (mut c, _) = composer();
+        let (_, st) = type_keys(&mut c, typed);
+        assert_eq!(st.preedit.text(), typed, "typing {typed}");
+        assert_eq!(st.language, Some(TokenLanguage::English), "{typed}");
+        let committed = press(&mut c, Key::Enter).committed.unwrap_or_default();
+        assert_eq!(committed, typed, "commit {typed}");
+    }
+
+    // `quest2prode` splits cleanly into `quest2pro` + `で`.
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "quest2prode");
+    assert_eq!(st.preedit.text(), "quest2proで");
+    let committed = press(&mut c, Key::Enter).committed.unwrap_or_default();
+    assert_eq!(committed, "quest2proで");
+
+    // Ambiguous `date` stays Japanese alone (`だて`) and becomes English after
+    // an English word (`release date`).
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "date");
+    assert_eq!(st.preedit.text(), "だて");
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+
+    let (mut c, _) = composer();
+    type_keys(&mut c, "release");
+    assert_eq!(
+        press(&mut c, Key::Space).committed.as_deref(),
+        Some("release ")
+    );
+    let (_, st) = type_keys(&mut c, "date");
+    assert_eq!(st.preedit.text(), "date");
+    assert_eq!(st.language, Some(TokenLanguage::English));
+    assert_eq!(press(&mut c, Key::Enter).committed.as_deref(), Some("date"));
+}
