@@ -425,6 +425,54 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn windows_remove_user_data_refuses_mixed_relative_kinds_and_opaque_prefixes() {
+        let cases: [(&str, StoragePaths); 7] = [
+            ("drive-relative root with plain-relative config_dir", {
+                let mut p = StoragePaths::under(r"C:trimasel\sub\trimasel");
+                p.config_file = PathBuf::from(r"trimasel\config.json");
+                p
+            }),
+            ("drive-relative root with root-relative config_dir", {
+                let mut p = StoragePaths::under(r"C:trimasel\sub\trimasel");
+                p.config_file = PathBuf::from(r"\trimasel\config.json");
+                p
+            }),
+            ("root-relative root with plain-relative config_dir", {
+                let mut p = StoragePaths::under(r"\trimasel\sub\trimasel");
+                p.config_file = PathBuf::from(r"trimasel\config.json");
+                p
+            }),
+            ("DeviceNS config_dir", {
+                let mut p = StoragePaths::under(r"C:\Users\tester\trimasel\sub\trimasel");
+                p.config_file = PathBuf::from(r"\\.\C:\Users\tester\trimasel\config.json");
+                p
+            }),
+            ("DeviceNS root", {
+                StoragePaths::under(r"\\.\C:\Users\tester\trimasel")
+            }),
+            ("opaque Verbatim volume config_dir", {
+                let mut p = StoragePaths::under(r"C:\Users\tester\trimasel\sub\trimasel");
+                p.config_file = PathBuf::from(
+                    r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\Users\tester\trimasel\config.json",
+                );
+                p
+            }),
+            ("opaque Verbatim volume root", {
+                StoragePaths::under(
+                    r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\Users\tester\trimasel",
+                )
+            }),
+        ];
+        for (label, paths) in cases {
+            let Err(err) = paths.remove_user_data() else {
+                panic!("expected refusal for {label}");
+            };
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{label}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_default_is_under_local_app_data() {
         let p = StoragePaths::for_current_user().unwrap();
         let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
