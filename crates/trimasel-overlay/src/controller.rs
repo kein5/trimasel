@@ -1253,6 +1253,9 @@ impl KeyboardController {
                         self.deliver(text);
                     }
                     self.state = state;
+                    if !self.has_draft() {
+                        self.draft_kept = false;
+                    }
                 }
                 Ok(None) => {}
                 Err(e) => self.lose_active_session(e),
