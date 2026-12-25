@@ -968,6 +968,9 @@ mod tests {
         for (raw, expected) in cases {
             assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
         }
+        // Ambiguous words before digits stay Japanese when all letters read as romaji.
+        assert_eq!(final_of("no1de", None).language, TokenLanguage::Japanese);
+        assert_eq!(final_of("go2de", None).language, TokenLanguage::Japanese);
     }
 
     #[test]
@@ -1010,6 +1013,9 @@ mod tests {
         for (raw, expected) in cases {
             assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
         }
+        // Ambiguous words before digits stay Japanese when all letters read as romaji.
+        assert_eq!(final_of("no1de", None).language, TokenLanguage::Japanese);
+        assert_eq!(final_of("go2de", None).language, TokenLanguage::Japanese);
         let d = final_of("in-game", Some(Language::English));
         assert_eq!(summary(&d), "en:in-game");
     }
@@ -1072,6 +1078,9 @@ mod tests {
         for (raw, expected) in cases {
             assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
         }
+        // Ambiguous words before digits stay Japanese when all letters read as romaji.
+        assert_eq!(final_of("no1de", None).language, TokenLanguage::Japanese);
+        assert_eq!(final_of("go2de", None).language, TokenLanguage::Japanese);
         // Ambiguous singular (`?hi`) does not make `his` a plural.
         assert_eq!(
             summary(&final_of("Hisuru", Some(Language::English))),
@@ -1136,6 +1145,9 @@ mod tests {
         for (raw, expected) in cases {
             assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
         }
+        // Ambiguous words before digits stay Japanese when all letters read as romaji.
+        assert_eq!(final_of("no1de", None).language, TokenLanguage::Japanese);
+        assert_eq!(final_of("go2de", None).language, TokenLanguage::Japanese);
         for word in ["win", "wing", "with", "wind", "window", "unwitting"] {
             for previous in [None, Some(Language::Japanese)] {
                 let d = final_of(word, previous);
@@ -1554,7 +1566,38 @@ mod tests {
             "1,000-",
             "ch3de",
             "1h30de",
-            "quest3de",
+            "quest3",
+            "iphone16e",
+            "test1a",
+            "room101a",
+            "unity3d",
+            "mp3wo",
+            "takeshi1",
+            "yamamoto12",
+            "arigatou1",
+            "konnichiha1",
+            "ruby3",
+            "saas2",
+            "zeus1",
+            "nekobot1",
+            "sakuracat1",
+            "no1",
+            "test-server1",
+            "oculus-quest3",
+            "friend-only2",
+            "quest3-only",
+            "quest3-mini",
+            "quest3-desu",
+            "quest3-desukedo",
+            "server1-hokkaido",
+            "user1@hokkaido",
+            "issue1#arigatou",
+            "fooBar3de",
+            "iPhone16wo",
+            "quest3:8080",
+            "quest3.txt",
+            "quest3_de",
+            "quest3to2",
             "ashita9j",
             "Ashita9jini",
             "ato1,00en",
@@ -1567,6 +1610,66 @@ mod tests {
                 "{raw}"
             );
         }
+        assert_eq!(
+            final_of("user123", None).reason,
+            Reason::Syntax(Syntax::Identifier)
+        );
+        assert_eq!(
+            final_of("quest3", None).reason,
+            Reason::Syntax(Syntax::Identifier)
+        );
+    }
+
+    #[test]
+    fn numbered_english_words_split_before_japanese() {
+        let cases = [
+            ("quest3de", "en:quest3|ja:de"),
+            ("quest2no", "en:quest2|ja:no"),
+            ("windows11ni", "en:windows11|ja:ni"),
+            ("iphone16wo", "en:iphone16|ja:wo"),
+            ("unity6de", "en:unity6|ja:de"),
+            ("switch2wo", "en:switch2|ja:wo"),
+            ("base64de", "en:base64|ja:de"),
+            ("Quest3de", "en:Quest3|ja:de"),
+            ("VRChat2de", "en:VRChat2|ja:de"),
+            ("kyouhaquest3de", "ja:kyouha|en:quest3|ja:de"),
+            ("orequest3de", "ja:ore|en:quest3|ja:de"),
+            ("ok,quest3de", "en:ok,quest3|ja:de"),
+            ("quest3de,asobu", "en:quest3|ja:de,asobu"),
+            ("quest3de,3ji", "en:quest3|ja:de,3ji"),
+            ("windows11niupdate", "en:windows11|ja:ni|en:update"),
+            ("quest3dequest2no", "en:quest3|ja:de|en:quest2|ja:no"),
+            ("quest3de.", "en:quest3|ja:de."),
+            ("quest3toasobu", "en:quest3|ja:toasobu"),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
+        }
+        // Ambiguous words before digits stay Japanese when all letters read as romaji.
+        assert_eq!(final_of("no1de", None).language, TokenLanguage::Japanese);
+        assert_eq!(final_of("go2de", None).language, TokenLanguage::Japanese);
+
+        // While typing, one trailing letter stays English (`quest3d`), and two
+        // letters switch to mixed (`quest3de`).
+        let typing = Context::new(Stage::Typing);
+        assert_eq!(summary(&classify("quest3", &typing)), "en:quest3");
+        assert_eq!(summary(&classify("quest3d", &typing)), "en:quest3d");
+        assert_eq!(summary(&classify("quest3de", &typing)), "en:quest3|ja:de");
+        assert_eq!(summary(&classify("quest3-", &typing)), "en:quest3-");
+
+        // User-learned English words with digits also split before Japanese.
+        struct LearnedMp;
+        impl Preferences for LearnedMp {
+            fn preference(&self, _: &str) -> Option<Language> {
+                None
+            }
+            fn is_english_word(&self, w: &str) -> bool {
+                w == "mp"
+            }
+        }
+        let learned = Context::new(Stage::Final).with_preferences(&LearnedMp);
+        assert_eq!(summary(&classify("mp3wo", &learned)), "en:mp3|ja:wo");
+        assert_eq!(summary(&classify("mp3", &learned)), "en:mp3");
     }
 
     #[test]
@@ -1663,7 +1766,8 @@ mod tests {
         assert_eq!(classify("50%en", &ctx).language, TokenLanguage::English);
         // Numbers do not weaken the learned choice or the learned word...
         assert_eq!(classify("ima3ji", &ctx).reason, Reason::Learned);
-        assert_eq!(classify("kein3de", &ctx).language, TokenLanguage::English);
+        assert_eq!(summary(&classify("kein3de", &ctx)), "en:kein3|ja:de");
+        assert_eq!(classify("kein2kein", &ctx).language, TokenLanguage::English);
         assert_eq!(
             summary(&classify("hai,me2you,3ji", &ctx)),
             "ja:hai,|en:me2you,|ja:3ji"

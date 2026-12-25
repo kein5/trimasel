@@ -1568,3 +1568,43 @@ fn mixed_preview_keeps_kana_when_punctuation_follows_a_pending_letter() {
         "きょうはgithubそれか"
     );
 }
+
+#[test]
+fn numbered_english_word_splits_live_while_typing_and_keeps_single_letter_variants() {
+    // Live split while typing `quest3deasobu` pins `quest3` once two kana are
+    // present, switching the active token to Japanese so Backspace removes a
+    // romaji unit and Space converts.
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "quest3d");
+    assert_eq!(st.preedit.text(), "quest3d");
+    assert_eq!(st.language, Some(TokenLanguage::English));
+    let (_, st) = type_keys(&mut c, "e");
+    assert_eq!(st.preedit.text(), "quest3で");
+    assert_eq!(st.language, Some(TokenLanguage::Mixed));
+    let (_, st) = type_keys(&mut c, "asobu");
+    assert_eq!(st.preedit.segments[0].text, "quest3");
+    assert_eq!(st.preedit.text(), "quest3であそぶ");
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+    assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "quest3であそ");
+    type_keys(&mut c, "bu");
+    assert_eq!(press(&mut c, Key::Space).preedit.text(), "quest3であそぶ");
+    let committed = press(&mut c, Key::Enter).committed.unwrap_or_default();
+    assert_eq!(committed, "quest3であそぶ");
+
+    // Pressing Enter on `quest3de` commits mixed without needing Space.
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "quest3de");
+    assert_eq!(st.preedit.text(), "quest3で");
+    let committed = press(&mut c, Key::Enter).committed.unwrap_or_default();
+    assert_eq!(committed, "quest3で");
+
+    // Single-letter model variants stay English.
+    for typed in ["iphone16e", "test1a", "unity3d"] {
+        let (mut c, _) = composer();
+        let (_, st) = type_keys(&mut c, typed);
+        assert_eq!(st.preedit.text(), typed, "typing {typed}");
+        assert_eq!(st.language, Some(TokenLanguage::English), "{typed}");
+        let committed = press(&mut c, Key::Enter).committed.unwrap_or_default();
+        assert_eq!(committed, typed, "commit {typed}");
+    }
+}
