@@ -1,7 +1,9 @@
 //! TRIMASEL's logical storage roots (design Section 5.4).
 
+#[cfg(windows)]
+use std::ffi::OsStr;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Where TRIMASEL keeps its data on your PC.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,29 +82,75 @@ impl StoragePaths {
     }
 }
 
-impl StoragePaths {
-    /// Folders that hold your TRIMASEL data: the root, plus the config
-    /// folder when it lives outside the root (XDG layout).
-    fn data_folders(&self) -> Vec<&Path> {
-        let mut folders = vec![self.root.as_path()];
-        if let Some(config_dir) = self.config_file.parent()
-            && !config_dir.starts_with(&self.root)
-        {
-            folders.push(config_dir);
-        }
-        folders
-    }
+fn has_parent_dir(path: &Path) -> bool {
+    path.components().any(|c| {
+        matches!(c, Component::ParentDir) || matches!(c, Component::Normal(s) if s == "..")
+    })
+}
 
+fn normalized_components(path: &Path) -> Vec<Component<'_>> {
+    path.components()
+        .filter(|c| !matches!(c, Component::CurDir))
+        .collect()
+}
+
+#[cfg(windows)]
+fn os_eq_ignore_case(a: &OsStr, b: &OsStr) -> bool {
+    match (a.to_str(), b.to_str()) {
+        (Some(x), Some(y)) => x.to_lowercase() == y.to_lowercase(),
+        _ => a.eq_ignore_ascii_case(b),
+    }
+}
+
+#[cfg(windows)]
+fn component_eq(a: &Component<'_>, b: &Component<'_>) -> bool {
+    use std::path::Prefix;
+    match (a, b) {
+        (Component::Normal(x), Component::Normal(y)) => os_eq_ignore_case(x, y),
+        (Component::Prefix(x), Component::Prefix(y)) => match (x.kind(), y.kind()) {
+            (
+                Prefix::Disk(da) | Prefix::VerbatimDisk(da),
+                Prefix::Disk(db) | Prefix::VerbatimDisk(db),
+            ) => da.eq_ignore_ascii_case(&db),
+            (
+                Prefix::UNC(sa, sha) | Prefix::VerbatimUNC(sa, sha),
+                Prefix::UNC(sb, shb) | Prefix::VerbatimUNC(sb, shb),
+            ) => os_eq_ignore_case(sa, sb) && os_eq_ignore_case(sha, shb),
+            _ => x == y,
+        },
+        _ => a == b,
+    }
+}
+
+#[cfg(not(windows))]
+fn component_eq(a: &Component<'_>, b: &Component<'_>) -> bool {
+    a == b
+}
+
+fn path_starts_with(path: &Path, base: &Path) -> bool {
+    let p = normalized_components(path);
+    let b = normalized_components(base);
+    p.len() >= b.len() && p.iter().zip(&b).all(|(x, y)| component_eq(x, y))
+}
+
+fn path_eq(a: &Path, b: &Path) -> bool {
+    let ca = normalized_components(a);
+    let cb = normalized_components(b);
+    ca.len() == cb.len() && ca.iter().zip(&cb).all(|(x, y)| component_eq(x, y))
+}
+
+impl StoragePaths {
     /// Deletes all data TRIMASEL keeps for you: conversion learning and the
     /// user dictionary (`profile`), downloaded models (`models`), and
     /// settings. Intended for the explicit "remove my data" choice when you
     /// uninstall; an upgrade never calls it.
     ///
-    /// Only folders named `trimasel` are deleted, and the profile and model
-    /// folders must lie inside the root, so a desktop IME's data
-    /// (`%LOCALAPPDATA%\Mozc`, `LocalLow\Mozc`) is never touched. Stop the
-    /// conversion server first: Windows cannot delete files that are open.
-    /// Returns the folders that existed and were deleted.
+    /// Only folders named `trimasel` are deleted, paths containing `..` are
+    /// refused, and the profile, overrides, and model paths must lie inside the
+    /// root, so a desktop IME's data (`%LOCALAPPDATA%\Mozc`, `LocalLow\Mozc`)
+    /// is never touched. Stop the conversion server first: Windows cannot
+    /// delete files that are open. Returns the folders that existed and were
+    /// deleted.
     pub fn remove_user_data(&self) -> io::Result<Vec<PathBuf>> {
         let refuse = |what: &str, path: &Path| {
             io::Error::new(
@@ -110,12 +158,42 @@ impl StoragePaths {
                 format!("refusing to delete {what} {}", path.display()),
             )
         };
-        for inner in [&self.mozc_profile, &self.models] {
-            if !inner.starts_with(&self.root) || inner == &self.root {
-                return Err(refuse("a folder outside TRIMASEL's root:", inner));
+        for path in [
+            &self.root,
+            &self.mozc_profile,
+            &self.overrides_file,
+            &self.models,
+            &self.config_file,
+        ] {
+            if has_parent_dir(path) {
+                return Err(refuse("a path containing `..`:", path));
             }
         }
-        let folders = self.data_folders();
+        for inner in [&self.mozc_profile, &self.overrides_file, &self.models] {
+            if !path_starts_with(inner, &self.root) || path_eq(inner, &self.root) {
+                return Err(refuse("a path outside TRIMASEL's root:", inner));
+            }
+        }
+        let Some(config_dir) = self
+            .config_file
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+        else {
+            return Err(refuse("a config path without a folder:", &self.config_file));
+        };
+        if config_dir.is_absolute() != self.root.is_absolute() {
+            return Err(refuse(
+                "a config folder whose path kind differs from TRIMASEL's root:",
+                config_dir,
+            ));
+        }
+        if !path_eq(config_dir, &self.root) && path_starts_with(&self.root, config_dir) {
+            return Err(refuse("a parent folder of TRIMASEL's root:", config_dir));
+        }
+        let mut folders = vec![self.root.as_path()];
+        if !path_starts_with(config_dir, &self.root) {
+            folders.push(config_dir);
+        }
         for folder in &folders {
             let named_trimasel = folder
                 .file_name()
@@ -228,14 +306,41 @@ mod tests {
         ));
 
         let mut p = StoragePaths::under(&root);
+        p.overrides_file = root.clone();
+        cases.push(("overrides_file equals root", p));
+
+        let mut p = StoragePaths::under(&root);
         p.config_file = PathBuf::new();
         cases.push(("empty config_file", p));
+
+        let mut p = StoragePaths::under(&root);
+        p.config_file = PathBuf::from("config.json");
+        cases.push(("bare config_file without folder", p));
+
+        let mut p = StoragePaths::under(&root);
+        p.config_file = PathBuf::from("trimasel").join("config.json");
+        cases.push(("relative config_dir with absolute root", p));
+
+        let mut p = StoragePaths::under(Path::new("trimasel").join("sub").join("trimasel"));
+        p.config_file = Path::new(".").join("trimasel").join("config.json");
+        cases.push(("leading CurDir ancestor config_dir", p));
+
+        let mut p =
+            StoragePaths::under(Path::new(".").join("trimasel").join("sub").join("trimasel"));
+        p.config_file = Path::new("trimasel").join("config.json");
+        cases.push(("leading CurDir on root with ancestor config_dir", p));
 
         let nested_root = base.join("trimasel").join("sub").join("trimasel");
         std::fs::create_dir_all(&nested_root).unwrap();
         let mut p = StoragePaths::under(&nested_root);
         p.config_file = base.join("trimasel").join("config.json");
         cases.push(("config_dir is ancestor of root", p));
+
+        let double_root = base.join("trimasel").join("trimasel");
+        std::fs::create_dir_all(&double_root).unwrap();
+        let mut p = StoragePaths::under(&double_root);
+        p.config_file = double_root.clone();
+        cases.push(("config_file equals double trimasel root", p));
 
         for (label, paths) in cases {
             let Err(err) = paths.remove_user_data() else {
@@ -281,6 +386,40 @@ mod tests {
         for base in ["", "data", r"C:data", r"\data"] {
             let err = StoragePaths::from_local_app_data(Path::new(base)).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{base:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_remove_user_data_refuses_case_verbatim_and_root_relative_bypasses() {
+        let root = PathBuf::from(r"C:\Users\tester\trimasel\sub\trimasel");
+        let cases: [(&str, StoragePaths); 4] = [
+            ("case-mismatched ancestor config_dir", {
+                let mut p = StoragePaths::under(&root);
+                p.config_file = PathBuf::from(r"C:\users\tester\TRIMASEL\config.json");
+                p
+            }),
+            ("verbatim ancestor config_dir", {
+                let mut p = StoragePaths::under(&root);
+                p.config_file = PathBuf::from(r"\\?\C:\Users\tester\trimasel\config.json");
+                p
+            }),
+            ("drive-root-relative config_dir", {
+                let mut p = StoragePaths::under(&root);
+                p.config_file = PathBuf::from(r"\Users\tester\trimasel\config.json");
+                p
+            }),
+            ("verbatim parent traversal", {
+                let mut p = StoragePaths::under(r"\\?\C:\Users\tester\trimasel");
+                p.models = PathBuf::from(r"\\?\C:\Users\tester\trimasel\..\Mozc");
+                p
+            }),
+        ];
+        for (label, paths) in cases {
+            let Err(err) = paths.remove_user_data() else {
+                panic!("expected refusal for {label}");
+            };
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{label}");
         }
     }
 
