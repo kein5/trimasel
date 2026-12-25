@@ -1595,4 +1595,123 @@ mod tests {
         assert_eq!(controller.view().preview.context, "");
         runtime.stop();
     }
+
+    #[test]
+    fn async_commit_clears_draft_kept_badge() {
+        use std::collections::VecDeque;
+        use trimasel_conversion::{AsyncDelay, EngineCapabilities, EngineFlavor, PreeditSegment};
+
+        #[derive(Default)]
+        struct AsyncQueueEngine {
+            queued: VecDeque<ConversionState>,
+            next: u64,
+        }
+
+        impl ConversionEngine for AsyncQueueEngine {
+            fn flavor(&self) -> EngineFlavor {
+                EngineFlavor::Mozkey
+            }
+            fn start(&mut self) -> EngineResult<()> {
+                Ok(())
+            }
+            fn stop(&mut self) {}
+            fn health(&self) -> EngineHealth {
+                EngineHealth::Ready
+            }
+            fn capabilities(&self) -> EngineCapabilities {
+                EngineCapabilities {
+                    kana_kanji: true,
+                    ..EngineCapabilities::default()
+                }
+            }
+            fn create_session(&mut self) -> EngineResult<SessionHandle> {
+                self.next += 1;
+                Ok(SessionHandle(self.next))
+            }
+            fn delete_session(&mut self, _: SessionHandle) -> EngineResult<()> {
+                Ok(())
+            }
+            fn set_context(&mut self, _: SessionHandle, _: &str, _: &str) -> EngineResult<()> {
+                Ok(())
+            }
+            fn send_key(
+                &mut self,
+                _: SessionHandle,
+                _: KeyStroke,
+            ) -> EngineResult<ConversionState> {
+                Ok(ConversionState {
+                    preedit: trimasel_conversion::Preedit {
+                        segments: vec![PreeditSegment {
+                            text: "きょう".into(),
+                            reading: None,
+                            style: SegmentStyle::Underline,
+                        }],
+                        cursor: 3,
+                    },
+                    consumed: true,
+                    async_pending: true,
+                    ..ConversionState::default()
+                })
+            }
+            fn send_action(
+                &mut self,
+                _: SessionHandle,
+                _: EngineAction,
+            ) -> EngineResult<ConversionState> {
+                Ok(ConversionState::default())
+            }
+            fn next_async_delay(&self, _: SessionHandle) -> Option<AsyncDelay> {
+                (!self.queued.is_empty()).then_some(Duration::ZERO)
+            }
+            fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
+                Ok(self.queued.pop_front())
+            }
+            fn clear_user_history(&mut self) -> EngineResult<()> {
+                Ok(())
+            }
+        }
+
+        let mut engine = AsyncQueueEngine::default();
+        // First async update rescores in place while keeping the draft.
+        engine.queued.push_back(ConversionState {
+            preedit: trimasel_conversion::Preedit {
+                segments: vec![PreeditSegment {
+                    text: "今日".into(),
+                    reading: None,
+                    style: SegmentStyle::Highlight,
+                }],
+                cursor: 2,
+            },
+            consumed: true,
+            async_pending: true,
+            ..ConversionState::default()
+        });
+        // Second async update commits and clears the draft (for example after fallback).
+        engine.queued.push_back(ConversionState {
+            committed: Some("kyou".into()),
+            consumed: true,
+            ..ConversionState::default()
+        });
+
+        let sink = RecordingSink::new();
+        let events = sink.handle();
+        let mut controller =
+            KeyboardController::new(EngineHost::ready(Box::new(engine)), Box::new(sink));
+        let now = Instant::now();
+        controller.send_key(Key::Char('k').into(), now);
+        controller.on_close();
+        controller.on_open();
+        assert!(controller.view().draft_kept);
+
+        // An async update that still has a draft preserves the badge.
+        controller.poll(now, false);
+        assert_eq!(controller.view().preview.segments[0].text, "今日");
+        assert!(controller.view().draft_kept);
+
+        // An async update that commits and clears the draft clears the badge.
+        controller.poll(now, false);
+        assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("kyou".into())]);
+        assert!(controller.view().preview.segments.is_empty());
+        assert!(!controller.view().draft_kept);
+    }
 }
