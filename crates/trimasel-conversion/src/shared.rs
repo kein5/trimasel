@@ -276,6 +276,28 @@ impl ConversionEngine for SharedEngine {
         self.lock().engine.is_private()
     }
 
+    fn key_delivered(&mut self, session: SessionHandle, key: KeyStroke) -> EngineResult<()> {
+        let mut inner = self.lock();
+        if !inner.sessions.contains_key(&session.0) {
+            return Err(EngineError::UnknownSession(session));
+        }
+        match inner.current(session) {
+            Some(h) => inner.engine.key_delivered(h, key),
+            None => Ok(()),
+        }
+    }
+
+    fn text_discarded(&mut self, session: SessionHandle, text: &str) -> EngineResult<()> {
+        let mut inner = self.lock();
+        if !inner.sessions.contains_key(&session.0) {
+            return Err(EngineError::UnknownSession(session));
+        }
+        match inner.current(session) {
+            Some(h) => inner.engine.text_discarded(h, text),
+            None => Ok(()),
+        }
+    }
+
     fn send_key(
         &mut self,
         session: SessionHandle,
@@ -443,6 +465,14 @@ mod tests {
         }
         fn is_private(&self) -> bool {
             self.private.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn key_delivered(&mut self, session: SessionHandle, key: KeyStroke) -> EngineResult<()> {
+            self.note(format!("delivered {} {:?}", session.0, key.key));
+            Ok(())
+        }
+        fn text_discarded(&mut self, session: SessionHandle, text: &str) -> EngineResult<()> {
+            self.note(format!("discarded {} {text:?}", session.0));
+            Ok(())
         }
         fn send_key(
             &mut self,
@@ -723,5 +753,53 @@ mod tests {
         assert!(!shared.is_private());
         flag.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(shared.is_private());
+    }
+
+    #[test]
+    fn key_delivered_and_text_discarded_forward_to_active_engine_session() {
+        let (mut engine, log) = shared();
+        let unknown = SessionHandle(99);
+        assert_eq!(
+            engine.key_delivered(unknown, Key::Backspace.into()),
+            Err(EngineError::UnknownSession(unknown))
+        );
+        assert_eq!(
+            engine.text_discarded(unknown, "abc"),
+            Err(EngineError::UnknownSession(unknown))
+        );
+
+        // Before an inner session exists, hooks succeed without opening one.
+        let unused = engine.create_session().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.key_delivered(unused, Key::Backspace.into()).unwrap();
+        engine.key_delivered(s, Key::Backspace.into()).unwrap();
+        engine.text_discarded(s, "abc").unwrap();
+        assert!(log.lock().unwrap().is_empty());
+
+        // Once opened on the current engine, hooks forward with the inner
+        // handle (outer SessionHandle(2) maps to inner SessionHandle(1)).
+        engine.send_key(s, 'a'.into()).unwrap();
+        engine.key_delivered(s, Key::Backspace.into()).unwrap();
+        engine.text_discarded(s, "hi").unwrap();
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["create 1", "delivered 1 Backspace", "discarded 1 \"hi\""]
+        );
+
+        // After an engine swap, hooks wait until the session opens on the new
+        // engine and then forward there.
+        let log2 = Arc::new(Mutex::new(Vec::new()));
+        engine.install(Box::new(Recorder::new(&log2)));
+        engine.key_delivered(s, Key::Left.into()).unwrap();
+        engine.text_discarded(s, "old").unwrap();
+        assert!(log2.lock().unwrap().is_empty());
+
+        engine.send_key(s, 'b'.into()).unwrap();
+        engine.key_delivered(s, Key::Left.into()).unwrap();
+        engine.text_discarded(s, "new").unwrap();
+        assert_eq!(
+            *log2.lock().unwrap(),
+            ["create 1", "delivered 1 Left", "discarded 1 \"new\""]
+        );
     }
 }
