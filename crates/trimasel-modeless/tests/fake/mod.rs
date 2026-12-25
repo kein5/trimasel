@@ -47,6 +47,7 @@ pub struct FakeEngine {
     pub log: Arc<Mutex<Log>>,
     pub up: Arc<AtomicBool>,
     pub async_delay: Option<AsyncDelay>,
+    pub async_result: Option<ConversionState>,
     pub allow_start: Arc<AtomicBool>,
     pub refuse_delete: Arc<AtomicBool>,
     pub refuse_revert: Arc<AtomicBool>,
@@ -58,6 +59,7 @@ impl Default for FakeEngine {
     fn default() -> Self {
         Self {
             async_delay: None,
+            async_result: None,
             log: Arc::default(),
             up: Arc::new(AtomicBool::new(true)),
             allow_start: Arc::new(AtomicBool::new(true)),
@@ -353,7 +355,7 @@ impl ConversionEngine for FakeEngine {
     }
     fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
         self.check()?;
-        Ok(None)
+        Ok(self.async_result.take())
     }
     fn clear_user_history(&mut self) -> EngineResult<()> {
         self.check()?;
