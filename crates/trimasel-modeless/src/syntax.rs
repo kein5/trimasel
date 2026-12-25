@@ -186,6 +186,27 @@ fn ends_with_number(chars: &[char]) -> bool {
         .is_none_or(|&c| is_sentence_punctuation(c) || matches!(c, '(' | '（' | '「' | '『' | '【'))
 }
 
+/// `true` when `core` looks like an identifier solely because digits follow
+/// letters and at least one letter follows a digit (`quest3de`, `ok,quest3de`),
+/// with no `camelCase`, hyphens, `.`, `~`, or other symbols (only `,`, `!`,
+/// `?`, `、`, `。`, `！`, `？` may separate pieces).
+pub(crate) fn is_plain_alnum_identifier(core: &str) -> bool {
+    let chars: Vec<char> = core.chars().collect();
+    let has_letter_then_digit = chars
+        .windows(2)
+        .any(|w| w[0].is_ascii_alphabetic() && w[1].is_ascii_digit());
+    let has_letter_after_digit = chars
+        .windows(2)
+        .any(|w| w[0].is_ascii_digit() && w[1].is_ascii_alphabetic());
+    let only_alnum_or_sep = chars.iter().all(|&c| {
+        c.is_ascii_alphanumeric() || matches!(c, ',' | '!' | '?' | '、' | '。' | '！' | '？')
+    });
+    let camel = chars
+        .windows(2)
+        .any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase());
+    has_letter_then_digit && has_letter_after_digit && only_alnum_or_sep && !camel
+}
+
 /// Detects a syntax pattern in `core` (a token without edge punctuation).
 pub fn detect(core: &str) -> Option<Syntax> {
     if core.is_empty() {
@@ -355,5 +376,34 @@ mod tests {
         assert_eq!(trim_edges("~sou~!"), ("~", "sou", "~!"));
         assert_eq!(trim_edges("すごい〜"), ("", "すごい", "〜"));
         assert_eq!(trim_edges("すごい～"), ("", "すごい", "～"));
+    }
+
+    #[test]
+    fn plain_alnum_identifiers_require_alnum_and_trailing_letters() {
+        for raw in ["quest3de", "ok,quest3de", "VRChat2de", "quest3de!asobu"] {
+            assert!(is_plain_alnum_identifier(raw), "{raw}");
+        }
+        for raw in [
+            "3ji",
+            "quest3",
+            "user123",
+            "ruby3",
+            "v2",
+            "v1.2",
+            "neko.mp3",
+            "quest3.txt",
+            "HEAD~1",
+            "fooBar3de",
+            "foo_bar1de",
+            "quest3_de",
+            "quest3:8080",
+            "test-server1",
+            "test-server1de",
+            "quest3-desukedo",
+            "user1@hokkaido",
+            "issue1#arigatou",
+        ] {
+            assert!(!is_plain_alnum_identifier(raw), "{raw}");
+        }
     }
 }
