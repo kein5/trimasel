@@ -141,6 +141,15 @@ impl Inner {
         *self.status() = status;
     }
 
+    /// Publishes the worker's final status while clearing `busy` under the
+    /// status lock, so a retry started right after observing the new status
+    /// never races with a stale `busy` flag.
+    fn finish_worker(&self, status: ModelStatus) {
+        let mut current = self.status();
+        self.busy.store(false, Ordering::SeqCst);
+        *current = status;
+    }
+
     /// What is in the model folder right now, without the network. A model
     /// found here is passed to the conversion server at the next start.
     fn local_status(&self) -> ModelStatus {
@@ -149,6 +158,30 @@ impl Inner {
             Ok(ModelState::Missing) => ModelStatus::Missing,
             Ok(ModelState::Invalid { mismatch, .. }) => ModelStatus::Invalid(mismatch.to_string()),
             Err(e) => ModelStatus::CheckFailed(format!("file error: {e}")),
+        }
+    }
+}
+
+/// Clears `busy` and reports failure if a worker thread unwinds before
+/// calling [`WorkerGuard::finish`].
+struct WorkerGuard {
+    inner: Arc<Inner>,
+    finished: bool,
+}
+
+impl WorkerGuard {
+    fn finish(mut self, status: ModelStatus) {
+        self.finished = true;
+        self.inner.finish_worker(status);
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.inner.finish_worker(ModelStatus::Failed(
+                "background task stopped unexpectedly".into(),
+            ));
         }
     }
 }
@@ -259,14 +292,16 @@ impl AppServices {
         let spawned = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
-                let status = work(&inner);
-                inner.set_status(status);
-                inner.busy.store(false, Ordering::SeqCst);
+                let guard = WorkerGuard {
+                    inner,
+                    finished: false,
+                };
+                let status = work(&guard.inner);
+                guard.finish(status);
             });
         if let Err(e) = spawned {
             self.inner
-                .set_status(ModelStatus::Failed(format!("no worker thread: {e}")));
-            self.inner.busy.store(false, Ordering::SeqCst);
+                .finish_worker(ModelStatus::Failed(format!("no worker thread: {e}")));
         }
     }
 
