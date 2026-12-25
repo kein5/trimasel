@@ -509,9 +509,21 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     fn replay(&mut self, raw: &str) -> EngineResult<()> {
         let s = self.session()?;
         self.sync_context(s)?;
-        let mut state = self.engine.revert(s)?;
+        let mut state = if self.engine_ready() {
+            self.engine.revert(s)?
+        } else {
+            ConversionState::default()
+        };
         for c in raw.chars() {
+            if !self.engine_ready() {
+                self.engine_state = ConversionState::default();
+                return Ok(());
+            }
             state = self.send_char(s, c)?;
+        }
+        if !self.engine_ready() {
+            self.engine_state = ConversionState::default();
+            return Ok(());
         }
         if let Some(t) = self.token.as_mut() {
             t.converting = false;
@@ -697,7 +709,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             if self.engine_ready() && !state.preedit.segments.is_empty() {
                 self.token = Some(Token::new(c.to_string(), self.previous));
                 self.engine_state = state;
-                self.after_typing()?;
+                self.after_typing(&mut step)?;
             } else {
                 let text = state.committed.unwrap_or_else(|| c.to_string());
                 self.previous = Some(Language::English);
@@ -746,7 +758,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                     } else {
                         self.token = Some(Token::new(c.to_string(), self.previous));
                         self.engine_state = state;
-                        self.after_typing()?;
+                        self.after_typing(&mut step)?;
                     }
                 }
             } else if state.preedit.segments.is_empty() {
@@ -789,7 +801,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             return Ok(step);
         }
         self.engine_state = state;
-        self.after_typing()?;
+        self.after_typing(&mut step)?;
         Ok(step)
     }
 
@@ -854,7 +866,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
 
     /// Splits a known English prefix off the token while typing (`githubno` ->
     /// `github` + `の`), so the engine composes only the Japanese part.
-    fn after_typing(&mut self) -> EngineResult<()> {
+    fn after_typing(&mut self, step: &mut Step) -> EngineResult<()> {
         let Some(token) = self.token.as_ref() else {
             return Ok(());
         };
@@ -910,7 +922,11 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             t.raw = rest.clone();
             t.previous = None;
         }
-        self.replay(&rest)
+        self.replay(&rest)?;
+        if !self.engine_ready() {
+            self.flush_degraded(step);
+        }
+        Ok(())
     }
 
     fn space(&mut self) -> EngineResult<Step> {
@@ -1046,8 +1062,16 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                 Language::Japanese => {
                     self.replay(&run.text)?;
                     let s = self.session()?;
-                    let converted = self.engine.send_action(s, EngineAction::Convert)?;
-                    let submitted = self.engine.send_action(s, EngineAction::Submit)?;
+                    let converted = if self.engine_ready() {
+                        self.engine.send_action(s, EngineAction::Convert)?
+                    } else {
+                        ConversionState::default()
+                    };
+                    let submitted = if self.engine_ready() {
+                        self.engine.send_action(s, EngineAction::Submit)?
+                    } else {
+                        ConversionState::default()
+                    };
                     if !self.engine_ready() {
                         // Commit everything as typed: drop the runs pinned
                         // from this token, keep its full keys.
@@ -1085,12 +1109,20 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             }
             (Language::Japanese, Trigger::Space) => {
                 self.replay(&last.text)?;
+                if !self.engine_ready() {
+                    self.flush_degraded(step);
+                    return Ok(());
+                }
                 let s = self.session()?;
                 let token = self.token.clone().expect("token is active");
                 self.convert(s, &token, step)?;
             }
             (Language::Japanese, Trigger::Enter) => {
                 self.replay(&last.text)?;
+                if !self.engine_ready() {
+                    self.flush_degraded(step);
+                    return Ok(());
+                }
                 let s = self.session()?;
                 self.commit_japanese(s, step)?;
             }
@@ -1105,6 +1137,9 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         }
         let Some(token) = self.token.clone() else {
             self.reopen_pinned(true)?;
+            if !self.engine_ready() && self.has_composition() {
+                self.flush_degraded(&mut step);
+            }
             return Ok(step);
         };
         let s = self.session()?;
@@ -1131,6 +1166,9 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         if raw.is_empty() {
             self.token = None;
             self.revert_engine()?;
+            if !self.engine_ready() && self.has_composition() {
+                self.flush_degraded(&mut step);
+            }
         } else {
             if let Some(t) = self.token.as_mut() {
                 t.raw = raw.clone();
@@ -1241,6 +1279,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         if self.is_direct() || !self.has_composition() {
             return Ok(self.view(Step::default()));
         }
+        let mut step = Step::used();
         if self.token.is_none() {
             if self
                 .pinned
@@ -1248,19 +1287,23 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                 .is_some_and(|p| p.language == Language::English && p.raw.is_some())
             {
                 self.reopen_pinned(false)?;
+                if !self.engine_ready() {
+                    self.flush_degraded(&mut step);
+                    return Ok(self.view(step));
+                }
             } else {
-                return Ok(self.view(Step::used()));
+                return Ok(self.view(step));
             }
         }
         let Some(token) = self.token.clone() else {
-            return Ok(self.view(Step::used()));
+            return Ok(self.view(step));
         };
         if token.managed {
             let s = self.session()?;
             let state = self
                 .engine
                 .send_action(s, EngineAction::TransliterateHalfAscii)?;
-            let step = self.after_managed(state, Step::used())?;
+            let step = self.after_managed(state, step)?;
             return Ok(self.view(step));
         }
         let target = match self.decide(&token, Stage::Typing).language {
@@ -1274,7 +1317,6 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             t.manual = true;
             t.settled = None;
         }
-        let mut step = Step::used();
         if token.converting {
             self.replay(&token.raw)?;
             if !self.engine_ready() {
