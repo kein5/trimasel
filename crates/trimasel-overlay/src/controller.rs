@@ -1941,4 +1941,109 @@ mod tests {
         assert!(controller.undelivered().is_empty());
         assert_eq!(controller.view().preview.context, "hello !");
     }
+
+    #[test]
+    fn engine_host_stops_unclaimed_background_engine_on_drop() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc::{self, Sender};
+
+        struct StopTrackingEngine {
+            inner: AsciiFallbackEngine,
+            started: Option<Sender<()>>,
+            stopped: Option<Sender<()>>,
+            stops: Arc<AtomicUsize>,
+        }
+
+        impl ConversionEngine for StopTrackingEngine {
+            fn flavor(&self) -> trimasel_conversion::EngineFlavor {
+                self.inner.flavor()
+            }
+            fn start(&mut self) -> EngineResult<()> {
+                let res = self.inner.start();
+                if let Some(tx) = self.started.take() {
+                    let _ = tx.send(());
+                }
+                res
+            }
+            fn stop(&mut self) {
+                self.inner.stop();
+                self.stops.fetch_add(1, Ordering::SeqCst);
+                if let Some(tx) = self.stopped.take() {
+                    let _ = tx.send(());
+                }
+            }
+            fn health(&self) -> EngineHealth {
+                self.inner.health()
+            }
+            fn capabilities(&self) -> trimasel_conversion::EngineCapabilities {
+                self.inner.capabilities()
+            }
+            fn create_session(&mut self) -> EngineResult<SessionHandle> {
+                self.inner.create_session()
+            }
+            fn delete_session(&mut self, session: SessionHandle) -> EngineResult<()> {
+                self.inner.delete_session(session)
+            }
+            fn send_key(
+                &mut self,
+                session: SessionHandle,
+                key: KeyStroke,
+            ) -> EngineResult<ConversionState> {
+                self.inner.send_key(session, key)
+            }
+            fn send_action(
+                &mut self,
+                session: SessionHandle,
+                action: EngineAction,
+            ) -> EngineResult<ConversionState> {
+                self.inner.send_action(session, action)
+            }
+            fn set_context(
+                &mut self,
+                session: SessionHandle,
+                preceding: &str,
+                following: &str,
+            ) -> EngineResult<()> {
+                self.inner.set_context(session, preceding, following)
+            }
+            fn next_async_delay(&self, session: SessionHandle) -> Option<Duration> {
+                self.inner.next_async_delay(session)
+            }
+            fn poll_async(
+                &mut self,
+                session: SessionHandle,
+            ) -> EngineResult<Option<ConversionState>> {
+                self.inner.poll_async(session)
+            }
+            fn clear_user_history(&mut self) -> EngineResult<()> {
+                self.inner.clear_user_history()
+            }
+        }
+
+        // Dropping EngineHost while background startup is still running must
+        // stop the started engine once startup completes.
+        let (release_tx, release_rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (stopped_tx, stopped_rx) = mpsc::channel();
+        let stops = Arc::new(AtomicUsize::new(0));
+        let stops_bg = Arc::clone(&stops);
+        let host = EngineHost::start_in_background(move || {
+            let _ = release_rx.recv();
+            Box::new(StopTrackingEngine {
+                inner: AsciiFallbackEngine::new(),
+                started: Some(started_tx),
+                stopped: Some(stopped_tx),
+                stops: stops_bg,
+            })
+        });
+        drop(host);
+        release_tx.send(()).unwrap();
+        started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("background engine started");
+        stopped_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("unclaimed background engine must be stopped when host was dropped");
+        assert_eq!(stops.load(Ordering::SeqCst), 1);
+    }
 }
