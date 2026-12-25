@@ -2120,3 +2120,57 @@ fn manual_private_mode_suppresses_context_preview_and_drafts() {
     assert!(!closed(&out, 1).has_draft);
     assert_eq!(h.server.draft_count(), 0);
 }
+
+#[test]
+fn late_snapshot_after_a_textless_acceptance_blocks_rewrites_until_resynced() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "code");
+    open.field_hint = FieldHint::AsciiOnly;
+    open.initial_text = "Z".into();
+    open.cursor_pos = Some(0);
+    h.open_with(1, open);
+    let first = commits(&h.key('a'))[0].commit_id;
+    let second = commits(&h.key('b'))[0].commit_id;
+    h.ack(1, "s1", second, true);
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "ab");
+
+    let snapshot = |commit_id, text: &str, cursor| {
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id,
+            accepted: true,
+            updated_text: Some(text.into()),
+            updated_cursor_pos: Some(cursor),
+        })
+    };
+    let out = h.send(1, snapshot(first, "aZ", 1));
+    assert_eq!(
+        out.events,
+        [HostEvent::ContextUpdated {
+            preceding_text: String::new()
+        }]
+    );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    for key in [Key::Backspace, Key::Delete] {
+        let out = h.key(key);
+        assert!(commits(&out).is_empty());
+        assert!(out.events.contains(&HostEvent::KeyUnhandled(key.into())));
+    }
+
+    let out = h.key('c');
+    let third = &commits(&out)[0];
+    assert_eq!(third.text, "c");
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    let out = h.send(1, snapshot(third.commit_id, "abcZ", 3));
+    assert_eq!(
+        out.events,
+        [HostEvent::ContextUpdated {
+            preceding_text: "abc".into()
+        }]
+    );
+    let edit = commits(&h.key(Key::Backspace)).remove(0);
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "abZ");
+    assert_eq!(edit.cursor_pos, Some(2));
+}
