@@ -19,8 +19,7 @@ pub enum Syntax {
     Identifier,
     /// `v1.2`, `1.2.3`.
     Version,
-    /// Digits with number punctuation only (`123`, `1,000`, `10:30`,
-    /// `50%`).
+    /// A number block (`123`, `1,000`, `10:30`, `50%`) or minutes (`1.5min`).
     Number,
     /// English contraction (`let's`, `don't`).
     Contraction,

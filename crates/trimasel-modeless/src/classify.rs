@@ -261,8 +261,8 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     if ctx.hint == FieldHint::AsciiPreferred {
         return Decision::whole(raw, Language::English, Reason::FieldHint);
     }
-    if reads_with_numbers(core, completion_for(ctx.stage), ctx) {
-        return Decision::whole(raw, Language::Japanese, Reason::Romaji);
+    if let Some((language, reason)) = numbered_reading(core, completion_for(ctx.stage), ctx) {
+        return Decision::whole(raw, language, reason);
     }
     let chars: Vec<char> = core.chars().collect();
     let pieces = split_pieces(&chars, ctx);
@@ -383,12 +383,14 @@ fn split_pieces<'c>(chars: &'c [char], ctx: &Context<'_>) -> Vec<Piece<'c>> {
     pieces
 }
 
-/// `true` when punctuation separates Japanese with a number in it from the
+/// `true` when punctuation separates Japanese with a number or a minute unit from the
 /// rest of the token (`hai,3ji`, `ok,3ji`). A period may also start a file
 /// extension (`1nen.pdf`) and a `~` a revision (`1234abe~1`), so with one of
 /// them every piece has to be Japanese.
 fn has_numbered_piece(pieces: &[Piece<'_>], ctx: &Context<'_>) -> bool {
-    pieces.iter().any(|p| p.reads_with_numbers(ctx))
+    pieces
+        .iter()
+        .any(|p| numbered_reading(&p.text(), p.completion(), ctx).is_some())
         && (!pieces
             .iter()
             .any(|p| p.punctuation.iter().any(|c| matches!(c, '.' | '~')))
@@ -405,8 +407,8 @@ fn segment_with_numbers(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
     if let Some(language) = ctx.preferences.preference(&text) {
         return piece.whole(language, Reason::Learned);
     }
-    if piece.reads_with_numbers(ctx) {
-        return piece.whole(Language::Japanese, Reason::Romaji);
+    if let Some((language, reason)) = numbered_reading(&text, piece.completion(), ctx) {
+        return piece.whole(language, reason);
     }
     if let Some(s) = syntax::detect(&text)
         && !(s == Syntax::Identifier && syntax::is_plain_alnum_identifier(&text))
@@ -417,6 +419,21 @@ fn segment_with_numbers(piece: &Piece<'_>, ctx: &Context<'_>) -> Vec<Segment> {
         return piece.whole(Language::English, Reason::NotRomaji);
     }
     segment(piece, ctx)
+}
+
+fn numbered_reading(
+    core: &str,
+    completion: Completion,
+    ctx: &Context<'_>,
+) -> Option<(Language, Reason)> {
+    if core.ends_with("min")
+        && core.starts_with(|c: char| c.is_ascii_digit())
+        && !core.contains([':', '%'])
+        && strip_number(core) == Some("min")
+    {
+        return Some((Language::English, Reason::Syntax(Syntax::Number)));
+    }
+    reads_with_numbers(core, completion, ctx).then_some((Language::Japanese, Reason::Romaji))
 }
 
 /// `true` when `core` is Japanese text with numbers in it (`3ji`,
@@ -645,10 +662,6 @@ impl Piece<'_> {
 
     fn reads_as_romaji(&self) -> bool {
         romaji::read(&self.text(), self.completion()).is_some()
-    }
-
-    fn reads_with_numbers(&self, ctx: &Context<'_>) -> bool {
-        reads_with_numbers(&self.text(), self.completion(), ctx)
     }
 
     fn whole(&self, language: Language, reason: Reason) -> Vec<Segment> {
@@ -1503,6 +1516,52 @@ mod tests {
     }
 
     #[test]
+    fn minutes_stay_english_while_typing_and_on_commit() {
+        for stage in [Stage::Typing, Stage::Final] {
+            let ctx = Context::new(stage);
+            for raw in [
+                "5min",
+                "10min",
+                "0.5min",
+                "1.5min",
+                "1,000.25min",
+                "(5min)!",
+                "ok,5min",
+            ] {
+                assert_eq!(
+                    summary(&classify(raw, &ctx)),
+                    format!("en:{raw}"),
+                    "{stage:?}"
+                );
+            }
+            for (raw, expected) in [
+                ("ato,5min", "ja:ato,|en:5min"),
+                ("1.5min,ikou", "en:1.5min,|ja:ikou"),
+                ("3ji、5min", "ja:3ji、|en:5min"),
+            ] {
+                assert_eq!(summary(&classify(raw, &ctx)), expected, "{stage:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_min_after_a_plain_number_gets_the_unit_reading() {
+        for stage in [Stage::Typing, Stage::Final] {
+            let ctx = Context::new(stage);
+            for raw in [
+                "min", "5minami", "1minna", "ato5min", "5-10min", "5~10min", "10:30min", "50%min",
+                "100en", "5fun", "2page", "3sun", "mou1done",
+            ] {
+                assert_eq!(
+                    summary(&classify(raw, &ctx)),
+                    format!("ja:{raw}"),
+                    "{stage:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn an_english_word_after_a_percentage_stays_english() {
         for raw in ["100%safe", "100%done", "ashita50%off"] {
             assert_eq!(summary(&final_of(raw, None)), format!("en:{raw}"));
@@ -1866,6 +1925,9 @@ mod tests {
         struct Learned;
         impl Preferences for Learned {
             fn preference(&self, token: &str) -> Option<Language> {
+                if token == "5min" {
+                    return Some(Language::Japanese);
+                }
                 matches!(token, "kein" | "ima3ji" | "me2you").then_some(Language::English)
             }
             fn is_english_word(&self, w: &str) -> bool {
@@ -1901,6 +1963,8 @@ mod tests {
             summary(&classify("hai,me2you,3ji", &ctx)),
             "ja:hai,|en:me2you,|ja:3ji"
         );
+        assert_eq!(summary(&classify("5min", &ctx)), "ja:5min");
+        assert_eq!(summary(&classify("ok,5min", &ctx)), "en:ok,|ja:5min");
         // ...and a learned word does not take over a counter.
         assert_eq!(classify("100en", &ctx).language, TokenLanguage::Japanese);
     }
