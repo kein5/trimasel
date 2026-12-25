@@ -21,7 +21,7 @@
 //! The menu and its screens ([`crate::menu`]) are also handled here.
 
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use trimasel_conversion::{
@@ -162,12 +162,50 @@ pub enum AppCommand {
     Exit,
 }
 
+enum PendingEngine {
+    Starting,
+    Ready(Box<dyn ConversionEngine>),
+    Cancelled,
+    Failed,
+}
+
+struct PendingStart {
+    slot: Arc<Mutex<PendingEngine>>,
+    delivered: bool,
+}
+
+impl PendingStart {
+    fn deliver(mut self, mut engine: Box<dyn ConversionEngine>) {
+        self.delivered = true;
+        {
+            let mut guard = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+            if matches!(*guard, PendingEngine::Starting) {
+                *guard = PendingEngine::Ready(engine);
+                return;
+            }
+        }
+        engine.stop();
+    }
+}
+
+impl Drop for PendingStart {
+    fn drop(&mut self) {
+        if self.delivered {
+            return;
+        }
+        let mut guard = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*guard, PendingEngine::Starting) {
+            *guard = PendingEngine::Failed;
+        }
+    }
+}
+
 /// The conversion engine, possibly still starting on a background thread
 /// (design Section 3.7: the keyboard opens immediately; keys typed during
 /// warm-up are committed directly instead of being dropped).
 pub struct EngineHost {
     engine: Box<dyn ConversionEngine>,
-    pending: Option<Receiver<Box<dyn ConversionEngine>>>,
+    pending: Option<Arc<Mutex<PendingEngine>>>,
 }
 
 impl std::fmt::Debug for EngineHost {
@@ -189,12 +227,17 @@ impl EngineHost {
     }
 
     /// Starts `make()` on a background thread and uses direct ASCII input
-    /// until it is ready.
+    /// until it is ready. If the host is dropped before the started engine is
+    /// swapped in, the started engine is stopped.
     pub fn start_in_background<F>(make: F) -> Self
     where
         F: FnOnce() -> Box<dyn ConversionEngine> + Send + 'static,
     {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let slot = Arc::new(Mutex::new(PendingEngine::Starting));
+        let start = PendingStart {
+            slot: Arc::clone(&slot),
+            delivered: false,
+        };
         std::thread::Builder::new()
             .name("trimasel-engine-start".into())
             .spawn(move || {
@@ -202,14 +245,14 @@ impl EngineHost {
                 // ResilientEngine::start never fails; other engines report
                 // their state through health().
                 let _ = engine.start();
-                let _ = tx.send(engine);
+                start.deliver(engine);
             })
             .expect("spawn engine start thread");
         let mut fallback = AsciiFallbackEngine::new();
         let _ = fallback.start();
         Self {
             engine: Box::new(fallback),
-            pending: Some(rx),
+            pending: Some(slot),
         }
     }
 
@@ -221,22 +264,25 @@ impl EngineHost {
     /// Swaps in the started engine when it is ready. Returns `true` when
     /// the engine changed.
     fn poll_start(&mut self) -> bool {
-        let Some(rx) = &self.pending else {
+        let Some(slot) = &self.pending else {
             return false;
         };
-        match rx.try_recv() {
-            Ok(engine) => {
+        let state = {
+            let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            if matches!(*guard, PendingEngine::Starting) {
+                return false;
+            }
+            std::mem::replace(&mut *guard, PendingEngine::Cancelled)
+        };
+        self.pending = None;
+        match state {
+            PendingEngine::Ready(engine) => {
                 self.engine.stop();
                 self.engine = engine;
-                self.pending = None;
                 true
             }
-            Err(TryRecvError::Empty) => false,
-            Err(TryRecvError::Disconnected) => {
-                // The start thread panicked; stay on direct input.
-                self.pending = None;
-                false
-            }
+            // The start thread panicked; stay on direct input.
+            PendingEngine::Failed | PendingEngine::Cancelled | PendingEngine::Starting => false,
         }
     }
 
@@ -252,6 +298,21 @@ impl EngineHost {
             EngineHealth::Ready if self.engine.capabilities().kana_kanji => EngineStatus::Ready,
             EngineHealth::Starting | EngineHealth::Stopped => EngineStatus::Starting,
             EngineHealth::Ready | EngineHealth::Degraded { .. } => EngineStatus::Direct,
+        }
+    }
+}
+
+impl Drop for EngineHost {
+    fn drop(&mut self) {
+        let Some(slot) = self.pending.take() else {
+            return;
+        };
+        let previous = {
+            let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *guard, PendingEngine::Cancelled)
+        };
+        if let PendingEngine::Ready(mut engine) = previous {
+            engine.stop();
         }
     }
 }
@@ -2020,14 +2081,14 @@ mod tests {
             }
         }
 
-        // Dropping EngineHost while background startup is still running must
-        // stop the started engine once startup completes.
+        // 1. Dropping EngineHost while background startup is still running must
+        //    stop the started engine once startup completes.
         let (release_tx, release_rx) = mpsc::channel();
         let (started_tx, started_rx) = mpsc::channel();
         let (stopped_tx, stopped_rx) = mpsc::channel();
         let stops = Arc::new(AtomicUsize::new(0));
         let stops_bg = Arc::clone(&stops);
-        let host = EngineHost::start_in_background(move || {
+        let mut host = EngineHost::start_in_background(move || {
             let _ = release_rx.recv();
             Box::new(StopTrackingEngine {
                 inner: AsciiFallbackEngine::new(),
@@ -2036,6 +2097,8 @@ mod tests {
                 stops: stops_bg,
             })
         });
+        assert!(host.is_starting());
+        assert!(!host.poll_start());
         drop(host);
         release_tx.send(()).unwrap();
         started_rx
@@ -2045,5 +2108,105 @@ mod tests {
             .recv_timeout(Duration::from_secs(2))
             .expect("unclaimed background engine must be stopped when host was dropped");
         assert_eq!(stops.load(Ordering::SeqCst), 1);
+
+        // 2. Dropping EngineHost after startup finished and queued the engine,
+        //    but before poll_start swaps it in, must stop the queued engine
+        //    synchronously during Drop.
+        let stops = Arc::new(AtomicUsize::new(0));
+        let stops_bg = Arc::clone(&stops);
+        let host = EngineHost::start_in_background(move || {
+            Box::new(StopTrackingEngine {
+                inner: AsciiFallbackEngine::new(),
+                started: None,
+                stopped: None,
+                stops: stops_bg,
+            })
+        });
+        let slot = Arc::clone(host.pending.as_ref().expect("pending slot"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(
+            *slot.lock().unwrap_or_else(PoisonError::into_inner),
+            PendingEngine::Ready(_)
+        ) {
+            assert!(Instant::now() < deadline, "background engine did not queue");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(stops.load(Ordering::SeqCst), 0);
+        drop(host);
+        assert_eq!(stops.load(Ordering::SeqCst), 1);
+
+        // 3. Once poll_start claims the engine, dropping EngineHost leaves
+        //    its lifecycle to the caller (matching EngineHost::ready).
+        let stops = Arc::new(AtomicUsize::new(0));
+        let stops_bg = Arc::clone(&stops);
+        let mut host = EngineHost::start_in_background(move || {
+            Box::new(StopTrackingEngine {
+                inner: AsciiFallbackEngine::new(),
+                started: None,
+                stopped: None,
+                stops: stops_bg,
+            })
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !host.poll_start() {
+            assert!(
+                Instant::now() < deadline,
+                "background engine did not swap in"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!host.is_starting());
+        assert!(!host.poll_start());
+        drop(host);
+        assert_eq!(stops.load(Ordering::SeqCst), 0);
+
+        // 4. If the background thread panics, poll_start clears the starting
+        //    state and leaves the host on direct input.
+        let mut host = EngineHost::start_in_background(|| -> Box<dyn ConversionEngine> {
+            panic!("simulated startup failure");
+        });
+        let slot = Arc::clone(host.pending.as_ref().expect("pending slot"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(
+            *slot.lock().unwrap_or_else(PoisonError::into_inner),
+            PendingEngine::Failed
+        ) {
+            assert!(Instant::now() < deadline, "panic was not recorded");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!host.poll_start());
+        assert!(!host.is_starting());
+        assert_eq!(host.status(), EngineStatus::Direct);
+
+        // 5. If the background thread panics after EngineHost was dropped, the
+        //    Cancelled state is preserved without poisoning the slot.
+        let (panic_tx, panic_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let host = EngineHost::start_in_background(move || -> Box<dyn ConversionEngine> {
+            struct Notify(Sender<()>);
+            impl Drop for Notify {
+                fn drop(&mut self) {
+                    let _ = self.0.send(());
+                }
+            }
+            let _notify = Notify(done_tx);
+            let _ = panic_rx.recv();
+            panic!("simulated panic after drop");
+        });
+        let slot = Arc::clone(host.pending.as_ref().expect("pending slot"));
+        drop(host);
+        panic_tx.send(()).unwrap();
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("background thread unwound");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&slot) > 1 {
+            assert!(Instant::now() < deadline, "background thread did not exit");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(matches!(
+            *slot.lock().expect("slot must not be poisoned"),
+            PendingEngine::Cancelled
+        ));
     }
 }
