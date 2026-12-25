@@ -508,6 +508,11 @@ mod tests {
         allow_start: Arc<Mutex<bool>>,
         clears: Arc<AtomicU32>,
         context_error: Arc<Mutex<Option<EngineError>>>,
+        hint_error: Arc<Mutex<Option<EngineError>>>,
+        delivery_error: Arc<Mutex<Option<EngineError>>>,
+        hints: Arc<Mutex<Vec<(SessionHandle, crate::types::FieldHint)>>>,
+        delivered: Arc<Mutex<Vec<(SessionHandle, KeyStroke)>>>,
+        discarded: Arc<Mutex<Vec<(SessionHandle, String)>>>,
         deleted: Arc<Mutex<Vec<SessionHandle>>>,
         clock: FakeClock,
         /// How long each start and stop takes.
@@ -550,6 +555,38 @@ mod tests {
         }
         fn is_private(&self) -> bool {
             self.sw.private.load(Ordering::SeqCst)
+        }
+        fn set_field_hint(
+            &mut self,
+            session: SessionHandle,
+            hint: crate::types::FieldHint,
+        ) -> EngineResult<()> {
+            self.up()?;
+            if let Some(error) = self.sw.hint_error.lock().unwrap().take() {
+                return Err(error);
+            }
+            self.sw.hints.lock().unwrap().push((session, hint));
+            Ok(())
+        }
+        fn key_delivered(&mut self, session: SessionHandle, key: KeyStroke) -> EngineResult<()> {
+            self.up()?;
+            if let Some(error) = self.sw.delivery_error.lock().unwrap().take() {
+                return Err(error);
+            }
+            self.sw.delivered.lock().unwrap().push((session, key));
+            Ok(())
+        }
+        fn text_discarded(&mut self, session: SessionHandle, text: &str) -> EngineResult<()> {
+            self.up()?;
+            if let Some(error) = self.sw.delivery_error.lock().unwrap().take() {
+                return Err(error);
+            }
+            self.sw
+                .discarded
+                .lock()
+                .unwrap()
+                .push((session, text.to_owned()));
+            Ok(())
         }
         fn create_session(&mut self) -> EngineResult<SessionHandle> {
             self.up()?;
@@ -975,5 +1012,101 @@ mod tests {
         assert!(engine.is_private());
         engine.start().unwrap();
         assert!(engine.is_private());
+    }
+
+    #[test]
+    fn field_hint_and_delivery_hooks_forward_and_survive_restart() {
+        use crate::types::{FieldHint, Key};
+
+        let (mut engine, sw, clock) = setup();
+        let unknown = SessionHandle(99);
+        assert_eq!(
+            engine.set_field_hint(unknown, FieldHint::AsciiPreferred),
+            Err(EngineError::UnknownSession(unknown))
+        );
+        assert_eq!(
+            engine.key_delivered(unknown, Key::Backspace.into()),
+            Err(EngineError::UnknownSession(unknown))
+        );
+        assert_eq!(
+            engine.text_discarded(unknown, "abc"),
+            Err(EngineError::UnknownSession(unknown))
+        );
+
+        // Set hint while primary is down; delivery hooks do not start primary.
+        *sw.allow_start.lock().unwrap() = false;
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_field_hint(s, FieldHint::AsciiPreferred).unwrap();
+        clock.advance(Duration::from_secs(1));
+        let starts_before = sw.starts.load(Ordering::SeqCst);
+        engine.key_delivered(s, Key::Backspace.into()).unwrap();
+        engine.text_discarded(s, "abc").unwrap();
+        assert_eq!(sw.starts.load(Ordering::SeqCst), starts_before);
+        assert!(sw.hints.lock().unwrap().is_empty());
+
+        // Once primary recovers, the saved non-default hint replays once on
+        // first primary session creation, and later updates forward directly.
+        *sw.allow_start.lock().unwrap() = true;
+        engine.send_key(s, 'a'.into()).unwrap();
+        assert_eq!(
+            *sw.hints.lock().unwrap(),
+            vec![(SessionHandle(1), FieldHint::AsciiPreferred)]
+        );
+        engine.set_field_hint(s, FieldHint::Chat).unwrap();
+        assert_eq!(
+            *sw.hints.lock().unwrap(),
+            vec![
+                (SessionHandle(1), FieldHint::AsciiPreferred),
+                (SessionHandle(1), FieldHint::Chat),
+            ]
+        );
+
+        // Active primary session receives key_delivered and text_discarded.
+        engine.key_delivered(s, Key::Backspace.into()).unwrap();
+        engine.text_discarded(s, "dropped").unwrap();
+        assert_eq!(
+            *sw.delivered.lock().unwrap(),
+            vec![(SessionHandle(1), Key::Backspace.into())]
+        );
+        assert_eq!(
+            *sw.discarded.lock().unwrap(),
+            vec![(SessionHandle(1), "dropped".to_owned())]
+        );
+
+        // Non-backend error in delivery hook propagates without degrading.
+        *sw.delivery_error.lock().unwrap() = Some(EngineError::Rejected("bad".into()));
+        assert!(matches!(
+            engine.key_delivered(s, Key::Left.into()),
+            Err(EngineError::Rejected(_))
+        ));
+        assert!(engine.is_primary_active());
+
+        // Non-backend error during hint replay cleans up the untracked primary handle.
+        let s2 = engine.create_session().unwrap();
+        engine.set_field_hint(s2, FieldHint::Password).unwrap();
+        sw.hints.lock().unwrap().clear();
+        sw.deleted.lock().unwrap().clear();
+        let s3 = engine.create_session().unwrap();
+        *sw.hint_error.lock().unwrap() = Some(EngineError::Rejected("hint rejected".into()));
+        assert!(matches!(
+            engine.set_field_hint(s3, FieldHint::Url),
+            Err(EngineError::Rejected(_))
+        ));
+        assert_eq!(sw.deleted.lock().unwrap().len(), 1);
+
+        // Backend failure during text_discarded degrades cleanly to fallback.
+        *sw.up.lock().unwrap() = false;
+        *sw.allow_start.lock().unwrap() = false;
+        engine.text_discarded(s, "lost").unwrap();
+        assert!(!engine.is_primary_active());
+
+        // After restart, non-default hint on s2 replays on the new primary session.
+        sw.hints.lock().unwrap().clear();
+        *sw.allow_start.lock().unwrap() = true;
+        engine.restart_now().unwrap();
+        engine.send_key(s2, 'x'.into()).unwrap();
+        assert_eq!(sw.hints.lock().unwrap().len(), 1);
+        assert_eq!(sw.hints.lock().unwrap()[0].1, FieldHint::Password);
     }
 }
