@@ -1279,3 +1279,71 @@ fn converting_keys_and_actions_follow_engine_state() {
     assert!(state.candidates.is_none());
     degraded.store(false, Ordering::SeqCst);
 }
+
+#[test]
+fn private_mode_clears_async_delay_and_word_language() {
+    use std::time::Duration;
+
+    let mut fake = FakeEngine::default();
+    fake.async_delay = Some(Duration::from_millis(50));
+    let mut e = ModelessEngine::new(fake, OverrideStore::in_memory());
+    let control = e.control();
+    let s = e.create_session().unwrap();
+    type_keys(&mut e, s, "kyouha");
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    assert_eq!(e.next_async_delay(s), Some(Duration::from_millis(50)));
+
+    // Turning private mode on hides word language and suppresses async polling.
+    control.set_private(true);
+    assert_eq!(control.word_language(), None);
+    assert_eq!(e.next_async_delay(s), None);
+
+    // Turning it right back off before any session call restores both.
+    control.set_private(false);
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    assert_eq!(e.next_async_delay(s), Some(Duration::from_millis(50)));
+
+    // A racing poll_async while private discards the composition and reports
+    // the idle state once, without resurrecting word_language later.
+    control.set_private(true);
+    let discarded = e
+        .poll_async(s)
+        .unwrap()
+        .expect("discarded composition should notify caller");
+    assert!(discarded.is_idle());
+    assert!(discarded.candidates.is_none());
+    assert_eq!(e.poll_async(s).unwrap(), None);
+    control.set_private(false);
+    assert_eq!(control.word_language(), None);
+
+    // Non-state calls (set_context / key_delivered / text_discarded) while
+    // private discard only that session's word language.
+    let a = e.create_session().unwrap();
+    let b = e.create_session().unwrap();
+    type_keys(&mut e, a, "kyouha");
+    type_keys(&mut e, b, "hello");
+    assert_eq!(control.word_language(), Some(TokenLanguage::English));
+
+    control.set_private(true);
+    e.set_context(a, "", "").unwrap();
+    control.set_private(false);
+    assert_eq!(control.word_language(), Some(TokenLanguage::English));
+
+    type_keys(&mut e, a, "kyouha");
+    assert_eq!(control.word_language(), Some(TokenLanguage::Japanese));
+    control.set_private(true);
+    e.set_context(a, "", "").unwrap();
+    control.set_private(false);
+    assert_eq!(control.word_language(), None);
+
+    // A racing poll_async on an idle session while private returns None, and
+    // an unknown session still returns UnknownSession.
+    control.set_private(true);
+    assert_eq!(e.poll_async(a).unwrap(), None);
+    let unknown = SessionHandle(99);
+    assert_eq!(e.next_async_delay(unknown), None);
+    assert_eq!(
+        e.poll_async(unknown),
+        Err(EngineError::UnknownSession(unknown))
+    );
+}
