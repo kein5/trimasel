@@ -1645,3 +1645,200 @@ fn everyday_romaji_english_words_and_pro_commit_as_typed() {
     assert_eq!(st.language, Some(TokenLanguage::English));
     assert_eq!(press(&mut c, Key::Enter).committed.as_deref(), Some("date"));
 }
+
+#[test]
+fn crash_during_replay_or_pinned_edit_flushes_composition_without_losing_keys() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use trimasel_conversion::{
+        AsyncDelay, ConversionEngine, ConversionState, EngineAction, EngineCapabilities,
+        EngineFlavor, EngineHealth, EngineResult, KeyStroke, SessionHandle,
+    };
+
+    #[derive(Clone, Default)]
+    struct Faults {
+        on_context: Arc<AtomicBool>,
+        on_revert: Arc<AtomicBool>,
+        on_convert: Arc<AtomicBool>,
+        /// Crash right before the Nth `send_key` call (1-based; 0 = disabled).
+        on_key: Arc<AtomicUsize>,
+    }
+
+    struct FaultyEngine {
+        inner: FakeEngine,
+        faults: Faults,
+    }
+
+    impl FaultyEngine {
+        fn new(inner: FakeEngine) -> (Self, Faults) {
+            let faults = Faults::default();
+            (
+                Self {
+                    inner,
+                    faults: faults.clone(),
+                },
+                faults,
+            )
+        }
+    }
+
+    impl ConversionEngine for FaultyEngine {
+        fn flavor(&self) -> EngineFlavor {
+            self.inner.flavor()
+        }
+        fn start(&mut self) -> EngineResult<()> {
+            self.inner.start()
+        }
+        fn stop(&mut self) {
+            self.inner.stop();
+        }
+        fn health(&self) -> EngineHealth {
+            self.inner.health()
+        }
+        fn capabilities(&self) -> EngineCapabilities {
+            self.inner.capabilities()
+        }
+        fn create_session(&mut self) -> EngineResult<SessionHandle> {
+            self.inner.create_session()
+        }
+        fn delete_session(&mut self, h: SessionHandle) -> EngineResult<()> {
+            self.inner.delete_session(h)
+        }
+        fn set_context(&mut self, h: SessionHandle, p: &str, f: &str) -> EngineResult<()> {
+            if self.faults.on_context.swap(false, Ordering::SeqCst) {
+                self.inner.up.store(false, Ordering::SeqCst);
+            }
+            self.inner.set_context(h, p, f)
+        }
+        fn send_key(&mut self, h: SessionHandle, key: KeyStroke) -> EngineResult<ConversionState> {
+            let left = self.faults.on_key.load(Ordering::SeqCst);
+            if left > 0 {
+                self.faults.on_key.store(left - 1, Ordering::SeqCst);
+                if left == 1 {
+                    self.inner.up.store(false, Ordering::SeqCst);
+                }
+            }
+            self.inner.send_key(h, key)
+        }
+        fn send_action(
+            &mut self,
+            h: SessionHandle,
+            action: EngineAction,
+        ) -> EngineResult<ConversionState> {
+            let triggered = match action {
+                EngineAction::Revert => self.faults.on_revert.swap(false, Ordering::SeqCst),
+                EngineAction::Convert => self.faults.on_convert.swap(false, Ordering::SeqCst),
+                _ => false,
+            };
+            if triggered {
+                self.inner.up.store(false, Ordering::SeqCst);
+            }
+            self.inner.send_action(h, action)
+        }
+        fn next_async_delay(&self, h: SessionHandle) -> Option<AsyncDelay> {
+            self.inner.next_async_delay(h)
+        }
+        fn poll_async(&mut self, h: SessionHandle) -> EngineResult<Option<ConversionState>> {
+            self.inner.poll_async(h)
+        }
+        fn clear_user_history(&mut self) -> EngineResult<()> {
+            self.inner.clear_user_history()
+        }
+    }
+
+    let make = |backoff: Vec<Duration>, allow_restart: bool| {
+        let primary = FakeEngine::default();
+        let (faulty, faults) = FaultyEngine::new(primary.clone());
+        let resilient = ResilientEngine::new(Box::new(faulty), RestartPolicy { backoff });
+        let mut c = ModelessComposer::new(resilient, OverrideStore::in_memory());
+        c.engine_mut().start().unwrap();
+        primary.allow_start.store(allow_restart, Ordering::SeqCst);
+        (c, primary, faults)
+    };
+
+    // 1. Degrading during `after_typing` replay (on context sync, revert, or a
+    //    replayed key — even with a zero backoff that would otherwise restart
+    //    mid-replay and drop the earlier keys).
+    for mode in ["context", "revert", "mid_key", "last_key"] {
+        let (mut c, _, faults) = make(vec![Duration::ZERO], true);
+        let (_, st) = type_keys(&mut c, "githubnok");
+        assert_eq!(st.preedit.text(), "githubのk", "{mode}");
+        match mode {
+            "context" => faults.on_context.store(true, Ordering::SeqCst),
+            "revert" => faults.on_revert.store(true, Ordering::SeqCst),
+            // Key 1 is `'a'` before split; replay sends `'n','o','k','a'` (keys 2..=5).
+            "mid_key" => faults.on_key.store(3, Ordering::SeqCst),
+            "last_key" => faults.on_key.store(5, Ordering::SeqCst),
+            _ => unreachable!(),
+        }
+        let (committed, st) = type_keys(&mut c, "a");
+        assert_eq!(committed, "githubnoka", "{mode}");
+        assert!(st.is_idle(), "{mode}");
+    }
+
+    // 2. Degrading when Backspace clears the last kana of a split token while
+    //    a pinned English prefix remains.
+    {
+        let (mut c, primary, _) = make(vec![], false);
+        type_keys(&mut c, "githubnoka");
+        assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "githubの");
+        primary.up.store(false, Ordering::SeqCst);
+        let st = press(&mut c, Key::Backspace);
+        assert_eq!(st.committed.as_deref(), Some("github"));
+        assert!(st.is_idle());
+        assert_eq!(type_keys(&mut c, "x").0, "x");
+    }
+
+    // 3. Degrading when Backspace reopens a pinned English run.
+    {
+        let (mut c, primary, _) = make(vec![], false);
+        type_keys(&mut c, "githubnoka");
+        press(&mut c, Key::Backspace);
+        assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "github");
+        primary.up.store(false, Ordering::SeqCst);
+        let st = press(&mut c, Key::Backspace);
+        assert_eq!(st.committed.as_deref(), Some("githu"));
+        assert!(st.is_idle());
+        assert_eq!(type_keys(&mut c, "x").0, "x");
+    }
+
+    // 4. Degrading when `英 / あ` reopens a pinned English run.
+    {
+        let (mut c, primary, _) = make(vec![], false);
+        type_keys(&mut c, "githubnoka");
+        press(&mut c, Key::Backspace);
+        assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "github");
+        primary.up.store(false, Ordering::SeqCst);
+        let st = c.toggle_language().unwrap();
+        assert_eq!(st.committed.as_deref(), Some("github"));
+        assert!(st.is_idle());
+        assert!(c.store().is_empty());
+        assert_eq!(type_keys(&mut c, "x").0, "x");
+    }
+
+    // 5. Degrading mid-replay or during Convert in `resolve_mixed` with zero
+    //    backoff: stops immediately and flushes without restarting onto a
+    //    partial or empty buffer.
+    for (trigger, fault_key, on_convert, expected) in [
+        // `de` (keys 1..=2) fails on `'e'` -> entire token flushed as typed.
+        (Key::Space, 2, false, "deworldnihairu"),
+        // `de` converts fail on Convert -> entire token flushed as typed.
+        (Key::Space, 0, true, "deworldnihairu"),
+        // `de` converts to `で`, then `nihairu` (keys 3..=9) fails on `'i'`.
+        (Key::Space, 4, false, "でworldnihairu"),
+        (Key::Enter, 4, false, "でworldnihairu"),
+    ] {
+        let (mut c, _, faults) = make(vec![Duration::ZERO], true);
+        let (_, st) = type_keys(&mut c, "deworldnihairu");
+        assert_eq!(st.language, Some(TokenLanguage::Mixed));
+        faults.on_key.store(fault_key, Ordering::SeqCst);
+        faults.on_convert.store(on_convert, Ordering::SeqCst);
+        let st = press(&mut c, trigger);
+        assert_eq!(
+            st.committed.as_deref(),
+            Some(expected),
+            "{trigger:?}@{fault_key}/{on_convert}"
+        );
+        assert!(st.is_idle(), "{trigger:?}@{fault_key}/{on_convert}");
+    }
+}
