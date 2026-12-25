@@ -2360,3 +2360,28 @@ fn original_connection_can_ack_a_draft_restored_on_another_connection() {
     ));
     assert!(h.server.active_session().unwrap().undelivered.is_empty());
 }
+
+#[test]
+fn active_retries_keep_restored_text_first_then_follow_typing_order() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("old", "chat");
+    open.field_hint = FieldHint::AsciiOnly;
+    h.open_with(1, open);
+    h.type_text("xy");
+    h.close(1, "old");
+    let mut open = open_msg("new", "chat");
+    open.field_hint = FieldHint::AsciiOnly;
+    h.open_with(1, open);
+    h.type_text("abcd");
+    h.ack(1, "new", 4, false);
+    h.ack(1, "new", 1, false);
+    h.ack(1, "old", 1, true);
+    h.ack(1, "new", 3, false);
+    let waiting = h.server.active_session().unwrap().undelivered.concat();
+    let retry = commits(&h.server.resend_undelivered())
+        .into_iter()
+        .map(|c| c.text)
+        .collect::<String>();
+    assert_eq!((waiting.as_str(), retry.as_str()), ("yacd", "yacd"));
+}

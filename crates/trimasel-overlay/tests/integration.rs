@@ -1750,3 +1750,41 @@ fn remote_commit_ack_updates_preview_context() {
     sync_server(&client, &mut w);
     assert_eq!(w.view().preview.context, "");
 }
+
+#[test]
+fn reverse_refusals_keep_the_notice_and_retry_in_typing_order() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::AsciiOnly, "");
+    w.until("the field to open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    w.type_keys("abc");
+    let typed = [
+        next_commit(&client),
+        next_commit(&client),
+        next_commit(&client),
+    ];
+    for commit in typed.iter().rev() {
+        ack(&client, commit, false);
+    }
+    w.until("all three refusals", |w| {
+        w.rig
+            .app
+            .controller()
+            .remote_field()
+            .unwrap()
+            .undelivered
+            .len()
+            == 3
+    });
+    let notice = w.panel().lines.last().unwrap().clone();
+    w.click(Target::PanelButton(0));
+    let retry = (0..3)
+        .map(|_| next_commit(&client).text)
+        .collect::<String>();
+    assert_eq!(
+        (notice.as_str(), retry.as_str()),
+        ("まだ送れていない文字：abc", "abc")
+    );
+}
