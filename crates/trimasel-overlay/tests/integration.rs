@@ -1127,6 +1127,54 @@ fn late_acceptance_after_reopening_dismisses_the_retry_notice() {
 }
 
 #[test]
+fn refusal_without_field_text_hides_only_the_preview_context() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "前");
+    w.until("the field to open", |w| w.view().preview.context == "前");
+    w.type_keys("hello ");
+    let commit = next_commit(&client);
+    assert_eq!(commit.text, "hello ");
+    w.type_keys("kyouha");
+    w.until("the next word", |w| w.preedit() == "きょうは");
+    assert_eq!(w.view().preview.context, "前hello ");
+
+    ack(&client, &commit, false);
+    w.until("the retry notice", |w| w.view().panel.is_some());
+    assert_eq!(w.view().preview.context, "");
+    assert_eq!(w.preedit(), "きょうは");
+    assert_eq!(
+        w.panel().lines.last().unwrap(),
+        "まだ送れていない文字：hello"
+    );
+
+    w.click(Target::PanelButton(0));
+    let retry = next_commit(&client);
+    assert_eq!(retry.text, "hello ");
+    ack(&client, &retry, true);
+    w.type_keys(" ");
+    w.until("the conversion after retry", |w| w.preedit() == "今日は");
+    assert!(w.view().panel.is_none());
+    assert_eq!(w.view().preview.context, "");
+
+    w.type_keys("\n");
+    let next = next_commit(&client);
+    assert_eq!(next.text, "今日は");
+    client
+        .send(&ClientMessage::CommitAck(CommitAck {
+            session_id: next.session_id,
+            commit_id: next.commit_id,
+            accepted: true,
+            updated_text: Some("前hello 今日は".into()),
+            updated_cursor_pos: Some(10),
+        }))
+        .unwrap();
+    w.until("the restored preview", |w| {
+        w.view().preview.context == "前hello 今日は"
+    });
+}
+
+#[test]
 fn text_the_application_refuses_is_offered_again() {
     let mut w = Wired::with_server();
     let client = w.connect("astarot");
