@@ -2212,3 +2212,30 @@ fn textless_acceptances_keep_the_highest_edit_id_across_reordered_acks() {
     assert_eq!(h.server.active_session().unwrap().preceding_text, "");
     assert!(commits(&h.key(Key::Backspace)).is_empty());
 }
+
+#[test]
+fn late_snapshot_after_textless_acceptance_does_not_rewind_conversion_context() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "前後".into();
+    open.cursor_pos = Some(1);
+    h.open_with(1, open);
+    h.type_text("a");
+    let first = commits(&h.key(Key::Enter))[0].commit_id;
+    h.type_text("b");
+    let second = commits(&h.key(Key::Enter))[0].commit_id;
+    h.ack(1, "s1", second, true);
+
+    h.clear_log();
+    h.send(1, snapshot(first, "前a後", 2));
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    assert_eq!(
+        h.calls(),
+        [EngineCall::SetContext {
+            session: SessionHandle(1),
+            preceding: "前ab".into(),
+            following: "後".into(),
+        }]
+    );
+}
