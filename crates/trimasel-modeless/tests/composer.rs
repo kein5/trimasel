@@ -1646,117 +1646,150 @@ fn everyday_romaji_english_words_and_pro_commit_as_typed() {
     assert_eq!(press(&mut c, Key::Enter).committed.as_deref(), Some("date"));
 }
 
+#[derive(Clone, Default)]
+struct EngineFaults {
+    on_context: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    on_revert: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    on_convert: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    on_submit: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    on_select_candidate: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    on_half_ascii: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Crash right before the Nth `send_key` call (1-based; 0 = disabled).
+    on_key: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+struct FaultyEngine {
+    inner: FakeEngine,
+    faults: EngineFaults,
+}
+
+impl FaultyEngine {
+    fn new(inner: FakeEngine) -> (Self, EngineFaults) {
+        let faults = EngineFaults::default();
+        (
+            Self {
+                inner,
+                faults: faults.clone(),
+            },
+            faults,
+        )
+    }
+}
+
+impl trimasel_conversion::ConversionEngine for FaultyEngine {
+    fn flavor(&self) -> trimasel_conversion::EngineFlavor {
+        self.inner.flavor()
+    }
+    fn start(&mut self) -> trimasel_conversion::EngineResult<()> {
+        self.inner.start()
+    }
+    fn stop(&mut self) {
+        self.inner.stop();
+    }
+    fn health(&self) -> trimasel_conversion::EngineHealth {
+        self.inner.health()
+    }
+    fn capabilities(&self) -> trimasel_conversion::EngineCapabilities {
+        self.inner.capabilities()
+    }
+    fn create_session(
+        &mut self,
+    ) -> trimasel_conversion::EngineResult<trimasel_conversion::SessionHandle> {
+        self.inner.create_session()
+    }
+    fn delete_session(
+        &mut self,
+        h: trimasel_conversion::SessionHandle,
+    ) -> trimasel_conversion::EngineResult<()> {
+        self.inner.delete_session(h)
+    }
+    fn set_context(
+        &mut self,
+        h: trimasel_conversion::SessionHandle,
+        p: &str,
+        f: &str,
+    ) -> trimasel_conversion::EngineResult<()> {
+        use std::sync::atomic::Ordering;
+        if self.faults.on_context.swap(false, Ordering::SeqCst) {
+            self.inner.up.store(false, Ordering::SeqCst);
+        }
+        self.inner.set_context(h, p, f)
+    }
+    fn send_key(
+        &mut self,
+        h: trimasel_conversion::SessionHandle,
+        key: trimasel_conversion::KeyStroke,
+    ) -> trimasel_conversion::EngineResult<trimasel_conversion::ConversionState> {
+        use std::sync::atomic::Ordering;
+        let left = self.faults.on_key.load(Ordering::SeqCst);
+        if left > 0 {
+            self.faults.on_key.store(left - 1, Ordering::SeqCst);
+            if left == 1 {
+                self.inner.up.store(false, Ordering::SeqCst);
+            }
+        }
+        self.inner.send_key(h, key)
+    }
+    fn send_action(
+        &mut self,
+        h: trimasel_conversion::SessionHandle,
+        action: trimasel_conversion::EngineAction,
+    ) -> trimasel_conversion::EngineResult<trimasel_conversion::ConversionState> {
+        use std::sync::atomic::Ordering;
+        use trimasel_conversion::EngineAction;
+        let triggered = match action {
+            EngineAction::Revert => self.faults.on_revert.swap(false, Ordering::SeqCst),
+            EngineAction::Convert => self.faults.on_convert.swap(false, Ordering::SeqCst),
+            EngineAction::Submit => self.faults.on_submit.swap(false, Ordering::SeqCst),
+            EngineAction::SelectCandidate(_) => self
+                .faults
+                .on_select_candidate
+                .swap(false, Ordering::SeqCst),
+            EngineAction::TransliterateHalfAscii => {
+                self.faults.on_half_ascii.swap(false, Ordering::SeqCst)
+            }
+            _ => false,
+        };
+        if triggered {
+            self.inner.up.store(false, Ordering::SeqCst);
+        }
+        self.inner.send_action(h, action)
+    }
+    fn next_async_delay(
+        &self,
+        h: trimasel_conversion::SessionHandle,
+    ) -> Option<trimasel_conversion::AsyncDelay> {
+        self.inner.next_async_delay(h)
+    }
+    fn poll_async(
+        &mut self,
+        h: trimasel_conversion::SessionHandle,
+    ) -> trimasel_conversion::EngineResult<Option<trimasel_conversion::ConversionState>> {
+        self.inner.poll_async(h)
+    }
+    fn clear_user_history(&mut self) -> trimasel_conversion::EngineResult<()> {
+        self.inner.clear_user_history()
+    }
+}
+
+fn faulty_composer(
+    backoff: Vec<Duration>,
+    allow_restart: bool,
+) -> (ModelessComposer<ResilientEngine>, FakeEngine, EngineFaults) {
+    use std::sync::atomic::Ordering;
+    let primary = FakeEngine::default();
+    let (faulty, faults) = FaultyEngine::new(primary.clone());
+    let resilient = ResilientEngine::new(Box::new(faulty), RestartPolicy { backoff });
+    let mut c = ModelessComposer::new(resilient, OverrideStore::in_memory());
+    c.engine_mut().start().unwrap();
+    primary.allow_start.store(allow_restart, Ordering::SeqCst);
+    (c, primary, faults)
+}
+
 #[test]
 fn crash_during_replay_or_pinned_edit_flushes_composition_without_losing_keys() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use trimasel_conversion::{
-        AsyncDelay, ConversionEngine, ConversionState, EngineAction, EngineCapabilities,
-        EngineFlavor, EngineHealth, EngineResult, KeyStroke, SessionHandle,
-    };
-
-    #[derive(Clone, Default)]
-    struct Faults {
-        on_context: Arc<AtomicBool>,
-        on_revert: Arc<AtomicBool>,
-        on_convert: Arc<AtomicBool>,
-        on_submit: Arc<AtomicBool>,
-        /// Crash right before the Nth `send_key` call (1-based; 0 = disabled).
-        on_key: Arc<AtomicUsize>,
-    }
-
-    struct FaultyEngine {
-        inner: FakeEngine,
-        faults: Faults,
-    }
-
-    impl FaultyEngine {
-        fn new(inner: FakeEngine) -> (Self, Faults) {
-            let faults = Faults::default();
-            (
-                Self {
-                    inner,
-                    faults: faults.clone(),
-                },
-                faults,
-            )
-        }
-    }
-
-    impl ConversionEngine for FaultyEngine {
-        fn flavor(&self) -> EngineFlavor {
-            self.inner.flavor()
-        }
-        fn start(&mut self) -> EngineResult<()> {
-            self.inner.start()
-        }
-        fn stop(&mut self) {
-            self.inner.stop();
-        }
-        fn health(&self) -> EngineHealth {
-            self.inner.health()
-        }
-        fn capabilities(&self) -> EngineCapabilities {
-            self.inner.capabilities()
-        }
-        fn create_session(&mut self) -> EngineResult<SessionHandle> {
-            self.inner.create_session()
-        }
-        fn delete_session(&mut self, h: SessionHandle) -> EngineResult<()> {
-            self.inner.delete_session(h)
-        }
-        fn set_context(&mut self, h: SessionHandle, p: &str, f: &str) -> EngineResult<()> {
-            if self.faults.on_context.swap(false, Ordering::SeqCst) {
-                self.inner.up.store(false, Ordering::SeqCst);
-            }
-            self.inner.set_context(h, p, f)
-        }
-        fn send_key(&mut self, h: SessionHandle, key: KeyStroke) -> EngineResult<ConversionState> {
-            let left = self.faults.on_key.load(Ordering::SeqCst);
-            if left > 0 {
-                self.faults.on_key.store(left - 1, Ordering::SeqCst);
-                if left == 1 {
-                    self.inner.up.store(false, Ordering::SeqCst);
-                }
-            }
-            self.inner.send_key(h, key)
-        }
-        fn send_action(
-            &mut self,
-            h: SessionHandle,
-            action: EngineAction,
-        ) -> EngineResult<ConversionState> {
-            let triggered = match action {
-                EngineAction::Revert => self.faults.on_revert.swap(false, Ordering::SeqCst),
-                EngineAction::Convert => self.faults.on_convert.swap(false, Ordering::SeqCst),
-                EngineAction::Submit => self.faults.on_submit.swap(false, Ordering::SeqCst),
-                _ => false,
-            };
-            if triggered {
-                self.inner.up.store(false, Ordering::SeqCst);
-            }
-            self.inner.send_action(h, action)
-        }
-        fn next_async_delay(&self, h: SessionHandle) -> Option<AsyncDelay> {
-            self.inner.next_async_delay(h)
-        }
-        fn poll_async(&mut self, h: SessionHandle) -> EngineResult<Option<ConversionState>> {
-            self.inner.poll_async(h)
-        }
-        fn clear_user_history(&mut self) -> EngineResult<()> {
-            self.inner.clear_user_history()
-        }
-    }
-
-    let make = |backoff: Vec<Duration>, allow_restart: bool| {
-        let primary = FakeEngine::default();
-        let (faulty, faults) = FaultyEngine::new(primary.clone());
-        let resilient = ResilientEngine::new(Box::new(faulty), RestartPolicy { backoff });
-        let mut c = ModelessComposer::new(resilient, OverrideStore::in_memory());
-        c.engine_mut().start().unwrap();
-        primary.allow_start.store(allow_restart, Ordering::SeqCst);
-        (c, primary, faults)
-    };
+    use std::sync::atomic::Ordering;
+    let make = faulty_composer;
 
     // 1. Degrading during `after_typing` replay (on context sync, revert, or a
     //    replayed key — even with a zero backoff that would otherwise restart
@@ -1862,5 +1895,169 @@ fn crash_during_replay_or_pinned_edit_flushes_composition_without_losing_keys() 
             st.is_idle(),
             "{trigger:?}@{fault_key}/{on_convert}/{on_submit}"
         );
+    }
+}
+
+#[test]
+fn crash_before_follow_up_engine_call_flushes_composition() {
+    use std::sync::atomic::Ordering;
+
+    // 1. Navigation on an unmanaged non-Japanese token (standalone or after a
+    //    pinned English prefix): crashing during `TransliterateHalfAscii` with
+    //    zero backoff must flush the composition instead of restarting onto an
+    //    empty session and dropping it.
+    for typed in ["world", "githubno"] {
+        let (mut c, _, faults) = faulty_composer(vec![Duration::ZERO], true);
+        type_keys(&mut c, typed);
+        faults.on_half_ascii.store(true, Ordering::SeqCst);
+        let st = press(&mut c, Key::Left);
+        assert_eq!(st.committed.as_deref(), Some(typed), "nav {typed}");
+        assert!(st.is_idle(), "nav {typed}");
+        assert!(st.consumed, "nav {typed}");
+        // Next token restarts cleanly without carrying stale state.
+        let (committed, st) = type_keys(&mut c, "ka");
+        assert!(committed.is_empty(), "nav recover {typed}");
+        assert_eq!(st.preedit.text(), "か", "nav recover {typed}");
+    }
+    {
+        let (mut c, _, faults) = faulty_composer(vec![Duration::ZERO], true);
+        type_keys(&mut c, "githubnoka");
+        c.toggle_language().unwrap();
+        faults.on_half_ascii.store(true, Ordering::SeqCst);
+        let st = press(&mut c, Key::Left);
+        assert_eq!(st.committed.as_deref(), Some("githubnoka"));
+        assert!(st.is_idle());
+        assert!(st.consumed);
+        assert!(c.store().is_empty());
+    }
+
+    // 2. Typing after a context update: crashing during `sync_context` with
+    //    zero backoff must flush the composition plus the new key instead of
+    //    sending the key into a freshly restarted empty session.
+    // 2a. Unmanaged composing token (`ka` + `n`) and with pinned prefix
+    //     (`githubnoka` + `i`).
+    for (initial, next, expected) in [("ka", "n", "kan"), ("githubnoka", "i", "githubnokai")] {
+        let (mut c, _, faults) = faulty_composer(vec![Duration::ZERO], true);
+        type_keys(&mut c, initial);
+        c.set_context("prev", "");
+        faults.on_context.store(true, Ordering::SeqCst);
+        let st = press(&mut c, Key::Char(next.chars().next().unwrap()));
+        assert_eq!(st.committed.as_deref(), Some(expected), "type {initial}");
+        assert!(st.is_idle(), "type {initial}");
+        assert!(st.consumed, "type {initial}");
+        let (committed, st) = type_keys(&mut c, "ka");
+        assert!(committed.is_empty(), "type recover {initial}");
+        assert_eq!(st.preedit.text(), "か", "type recover {initial}");
+    }
+    // 2b. Converting token (`ame` -> Space -> `雨`, then `a`).
+    {
+        let (mut c, _, faults) = faulty_composer(vec![Duration::ZERO], true);
+        type_keys(&mut c, "ame");
+        assert_eq!(press(&mut c, Key::Space).preedit.text(), "雨");
+        c.set_context("prev", "");
+        faults.on_context.store(true, Ordering::SeqCst);
+        let st = press(&mut c, Key::Char('a'));
+        assert_eq!(st.committed.as_deref(), Some("amea"));
+        assert!(st.is_idle());
+        assert!(st.consumed);
+    }
+    // 2c. Idle (no composition): commits the key directly as ASCII, matching
+    //     non-zero backoff.
+    {
+        let (mut c, _, faults) = faulty_composer(vec![Duration::ZERO], true);
+        c.set_context("prev", "");
+        faults.on_context.store(true, Ordering::SeqCst);
+        let st = press(&mut c, Key::Char('a'));
+        assert_eq!(st.committed.as_deref(), Some("a"));
+        assert!(st.is_idle());
+        assert!(st.consumed);
+    }
+
+    // 3. Converting (`Space`) after a context update: crashing during
+    //    `sync_context` with zero backoff must flush the composition (including
+    //    any pinned prefix) instead of restarting onto an empty session.
+    for (initial, already_converting) in [("ame", false), ("ame", true), ("githubnoka", false)] {
+        let (mut c, _, faults) = faulty_composer(vec![Duration::ZERO], true);
+        type_keys(&mut c, initial);
+        if already_converting {
+            assert_eq!(press(&mut c, Key::Space).preedit.text(), "雨");
+        }
+        c.set_context("prev", "");
+        faults.on_context.store(true, Ordering::SeqCst);
+        let st = press(&mut c, Key::Space);
+        assert_eq!(
+            st.committed.as_deref(),
+            Some(initial),
+            "convert {initial} already_converting={already_converting}"
+        );
+        assert!(
+            st.is_idle(),
+            "convert {initial} already_converting={already_converting}"
+        );
+        assert!(
+            st.consumed,
+            "convert {initial} already_converting={already_converting}"
+        );
+        let (committed, st) = type_keys(&mut c, "ka");
+        assert!(committed.is_empty());
+        assert_eq!(st.preedit.text(), "か");
+    }
+
+    // 4. Committing Japanese (`Enter`) after a context update: crashing during
+    //    `sync_context` with zero backoff must flush raw keys (including any
+    //    pinned prefix) without learning a manual override.
+    for initial in ["ame", "githubnoka"] {
+        let (mut c, _, faults) = faulty_composer(vec![Duration::ZERO], true);
+        type_keys(&mut c, initial);
+        c.set_context("prev", "");
+        faults.on_context.store(true, Ordering::SeqCst);
+        let st = press(&mut c, Key::Enter);
+        assert_eq!(st.committed.as_deref(), Some(initial), "enter {initial}");
+        assert!(st.is_idle(), "enter {initial}");
+        assert!(st.consumed, "enter {initial}");
+        // Flush resets `previous` to English, so a trailing `.` starts English.
+        let (_, st) = type_keys(&mut c, ".");
+        assert_eq!(st.language, Some(TokenLanguage::English), "enter {initial}");
+    }
+    {
+        let (mut c, _, faults) = faulty_composer(vec![Duration::ZERO], true);
+        type_keys(&mut c, "world");
+        c.toggle_language().unwrap();
+        c.set_context("prev", "");
+        faults.on_context.store(true, Ordering::SeqCst);
+        let st = press(&mut c, Key::Enter);
+        assert_eq!(st.committed.as_deref(), Some("world"));
+        assert!(st.is_idle());
+        assert!(st.consumed);
+        assert!(c.store().is_empty());
+    }
+
+    // 5. Selecting an engine candidate: crashing during `SelectCandidate` with
+    //    zero backoff must not restart before `Submit` and silently drop the
+    //    composition or falsely record a manual override.
+    for (initial, toggle) in [("ame", false), ("githubnoka", false), ("world", true)] {
+        let (mut c, _, faults) = faulty_composer(vec![Duration::ZERO], true);
+        type_keys(&mut c, initial);
+        if toggle {
+            c.toggle_language().unwrap();
+        }
+        let converting = press(&mut c, Key::Space);
+        let cid = converting
+            .candidates
+            .iter()
+            .find_map(|cand| match cand.id {
+                ViewCandidateId::Engine(id) => Some(id),
+                _ => None,
+            })
+            .expect("converting state offers an engine candidate");
+        faults.on_select_candidate.store(true, Ordering::SeqCst);
+        let st = c.select(ViewCandidateId::Engine(cid)).unwrap();
+        assert_eq!(st.committed.as_deref(), Some(initial), "select {initial}");
+        assert!(st.is_idle(), "select {initial}");
+        assert!(st.consumed, "select {initial}");
+        assert!(c.store().is_empty(), "select no-learn {initial}");
+        let (committed, st) = type_keys(&mut c, "ka");
+        assert!(committed.is_empty(), "select recover {initial}");
+        assert_eq!(st.preedit.text(), "か", "select recover {initial}");
     }
 }
