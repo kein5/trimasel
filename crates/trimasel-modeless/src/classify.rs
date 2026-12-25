@@ -1030,6 +1030,9 @@ mod tests {
             ("log-in-button", "en:log-in-button"),
             ("one-minute", "en:one-minute"),
             ("pro-mode", "en:pro-mode"),
+            ("api-token", "en:api-token"),
+            ("up-to-date", "en:up|ja:-to-date"),
+            ("episode", "ja:episode"),
             ("quest2pro", "en:quest2pro"),
             ("iphone15pro", "en:iphone15pro"),
             ("macbookpro", "en:macbookpro"),
@@ -1045,6 +1048,9 @@ mod tests {
             ("anomessage", "ja:anomessage"),
             ("messagesuru", "ja:messagesuru"),
             ("positionshita", "ja:positionshita"),
+            // Newly activated plural pairs follow the existing `-s` rule.
+            ("Messagesuru", "en:Message|ja:suru"),
+            ("Messagesga", "en:Messages|ja:ga"),
         ] {
             assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
         }
