@@ -78,6 +78,7 @@ TRIMASEL supports three placement modes, with playspace-locked as the default du
 - **Hit testing**: controller poses are intersected against the keyboard overlay using OpenVR `IVROverlay::ComputeOverlayIntersection`. Each controller shows a short beam (0.25 m) and its own small pointer at the hit point on the keyboard surface, and the hovered key is highlighted on the canvas ([Section 4.2](#42-overlay-rendering-approach)).
 - **Press mechanics and tremor tolerance**:
   - Pulling the trigger to 0.70 or more locks the hovered key, and releasing it below 0.40 fires the key (default thresholds).
+  - If the field changes between pressing a key and processing the input, TRIMASEL cancels that input. Press the key again to type in the new field.
   - **Press-lock with hysteresis**: once the trigger crosses the activation threshold on key `K`, small hand tremor during the pull does not slip onto an adjacent key unless the laser moves past a generous cancel margin (more than 40% of the key's width or height outside its bounds), which cancels the press rather than firing the neighbor.
   - **Feedback**: light haptic pulse on hover-enter and a distinct crisp haptic pulse on press. The optional click sound is not implemented (M2, 2026-12-01).
   - **Key repeat**: holding `BackSpace`, `←`, or `→` repeats after an initial delay (400 ms by default) at a steady interval (70 ms by default). Letter keys never repeat, to avoid unintended romaji streams.
@@ -807,6 +808,7 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
 - **当たり判定**: OpenVRの`IVROverlay::ComputeOverlayIntersection`でコントローラー姿勢とオーバーレイの交点を計算します。各コントローラーには短い光線（0.25 m）と、キーボード面の交点に置く手ごとの小さなポインターを表示し、狙っているキーはキャンバス上で強調表示します（[4.2節](#42-オーバーレイ描画方式)）。
 - **押下判定と手ブレ対策**:
   - トリガーを0.70以上引くとホバー中のキーを固定し、0.40未満まで離すとそのキーを入力します（既定のしきい値）。
+  - キーを押してから入力が反映されるまでに入力欄が変わると、その操作を取り消します。新しい欄で入力するにはキーを押し直してください。
   - **押下ロックとヒステリシス**: トリガーが閾値を超えた瞬間にキー`K`を固定し、引き切る際の手ブレで隣キーへ滑らないようにします。キー領域から大きく外れた場合（キーの幅または高さの40%を超えて外れた場合）は、隣キーを押すのではなく押下をキャンセルします。
   - **フィードバック**: キー上に乗ったときの弱い触覚振動と、押下時の明瞭な振動を提供します。任意のクリック音は実装していません（M2、2026-12-01）。
   - **キーリピート**: `BackSpace`、`←`、`→`は長押しリピートに対応します（既定の開始遅延は400 ms、間隔は70 ms）。文字キーは、意図しないローマ字の連続入力を防ぐためリピートしません。

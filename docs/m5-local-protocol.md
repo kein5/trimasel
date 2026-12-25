@@ -122,7 +122,9 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 
    Drafts never leave memory. On shutdown the server discards all drafts, releases their conversion sessions and reports `has_draft: false` for the open field.
 8. **Late messages.** `close_keyboard` and `commit_ack` for one of the last 16 sessions a connection had are accepted silently, so a client and TRIMASEL closing at the same moment cause no error.
-9. **What the overlay needs from the server (added 2026-12-09; updated 2026-12-25; the wire format is unchanged).** `ProtocolServer::on_open` passes the field kind to the engine with `ConversionEngine::set_field_hint`.
+9. **What the overlay needs from the server (added 2026-12-09; updated 2026-12-26; the wire format is unchanged).** `ProtocolServer::on_open` passes the field kind to the engine with `ConversionEngine::set_field_hint`.
+
+   The server assigns a fresh identity to `SessionInfo::opening` each time a field opens. The overlay cancels held keys when the field changes. The runtime executes commands sent through `HostHandle::send_for_field` only if the identity still matches at processing time.
 
    `HostEvent::Committed` carries `preceding_text`, the field text before the cursor after the commit (empty for a `password` field), so the keyboard can show what was typed. When a `commit_ack` changes that preceding text (for example through `updated_text` or private mode), `HostEvent::ContextUpdated` sends the new `preceding_text` to the overlay as well.
 
@@ -329,7 +331,9 @@ Rust クライアントの `send` と `send_frame` は、1 MiB を超えるフ�
 
    下書きはメモリーの外に出ません。サーバーは終了時にすべての下書きを破棄し、変換セッションを解放します。開いている入力欄には `has_draft: false` を通知します。
 8. **遅れて届くメッセージ。** 接続ごとに直近16個のセッションについては、終了後に届いた `close_keyboard` と `commit_ack` を黙って受け付けます。クライアントと TRIMASEL が同時に閉じてもエラーになりません。
-9. **オーバーレイがサーバーから受け取るもの（2026-12-09 追加・2026-12-25 更新。通信の形式は変わりません）。** `ProtocolServer::on_open` は入力欄の種類を `ConversionEngine::set_field_hint` でエンジンに渡します。
+9. **オーバーレイがサーバーから受け取るもの（2026-12-09 追加・2026-12-26 更新。通信の形式は変わりません）。** `ProtocolServer::on_open` は入力欄の種類を `ConversionEngine::set_field_hint` でエンジンに渡します。
+
+   `SessionInfo::opening` は入力欄を開くたびに変わる識別子です。オーバーレイは欄が変わると押したままのキー操作を取り消します。`HostHandle::send_for_field` で送った操作は処理時に識別子が一致する場合だけ実行します。
 
    `HostEvent::Committed` は確定後のカーソルより前の `preceding_text`（`password` 欄では空）を持ちます。`commit_ack` でその文字列が変わったとき（`updated_text` の反映やプライベート入力など）は、`HostEvent::ContextUpdated` でも新しい `preceding_text` を送ります。
 
