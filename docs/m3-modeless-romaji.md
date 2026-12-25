@@ -9,7 +9,7 @@ Status: first M3 work package (Issue #8), 2026-12-01. Authoritative language: En
 | `crates/trimasel-modeless` | OS-independent no-mode-switch layer above `ConversionEngine` (design Section 3.6). Depends only on `trimasel-conversion`; no third-party crates. |
 | `src/classify.rs` | Language decision for one token: signals, segmentation into Japanese and English runs, field hints. |
 | `src/romaji.rs` | Clean-room reader that decides whether letters read as natural romaji. |
-| `src/lexicon.rs`, `data/english.txt` | Compact English lexicon written for TRIMASEL (908 words). |
+| `src/lexicon.rs`, `data/english.txt` | Compact English lexicon written for TRIMASEL (984 words). |
 | `src/syntax.rs` | URL, e-mail, path, mention, tag, identifier, version, number, and contraction detection. |
 | `src/store.rs`, `src/json.rs` | Local override store (`overrides.json`) with a small JSON reader. |
 | `src/composer.rs` | `ModelessComposer`: the input controller that drives a `ConversionEngine` session. |
@@ -160,10 +160,10 @@ A word is worth adding when it comes out partly in kana although no Japanese wor
 
 - A token that reads entirely as natural romaji is never split, so an English word typed directly before Japanese without a space stays Japanese when the whole reads as romaji (`youtubedemiru`, `gamede`). Press `Space` after the English word, or `英 / あ`.
 - An English word that is not in the lexicon, typed directly before Japanese, is not split unless the Japanese part is long (`fortnitede` stays English).
-- An English word that is not in the lexicon can come out in kana, in whole or in part, even when typed alone (`message` as `めっさげ`). `英 / あ` fixes the word and is remembered.
+- An English word that is not in the lexicon can come out in kana, in whole or in part, even when typed alone (`episode` as `えぴそで`). `英 / あ` fixes the word and is remembered.
 - When Japanese and the English word after it can be divided in two ways, the longer English word usually wins (`kokodesign` is `ここ` and `design`, not `ここで` and `sign`). Press `Space` or `Enter` before the English word to choose the other one.
 - A plural English word directly before a Japanese word that starts with a vowel or `hi`/`hu`/`ho` yields its `s` to the Japanese (`friendsaru` becomes `friendさる`, `settingshozon` becomes `settingしょぞん`). Press `Space` after the plural to keep it as typed.
-- A hyphen can become `ー` when one of the words is not in the lexicon (`up-to-date`, `e-mail`), when the first or the last word is ambiguous and ends in a vowel (`no-problem`, `how-to`), or when Japanese directly follows a last word that reads as romaji (`check-indesu`). `英 / あ` fixes the token and is remembered.
+- A hyphen can become `ー` when one of the words is not in the lexicon (`e-mail`), when the first or the last word is ambiguous and ends in a vowel (`no-problem`, `how-to`, `up-to-date`), or when Japanese directly follows a last word that reads as romaji (`check-indesu`). `英 / あ` fixes the token and is remembered.
 - An unlisted English term with a number in it, typed directly before Japanese, is not split unless the Japanese part is long (`mp3wo` stays English), and `1on1de` is read as Japanese because all its letters are natural romaji. Press `Space` after the term, or `英 / あ`. Names and terms such as `me2you` and `go2go` are read as Japanese for the same reason; `英 / あ` fixes them and is remembered.
 - Letters after a number are read as romaji even when they are an English word or unit (`5min`, `2page`) or part of an address (`00:16:3e`), also after punctuation (`ok,5min`). After a percentage this happens only when the lexicon does not list the word (`100%pure`) or marks it as ambiguous (`50%more`). `英 / あ` fixes them and is remembered.
 - Romaji after a date with slashes stays as typed (`12/24ni`). So does a time after a word and a colon (`jikan:10:30kara`). Press `英 / あ` to convert them.
@@ -193,7 +193,7 @@ A word is worth adding when it comes out partly in kana although no Japanese wor
 | `crates/trimasel-modeless` | `ConversionEngine` の上に置く、OS に依存しないモード切替なしの層（設計書 3.6節）。依存は `trimasel-conversion` だけで、サードパーティのクレートは使いません。 |
 | `src/classify.rs` | 1語（トークン）の言語判定。手がかりの評価、日本語と英語の区間への分割、入力欄の種類（field hint）を扱います。 |
 | `src/romaji.rs` | 文字列が自然なローマ字として読めるかを判定する、クリーンルームで書いた読み取り処理。 |
-| `src/lexicon.rs`、`data/english.txt` | TRIMASEL のために書いた小さな英単語リスト（908語）。 |
+| `src/lexicon.rs`、`data/english.txt` | TRIMASEL のために書いた小さな英単語リスト（984語）。 |
 | `src/syntax.rs` | URL、メールアドレス、パス、メンション、タグ、識別子、版番号、数字、短縮形の検出。 |
 | `src/store.rs`、`src/json.rs` | 端末内の上書き記録（`overrides.json`）と、小さな JSON 読み取り処理。 |
 | `src/composer.rs` | `ModelessComposer`。`ConversionEngine` のセッションを操作する入力制御。 |
@@ -334,10 +334,10 @@ V3 の基準測定にある混在トークン（`vrchatdeworldnihairu`・`github
 
 - 全体が自然なローマ字として読めるトークンは分割しないため、スペースなしで日本語の直前に打った英単語は、全体がローマ字として読める場合は日本語のままです（`youtubedemiru`、`gamede`）。英単語の後で `Space` を押すか、`英 / あ` を押します。
 - 英単語リストにない英単語をスペースなしで日本語の直前に打った場合、日本語の部分が長くない限り分割しません（`fortnitede` は英語のまま）。
-- 英単語リストにない英単語は、単独で打っても全体または一部がかなになることがあります（`message` が `めっさげ`）。`英 / あ` を押せば直り、選択は記録されます。
+- 英単語リストにない英単語は、単独で打っても全体または一部がかなになることがあります（`episode` が `えぴそで`）。`英 / あ` を押せば直り、選択は記録されます。
 - 日本語とその後の英単語の境目が2通りに読めるときは、たいてい長い英単語が勝ちます（`kokodesign` は `ここで` と `sign` ではなく `ここ` と `design`）。もう一方にしたいときは、英単語の前で `Space` か `Enter` を押します。
 - 複数形の英単語の直後に母音や `hi`／`hu`／`ho` で始まる日本語を続けると、末尾の `s` が日本語へ渡ります（`friendsaru` は `friendさる`、`settingshozon` は `settingしょぞん`）。複数形のままにしたいときは、複数形の後で `Space` を押します。
-- ハイフンが `ー` になることがあります。つないだ語のどれかが英単語リストにない場合（`up-to-date`、`e-mail`）、最初か最後が母音で終わる曖昧な語である場合（`no-problem`、`how-to`）、ローマ字として読める最後の語に日本語が直接続く場合（`check-indesu`）です。`英 / あ` を押せば直り、選択は記録されます。
+- ハイフンが `ー` になることがあります。つないだ語のどれかが英単語リストにない場合（`e-mail`）、最初か最後が母音で終わる曖昧な語である場合（`no-problem`・`how-to`・`up-to-date`）、ローマ字として読める最後の語に日本語が直接続く場合（`check-indesu`）です。`英 / あ` を押せば直り、選択は記録されます。
 - 英単語リストにない語に数字が付いた場合は、日本語の部分が長くない限り分割しません（`mp3wo` は英語のまま）。`1on1de`・`me2you`・`go2go` は英字がすべて自然なローマ字なので日本語になります。語の後で `Space` か `英 / あ` を押すと直り、選択は記録されます。
 - 数字のあとの英字は、英語の語や単位（`5min`、`2page`）やアドレスの一部（`00:16:3e`）であってもローマ字として読みます。句読点の後でも同じです（`ok,5min`）。割合のあとでこうなるのは、英単語リストにない語（`100%pure`）と曖昧の印が付いた語（`50%more`）だけです。`英 / あ` を押せば直り、選択は記録されます。
 - スラッシュで区切った日付のあとのローマ字は打ったままです（`12/24ni`）。語とコロンのあとに時刻を続けた場合も同じです（`jikan:10:30kara`）。変換するには `英 / あ` を押します。

@@ -1012,6 +1012,71 @@ mod tests {
     }
 
     #[test]
+    fn everyday_romaji_english_words_and_pro_are_recognized() {
+        for raw in [
+            "audio", "button", "chase", "define", "domain", "donate", "entire", "erase", "fashion",
+            "feature", "fedora", "figure", "future", "garage", "gauge", "gemini", "guide",
+            "hidden", "horizon", "huge", "imagine", "inside", "joke", "magazine", "manage",
+            "media", "mention", "message", "minute", "mission", "motion", "nation", "nature",
+            "noise", "nope", "notion", "opinion", "orange", "origin", "pause", "pipe", "pose",
+            "position", "potion", "pro", "radio", "rage", "range", "ratio", "reason", "region",
+            "remain", "remote", "rename", "resume", "reuse", "rotate", "route", "routine",
+            "season", "session", "shape", "suppose", "union", "usage", "zone",
+        ] {
+            assert_eq!(summary(&final_of(raw, None)), format!("en:{raw}"), "{raw}");
+        }
+
+        for (raw, expected) in [
+            ("log-in-button", "en:log-in-button"),
+            ("one-minute", "en:one-minute"),
+            ("pro-mode", "en:pro-mode"),
+            ("api-token", "en:api-token"),
+            ("up-to-date", "en:up|ja:-to-date"),
+            ("episode", "ja:episode"),
+            ("quest2pro", "en:quest2pro"),
+            ("iphone15pro", "en:iphone15pro"),
+            ("macbookpro", "en:macbookpro"),
+            ("prodesu", "en:pro|ja:desu"),
+            ("quest2prode", "en:quest2pro|ja:de"),
+            // Whole-token natural romaji and Japanese words stay Japanese.
+            ("buttonda", "ja:buttonda"),
+            ("nopperi", "ja:nopperi"),
+            ("oremain", "ja:oremain"),
+            ("oremote", "ja:oremote"),
+            ("oremoteda", "ja:oremoteda"),
+            ("sukinabutton", "ja:sukinabutton"),
+            ("anomessage", "ja:anomessage"),
+            ("messagesuru", "ja:messagesuru"),
+            ("positionshita", "ja:positionshita"),
+            // Newly activated plural pairs follow the existing `-s` rule.
+            ("Messagesuru", "en:Message|ja:suru"),
+            ("Messagesga", "en:Messages|ja:ga"),
+        ] {
+            assert_eq!(summary(&final_of(raw, None)), expected, "{raw}");
+        }
+
+        // Ambiguous additions stay Japanese alone or after Japanese, and
+        // switch to English directly after an English word.
+        for word in [
+            "auto", "date", "demo", "engine", "human", "rate", "sense", "suite", "token", "zero",
+        ] {
+            assert_eq!(
+                final_of(word, None).language,
+                TokenLanguage::Japanese,
+                "{word}"
+            );
+            assert_eq!(
+                final_of(word, Some(Language::Japanese)).language,
+                TokenLanguage::Japanese,
+                "{word}"
+            );
+            let after_en = final_of(word, Some(Language::English));
+            assert_eq!(after_en.language, TokenLanguage::English, "{word}");
+            assert_eq!(after_en.reason, Reason::PreviousEnglish, "{word}");
+        }
+    }
+
+    #[test]
     fn mixed_tokens_split_at_lexicon_words() {
         let cases = [
             (
