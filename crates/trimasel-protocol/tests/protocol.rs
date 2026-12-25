@@ -1798,7 +1798,7 @@ fn password_fields_never_reach_the_engine() {
 fn reopened_draft_retries_pending_and_refused_text_in_typing_order() {
     let mut h = Harness::new();
     h.client(1, "astarot");
-    for (session, text) in [("s1", "abc"), ("s2", "def"), ("s2", "ghi")] {
+    for (session, text) in [("s1", "abc"), ("s2", "def"), ("s3", "ghi")] {
         let mut open = open_msg(session, "address");
         open.field_hint = FieldHint::Url;
         h.open_with(1, open);
@@ -1808,7 +1808,7 @@ fn reopened_draft_retries_pending_and_refused_text_in_typing_order() {
         h.close(1, session);
     }
 
-    h.open(1, "s3", "address");
+    h.open(1, "s4", "address");
     assert_eq!(
         h.server.active_session().unwrap().undelivered.concat(),
         "abcdefghi"
@@ -1827,9 +1827,12 @@ fn reopened_draft_retries_pending_and_refused_text_in_typing_order() {
 fn ascii_only_and_url_fields_are_typed_directly_but_keep_drafts() {
     let mut h = Harness::new();
     h.client(1, "astarot");
-    for (hint, wide_ok) in [(FieldHint::AsciiOnly, false), (FieldHint::Url, true)] {
+    for (hint, wide_ok, first, second) in [
+        (FieldHint::AsciiOnly, false, "ascii", "ascii2"),
+        (FieldHint::Url, true, "url", "url2"),
+    ] {
         h.clear_log();
-        let mut open = open_msg("s1", "address");
+        let mut open = open_msg(first, "address");
         open.initial_text = "https://".into();
         open.field_hint = hint;
         let out = h.open_with(1, open);
@@ -1844,12 +1847,12 @@ fn ascii_only_and_url_fields_are_typed_directly_but_keep_drafts() {
         let out = h.key('ä');
         assert_eq!(!commits(&out).is_empty(), wide_ok, "{hint:?}");
         // A refused commit is kept for this field.
-        h.ack(1, "s1", 1, false);
-        let out = h.close(1, "s1");
+        h.ack(1, first, 1, false);
+        let out = h.close(1, first);
         assert!(closed(&out, 1).has_draft);
         assert!(h.calls().is_empty(), "{hint:?}: {:?}", h.calls());
         // Reopening shows the kept text; then clear it.
-        let mut open = open_msg("s2", "address");
+        let mut open = open_msg(second, "address");
         open.field_hint = hint;
         let out = h.open_with(1, open);
         let HostEvent::Opened(info) = &out.events[0] else {
@@ -2066,9 +2069,9 @@ fn manual_private_mode_suppresses_context_preview_and_drafts() {
     h.server.cancel();
 
     // Direct non-password fields (url, ascii_only) also honor manual private mode.
-    for hint in [FieldHint::Url, FieldHint::AsciiOnly] {
+    for (hint, session) in [(FieldHint::Url, "url"), (FieldHint::AsciiOnly, "ascii")] {
         private.store(true, Ordering::SeqCst);
-        let mut open = open_msg("s3", "direct");
+        let mut open = open_msg(session, "direct");
         open.field_hint = hint;
         open.initial_text = "token".into();
         let out = h.open_with(1, open);
@@ -2079,14 +2082,14 @@ fn manual_private_mode_suppresses_context_preview_and_drafts() {
         let out = h.key('k');
         let c = commits(&out)[0].clone();
         assert_eq!(preceding(&out), [""]);
-        let out = h.ack(1, "s3", c.commit_id, false);
+        let out = h.ack(1, session, c.commit_id, false);
         assert!(
             !out.events
                 .iter()
                 .any(|e| matches!(e, HostEvent::CommitRefused { .. }))
         );
         let _ = h.key('m');
-        let out = h.close(1, "s3");
+        let out = h.close(1, session);
         assert!(!closed(&out, 1).has_draft);
         assert_eq!(h.server.draft_count(), 0);
         private.store(false, Ordering::SeqCst);
@@ -2338,4 +2341,22 @@ fn reconnect_can_restore_a_draft_but_cannot_ack_the_previous_connections_commit(
     h.ack(1, "s1", 1, true);
     h.open(1, "s2", "chat");
     assert_eq!(h.server.active_session().unwrap().undelivered, ["before"]);
+}
+
+#[test]
+fn original_connection_can_ack_a_draft_restored_on_another_connection() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.client(2, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("old");
+    h.key(Key::Enter);
+    h.open(2, "s1", "chat");
+    assert_eq!(h.server.active_session().unwrap().undelivered, ["old"]);
+    let out = h.ack(1, "s1", 1, true);
+    assert!(matches!(
+        out.events.as_slice(),
+        [HostEvent::RestoredCommitAccepted { index: 0 }]
+    ));
+    assert!(h.server.active_session().unwrap().undelivered.is_empty());
 }

@@ -23,7 +23,8 @@
 //!   client and `field_id`, and come back when that field opens again.
 //!   Password fields never keep a draft.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use trimasel_conversion::{
@@ -187,6 +188,9 @@ struct Conn {
     client_name: Option<String>,
     last_seen: Instant,
     ping_sent: bool,
+    /// Each successful open owns a distinct allocation. Drafts retain that
+    /// identity even if a later connection reuses both ConnId and session_id.
+    used_session_ids: HashSet<Arc<str>>,
     recently_closed: VecDeque<String>,
 }
 
@@ -211,7 +215,7 @@ struct Pending {
 
 #[derive(Clone, Debug)]
 struct Undelivered {
-    session_id: String,
+    origin: Arc<str>,
     commit_id: u64,
     text: String,
     restored: bool,
@@ -220,9 +224,13 @@ struct Undelivered {
     refused: bool,
 }
 
-fn resolve_late_ack(undelivered: &mut Vec<Undelivered>, ack: &CommitAck) -> Option<usize> {
+fn resolve_late_ack(
+    undelivered: &mut Vec<Undelivered>,
+    origin: &Arc<str>,
+    ack: &CommitAck,
+) -> Option<usize> {
     let index = undelivered.iter().position(|u| {
-        u.session_id == ack.session_id && u.commit_id == ack.commit_id && !u.refused
+        Arc::ptr_eq(&u.origin, origin) && u.commit_id == ack.commit_id && !u.refused
     })?;
     if ack.accepted {
         undelivered.remove(index);
@@ -235,6 +243,7 @@ fn resolve_late_ack(undelivered: &mut Vec<Undelivered>, ack: &CommitAck) -> Opti
 #[derive(Debug)]
 struct Active {
     conn: ConnId,
+    origin: Arc<str>,
     info: SessionInfo,
     field: FieldText,
     /// An acknowledgement left the field contents uncertain. Hide the
@@ -394,6 +403,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 client_name: None,
                 last_seen: now,
                 ping_sent: false,
+                used_session_ids: HashSet::new(),
                 recently_closed: VecDeque::new(),
             },
         );
@@ -678,6 +688,12 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             return;
         };
 
+        if self.conns[&conn]
+            .used_session_ids
+            .contains(open.session_id.as_str())
+        {
+            return reject(out, "session_id already used on this connection".into());
+        }
         self.end_session(CloseReason::Superseded, true, out);
 
         let password = open.field_hint == FieldHint::Password;
@@ -778,8 +794,15 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             undelivered: undelivered.iter().map(|u| u.text.clone()).collect(),
         };
         let restored = !state.is_idle();
+        let origin: Arc<str> = Arc::from(open.session_id.as_str());
+        self.conns
+            .get_mut(&conn)
+            .expect("connected client")
+            .used_session_ids
+            .insert(origin.clone());
         self.active = Some(Active {
             conn,
+            origin,
             info: info.clone(),
             field,
             field_stale: false,
@@ -881,7 +904,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 && !p.text.is_empty()
             {
                 a.undelivered.push(Undelivered {
-                    session_id: ack.session_id,
+                    origin: a.origin.clone(),
                     commit_id: p.commit_id,
                     text: p.text.clone(),
                     restored: false,
@@ -901,11 +924,13 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         }
 
         // A commit of a session that already ended, kept in a draft.
-        let client = self.conns.get(&conn).and_then(|c| c.client_name.clone());
-        if let Some(client) = client {
+        if let Some(connection) = self.conns.get(&conn)
+            && let Some(client) = &connection.client_name
+            && let Some(origin) = connection.used_session_ids.get(ack.session_id.as_str())
+        {
             if let Some(a) = self.active.as_mut()
-                && a.info.client_name == client
-                && let Some(index) = resolve_late_ack(&mut a.undelivered, &ack)
+                && &a.info.client_name == client
+                && let Some(index) = resolve_late_ack(&mut a.undelivered, origin, &ack)
             {
                 if ack.accepted {
                     a.sync_undelivered();
@@ -914,8 +939,8 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 return;
             }
             let mut found: Option<DraftKey> = None;
-            for (key, draft) in self.drafts.iter_mut().filter(|(k, _)| k.0 == client) {
-                if resolve_late_ack(&mut draft.undelivered, &ack).is_some() {
+            for (key, draft) in self.drafts.iter_mut().filter(|(k, _)| &k.0 == client) {
+                if resolve_late_ack(&mut draft.undelivered, origin, &ack).is_some() {
                     found = Some(key.clone());
                     break;
                 }
@@ -1296,7 +1321,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             for p in a.pending.drain(..) {
                 if !p.private && p.mode != EditMode::ReplaceAll && !p.text.is_empty() {
                     a.undelivered.push(Undelivered {
-                        session_id: a.info.session_id.clone(),
+                        origin: a.origin.clone(),
                         commit_id: p.commit_id,
                         text: p.text,
                         restored: false,
