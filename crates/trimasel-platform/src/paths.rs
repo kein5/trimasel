@@ -88,6 +88,33 @@ fn has_parent_dir(path: &Path) -> bool {
     })
 }
 
+/// Anchor shape `(has_prefix, has_root)`: distinguishes absolute (`C:\x`),
+/// drive-relative (`C:x`), drive-root-relative (`\x`), and plain relative (`x`)
+/// paths on Windows, and matches `is_absolute()` on Unix.
+fn path_kind(path: &Path) -> (bool, bool) {
+    let mut has_prefix = false;
+    let mut has_root = false;
+    for c in path.components() {
+        match c {
+            Component::Prefix(_) => has_prefix = true,
+            Component::RootDir => has_root = true,
+            _ => break,
+        }
+    }
+    (has_prefix, has_root)
+}
+
+#[cfg(windows)]
+fn has_opaque_prefix(path: &Path) -> bool {
+    use std::path::Prefix;
+    path.components().any(|c| {
+        matches!(
+            c,
+            Component::Prefix(p) if matches!(p.kind(), Prefix::DeviceNS(_) | Prefix::Verbatim(_))
+        )
+    })
+}
+
 fn normalized_components(path: &Path) -> Vec<Component<'_>> {
     path.components()
         .filter(|c| !matches!(c, Component::CurDir))
@@ -168,6 +195,10 @@ impl StoragePaths {
             if has_parent_dir(path) {
                 return Err(refuse("a path containing `..`:", path));
             }
+            #[cfg(windows)]
+            if has_opaque_prefix(path) {
+                return Err(refuse("a path with an unsupported Windows prefix:", path));
+            }
         }
         for inner in [&self.mozc_profile, &self.overrides_file, &self.models] {
             if !path_starts_with(inner, &self.root) || path_eq(inner, &self.root) {
@@ -181,7 +212,7 @@ impl StoragePaths {
         else {
             return Err(refuse("a config path without a folder:", &self.config_file));
         };
-        if config_dir.is_absolute() != self.root.is_absolute() {
+        if path_kind(config_dir) != path_kind(&self.root) {
             return Err(refuse(
                 "a config folder whose path kind differs from TRIMASEL's root:",
                 config_dir,
@@ -366,6 +397,33 @@ mod tests {
         assert!(!paths.config_file.exists());
         assert!(base.join("config").is_dir());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn remove_user_data_deduplicates_curdir_equivalent_config_dir() {
+        let rel = PathBuf::from(format!(
+            "trimasel-nonexistent-curdir-{}",
+            std::process::id()
+        ));
+        let root_plain = rel.join("trimasel");
+        let root_curdir = Path::new(".").join(&root_plain);
+        assert!(!root_plain.exists());
+
+        // Leading CurDir on root with config_file in a non-trimasel subfolder
+        // under the same plain relative path: deduplication must recognize
+        // config_dir as inside root instead of pushing `sub` to `folders`.
+        let mut paths = StoragePaths::under(&root_curdir);
+        paths.config_file = root_plain.join("sub").join("config.json");
+        assert_eq!(paths.remove_user_data().unwrap(), Vec::<PathBuf>::new());
+
+        // Plain relative root with leading CurDir on config_file in `sub`.
+        let mut paths = StoragePaths::under(&root_plain);
+        paths.config_file = root_curdir.join("sub").join("config.json");
+        assert_eq!(paths.remove_user_data().unwrap(), Vec::<PathBuf>::new());
+
+        // Direct path_kind check on relative vs absolute paths.
+        assert_eq!(path_kind(&root_curdir), path_kind(&root_plain));
+        assert_ne!(path_kind(&root_plain), path_kind(&std::env::temp_dir()));
     }
 
     #[test]
