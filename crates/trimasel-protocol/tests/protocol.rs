@@ -1195,6 +1195,7 @@ fn refused_commits_are_kept_and_can_be_sent_again() {
                 preceding_text: String::new()
             },
             HostEvent::CommitRefused {
+                revision: h.server.active_session().unwrap().retry_revision.clone(),
                 index: 0,
                 text: "long".into()
             },
@@ -1416,6 +1417,7 @@ fn commit_ack_emits_context_updated_when_preceding_text_changes() {
                 preceding_text: "hello wo".into(),
             },
             HostEvent::CommitRefused {
+                revision: h.server.active_session().unwrap().retry_revision.clone(),
                 index: 0,
                 text: "z".into()
             },
@@ -1433,6 +1435,7 @@ fn commit_ack_emits_context_updated_when_preceding_text_changes() {
                 preceding_text: String::new()
             },
             HostEvent::CommitRefused {
+                revision: h.server.active_session().unwrap().retry_revision.clone(),
                 index: 1,
                 text: "q".into()
             },
@@ -2275,7 +2278,7 @@ fn late_ack_after_reopen_does_not_replace_the_new_field() {
     assert_eq!(old.commit_id, new.commit_id);
     assert!(matches!(
         out.events.as_slice(),
-        [HostEvent::RestoredCommitAccepted { index: 0 }]
+        [HostEvent::RestoredCommitAccepted { index: 0, .. }]
     ));
     assert_eq!(preview, "newx");
     assert!(waiting.is_empty());
@@ -2363,7 +2366,7 @@ fn original_connection_can_ack_a_draft_restored_on_another_connection() {
     let out = h.ack(1, "s1", 1, true);
     assert!(matches!(
         out.events.as_slice(),
-        [HostEvent::RestoredCommitAccepted { index: 0 }]
+        [HostEvent::RestoredCommitAccepted { index: 0, .. }]
     ));
     assert!(h.server.active_session().unwrap().undelivered.is_empty());
 }

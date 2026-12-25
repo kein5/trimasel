@@ -518,12 +518,21 @@ impl<B: VrBackend> OverlayApp<B> {
         }
         self.suspended = suspended;
 
+        let notice = self.controller.retry_notice().cloned();
         if self.visible {
             self.tick_keyboard(&input, now, dt)?;
         } else {
             self.tick_launcher(&input)?;
         }
         self.controller.poll(now, self.candidates_hovered());
+        // A release must not activate a different notice from the one pressed.
+        if notice.as_ref() != self.controller.retry_notice() {
+            for laser in &mut self.lasers {
+                if matches!(laser.locked(), Some(Target::PanelButton(_))) {
+                    laser.suspend();
+                }
+            }
+        }
         // An application opened or closed a field.
         for cmd in self.controller.take_commands() {
             self.run_command(cmd, &input)?;
@@ -1208,6 +1217,7 @@ mod tests {
             max_length: None,
             anchor_pose: None,
             preceding_text: "secret".into(),
+            retry_revision: Default::default(),
             undelivered: Vec::new(),
         }))
         .unwrap();
@@ -1231,6 +1241,7 @@ mod tests {
             max_length: None,
             anchor_pose: None,
             preceding_text: String::new(),
+            retry_revision: Default::default(),
             undelivered: Vec::new(),
         }))
         .unwrap();

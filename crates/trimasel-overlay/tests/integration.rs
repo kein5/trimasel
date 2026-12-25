@@ -1788,3 +1788,150 @@ fn reverse_refusals_keep_the_notice_and_retry_in_typing_order() {
         ("まだ送れていない文字：abc", "abc")
     );
 }
+
+fn wait_for_client_frames(client: &ProtocolClient<LocalStream>) {
+    client
+        .send(&ClientMessage::Ping(Ping { ts_ms: 123 }))
+        .unwrap();
+    assert!(matches!(
+        next_event(client),
+        ServerMessage::Pong(Ping { ts_ms: 123 })
+    ));
+}
+
+#[test]
+fn stale_notice_buttons_leave_the_current_retry_list_for_a_fresh_press() {
+    use trimasel_conversion::{Key, KeyStroke};
+    use trimasel_ui::Layout;
+    for (switch, held) in [(false, false), (true, false), (false, true)] {
+        for button in [0, 1] {
+            let mut w = Wired::with_server();
+            let client = w.connect("astarot");
+            let host = w.runtime.as_ref().unwrap().host();
+            if switch {
+                open(&client, "prior", "other", FieldHint::AsciiOnly, "");
+                assert!(host.key(KeyStroke::plain(Key::Char('a'))));
+                let prior = next_commit(&client);
+                ack(&client, &prior, false);
+                wait_for_client_frames(&client);
+                assert!(host.dismiss());
+                assert!(
+                    matches!(next_event(&client),ServerMessage::KeyboardClosed(k) if k.has_draft)
+                );
+            }
+            open(&client, "s1", "chat", FieldHint::AsciiOnly, "");
+            assert!(host.key(KeyStroke::plain(Key::Char('a'))));
+            let a = next_commit(&client);
+            if !switch {
+                assert!(host.key(KeyStroke::plain(Key::Char('b'))));
+            }
+            let b = (!switch).then(|| next_commit(&client));
+            ack(&client, &a, false);
+            w.until("notice a", |w| {
+                w.rig
+                    .app
+                    .controller()
+                    .remote_field()
+                    .is_some_and(|f| f.session_id == "s1" && f.undelivered == ["a"])
+            });
+            assert_eq!(w.panel().lines.last().unwrap(), "まだ送れていない文字：a");
+            if held {
+                w.rig.aim(Hand::Right, Target::PanelButton(button));
+                w.rig.trigger(Hand::Right, 1.0);
+            }
+            if let Some(b) = b {
+                ack(&client, &b, false);
+                wait_for_client_frames(&client);
+            } else {
+                assert!(host.dismiss());
+                assert!(
+                    matches!(next_event(&client),ServerMessage::KeyboardClosed(k) if k.has_draft)
+                );
+                open(&client, "s2", "other", FieldHint::AsciiOnly, "");
+            }
+            let expected = if switch { "a" } else { "ab" };
+            if held {
+                w.until("updated notice while held", |w| {
+                    w.rig
+                        .app
+                        .controller()
+                        .remote_field()
+                        .unwrap()
+                        .undelivered
+                        .concat()
+                        == expected
+                });
+                w.rig.trigger(Hand::Right, 0.0);
+            } else {
+                // Activate the displayed button before the next frame drains host events.
+                w.rig.app.controller_mut().activate(
+                    &Layout::standard(),
+                    Target::PanelButton(button),
+                    Instant::now(),
+                );
+            }
+            // A marker on the same host queue bounds the retry without a timeout.
+            let sent = || {
+                assert!(host.key(KeyStroke::plain(Key::Char('z'))));
+                let mut resent = String::new();
+                loop {
+                    let c = next_commit(&client);
+                    ack(&client, &c, true);
+                    if c.text == "z" {
+                        break;
+                    }
+                    resent.push_str(&c.text);
+                }
+                wait_for_client_frames(&client);
+                resent
+            };
+            assert_eq!(sent(), "", "switch={switch} held={held} button={button}");
+            w.rig.tick();
+            assert_eq!(
+                w.panel().lines.last().unwrap(),
+                &format!("まだ送れていない文字：{expected}")
+            );
+            assert_eq!(
+                w.rig.app.controller().remote_field().unwrap().session_id,
+                if switch { "s2" } else { "s1" }
+            );
+            w.click(Target::PanelButton(0));
+            assert_eq!(sent(), expected);
+            w.rig.tick();
+            assert!(w.view().panel.is_none());
+        }
+    }
+}
+
+#[test]
+fn late_acceptance_cancels_discard_and_keeps_the_remaining_notice() {
+    use trimasel_conversion::{Key, KeyStroke};
+    use trimasel_ui::Layout;
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    let host = w.runtime.as_ref().unwrap().host();
+    open(&client, "old", "chat", FieldHint::AsciiOnly, "");
+    for ch in ['a', 'b'] {
+        assert!(host.key(KeyStroke::plain(Key::Char(ch))));
+    }
+    let a = next_commit(&client);
+    let b = next_commit(&client);
+    assert!(host.dismiss());
+    assert!(matches!(next_event(&client),ServerMessage::KeyboardClosed(k) if k.has_draft));
+    open(&client, "new", "chat", FieldHint::AsciiOnly, "");
+    w.until("the restored notice", |w| w.view().panel.is_some());
+    assert_eq!(w.panel().lines.last().unwrap(), "まだ送れていない文字：ab");
+    ack(&client, &a, true);
+    wait_for_client_frames(&client);
+    w.rig.app.controller_mut().activate(
+        &Layout::standard(),
+        Target::PanelButton(1),
+        Instant::now(),
+    );
+    assert!(host.key(KeyStroke::plain(Key::Char('z'))));
+    assert_eq!(next_commit(&client).text, "z");
+    w.rig.tick();
+    assert_eq!(w.panel().lines.last().unwrap(), "まだ送れていない文字：b");
+    w.click(Target::PanelButton(0));
+    assert_eq!(next_commit(&client).text, b.text);
+}
