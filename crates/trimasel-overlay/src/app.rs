@@ -230,7 +230,6 @@ impl<B: VrBackend> OverlayApp<B> {
         };
         let launcher_image = app.launcher_image();
         upload(&mut app.backend, app.launcher, &launcher_image)?;
-        app.render_if_changed()?;
         app.open()?;
         Ok(app)
     }
@@ -323,10 +322,10 @@ impl<B: VrBackend> OverlayApp<B> {
         if self.visible {
             return Ok(());
         }
-        self.visible = true;
         self.controller.on_open();
-        // Position the overlay before showing it so it never flashes at its
-        // pre-close pose (design Section 3.2).
+        // Update the pose and texture before showing the overlay so it never
+        // flashes its pre-close position, hover, menu, or previous context
+        // (design Sections 3.2 and 5.4).
         let frame = self.last_frame;
         self.placement.on_open(&frame, &self.settings.placement);
         for l in &mut self.lasers {
@@ -336,8 +335,10 @@ impl<B: VrBackend> OverlayApp<B> {
         }
         let pose = self.placement.pose();
         self.apply_placement(pose)?;
+        self.render_if_changed()?;
         self.backend.set_visible(self.launcher, false)?;
         self.backend.set_visible(self.keyboard, true)?;
+        self.visible = true;
         Ok(())
     }
 
@@ -1092,35 +1093,16 @@ mod tests {
 
     #[test]
     fn reopening_uploads_fresh_texture_before_showing_keyboard() {
-        use trimasel_platform::{IpcListener, IpcStream, TransportError};
+        use trimasel_conversion::{ConversionState, Preedit, PreeditSegment, SegmentStyle};
+        use trimasel_platform::{IpcListener, TransportError};
+        use trimasel_protocol::local::LocalStream;
         use trimasel_protocol::message::FieldHint;
         use trimasel_protocol::{HostEvent, ProtocolServer, ServerConfig, SessionInfo};
 
         #[derive(Debug)]
-        struct ClosedStream;
-        impl std::io::Read for ClosedStream {
-            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-                Ok(0)
-            }
-        }
-        impl std::io::Write for ClosedStream {
-            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        impl IpcStream for ClosedStream {
-            fn try_clone(&self) -> std::io::Result<Self> {
-                Ok(Self)
-            }
-            fn shutdown(&self) {}
-        }
-        #[derive(Debug)]
         struct ClosedListener;
         impl IpcListener for ClosedListener {
-            type Stream = ClosedStream;
+            type Stream = LocalStream;
             fn endpoint(&self) -> &str {
                 "closed"
             }
@@ -1170,6 +1152,7 @@ mod tests {
         app.backend_mut().ops.clear();
         app.backend_mut().inner.set_trigger(Hand::Right, 1.0);
         step(&mut app);
+        app.backend_mut().inner.set_trigger(Hand::Right, 0.0);
         assert!(app.is_visible());
         assert!(app.shown_view().unwrap().panel.is_none());
         assert_eq!(app.shown_view().unwrap().hover, [None, None]);
@@ -1186,11 +1169,13 @@ mod tests {
         assert!(app.shown_view().unwrap().panel.is_none());
         assert_texture_before_show(&app.backend().ops, kb);
 
-        // Reopening when nothing changed skips uploading a duplicate texture.
+        // Reopening when nothing changed shows the overlay without uploading a
+        // duplicate texture.
         step(&mut app);
         app.close().unwrap();
         app.backend_mut().ops.clear();
         app.open().unwrap();
+        assert!(app.backend().ops.contains(&BackendOp::Visible(kb, true)));
         assert!(
             !app.backend().ops.contains(&BackendOp::Texture(kb)),
             "unchanged reopen should not re-upload texture: {:?}",
@@ -1231,6 +1216,40 @@ mod tests {
         assert!(app.is_visible());
         assert!(app.shown_view().unwrap().private);
         assert_eq!(app.shown_view().unwrap().preview.context, "");
+        assert_texture_before_show(&app.backend().ops, kb);
+
+        // Reopening a remote field with a restored draft runs controller.on_open()
+        // before rendering, so the draft-kept indicator is in the single upload.
+        app.close().unwrap();
+        step(&mut app);
+        tx.send(HostEvent::Opened(SessionInfo {
+            session_id: "s-draft".into(),
+            field_id: "chat".into(),
+            client_name: "astarot".into(),
+            field_hint: FieldHint::Chat,
+            purpose: None,
+            max_length: None,
+            anchor_pose: None,
+            preceding_text: String::new(),
+            undelivered: Vec::new(),
+        }))
+        .unwrap();
+        tx.send(HostEvent::State(ConversionState {
+            preedit: Preedit {
+                segments: vec![PreeditSegment {
+                    text: "きょう".into(),
+                    reading: None,
+                    style: SegmentStyle::Underline,
+                }],
+                cursor: 3,
+            },
+            ..ConversionState::default()
+        }))
+        .unwrap();
+        app.backend_mut().ops.clear();
+        step(&mut app);
+        assert!(app.is_visible());
+        assert!(app.shown_view().unwrap().draft_kept);
         assert_texture_before_show(&app.backend().ops, kb);
         runtime.stop();
     }
