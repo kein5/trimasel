@@ -1253,4 +1253,41 @@ mod tests {
         );
         assert_eq!(state, ConversionState::default());
     }
+
+    #[test]
+    fn reset_degrades_without_mid_call_restart() {
+        let sw = Switch::default();
+        *sw.allow_start.lock().unwrap() = true;
+        let clock = sw.clock.clone();
+        let mut engine = ResilientEngine::with_clock(
+            Box::new(FakePrimary {
+                sw: sw.clone(),
+                next: 0,
+                contexts: HashMap::new(),
+            }),
+            RestartPolicy {
+                backoff: vec![Duration::ZERO],
+            },
+            clock,
+        );
+        engine.start().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "前", "後").unwrap();
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 1);
+
+        // Primary goes down before reset; with zero backoff the second half
+        // (ResetContext) must not restart primary onto a fresh session.
+        *sw.up.lock().unwrap() = false;
+        let state = engine.reset(s).unwrap();
+        assert!(!engine.is_primary_active());
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 1);
+        assert!(sw.actions.lock().unwrap().is_empty());
+        assert_eq!(state, ConversionState::default());
+
+        // The next call restarts primary cleanly without replaying cleared context.
+        let out = engine.send_key(s, 'a'.into()).unwrap();
+        assert!(engine.is_primary_active());
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 2);
+        assert_eq!(out.committed.as_deref(), Some("jp:Char('a')"));
+    }
 }
