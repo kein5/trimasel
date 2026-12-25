@@ -88,9 +88,20 @@ impl PartialEq for RetryRevision {
     }
 }
 
+/// One opening of a field, independent of client-supplied IDs and retry changes.
+#[derive(Clone, Debug, Default, Eq)]
+pub struct FieldOpening(Arc<()>);
+
+impl PartialEq for FieldOpening {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// What the keyboard overlay needs to show for the open field.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionInfo {
+    pub opening: FieldOpening,
     pub session_id: String,
     pub field_id: String,
     pub client_name: String,
@@ -805,6 +816,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             }
         }
         let info = SessionInfo {
+            opening: FieldOpening::default(),
             session_id: open.session_id.clone(),
             field_id: open.field_id,
             client_name,

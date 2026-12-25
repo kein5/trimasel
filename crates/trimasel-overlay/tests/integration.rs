@@ -1935,3 +1935,69 @@ fn late_acceptance_cancels_discard_and_keeps_the_remaining_notice() {
     w.click(Target::PanelButton(0));
     assert_eq!(next_commit(&client).text, b.text);
 }
+
+#[test]
+fn a_key_pressed_in_another_field_requires_a_fresh_press() {
+    for another_client in [false, true] {
+        for update_while_held in [false, true] {
+            for backspace in [false, true] {
+                let mut w = Wired::with_server();
+                if another_client {
+                    w.rig.app.close().unwrap();
+                }
+                let first = w.connect("astarot");
+                open(&first, "s1", "chat", FieldHint::AsciiOnly, "left");
+                w.until("first field", |w| {
+                    w.rig.app.controller().remote_field().is_some()
+                });
+                let key = if backspace {
+                    w.rig.kind(KeyKind::Backspace)
+                } else {
+                    w.rig.key('a')
+                };
+                w.rig.aim(Hand::Right, key);
+                w.rig.trigger(Hand::Right, 1.0);
+
+                // A new connection can reuse both identifiers.
+                let other = another_client.then(|| w.connect("other"));
+                let dest = other.as_ref().unwrap_or(&first);
+                if !another_client {
+                    assert!(w.runtime.as_ref().unwrap().host().dismiss());
+                    assert!(matches!(
+                        next_event(&first),
+                        ServerMessage::KeyboardClosed(_)
+                    ));
+                }
+                open(
+                    dest,
+                    if another_client { "s1" } else { "s2" },
+                    "chat",
+                    FieldHint::AsciiOnly,
+                    "xyz",
+                );
+                wait_for_client_frames(dest);
+                let updated = |w: &Wired| {
+                    w.rig
+                        .app
+                        .controller()
+                        .remote_field()
+                        .is_some_and(|f| f.preceding_text == "xyz")
+                };
+                if update_while_held {
+                    w.until("new field while held", updated);
+                }
+                w.rig.trigger(Hand::Right, 0.0);
+                w.until("new field after release", updated);
+
+                // A different key bounds the old release on the same queue.
+                w.rig.click(Hand::Right, w.rig.key('z'));
+                let marker = next_commit(dest);
+                assert_eq!(marker.text, "z");
+                ack(dest, &marker, true);
+                wait_for_client_frames(dest);
+                w.rig.click(Hand::Right, key);
+                assert_eq!(next_commit(dest).text, if backspace { "xyz" } else { "a" });
+            }
+        }
+    }
+}

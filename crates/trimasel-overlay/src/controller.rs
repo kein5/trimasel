@@ -658,9 +658,11 @@ impl KeyboardController {
     /// server keeps that field's draft.
     pub fn on_close(&mut self) {
         if let Some(remote) = &self.remote
-            && remote.session.is_some()
+            && let Some(session) = &remote.session
         {
-            remote.handle.dismiss();
+            remote
+                .handle
+                .send_for_field(&session.info.opening, HostCommand::Dismiss);
         }
         self.menu.close();
         self.draft_kept = self.has_draft();
@@ -892,11 +894,14 @@ impl KeyboardController {
 
     /// The handle of the protocol server while an application's field is
     /// open. Keys then go there instead of the local session.
-    fn remote_input(&mut self, now: Instant) -> Option<HostHandle> {
+    fn remote_input(
+        &mut self,
+        now: Instant,
+    ) -> Option<(&HostHandle, &trimasel_protocol::server::FieldOpening)> {
         let remote = self.remote.as_mut()?;
         let session = remote.session.as_mut()?;
         session.answer_due = Some(now + REMOTE_ANSWER);
-        Some(remote.handle.clone())
+        Some((&remote.handle, &session.info.opening))
     }
 
     fn schedule_async(&mut self, now: Instant) {
@@ -907,8 +912,8 @@ impl KeyboardController {
     }
 
     fn send_key(&mut self, key: KeyStroke, now: Instant) {
-        if let Some(handle) = self.remote_input(now) {
-            handle.key(key);
+        if let Some((handle, opening)) = self.remote_input(now) {
+            handle.send_for_field(opening, HostCommand::Key(key));
             return;
         }
         let result = self
@@ -918,8 +923,8 @@ impl KeyboardController {
     }
 
     fn send_action(&mut self, action: EngineAction, now: Instant) {
-        if let Some(handle) = self.remote_input(now) {
-            handle.action(action);
+        if let Some((handle, opening)) = self.remote_input(now) {
+            handle.send_for_field(opening, HostCommand::Action(action));
             return;
         }
         let result = self
@@ -1125,10 +1130,10 @@ impl KeyboardController {
                         }
                     }
                     KeyKind::Clear => {
-                        if let Some(handle) = self.remote_input(now) {
+                        if let Some((handle, opening)) = self.remote_input(now) {
                             // Discards the composition and the texts the
                             // application refused; the field stays open.
-                            handle.clear();
+                            handle.send_for_field(opening, HostCommand::Clear);
                             if let Some(s) = self.remote.as_mut().and_then(|r| r.session.as_mut()) {
                                 s.info.undelivered.clear();
                             }
@@ -1678,6 +1683,7 @@ mod tests {
             max_length: None,
             anchor_pose: None,
             preceding_text: "hello".into(),
+            opening: Default::default(),
             retry_revision: Default::default(),
             undelivered: Vec::new(),
         }))

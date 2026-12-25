@@ -18,7 +18,7 @@ use trimasel_platform::{IpcListener, IpcStream, TransportError};
 
 use crate::frame::{FrameError, FrameReader, write_frame};
 use crate::message::WireMessage;
-use crate::server::{ConnId, HostEvent, Output, ProtocolServer, RetryRevision};
+use crate::server::{ConnId, FieldOpening, HostEvent, Output, ProtocolServer, RetryRevision};
 
 /// Frames queued for one client before it counts as stuck.
 const OUTBOX: usize = 256;
@@ -50,7 +50,7 @@ enum Event {
     Accepted(ConnId, Connection),
     Frame(ConnId, Result<String, FrameError>),
     Closed(ConnId),
-    Host(HostCommand),
+    Host(Option<FieldOpening>, HostCommand),
     Shutdown,
 }
 
@@ -87,7 +87,7 @@ impl std::fmt::Debug for Event {
             Self::Accepted(id, _) => write!(f, "Accepted({id})"),
             Self::Frame(id, _) => write!(f, "Frame({id})"),
             Self::Closed(id) => write!(f, "Closed({id})"),
-            Self::Host(c) => write!(f, "Host({c:?})"),
+            Self::Host(_, c) => write!(f, "Host({c:?})"),
             Self::Shutdown => f.write_str("Shutdown"),
         }
     }
@@ -95,7 +95,14 @@ impl std::fmt::Debug for Event {
 
 impl HostHandle {
     pub fn send(&self, command: HostCommand) -> bool {
-        self.tx.send(Event::Host(command)).is_ok()
+        self.tx.send(Event::Host(None, command)).is_ok()
+    }
+
+    /// Drop the command if the displayed field closes before processing.
+    pub fn send_for_field(&self, opening: &FieldOpening, command: HostCommand) -> bool {
+        self.tx
+            .send(Event::Host(Some(opening.clone()), command))
+            .is_ok()
     }
 
     pub fn key(&self, key: KeyStroke) -> bool {
@@ -320,9 +327,15 @@ impl Links {
 
 fn host_command<E: ConversionEngine>(
     server: &mut ProtocolServer<E>,
+    opening: Option<FieldOpening>,
     command: HostCommand,
 ) -> Output {
     let session = server.active_session();
+    if let Some(expected) = opening
+        && session.is_none_or(|s| s.opening != expected)
+    {
+        return Output::default();
+    }
     let had_retries = session.is_some_and(|s| !s.undelivered.is_empty());
     if let HostCommand::AnswerNotice { revision, .. } = &command
         && session.is_none_or(|s| &s.retry_revision != revision)
@@ -390,7 +403,7 @@ fn core_loop<E: ConversionEngine>(
                 links.abort(id);
                 server.disconnect(id)
             }
-            Some(Event::Host(command)) => host_command(&mut server, command),
+            Some(Event::Host(opening, command)) => host_command(&mut server, opening, command),
             Some(Event::Shutdown) => {
                 let out = server.shutdown();
                 apply(&mut server, &mut links, out, &events);

@@ -424,7 +424,8 @@ impl<B: VrBackend> OverlayApp<B> {
                 }
             }
             AppCommand::Hide => {
-                if self.shown_for_remote {
+                // A replacement field may already be open in the same frame.
+                if self.shown_for_remote && self.controller.remote_field().is_none() {
                     self.close()?;
                     self.place_launcher(input)?;
                 }
@@ -518,6 +519,7 @@ impl<B: VrBackend> OverlayApp<B> {
         }
         self.suspended = suspended;
 
+        let opening = self.controller.remote_field().map(|f| f.opening.clone());
         let notice = self.controller.retry_notice().cloned();
         if self.visible {
             self.tick_keyboard(&input, now, dt)?;
@@ -525,12 +527,13 @@ impl<B: VrBackend> OverlayApp<B> {
             self.tick_launcher(&input)?;
         }
         self.controller.poll(now, self.candidates_hovered());
-        // A release must not activate a different notice from the one pressed.
-        if notice.as_ref() != self.controller.retry_notice() {
-            for laser in &mut self.lasers {
-                if matches!(laser.locked(), Some(Target::PanelButton(_))) {
-                    laser.suspend();
-                }
+        let field_changed = opening.as_ref() != self.controller.remote_field().map(|f| &f.opening);
+        let notice_changed = notice.as_ref() != self.controller.retry_notice();
+        for laser in &mut self.lasers {
+            if let Some(target) = laser.locked()
+                && (field_changed || (notice_changed && matches!(target, Target::PanelButton(_))))
+            {
+                laser.suspend();
             }
         }
         // An application opened or closed a field.
@@ -1217,6 +1220,7 @@ mod tests {
             max_length: None,
             anchor_pose: None,
             preceding_text: "secret".into(),
+            opening: Default::default(),
             retry_revision: Default::default(),
             undelivered: Vec::new(),
         }))
@@ -1241,6 +1245,7 @@ mod tests {
             max_length: None,
             anchor_pose: None,
             preceding_text: String::new(),
+            opening: Default::default(),
             retry_revision: Default::default(),
             undelivered: Vec::new(),
         }))
