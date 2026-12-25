@@ -94,25 +94,27 @@ fn parse_port(port: &str) -> Option<u16> {
 }
 
 /// Splits an absolute `https://` URL. Returns `None` for other schemes,
-/// URLs with user information, an empty host, or an invalid port.
+/// control characters or whitespace, user information, malformed hosts, or
+/// an invalid port.
 pub fn parse_https_url(url: &str) -> Option<HttpsUrl<'_>> {
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
     let scheme_end = url.find("://")?;
     if !url[..scheme_end].eq_ignore_ascii_case("https") {
         return None;
     }
     let rest = &url[scheme_end + 3..];
     let rest = rest.split('#').next().unwrap_or_default();
-    if rest.contains('\0') {
-        return None;
-    }
     let authority_end = rest.find(['/', '?']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(authority_end);
-    if authority.is_empty() || authority.contains('@') {
+    if authority.is_empty() || authority.contains(['@', '\\']) {
         return None;
     }
     let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
         let close = v6.find(']')?;
         let host = &v6[..close];
+        host.parse::<std::net::Ipv6Addr>().ok()?;
         let after = &v6[close + 1..];
         let port = match after.strip_prefix(':') {
             Some(p) => parse_port(p)?,
@@ -121,10 +123,14 @@ pub fn parse_https_url(url: &str) -> Option<HttpsUrl<'_>> {
         };
         (host, port)
     } else {
-        match authority.rsplit_once(':') {
+        let (host, port) = match authority.rsplit_once(':') {
             Some((h, p)) => (h, parse_port(p)?),
             None => (authority, 443),
+        };
+        if host.contains([':', '[', ']']) {
+            return None;
         }
+        (host, port)
     };
     if host.is_empty() || port == 0 {
         return None;
@@ -227,6 +233,50 @@ mod tests {
         }
         let url = parse_https_url("https://example.org/a%00b").unwrap();
         assert_eq!(url.path_and_query, "/a%00b");
+    }
+
+    #[test]
+    fn rejects_control_chars_whitespace_and_malformed_authorities() {
+        for url in [
+            " https://example.org/a",
+            "https://example.org/a ",
+            "https://example.org/a\r\nX-Injected: 1",
+            "https://example.org/a\nb",
+            "https://example.org/a\rb",
+            "https://example.org/a\tb",
+            "https://example.org/a\x7fb",
+            "https://example.org/a b",
+            "https://ex ample.org/a",
+            "https://example.org/a#frag\n",
+            "https://example.org/a#frag\0",
+            "https://user@example.org/a",
+            "https://evil.example\\trusted.example/a",
+            "https://example.org\\a",
+            "https://a:b:443/a",
+            "https://::1/a",
+            "https://a[b/a",
+            "https://a[b]/a",
+            "https://example.org]/a",
+            "https://[]/a",
+            "https://[example.org]/a",
+            "https://[::1::2]/a",
+            "https://[::1]x/a",
+            "https://[::1]:/a",
+        ] {
+            assert_eq!(parse_https_url(url), None, "{url:?}");
+        }
+        let v6_default = parse_https_url("https://[::1]/a").unwrap();
+        assert_eq!(
+            (v6_default.host, v6_default.port, v6_default.path_and_query),
+            ("::1", 443, "/a")
+        );
+        let v6 = parse_https_url("https://[2001:db8::1]:8443/a").unwrap();
+        assert_eq!(
+            (v6.host, v6.port, v6.path_and_query),
+            ("2001:db8::1", 8443, "/a")
+        );
+        let encoded = parse_https_url("https://example.org/a%20b%0d%0a").unwrap();
+        assert_eq!(encoded.path_and_query, "/a%20b%0d%0a");
     }
 
     #[test]
