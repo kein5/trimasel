@@ -24,7 +24,11 @@ fn engine() -> (Engine, FakeEngine) {
 }
 
 /// Types `text` key by key and returns the committed text and last state.
-fn type_keys(e: &mut Engine, s: SessionHandle, text: &str) -> (String, ConversionState) {
+fn type_keys(
+    e: &mut impl ConversionEngine,
+    s: SessionHandle,
+    text: &str,
+) -> (String, ConversionState) {
     let mut committed = String::new();
     let mut last = ConversionState::default();
     for ch in text.chars() {
@@ -1489,5 +1493,41 @@ fn word_language_tracks_field_hints_and_failed_discards_without_clobbering_other
             Some(TokenLanguage::English),
             "{op}"
         );
+    }
+}
+
+#[test]
+fn async_fallback_clears_only_the_polled_sessions_word_language() {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    use trimasel_conversion::{ResilientEngine, RestartPolicy, SharedEngine};
+
+    for switch_session in [true, false] {
+        let mut primary = FakeEngine::default();
+        primary.async_delay = Some(Duration::ZERO);
+        let resilient =
+            ResilientEngine::new(Box::new(primary.clone()), RestartPolicy { backoff: vec![] });
+        let mut e = ModelessEngine::new(
+            SharedEngine::new(Box::new(resilient)),
+            OverrideStore::in_memory(),
+        );
+        e.start().unwrap();
+        let a = e.create_session().unwrap();
+        type_keys(&mut e, a, "kyou");
+        assert_eq!(e.control().word_language(), Some(TokenLanguage::Japanese));
+        if switch_session {
+            let b = e.create_session().unwrap();
+            type_keys(&mut e, b, "hello");
+            assert_eq!(e.control().word_language(), Some(TokenLanguage::English));
+        }
+
+        primary.up.store(false, Ordering::SeqCst);
+        let state = e.poll_async(a).unwrap().unwrap();
+        assert_eq!(state.committed.as_deref(), Some("kyou"));
+        assert_eq!(
+            e.control().word_language(),
+            switch_session.then_some(TokenLanguage::English)
+        );
+        assert_eq!(e.poll_async(a).unwrap(), None);
     }
 }
