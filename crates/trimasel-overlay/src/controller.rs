@@ -1727,7 +1727,7 @@ mod tests {
                         cursor: 3,
                     },
                     consumed: true,
-                    async_pending: true,
+                    async_pending: !self.queued.is_empty(),
                     ..ConversionState::default()
                 })
             }
@@ -1742,7 +1742,10 @@ mod tests {
                 (!self.queued.is_empty()).then_some(Duration::ZERO)
             }
             fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
-                Ok(self.queued.pop_front())
+                Ok(self.queued.pop_front().map(|mut state| {
+                    state.async_pending = !self.queued.is_empty();
+                    state
+                }))
             }
             fn clear_user_history(&mut self) -> EngineResult<()> {
                 Ok(())
@@ -1769,7 +1772,6 @@ mod tests {
                 cursor: 2,
             },
             consumed: true,
-            async_pending: true,
             ..ConversionState::default()
         };
         let commit = ConversionState {
