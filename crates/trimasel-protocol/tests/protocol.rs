@@ -943,6 +943,7 @@ fn older_text_cannot_reenable_deletion_after_a_newer_refusal() {
             updated_cursor_pos: None,
         }),
     );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
     assert!(commits(&h.key(Key::Backspace)).is_empty());
 }
 
@@ -1189,9 +1190,14 @@ fn refused_commits_are_kept_and_can_be_sent_again() {
     assert!(out.messages.is_empty());
     assert_eq!(
         out.events,
-        vec![HostEvent::CommitRefused {
-            text: "long".into()
-        }]
+        vec![
+            HostEvent::ContextUpdated {
+                preceding_text: String::new()
+            },
+            HostEvent::CommitRefused {
+                text: "long".into()
+            },
+        ]
     );
     assert_eq!(h.server.active_session().unwrap().undelivered, vec!["long"]);
 
@@ -1274,6 +1280,47 @@ fn commit_events_carry_the_field_text_before_the_cursor() {
 }
 
 #[test]
+fn retry_keeps_preview_hidden_until_a_fresh_field_report() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("a");
+    h.key(Key::Enter);
+    h.ack(1, "s1", 1, false);
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+
+    let retry = h.server.resend_undelivered();
+    assert_eq!(commits(&retry)[0].text, "a");
+    assert!(matches!(retry.events.as_slice(),
+        [HostEvent::Committed { preceding_text, .. }] if preceding_text.is_empty()
+    ));
+    assert!(h.ack(1, "s1", 2, true).events.is_empty());
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+
+    h.type_text("b");
+    let out = h.key(Key::Enter);
+    assert!(out.events.iter().any(|event| matches!(event,
+        HostEvent::Committed { preceding_text, .. } if preceding_text.is_empty()
+    )));
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 3,
+            accepted: true,
+            updated_text: Some("ab".into()),
+            updated_cursor_pos: Some(2),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![HostEvent::ContextUpdated {
+            preceding_text: "ab".into()
+        }]
+    );
+}
+
+#[test]
 fn commit_ack_emits_context_updated_when_preceding_text_changes() {
     let mut h = Harness::new();
     h.client(1, "astarot");
@@ -1339,13 +1386,18 @@ fn commit_ack_emits_context_updated_when_preceding_text_changes() {
         ]
     );
 
-    // Refused ack without `updated_text` emits only CommitRefused.
+    // A refusal without a snapshot hides the obsolete preview before showing the notice.
     h.type_text("q");
     h.key(Key::Enter); // commit 4
     let out = h.ack(1, "s1", 4, false);
     assert_eq!(
         out.events,
-        vec![HostEvent::CommitRefused { text: "q".into() }]
+        vec![
+            HostEvent::ContextUpdated {
+                preceding_text: String::new()
+            },
+            HostEvent::CommitRefused { text: "q".into() },
+        ]
     );
 
     // Two pending InsertAtCursor commits: acking the first replays the second
