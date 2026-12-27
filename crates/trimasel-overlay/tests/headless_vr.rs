@@ -871,6 +871,52 @@ fn dashboard_open_releases_presses_without_firing() {
 }
 
 #[test]
+fn dashboard_stops_backspace_and_rearms_each_hand_independently() {
+    for deleting in Hand::ALL {
+        let typing = deleting.other();
+        let mut rig = Rig::new();
+        let backspace = rig.kind(KeyKind::Backspace);
+        let letter = rig.key('k');
+        rig.aim(deleting, backspace);
+        rig.aim(typing, letter);
+        rig.trigger(typing, 1.0);
+        rig.trigger(deleting, 1.0);
+        rig.run_ms(650);
+        let sent = rig.sink();
+        assert!(sent.len() >= 2, "Backspace was repeating");
+        assert_eq!(
+            rig.app.shown_view().unwrap().pressed[typing.index()],
+            Some(letter)
+        );
+
+        // The dashboard reports both triggers up while they are still held.
+        rig.backend().frame.dashboard_visible = true;
+        for hand in Hand::ALL {
+            rig.backend().set_trigger(hand, 0.0);
+        }
+        rig.ticks(2);
+        assert_eq!(rig.app.shown_view().unwrap().pressed, [None, None]);
+        rig.backend().frame.dashboard_visible = false;
+        rig.backend().set_trigger(deleting, 1.0);
+        rig.trigger(typing, 1.0);
+        rig.run_ms(650);
+        rig.trigger(typing, 0.0);
+        assert_eq!(rig.typed(), "");
+        assert_eq!(rig.sink(), sent);
+
+        // Only the typing hand has released. The other must not erase its draft.
+        rig.click(typing, letter);
+        rig.run_ms(650);
+        rig.trigger(deleting, 0.0);
+        assert_eq!(rig.preedit(), "k");
+        assert_eq!(rig.sink(), sent);
+        rig.click(deleting, backspace);
+        assert_eq!(rig.preedit(), "");
+        assert_eq!(rig.sink(), sent);
+    }
+}
+
+#[test]
 fn a_held_trigger_must_be_released_after_reconnecting() {
     let mut rig = Rig::new();
     let hand = Hand::Right;
