@@ -3,7 +3,8 @@
 
 mod common;
 
-use std::io::BufRead;
+#[path = "common/crash.rs"]
+mod crash;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -88,21 +89,8 @@ fn no_orphans_after_host_crash() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let mut pids = Vec::new();
-    for line in std::io::BufReader::new(stdout).lines() {
-        let line = line.unwrap();
-        // libtest may print "test helper_host_process ... " on the same line.
-        if let Some(list) = line.split_once("PIDS=").map(|(_, l)| l.trim()) {
-            pids = list.split(',').map(|p| p.parse::<u32>().unwrap()).collect();
-            break;
-        }
-    }
-    assert!(!pids.is_empty(), "helper did not report its job members");
+    let pids = crash::crash_host(&mut child, Duration::from_secs(90)).unwrap();
     eprintln!("job members of the crashed host: {pids:?}");
-    // Simulated crash of the host (TerminateProcess, no cleanup code runs).
-    child.kill().unwrap();
-    child.wait().unwrap();
     let left = common::wait_gone(&pids, Duration::from_secs(5));
     assert!(left.is_empty(), "orphans after host crash: {left:?}");
 }
