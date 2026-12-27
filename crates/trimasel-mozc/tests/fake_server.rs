@@ -25,7 +25,7 @@ const SERVER_PID: u32 = 4242;
 
 #[derive(Debug, Default)]
 struct FakeSupervisor {
-    running: bool,
+    members: Arc<Mutex<Vec<u32>>>,
     deny_profile: bool,
 }
 
@@ -41,22 +41,22 @@ impl ProcessSupervisor for FakeSupervisor {
 
     fn launch(&mut self, _: &LaunchSpec) -> Result<Launched, SupervisorError> {
         assert!(!self.deny_profile, "launch after profile setup failed");
-        self.running = true;
+        *self.members.lock().unwrap() = vec![SERVER_PID];
         Ok(Launched {
             main_pid: SERVER_PID,
         })
     }
     fn main_pid(&self) -> Option<u32> {
-        self.running.then_some(SERVER_PID)
+        self.is_main_alive().then_some(SERVER_PID)
     }
     fn is_main_alive(&self) -> bool {
-        self.running
+        self.members.lock().unwrap().contains(&SERVER_PID)
     }
     fn member_pids(&self) -> Vec<u32> {
-        self.main_pid().into_iter().collect()
+        self.members.lock().unwrap().clone()
     }
     fn shutdown(&mut self) {
-        self.running = false;
+        self.members.lock().unwrap().clear();
     }
 }
 
@@ -803,6 +803,37 @@ fn startup_ping_respects_the_endpoint_timeout() {
             assert!(timeout <= limit);
         }
         assert_eq!(engine.health(), EngineHealth::Ready);
+    }
+}
+
+#[test]
+fn server_exit_leaves_helpers_for_stop_or_drop_to_reap() {
+    for explicit_stop in [true, false] {
+        let supervisor = FakeSupervisor::default();
+        let members = supervisor.members.clone();
+        let config = MozcBackendConfig::new(
+            EngineFlavor::Mozkey,
+            "bundle".into(),
+            profile_dir(if explicit_stop {
+                "stop-helpers"
+            } else {
+                "drop-helpers"
+            }),
+        );
+        let mut engine = MozcIpcBackend::new(config, supervisor, FakeTransport::default());
+        engine.start().unwrap();
+        // The server exits while its scorer and llama-server are still alive.
+        *members.lock().unwrap() = vec![4243, 4244];
+        assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));
+        assert_eq!(engine.supervised_pids(), [4243, 4244]);
+        if explicit_stop {
+            engine.stop();
+            assert!(engine.supervised_pids().is_empty());
+            assert!(engine.endpoint().is_none());
+            assert_eq!(engine.health(), EngineHealth::Stopped);
+        }
+        drop(engine);
+        assert!(members.lock().unwrap().is_empty());
     }
 }
 
