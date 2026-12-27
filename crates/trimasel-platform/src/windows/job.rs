@@ -9,11 +9,9 @@
 //! `CREATE_BREAKAWAY_FROM_JOB` only when the parent job allows breakaway,
 //! which this job does not (V3 report, section 3).
 
-use std::io::Read;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
 
 use windows_sys::Win32::Foundation::{HANDLE, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -213,20 +211,9 @@ impl ProcessSupervisor for JobObjectSupervisor {
         let main_pid = match spec.mode {
             LaunchMode::Direct => child.id(),
             LaunchMode::Launcher => {
-                let mut stdout = child.stdout.take().expect("stdout is piped");
-                let (tx, rx) = mpsc::channel();
-                std::thread::spawn(move || {
-                    let mut text = String::new();
-                    let r = stdout.read_to_string(&mut text).map(|_| text);
-                    let _ = tx.send(r);
-                });
-                let text = match rx.recv_timeout(spec.launch_timeout) {
-                    Ok(Ok(text)) => text,
-                    Ok(Err(e)) => return Err(SupervisorError::Launcher(e.to_string())),
-                    Err(_) => return Err(SupervisorError::Timeout),
-                };
-                let status = child
-                    .wait()
+                let output = crate::process::wait_for_launcher(child, spec.launch_timeout)?;
+                let status = output.status;
+                let text = String::from_utf8(output.stdout)
                     .map_err(|e| SupervisorError::Launcher(e.to_string()))?;
                 if !status.success() {
                     return Err(SupervisorError::Launcher(format!(
