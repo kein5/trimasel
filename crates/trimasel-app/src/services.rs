@@ -831,6 +831,49 @@ mod tests {
         ));
     }
 
+    fn read_consent_pages(app: &AppServices, language: UiLanguage, accept: bool) {
+        use trimasel_conversion::AsciiFallbackEngine;
+        use trimasel_overlay::{EngineHost, KeyboardController, RecordingSink};
+        use trimasel_ui::{Layout, Target};
+
+        let layout = Layout::standard();
+        let mut keyboard = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        keyboard.set_services(Box::new(app.clone()));
+        keyboard.configure(language, &layout);
+        let mut press = |target| {
+            keyboard.activate(&layout, target, Instant::now());
+            keyboard.view().panel.unwrap()
+        };
+        let menu = press(Target::Menu);
+        let mut panel = press(Target::MenuItem(2));
+        let consent = app.model_consent(language);
+        let mut visible = String::new();
+        assert!(panel.buttons[4].enabled);
+        while panel.buttons[4].enabled {
+            assert!(!panel.buttons[0].enabled);
+            assert_eq!(press(Target::PanelButton(0)), panel);
+            visible.push_str(&panel.lines.concat());
+            let next = press(Target::PanelButton(4));
+            assert_ne!(next.note, panel.note);
+            panel = next;
+        }
+        visible.push_str(&panel.lines.concat());
+        // Wrapping can move spaces and line breaks, but must preserve every other character.
+        let compact = |s: &str| s.split_whitespace().collect::<String>();
+        assert_eq!(compact(&visible), compact(&consent.body));
+        assert!(panel.buttons[0].enabled);
+        if accept {
+            press(Target::PanelButton(0));
+        } else {
+            assert_eq!(press(Target::PanelButton(2)), menu);
+            assert!(!press(Target::MenuItem(2)).buttons[0].enabled);
+            assert_eq!(press(Target::PanelButton(2)), menu);
+        }
+    }
+
     fn check_packaged_consent(
         body: impl FnOnce() -> Vec<u8>,
     ) -> (AppServices, StoragePaths, Arc<AtomicU32>) {
@@ -889,6 +932,9 @@ mod tests {
                 assert!(consent.body.contains(required));
             }
             assert!(notice.replace("\r\n", "\n").contains(attribution));
+            read_consent_pages(&app, language, false);
+            app.wait_idle();
+            assert_eq!(requests.load(Ordering::SeqCst), 0);
         }
         assert_eq!(requests.load(Ordering::SeqCst), 0);
         (app, paths, requests)
@@ -916,7 +962,7 @@ mod tests {
             std::fs::read(file).expect("read TRIMASEL_TEST_GGUF")
         });
         let languages = [UiLanguage::English, UiLanguage::Japanese];
-        app.accept_model_download();
+        read_consent_pages(&app, UiLanguage::Japanese, true);
         app.wait_idle();
         assert_eq!(app.model_status(), ModelStatus::Ready { active: false });
         let model = app.check_at_startup().expect("verified at restart");
