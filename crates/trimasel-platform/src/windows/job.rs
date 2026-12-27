@@ -362,25 +362,38 @@ mod tests {
 
     #[test]
     fn env_prefix_removal_and_set() {
-        // Safe in this test process: no other test reads this variable.
-        // SAFETY: test-only; set before spawning and not read concurrently.
-        unsafe { std::env::set_var("LLAMA_TRIMASEL_TEST", "1") };
-        let mut sup = JobObjectSupervisor::new();
-        let out = std::env::temp_dir().join(format!("trimasel-env-{}.txt", std::process::id()));
-        let mut spec = LaunchSpec::new(cmd_exe(), LaunchMode::Direct);
-        // cmd.exe does not understand Rust's `\"` argument escaping, so the
-        // path is passed unquoted (the temp folder has no spaces here).
-        spec.args = vec!["/c".into(), format!("set>{}", out.display()).into()];
-        spec.env_remove_prefixes = vec!["llama_".into()];
-        spec.env_set = vec![("TRIMASEL_TEST_SET".into(), "yes".into())];
-        sup.launch(&spec).unwrap();
-        let t0 = Instant::now();
-        while sup.is_main_alive() && t0.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let text = std::fs::read_to_string(&out).unwrap();
-        let _ = std::fs::remove_file(&out);
-        assert!(!text.contains("LLAMA_TRIMASEL_TEST"));
-        assert!(text.contains("TRIMASEL_TEST_SET=yes"));
+        // Set inherited values only in a separate test process. Never dump
+        // the caller's environment to a file or change it for parallel tests.
+        const STAGE: &str = "TRIMASEL_TEST_ENV_STAGE";
+        let exe = std::env::current_exe().unwrap();
+        let mut command = match std::env::var(STAGE).as_deref() {
+            Ok("probe") => {
+                assert!(std::env::var_os("LLAMA_TRIMASEL_TEST").is_none());
+                assert_eq!(std::env::var("MOZC_ZENZ_THREADS").unwrap(), "2");
+                assert_eq!(std::env::var("LLAMAKEEP").unwrap(), "keep");
+                return;
+            }
+            Ok("seed") => {
+                let mut spec = LaunchSpec::new(exe, LaunchMode::Direct);
+                spec.env_remove_prefixes = vec!["llama_".into(), "mozc_zenz_".into()];
+                spec.env_set = vec![("MOZC_ZENZ_THREADS".into(), "2".into())];
+                let mut probe = JobObjectSupervisor::build_command(&spec);
+                // Run the prepared command without suspending it for job assignment.
+                probe.creation_flags(CREATE_NO_WINDOW).env(STAGE, "probe");
+                probe.stdout(Stdio::piped()).stderr(Stdio::piped());
+                probe
+            }
+            _ => {
+                let mut seed = Command::new(exe);
+                seed.env(STAGE, "seed")
+                    .env("Llama_Trimasel_Test", "inherited")
+                    .env("MOZC_ZENZ_THREADS", "99")
+                    .env("LLAMAKEEP", "keep");
+                seed
+            }
+        };
+        let output = command.arg("env_prefix_removal_and_set").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
     }
 }
