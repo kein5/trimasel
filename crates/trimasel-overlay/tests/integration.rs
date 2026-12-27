@@ -679,6 +679,41 @@ fn the_word_key_switches_both_ways_and_the_choice_is_learned() {
 }
 
 #[test]
+fn partial_resend_cancels_the_other_hands_stale_notice_button() {
+    for simultaneous in [true, false] {
+        for button in [0, 1] {
+            let mut w = Wired::new();
+            *w.mode.lock().unwrap() = SinkMode::BlockAfter(1);
+            w.type_keys("kyouha \n");
+            assert_eq!(w.sent(), "今");
+            assert_eq!(w.rig.app.controller().undelivered(), "日は");
+            let retry = Target::PanelButton(0);
+            let held = Target::PanelButton(button);
+            w.rig.aim(Hand::Right, held);
+            w.rig.trigger(Hand::Right, 1.0);
+            w.rig.aim(Hand::Left, retry);
+            w.rig.trigger(Hand::Left, 1.0);
+            *w.mode.lock().unwrap() = SinkMode::BlockAfter(1);
+            w.rig.backend().set_trigger(Hand::Left, 0.0);
+            if !simultaneous {
+                w.rig.tick();
+                *w.mode.lock().unwrap() = SinkMode::Deliver;
+            }
+            w.rig.trigger(Hand::Right, 0.0);
+            assert_eq!(w.sent(), "今日");
+            assert_eq!(w.view().preview.context, "今日");
+            assert_eq!(w.rig.app.controller().undelivered(), "は");
+            assert_eq!(w.panel().lines.last().unwrap(), "まだ送れていない文字：は");
+
+            *w.mode.lock().unwrap() = SinkMode::Deliver;
+            w.click(held);
+            assert!(w.view().panel.is_none());
+            assert_eq!(w.sent(), if button == 0 { "今日は" } else { "今日" });
+        }
+    }
+}
+
+#[test]
 fn text_the_window_refuses_is_kept_and_can_be_sent_again() {
     let mut w = Wired::new();
     *w.mode.lock().unwrap() = SinkMode::Block;

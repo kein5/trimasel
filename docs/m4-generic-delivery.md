@@ -50,6 +50,7 @@ This package does not contain:
 - If insertion stops after a key-down, the emitter retries just its key-up once. An accepted release counts toward `inserted`. If it completes the input, delivery succeeds. Otherwise only complete characters count toward `delivered_bytes`, including both UTF-16 units of a supplementary character.
 - `os_code` is `GetLastError` after the short count. Microsoft Learn states that `SendInput` fails when UIPI blocks it, but that neither the return value nor `GetLastError` identifies UIPI as the cause. How Windows reports a window that runs as administrator is not verified yet; the compatibility matrix records it (Section 6).
 - The overlay shows a notice for a `Blocked` result since 2026-12-09 (design Section 3.9). `EmitterSink` keeps the text after `delivered_bytes`, and the notice offers to send it again or to drop it. A blocked control key is not kept: the notice says the key was not sent, and the user presses it again. Not verified on Windows: the notice has run only against a scripted `TextEmitter`, because a Windows PC with SteamVR was not available.
+- If one hand resends part of the text while the other holds a notice button, the keyboard cancels the held action. Review the remaining text and press again.
 
 ## 4. What the emitter never does
 
@@ -153,6 +154,7 @@ No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinn
 - 押下直後に送出が止まると、対応する解放だけを一度再送します。受理された解放は `inserted` に加えます。これで全件がそろえば送出成功です。未送出分がある場合は、全イベントがそろった文字だけを `delivered_bytes` に含めます。補助平面の文字は UTF-16 の2単位がそろう必要があります。
 - `os_code` は件数が足りなかった直後の `GetLastError` です。Microsoft Learn には、UIPI に遮断されると `SendInput` は失敗するが、戻り値でも `GetLastError` でも原因が UIPI だとは分からない、とあります。管理者として動くウィンドウに対して Windows が実際にどう報告するかは未検証で、互換性検証表（6節）で記録します。
 - 2026-12-09 以降、オーバーレイは `Blocked` のときに通知を表示します（設計書 3.9節）。`EmitterSink` が `delivered_bytes` より後ろの文字を保持し、通知で送り直すか捨てるかを選べます。遮断された制御キーは保持しません。通知はキーを送れなかったことを伝え、利用者がもう一度押します。Windows では未検証です。SteamVR が動く Windows の PC がなかったため、通知は台本どおりに動く `TextEmitter` でしか動かしていません。
+- 片手で通知のボタンを押している間に、もう一方の手で再送して一部の文字が届くと、押していた操作は取り消されます。残りの文字を確認してから押し直してください。
 
 ## 4. 送出部が行わないこと
 

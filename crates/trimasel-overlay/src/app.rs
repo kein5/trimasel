@@ -521,14 +521,18 @@ impl<B: VrBackend> OverlayApp<B> {
 
         let opening = self.controller.remote_field().map(|f| f.opening.clone());
         let notice = self.controller.retry_notice().cloned();
+        // A generic retry can only shorten the waiting suffix. Compare its
+        // length without copying potentially private text.
+        let waiting_bytes = self.controller.undelivered().len();
         if self.visible {
-            self.tick_keyboard(&input, now, dt)?;
+            self.tick_keyboard(&input, now, dt, waiting_bytes)?;
         } else {
             self.tick_launcher(&input)?;
         }
         self.controller.poll(now, self.candidates_hovered());
         let field_changed = opening.as_ref() != self.controller.remote_field().map(|f| &f.opening);
-        let notice_changed = notice.as_ref() != self.controller.retry_notice();
+        let notice_changed = notice.as_ref() != self.controller.retry_notice()
+            || waiting_bytes != self.controller.undelivered().len();
         for laser in &mut self.lasers {
             if let Some(target) = laser.locked()
                 && (field_changed
@@ -566,7 +570,13 @@ impl<B: VrBackend> OverlayApp<B> {
         Ok(TickOutcome::Continue)
     }
 
-    fn tick_keyboard(&mut self, input: &FrameInput, now: Instant, dt: f32) -> Result<(), VrError> {
+    fn tick_keyboard(
+        &mut self,
+        input: &FrameInput,
+        now: Instant,
+        dt: f32,
+        waiting_bytes: usize,
+    ) -> Result<(), VrError> {
         let pose = self.placement.update(input, dt, &self.settings.placement);
         self.apply_placement(pose)?;
         let ctx = self
@@ -630,7 +640,12 @@ impl<B: VrBackend> OverlayApp<B> {
                             self.haptic(hand, us, amp);
                         }
                         LaserEvent::Activate(t) => {
-                            // The other hand may have changed the list earlier in this frame.
+                            // The other hand may have changed the notice or list earlier in this frame.
+                            if matches!(t, Target::PanelButton(_))
+                                && waiting_bytes != self.controller.undelivered().len()
+                            {
+                                continue;
+                            }
                             if self
                                 .controller
                                 .candidate_changed(t, self.last_view.as_ref())
