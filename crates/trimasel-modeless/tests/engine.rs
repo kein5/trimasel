@@ -356,6 +356,43 @@ fn stopping_releases_active_and_unused_sessions_across_restart() {
 }
 
 #[test]
+fn saved_override_survives_private_input_but_not_explicit_erasure() {
+    let path = fake::temp_dir("override-restart").join("overrides.json");
+    let reopen = || ModelessEngine::new(FakeEngine::default(), OverrideStore::open(&path).unwrap());
+
+    {
+        let mut e = reopen();
+        let s = e.create_session().unwrap();
+        assert_eq!(type_keys(&mut e, s, "make").1.preedit.text(), "まけ");
+        e.send_action(s, EngineAction::TransliterateHalfAscii)
+            .unwrap();
+        let state = e.send_key(s, KeyStroke::plain(Key::Enter)).unwrap();
+        assert_eq!(state.committed.as_deref(), Some("make"));
+    }
+
+    let saved = std::fs::read(&path).unwrap();
+    {
+        let mut e = reopen();
+        e.control().set_private(true);
+        let s = e.create_session().unwrap();
+        assert_eq!(type_keys(&mut e, s, "make himitu ").0, "make himitu ");
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+
+    {
+        let mut e = reopen();
+        let s = e.create_session().unwrap();
+        assert_eq!(type_keys(&mut e, s, "make").1.preedit.text(), "make");
+        e.delete_session(s).unwrap();
+        e.clear_user_history().unwrap();
+    }
+
+    let mut e = reopen();
+    let s = e.create_session().unwrap();
+    assert_eq!(type_keys(&mut e, s, "make").1.preedit.text(), "まけ");
+}
+
+#[test]
 fn clearing_learning_deletes_the_store_and_the_engine_history() {
     let dir = fake::temp_dir("engine-clear");
     let path = dir.join("overrides.json");
