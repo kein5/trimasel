@@ -18,10 +18,19 @@ fn distinguish_absent_empty_changed_and_unreadable_profiles() {
     fs::create_dir(&sub).unwrap();
     let file = sub.join("marker");
     fs::write(&file, b"before").unwrap();
-    let before = snapshot(&root).unwrap();
-    assert_eq!(snapshot(&root).unwrap(), before);
+    // Windows can report the parent directory's new timestamp on a later
+    // read. Compare the marker itself so directory changes cannot mask a
+    // missed write or make an unchanged file appear different.
+    let marker = Path::new("nested").join("marker");
+    let before = snapshot(&root).unwrap().unwrap();
+    assert_eq!(before.len(), 2);
+    assert!(before.contains_key(Path::new("nested")));
+    assert_eq!(before[&marker].0, 6);
+    let unchanged = snapshot(&root).unwrap().unwrap();
+    assert_eq!(unchanged[&marker], before[&marker]);
     fs::write(&file, b"new size").unwrap();
-    assert_ne!(snapshot(&root).unwrap(), before);
+    let after = snapshot(&root).unwrap().unwrap();
+    assert_eq!(after[&marker].0, 8);
     // A regular file cannot be enumerated, even by a privileged test runner.
     assert!(snapshot(&file).is_err());
     #[cfg(unix)]
