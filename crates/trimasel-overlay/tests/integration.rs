@@ -2234,3 +2234,37 @@ fn review_choices_from_both_hands_apply_only_to_the_visible_message() {
         assert!(w.view().panel.is_none());
     }
 }
+
+#[test]
+fn opposite_hand_reopens_conversion_without_picking_a_candidate() {
+    let mut w = Wired::new();
+    w.type_keys("hello ame ");
+    let draft = w.preedit();
+    let choices = w.candidates();
+    let index = choices.iter().position(|s| s == "飴").unwrap();
+    assert_eq!(w.sent(), "hello ");
+    w.rig.click(Hand::Left, Target::Close);
+    assert!(!w.rig.app.is_visible());
+    w.rig.tick();
+
+    let launcher = w.rig.app.launcher_overlay();
+    let pose = w.rig.backend().overlay(launcher).pose.unwrap();
+    w.rig.backend().frame.controllers[Hand::Right.index()].aim = Some(
+        trimasel_vr::Pose::translation(pose.position() + pose.z_axis() * 0.3),
+    );
+    assert!(w.rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+    w.rig.trigger(Hand::Right, 0.0);
+    w.rig.trigger(Hand::Right, 1.0);
+    assert!(w.rig.app.is_visible());
+
+    // The launcher pull ends over a real candidate. Only a new pull can choose it.
+    w.rig.aim(Hand::Right, Target::Candidate(index));
+    w.rig.trigger(Hand::Right, 0.0);
+    assert!(w.view().draft_kept);
+    assert_eq!(w.preedit(), draft);
+    assert_eq!(w.candidates(), choices);
+    assert_eq!(w.sent(), "hello ");
+    w.rig.click(Hand::Right, Target::Candidate(index));
+    assert_eq!(w.sent(), "hello 飴");
+    assert!(w.preedit().is_empty());
+}
