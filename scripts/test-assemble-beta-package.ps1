@@ -137,6 +137,13 @@ function Base-Args([string]$OutName, [string]$Bundle, [string]$Repo = $cleanRepo
 }
 
 foreach ($doc in 'LICENSE', 'NOTICE.md', 'docs/user-guide.md') {
+    Invoke-Case "rejects invalid UTF-8 in $doc" {
+        $id = "encoding-" + $doc.Replace('/', '-')
+        $repo = New-Repo "repo-$id" $clean
+        $path = Join-Path $repo $doc
+        [IO.File]::WriteAllBytes($path, [IO.File]::ReadAllBytes($path) + [byte]0xff)
+        Assert-Refused (Base-Args "out-$id" (New-Bundle "bundle-$id") $repo) 'Invalid UTF-8'
+    }
     Invoke-Case "rejects an empty $doc" {
         $id = $doc.Replace('/', '-')
         $repo = New-Repo "repo-$id" $clean
