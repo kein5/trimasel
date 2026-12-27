@@ -975,6 +975,63 @@ fn startup_ignores_stale_endpoint_records_before_contacting_the_server() {
 }
 
 #[test]
+fn a_server_switch_during_typing_keeps_keys_local_until_restart() {
+    use trimasel_conversion::{ResilientEngine, RestartPolicy};
+
+    let (primary, transport) = backend("switch-while-typing");
+    let mut engine = ResilientEngine::new(Box::new(primary), RestartPolicy { backoff: vec![] });
+    engine.start().unwrap();
+    let session = engine.create_session().unwrap();
+    let prepare = |id, text| {
+        transport.reply(Output {
+            id: Some(id),
+            ..Default::default()
+        });
+        transport.reply(Output::default()); // Turn on the IME.
+        transport.reply(committed(text));
+    };
+    let type_key = |engine: &mut ResilientEngine, key: char| {
+        engine
+            .send_key(session, key.into())
+            .unwrap()
+            .committed
+            .unwrap()
+    };
+    prepare(91, "あ");
+    assert_eq!(type_key(&mut engine, 'a'), "あ");
+    transport.take();
+
+    // The transport refuses the request before writing to the new owner.
+    transport
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(TransportError::WrongServer {
+            expected: SERVER_PID,
+            actual: SERVER_PID + 1,
+        }));
+    assert_eq!(type_key(&mut engine, 'b'), "b");
+    assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));
+    let attempts = transport.take();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].r#type(), CommandType::SendKey);
+    assert_eq!(type_key(&mut engine, 'c'), "c");
+    assert!(transport.take().is_empty());
+
+    engine.restart_now().unwrap();
+    prepare(92, "え");
+    assert_eq!(type_key(&mut engine, 'e'), "え");
+    let keys: Vec<_> = transport
+        .take()
+        .into_iter()
+        .filter(|i| i.r#type() == CommandType::SendKey)
+        .collect();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].id, Some(92));
+    assert_eq!(keys[0].key.as_ref().unwrap().key_code(), 'e' as u32);
+}
+
+#[test]
 fn wrong_server_stops_startup_before_config_or_text_is_sent() {
     let (mut engine, transport) = backend("collision");
     transport
