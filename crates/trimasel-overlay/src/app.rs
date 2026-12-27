@@ -556,9 +556,11 @@ impl<B: VrBackend> OverlayApp<B> {
         for hand in Hand::ALL {
             let c = input.controller(hand);
             let i = hand.index();
-            self.prev_grip[i] = suspended || !c.connected || c.grip;
+            // A neutral sample without a pose does not establish a release.
+            let untracked = !c.connected || c.aim.is_none();
+            self.prev_grip[i] = suspended || untracked || c.grip;
             self.prev_trigger[i] = !launcher_visible
-                || !c.connected
+                || untracked
                 || !c.trigger.is_finite()
                 || c.trigger >= self.settings.laser.press_threshold
                 || (self.prev_trigger[i] && c.trigger > self.settings.laser.release_threshold);
@@ -610,7 +612,7 @@ impl<B: VrBackend> OverlayApp<B> {
                     None
                 }
             };
-            if !sample.connected {
+            if !sample.connected || sample.aim.is_none() {
                 self.lasers[i].suspend();
             } else if !self.suspended && !dragging {
                 let layout = &self.layout;
