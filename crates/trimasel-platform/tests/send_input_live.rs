@@ -124,26 +124,68 @@ impl Drop for TestWindow {
 /// Dispatches this thread's messages until `done` holds or `limit` passes.
 fn pump(limit: Duration, done: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + limit;
-    loop {
-        // SAFETY: MSG is plain data; PeekMessageW fills it before use.
-        let mut msg: MSG = unsafe { std::mem::zeroed() };
-        // SAFETY: `msg` is writable; a null window reads every message of
-        // this thread.
-        while unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
-            // SAFETY: `msg` was filled by PeekMessageW.
-            unsafe {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
+    pump_until(|| Instant::now() >= deadline, dispatch_one, done)
+}
+
+fn dispatch_one() -> bool {
+    // SAFETY: MSG is plain data; PeekMessageW fills it before use.
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    // SAFETY: msg is writable. A null window reads this thread's messages.
+    if unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } == 0 {
+        return false;
+    }
+    // SAFETY: PeekMessageW supplied the message.
+    unsafe {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    true
+}
+
+fn pump_until(
+    expired: impl Fn() -> bool,
+    mut dispatch: impl FnMut() -> bool,
+    done: impl Fn() -> bool,
+) -> bool {
+    // Keep checking the deadline even when the queue never empties.
+    while !expired() {
+        if dispatch() {
+            continue;
         }
         if done() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
+            return !expired();
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+    false
+}
+
+#[test]
+fn a_busy_queue_cannot_extend_the_input_deadline() {
+    let remaining = std::cell::Cell::new(3u32);
+    assert!(!pump_until(
+        || remaining.get() == 0,
+        || {
+            remaining.set(remaining.get().checked_sub(1).expect("past deadline"));
+            true
+        },
+        || panic!("queue is still busy"),
+    ));
+    assert_eq!(remaining.get(), 0);
+}
+
+#[test]
+fn input_must_match_before_the_deadline() {
+    let expired = std::cell::Cell::new(false);
+    assert!(pump_until(|| false, || false, || true));
+    assert!(!pump_until(
+        || expired.get(),
+        || false,
+        || {
+            expired.set(true);
+            true
+        },
+    ));
 }
 
 // A zero result can mean the window station denies clipboard access.
@@ -280,12 +322,16 @@ fn types_text_and_editing_keys_into_the_focused_window() {
         }
         .unwrap_or_else(|e| panic!("step {i}: {e}"));
         let range = (*caret, *caret);
-        pump(Duration::from_secs(2), || {
+        let matched = pump(Duration::from_secs(2), || {
             assert!(has_input(), "step {i}: lost focus while waiting for input");
             window_text(window.hwnd) == *expected && selection(window.hwnd) == range
         });
         assert_eq!(window_text(window.hwnd), *expected, "step {i}");
         assert_eq!(selection(window.hwnd), range, "step {i}: selection");
+        assert!(
+            matched,
+            "step {i}: text and selection did not match in time"
+        );
     }
 
     assert!(has_input(), "the emitter must not move focus");
