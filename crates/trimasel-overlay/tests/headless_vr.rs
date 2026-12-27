@@ -261,6 +261,36 @@ fn cancelling_backspace_repeat_preserves_the_other_hands_press() {
 }
 
 #[test]
+fn backspace_repeat_needs_a_tracked_release_after_aim_loss() {
+    for hand in Hand::ALL {
+        let mut rig = Rig::new();
+        let delete = rig.kind(KeyKind::Backspace);
+        rig.aim(hand, delete);
+        rig.trigger(hand, 1.0);
+        rig.run_ms(650);
+        let sent = rig.sink();
+        assert!(sent.len() >= 2);
+
+        // A zero sample without a pose is not a release.
+        let aim = rig.backend().frame.controllers[hand.index()]
+            .aim
+            .take()
+            .unwrap();
+        rig.trigger(hand, 0.0);
+        rig.backend().frame.controllers[hand.index()].aim = Some(aim);
+        rig.trigger(hand, 1.0);
+        rig.run_ms(650);
+        rig.trigger(hand, 0.0);
+        assert_eq!(rig.sink(), sent, "held trigger resumed deletion");
+
+        rig.click(hand, delete);
+        let mut expected = sent;
+        expected.push(SinkEvent::Key(Key::Backspace.into()));
+        assert_eq!(rig.sink(), expected);
+    }
+}
+
+#[test]
 fn stalled_frame_caps_backspace_and_discards_missed_repeats() {
     let mut rig = Rig::new();
     let bs = rig.kind(KeyKind::Backspace);
