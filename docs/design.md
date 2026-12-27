@@ -399,6 +399,8 @@ Based on [koyasi777/mozkey](https://github.com/koyasi777/mozkey) documentation, 
 
 ### 5.4 Learning data location and privacy
 
+The [upstream validation build](../tools/upstream-mozc/README.md) uses a separate `profile/mozc-upstream` directory. It never imports the Mozkey profile. Removing all data covers both directories.
+
 - **Dedicated storage root**: all mutable conversion and preference data lives under a TRIMASEL-owned directory (for example `%LOCALAPPDATA%\trimasel\`):
   - `profile\mozc\`: isolated Mozc/Mozkey user profile (user history DB, user dictionary, Mozc config).
   - `profile\overrides.json`: TRIMASEL's local Japanese/English override preferences (JSON with `"format": "trimasel-overrides"`, version 1; at most 2,000 entries; written atomically). An entry is written only when the user commits a word in a language they chose themselves, and holds the word, the chosen language, a count, and a change order, with no time stamps ([m3-modeless-romaji.md](m3-modeless-romaji.md) Section 4).
@@ -411,6 +413,8 @@ Based on [koyasi777/mozkey](https://github.com/koyasi777/mozkey) documentation, 
   - **User control**: "Clear learning history" is the item `変換の学習を消す` in the keyboard's menu ([Section 3.9](#39-menu-private-typing-and-delivery-notices)). It removes both Mozc's learning data (`CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION`, [Section 4.4](#44-engine-boundary-keeping-upstream-mozc-swappable)) and TRIMASEL's override store. It takes two presses in the menu: the item opens a confirmation screen, and `消す` (delete) on that screen removes the data.
 
 ## 6. Licence ledger
+
+The validation server uses [Mozc 3.35.6354](https://github.com/google/mozc/blob/0136c35782536cb43d710575c311cd4185982738/LICENSE) (2026-10-27) under the Mozc and dictionary terms below. Audit the linked libraries before packaging.
 
 Fetch [pstack skills](agent-tools.md) separately for development. The Windows package excludes them.
 
@@ -1129,6 +1133,8 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
 
 ### 5.4 学習データの保存場所とプライバシー
 
+[上流版の検証用ビルド](../tools/upstream-mozc/README.md)には専用の`profile/mozc-upstream`を使います。Mozkeyの履歴は取り込みません。全データの削除は両方が対象です。
+
 - **専用保存先**: 可変データと設定はすべてTRIMASEL専用ディレクトリ（例: `%LOCALAPPDATA%\trimasel\`）へ隔離します。
   - `profile\mozc\`: 隔離したMozc／Mozkeyユーザープロファイル（変換学習DB、ユーザー辞書、Mozc設定）。
   - `profile\overrides.json`: TRIMASELの日英切替学習データ（JSON形式、`"format": "trimasel-overrides"`、版1。最大2,000件で、一時ファイルを書いてから置き換える方式で保存します）。利用者が自分で選んだ言語で語を確定したときだけ書き込み、語、選んだ言語、回数、変更順を保存します。日時は保存しません（[m3-modeless-romaji.md](m3-modeless-romaji.md) 4節）。
@@ -1141,6 +1147,8 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
   - **利用者による消去**: 「学習履歴を消去」は、キーボードのメニューにある項目`変換の学習を消す`です（[3.9節](#39-メニュープライベート入力送出の通知)）。Mozcの学習データ（`CLEAR_USER_HISTORY`と`CLEAR_USER_PREDICTION`。[4.4節](#44-エンジン境界上流mozcへの差し替え可能性の確保)）とTRIMASELの切替学習ストアをまとめて消去します。メニューでの操作は2回です。項目を押すと確認の画面が開き、その画面の`消す`を押すと消去します。
 
 ## 6. ライセンス台帳
+
+検証用サーバーは[Mozc 3.35.6354](https://github.com/google/mozc/blob/0136c35782536cb43d710575c311cd4185982738/LICENSE)（2026-10-27）を使います。以下のMozcと辞書の条件に従い、配布前にリンク対象を監査します。
 
 開発に使う[pstackのスキル](agent-tools.md)は別途取得します。Windows配布物には含めません。
 

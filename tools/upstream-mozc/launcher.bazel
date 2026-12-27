@@ -1,0 +1,8 @@
+mozc_cc_binary(
+    name = "trimasel_mozc_launcher",
+    srcs = ["trimasel_launcher.cc"],
+    deps = [
+        "//base/win32:wide_char",
+        "//base/win32:win_sandbox",
+    ],
+)
