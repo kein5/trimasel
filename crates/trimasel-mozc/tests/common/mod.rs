@@ -9,7 +9,7 @@
 //! - `TRIMASEL_TEST_UPSTREAM_MOZC_DIR`: upstream `google/mozc` bundle with
 //!   the isolation patch (D14 switch test).
 //!
-//! When a variable is not set, the test prints `SKIPPED` and returns.
+//! Run the bundle tests with `--ignored`. Missing fixtures fail the selected test.
 //! Only one TRIMASEL conversion server can run per Windows user, so every
 //! test takes [`serial`] first.
 
@@ -28,30 +28,25 @@ pub fn serial() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn bundle(var: &str) -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var_os(var)?);
+fn bundle(var: &str) -> PathBuf {
+    let path = std::env::var_os(var)
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| panic!("set {var} to the bundle folder"));
+    let dir = PathBuf::from(path);
     assert!(
         dir.join("mozc_server.exe").is_file(),
         "{var}={} has no mozc_server.exe",
         dir.display()
     );
-    Some(dir)
+    dir
 }
 
-pub fn mozkey_bundle() -> Option<PathBuf> {
-    let b = bundle("TRIMASEL_TEST_MOZKEY_DIR");
-    if b.is_none() {
-        eprintln!("SKIPPED: TRIMASEL_TEST_MOZKEY_DIR is not set");
-    }
-    b
+pub fn mozkey_bundle() -> PathBuf {
+    bundle("TRIMASEL_TEST_MOZKEY_DIR")
 }
 
-pub fn upstream_bundle() -> Option<PathBuf> {
-    let b = bundle("TRIMASEL_TEST_UPSTREAM_MOZC_DIR");
-    if b.is_none() {
-        eprintln!("SKIPPED: TRIMASEL_TEST_UPSTREAM_MOZC_DIR is not set");
-    }
-    b
+pub fn upstream_bundle() -> PathBuf {
+    bundle("TRIMASEL_TEST_UPSTREAM_MOZC_DIR")
 }
 
 /// A fresh profile folder under `%LOCALAPPDATA%\trimasel-test\<name>`,

@@ -96,11 +96,10 @@ pub fn exercise(e: &mut dyn ConversionEngine) {
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn mozkey_conversion_flow() {
     let _g = common::serial();
-    let Some(dir) = common::mozkey_bundle() else {
-        return;
-    };
+    let dir = common::mozkey_bundle();
     let profile = common::TestProfile::new("flow");
     let mut engine = common::backend(EngineFlavor::Mozkey, dir, &profile);
     engine.start().expect("start");
@@ -132,17 +131,16 @@ fn zenz_commit(e: &mut dyn ConversionEngine, preceding: &str, romaji: &str) -> S
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR and a verified Zenz model"]
 fn mozkey_zenz_uses_preceding_text() {
     let _g = common::serial();
-    let Some(dir) = common::mozkey_bundle() else {
-        return;
-    };
+    let dir = common::mozkey_bundle();
     let profile = common::TestProfile::new("zenz");
     let mut cfg = common::config(EngineFlavor::Mozkey, dir, &profile);
-    if cfg.zenz_model.is_none() {
-        eprintln!("SKIPPED: supply TRIMASEL_TEST_GGUF or a local test model");
-        return;
-    }
+    assert!(
+        cfg.zenz_model.is_some(),
+        "supply TRIMASEL_TEST_GGUF or a local test model"
+    );
     cfg.zenz = ZenzSettings {
         enabled: true,
         ..cfg.zenz
@@ -175,11 +173,10 @@ fn mozkey_zenz_uses_preceding_text() {
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_UPSTREAM_MOZC_DIR"]
 fn upstream_mozc_switch_needs_no_caller_change() {
     let _g = common::serial();
-    let Some(upstream) = common::upstream_bundle() else {
-        return;
-    };
+    let upstream = common::upstream_bundle();
     let profile = common::TestProfile::new("upstream");
     // Only the configuration differs; `exercise` is the same caller code
     // used for Mozkey.

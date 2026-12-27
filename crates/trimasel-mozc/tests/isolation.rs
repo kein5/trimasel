@@ -70,11 +70,10 @@ fn registry_key_exists(key: &str) -> bool {
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn desktop_ime_profiles_and_pipes_are_untouched() {
     let _g = common::serial();
-    let Some(dir) = common::mozkey_bundle() else {
-        return;
-    };
+    let dir = common::mozkey_bundle();
     let dirs = desktop_mozc_dirs();
     let before: Vec<_> = dirs.iter().map(|d| snapshot(d)).collect();
     let mozc_reg = r"HKCU\Software\Mozc Project";
@@ -224,11 +223,10 @@ fn is_local_only(e: &Endpoint) -> bool {
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn conversion_makes_no_outbound_connections() {
     let _g = common::serial();
-    let Some(dir) = common::mozkey_bundle() else {
-        return;
-    };
+    let dir = common::mozkey_bundle();
     let watched: Arc<Mutex<Vec<u32>>> = Arc::default();
     let seen: Arc<Mutex<Vec<Endpoint>>> = Arc::default();
     let stop = Arc::new(AtomicBool::new(false));
