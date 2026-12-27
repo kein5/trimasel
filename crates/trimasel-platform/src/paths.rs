@@ -23,6 +23,11 @@ pub struct StoragePaths {
 }
 
 impl StoragePaths {
+    /// Keep the upstream server away from existing Mozkey rankings.
+    pub fn upstream_profile(&self) -> PathBuf {
+        self.root.join("profile").join("mozc-upstream")
+    }
+
     /// Layout under an explicit root (used by tests and portable setups).
     pub fn under(root: impl AsRef<Path>) -> Self {
         let root = root.as_ref().to_path_buf();
@@ -263,6 +268,11 @@ mod tests {
         let base = scratch("remove");
         let paths = StoragePaths::under(base.join("trimasel"));
         std::fs::create_dir_all(&paths.mozc_profile).unwrap();
+        let upstream = paths.upstream_profile();
+        assert_eq!(upstream, paths.root.join("profile/mozc-upstream"));
+        std::fs::create_dir_all(&upstream).unwrap();
+        std::fs::write(upstream.join("user_history.db"), b"new").unwrap();
+        assert!(!paths.mozc_profile.join("user_history.db").exists());
         std::fs::create_dir_all(&paths.models).unwrap();
         std::fs::write(paths.mozc_profile.join("user_history.db"), b"x").unwrap();
         std::fs::write(paths.models.join("model.gguf"), b"x").unwrap();

@@ -97,7 +97,12 @@ fn make_engine(
     } else {
         EngineFlavor::UpstreamMozc
     };
-    let mut config = MozcBackendConfig::new(flavor, bundle.dir, paths.mozc_profile.clone());
+    let profile = if flavor == EngineFlavor::UpstreamMozc {
+        paths.upstream_profile()
+    } else {
+        paths.mozc_profile.clone()
+    };
+    let mut config = MozcBackendConfig::new(flavor, bundle.dir, profile);
     config.zenz.history = preferences.history;
     if bundle.zenz_capable {
         // Zenz is on only with a model whose size and SHA-256 match. No
