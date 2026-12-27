@@ -682,6 +682,24 @@ impl KeyboardController {
             .is_some_and(|list| !list.candidates.is_empty())
     }
 
+    /// Compare the visible text, not the engine's pending order or transient IDs.
+    pub(crate) fn candidate_changed(
+        &self,
+        target: Target,
+        previous: Option<&KeyboardView>,
+    ) -> bool {
+        let (Target::Candidate(i) | Target::GridCell(i)) = target else {
+            return false;
+        };
+        let Some(view) = previous else {
+            return true;
+        };
+        let before = view.candidates.get(i);
+        let after = self.shown.as_ref().and_then(|list| list.candidates.get(i));
+        view.grid_open != self.grid_open
+            || !matches!((before, after), (Some(a), Some(b)) if a.text == b.text)
+    }
+
     fn refresh_shown_candidates(&mut self) {
         self.shown = self.state.candidates.clone();
         self.frozen_since = None;

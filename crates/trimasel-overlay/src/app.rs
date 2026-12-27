@@ -531,7 +531,11 @@ impl<B: VrBackend> OverlayApp<B> {
         let notice_changed = notice.as_ref() != self.controller.retry_notice();
         for laser in &mut self.lasers {
             if let Some(target) = laser.locked()
-                && (field_changed || (notice_changed && matches!(target, Target::PanelButton(_))))
+                && (field_changed
+                    || (notice_changed && matches!(target, Target::PanelButton(_)))
+                    || self
+                        .controller
+                        .candidate_changed(target, self.last_view.as_ref()))
             {
                 laser.suspend();
             }
@@ -626,6 +630,13 @@ impl<B: VrBackend> OverlayApp<B> {
                             self.haptic(hand, us, amp);
                         }
                         LaserEvent::Activate(t) => {
+                            // The other hand may have changed the list earlier in this frame.
+                            if self
+                                .controller
+                                .candidate_changed(t, self.last_view.as_ref())
+                            {
+                                continue;
+                            }
                             if let Some(cmd) = self.controller.activate(&self.layout, t, now) {
                                 commands.push(cmd);
                             }
