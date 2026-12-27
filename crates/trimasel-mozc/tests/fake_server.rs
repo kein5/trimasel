@@ -1458,6 +1458,40 @@ mod local_ranking {
     }
 
     #[test]
+    fn scorer_timeout_keeps_the_original_commit_and_allows_the_next_word() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        // Replace the shell so cancelling the scorer also stops the sleeper.
+        let (mut e, t, h) = start_script("timeout", "exec sleep 30");
+        let mut reply = converted();
+        reply.candidate_window = Some(window(0));
+        t.reply(reply);
+        let mut original = e.send_action(h, EngineAction::Convert).unwrap();
+        assert!(original.async_pending);
+        t.take();
+
+        let started = std::time::Instant::now();
+        assert!(e.poll_async(h).unwrap().is_none());
+        let result = e.settle_async(h, Duration::from_secs(10)).unwrap().unwrap();
+        assert!(started.elapsed() >= Duration::from_secs(5));
+        original.async_pending = false;
+        assert_eq!(result, original);
+        assert!(e.next_async_delay(h).is_none());
+        assert!(t.take().is_empty());
+
+        t.reply(committed("暑い"));
+        let submitted = e.send_action(h, EngineAction::Submit).unwrap();
+        assert_eq!(submitted.committed.as_deref(), Some("暑い"));
+        assert_eq!(sent(&t), [(CommandType::SendCommand, Some(19))]);
+
+        t.reply(kana("あ"));
+        let next = e.send_key(h, 'a'.into()).unwrap();
+        assert_eq!(next.preedit.text(), "あ");
+        assert!(next.committed.is_none());
+        assert!(next.async_pending);
+        assert_eq!(sent(&t), [(CommandType::SendKey, Some(19))]);
+    }
+
+    #[test]
     fn ranking_highlights_the_original_id_and_submits_once() {
         let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let (mut e, t, h) = prepare("match", "熱い");
