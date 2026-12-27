@@ -1,6 +1,6 @@
 # 0002. Run upstream Mozc and apply Zenz corrections in TRIMASEL
 
-Status: Proposed (2026-12-27)
+Status: Accepted (2026-12-27, [PR #326](https://github.com/kein5/trimasel/pull/326))
 
 Authoritative language: English. The Japanese edition follows ([日本語](#日本語)).
 
@@ -15,11 +15,11 @@ TRIMASEL sends keys and field context to its isolated Mozkey v1.4.0 server. The 
 
 ## Decision
 
-The recommendation is to keep D14's isolated server and add an optional CPU scorer controlled by TRIMASEL. Three choices remain open.
+Keep D14's isolated server and add an optional CPU scorer controlled by TRIMASEL. Keep the current default until the comparison passes.
 
-1. Choose the server or the embedded library. With the server, regenerate bindings from upstream schemas and isolate its pipe, kernel objects, registry and profile. Retain PID checks and job supervision.
-2. Start with a fresh profile or validate migration on a copy before switching. A fresh profile preserves rollback but loses the old rankings. Keep both profiles within the scope of data erasure.
-3. Reorder existing candidates first or support generated alternatives too. Reordering preserves the mapping to Mozc selections. Generated alternatives need rules for validating readings, projecting segments and learning words Mozc did not propose.
+1. Use the upstream Mozc server. Regenerate bindings from upstream schemas and isolate its pipe, kernel objects, registry and profile. Retain PID checks and job supervision.
+2. Start with a fresh profile. Leave the old data untouched on upgrade. A fresh profile preserves rollback but loses the old rankings. Keep both profiles within the scope of data erasure.
+3. Only reorder existing candidates. Discard unmatched output. Reordering preserves the mapping to Mozc selections. Generated alternatives need rules for validating readings, projecting segments and learning words Mozc did not propose.
 
 ## Consequences
 
@@ -52,11 +52,11 @@ TRIMASELはキー入力と入力欄の文脈を専用のMozkey v1.4.0サーバ�
 
 ## 決定
 
-D14の専用サーバーを使い、TRIMASELが必要に応じてCPUでZenzを実行する案を推奨します。次の3点は未決です。
+D14の専用サーバーを使い、TRIMASELが必要に応じてCPUでZenzを実行する構成を採用します。品質比較に合格するまで既定の構成は変更しません。
 
-1. 専用サーバーと組み込み方式のどちらを使うか。サーバーを使う場合は上流の定義から通信コードを再生成します。パイプやカーネルオブジェクト、レジストリ、プロファイルを分離し、PIDの照合とジョブによる監視を続けます。
-2. 新しいプロファイルで始めるか、コピーで移行を検証してから切り替えるか。新規に作ると旧版に戻せますが、以前の候補順位は引き継げません。データ消去の対象には新旧両方を含めます。
-3. まず既存候補だけを並べ替えるか、候補にない補正も扱うか。並べ替えならMozcの選択操作との対応を保てます。候補外の補正には読みの検証や文節への割り当て、Mozcが出さなかった語の学習規則が必要です。
+1. 上流Mozcの専用サーバーを使います。上流の定義から通信コードを再生成します。パイプやカーネルオブジェクト、レジストリ、プロファイルを分離し、PIDの照合とジョブによる監視を続けます。
+2. 新しいプロファイルで始め、更新時に旧データを残します。旧版に戻せますが、以前の候補順位は引き継げません。データ消去の対象には新旧両方を含めます。
+3. 既存候補だけを並べ替えます。候補に一致しない補正は破棄します。並べ替えならMozcの選択操作との対応を保てます。候補外の補正には読みの検証や文節への割り当て、Mozcが出さなかった語の学習規則が必要です。
 
 ## 影響
 

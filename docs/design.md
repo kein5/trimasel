@@ -249,7 +249,7 @@ TRIMASEL communicates with `mozc_server.exe` using Mozc's native Protocol Buffer
 
 ### 4.4 Engine boundary (keeping upstream Mozc swappable)
 
-[ADR 0002](adr/0002-mozc-zenz.md) proposes moving Zenz correction into TRIMASEL. The following describes the current implementation.
+[ADR 0002](adr/0002-mozc-zenz.md) specifies an isolated upstream Mozc server with a fresh profile and local Zenz reordering of existing candidates only. Keep the old profile and the current default below until quality checks pass.
 
 To ensure TRIMASEL can swap cleanly between Mozkey and upstream `google/mozc` (or another future local engine) without rewriting the UI, UX controller, or delivery layers, all conversion calls pass through an internal `ConversionEngine` interface:
 
@@ -982,7 +982,7 @@ TRIMASELはWindowsの名前付きパイプ越しにMozcのProtocol Buffersセッ
 
 ### 4.4 エンジン境界（上流Mozcへの差し替え可能性の確保）
 
-[ADR 0002](adr/0002-mozc-zenz.md)ではZenzの補正をTRIMASELに移す案を検討しています。以下は現行の実装です。
+[ADR 0002](adr/0002-mozc-zenz.md)に従い、上流Mozcの専用サーバーには新しいプロファイルを使います。Zenzで既存候補だけを並べ替えます。旧履歴を残し、品質比較に合格するまでは以下の現行構成を既定とします。
 
 Mozkeyから上流`google/mozc`（あるいは将来の別エンジン）へ差し替えても、UI、モード切替なし制御、出力経路を書き直さずに済むよう、内部に`ConversionEngine`境界を設けます。
 
