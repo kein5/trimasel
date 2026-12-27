@@ -3,6 +3,8 @@
 #![cfg(windows)]
 
 mod common;
+#[path = "common/homophones.rs"]
+mod homophones;
 
 use std::time::Duration;
 
@@ -190,7 +192,7 @@ fn upstream_mozc_switch_needs_no_caller_change() {
 
 // Use fresh profiles and the same GGUF for each run. Only synthetic test
 // inputs belong here. Use the same keystrokes on both engines.
-fn compare_cases(flavor: EngineFlavor, enabled: bool) -> Vec<String> {
+fn compare_cases(flavor: EngineFlavor, enabled: bool, cases: &[&str]) -> Vec<String> {
     let profile = common::TestProfile::new("homophones");
     let dir = if flavor == EngineFlavor::Mozkey {
         common::mozkey_bundle()
@@ -224,7 +226,7 @@ fn compare_cases(flavor: EngineFlavor, enabled: bool) -> Vec<String> {
     }
     let mut rows = Vec::new();
     let mut applied = false;
-    for line in include_str!("data/homophones.tsv").lines() {
+    for &line in cases {
         let mut case = line.split('\t');
         let romaji = case.next().unwrap();
         let reading = case.next().unwrap();
@@ -273,22 +275,19 @@ fn compare_cases(flavor: EngineFlavor, enabled: bool) -> Vec<String> {
 #[ignore = "requires both Windows bundles and TRIMASEL_TEST_GGUF"]
 fn upstream_candidate_quality_against_mozkey() {
     let _guard = common::serial();
+    let cases = homophones::cases(include_str!("data/homophones.tsv"));
     let mut regressions = Vec::new();
     for enabled in [false, true] {
-        let old = compare_cases(EngineFlavor::Mozkey, enabled);
-        let new = compare_cases(EngineFlavor::UpstreamMozc, enabled);
-        for (index, case) in include_str!("data/homophones.tsv").lines().enumerate() {
+        let old = compare_cases(EngineFlavor::Mozkey, enabled, &cases);
+        let new = compare_cases(EngineFlavor::UpstreamMozc, enabled, &cases);
+        for (index, &case) in cases.iter().enumerate() {
             let expected = case.rsplit('\t').next().unwrap();
-            if (old[index] == expected || (enabled && index < 2)) && new[index] != expected {
+            if enabled && homophones::is_control(case) {
+                assert_eq!(old[index], expected, "baseline missed control {case:?}");
+            }
+            if old[index] == expected && new[index] != expected {
                 regressions.push((enabled, case, old[index].clone(), new[index].clone()));
             }
-        }
-        if enabled {
-            assert_eq!(
-                &old[..2],
-                ["熱い", "暑い"],
-                "baseline must reproduce the control pair"
-            );
         }
     }
     assert!(regressions.is_empty(), "{regressions:?}");
