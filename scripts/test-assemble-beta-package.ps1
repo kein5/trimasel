@@ -4,13 +4,13 @@
   Checks the rules of assemble-beta-package.ps1 with small stand-in files.
 
 .DESCRIPTION
-  Builds fake inputs (minimal PE images) in -WorkDir, runs the
+  Builds fake inputs (minimal PE images) in a new folder under -WorkDir, runs the
   packaging script for each rule, and prints PASS or FAIL per case. Exits
   with 1 when a case fails. Runs on Windows and, with PowerShell 7, on
   Linux.
 
 .EXAMPLE
-  pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <empty scratch folder>
+  pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
 #>
 param(
     [Parameter(Mandatory)] [string]$WorkDir
@@ -23,9 +23,11 @@ $script = Join-Path $PSScriptRoot 'assemble-beta-package.ps1'
 $repo = Join-Path $PSScriptRoot '..'
 $failures = 0
 
-if (Test-Path -LiteralPath $WorkDir) { Remove-Item -LiteralPath $WorkDir -Recurse -Force }
+# Never clear a caller-supplied path, even when a previous run left files.
+$WorkDir = Join-Path $WorkDir ("trimasel-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $WorkDir | Out-Null
 $WorkDir = (Resolve-Path -LiteralPath $WorkDir).Path
+Write-Host "Test files: $WorkDir"
 
 function New-Exe([string]$Path, [string]$Import = 'kernel32.dll', [switch]$Delay) {
     New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null

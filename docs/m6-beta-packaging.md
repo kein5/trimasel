@@ -113,11 +113,11 @@ All four use the text in `crates/trimasel-models/src/catalog.rs`. Unit tests che
 
 ## 5. Tests
 
-The Rust workflow runs the assembly checks on Windows and Linux with stand-in files in a new scratch folder. These checks cannot verify a first launch from a real ZIP. For a local run, choose an unused path because the script deletes the work folder before creating it.
+The Rust workflow runs the assembly checks on Windows and Linux with stand-in files in a new scratch folder. These checks cannot verify a first launch from a real ZIP. Each run prints the new subfolder it creates under `-WorkDir`. You can remove that subfolder after inspecting the files.
 
 ```bat
 cargo test --workspace
-pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <empty scratch folder>
+pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
 ```
 
 - `trimasel-models` unit tests: SHA-256 vectors; catalog and attribution consistency; dialog contents; `NOTICE.md` contains the required upstream notices and every crate in `Cargo.lock`; the license screen shows the model attribution only while installed.
@@ -262,11 +262,11 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 ## 5. 試験
 
-Rust の CI は Windows と Linux で毎回新しい作業フォルダーに模擬ファイルを用意し、配布物の組み立てを検査します。実際の ZIP からの初回起動は別に確認します。手元で実行する場合は、スクリプトが作業フォルダーを削除してから作り直すため、未使用のパスを指定してください。
+Rust の CI は Windows と Linux で毎回新しい作業フォルダーに模擬ファイルを用意し、配布物の組み立てを検査します。実際の ZIP からの初回起動は別に確認します。実行するたびに `-WorkDir` の下に新しいフォルダーを作り、その場所を表示します。ファイルを確認したら、そのフォルダーを削除できます。
 
 ```bat
 cargo test --workspace
-pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダー>
+pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <作業フォルダー>
 ```
 
 - `trimasel-models` の単体試験: SHA-256 の例示値、モデル一覧と帰属表示の整合、ダイアログの内容、`NOTICE.md` が必要な上流の表記と `Cargo.lock` の全クレートを含むこと、ライセンス画面がモデル導入中だけ帰属表示を出すこと。
