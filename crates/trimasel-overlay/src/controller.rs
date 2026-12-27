@@ -39,6 +39,13 @@ use trimasel_ui::{
 use crate::menu::{DeliveryProblem, Menu, MenuRequest, MenuServices, delivery_panel};
 use crate::settings::UiLanguage;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RetryNotice {
+    // A generic retry can only shorten the waiting suffix. Keep private text out of the snapshot.
+    Blocked(usize),
+    Refused(trimasel_protocol::server::RetryRevision),
+}
+
 /// Why committed text or a key did not reach the focused window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeliveryError {
@@ -597,11 +604,13 @@ impl KeyboardController {
         self.remote_session().map(|s| &s.info)
     }
 
-    pub(crate) fn retry_notice(&self) -> Option<&trimasel_protocol::server::RetryRevision> {
-        if self.problem != Some(DeliveryProblem::Refused) {
-            return None;
-        }
-        Some(&self.remote_field()?.retry_revision)
+    pub(crate) fn retry_notice(&self) -> Option<RetryNotice> {
+        Some(match self.problem? {
+            DeliveryProblem::Blocked => RetryNotice::Blocked(self.undelivered.len()),
+            DeliveryProblem::Refused => {
+                RetryNotice::Refused(self.remote_field()?.retry_revision.clone())
+            }
+        })
     }
 
     /// The menu's "type a password or secret" switch.
