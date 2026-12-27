@@ -180,8 +180,40 @@ fn chat_evaluation() {
         .into_iter()
         .map(|case| case.input.to_ascii_lowercase())
         .collect();
+    score_groups(
+        &mut seen,
+        cases(include_str!("data/chat_eval.tsv")),
+        &[
+            ("ja", 20, 20),
+            ("en", 19, 20),
+            ("mixed", 16, 20),
+            ("syntax", 12, 12),
+        ],
+    );
+}
+
+#[test]
+fn boundary_evaluation() {
+    let mut seen = cases(include_str!("data/mixed_eval.tsv"))
+        .into_iter()
+        .chain(cases(include_str!("data/chat_eval.tsv")))
+        .chain(cases(include_str!("data/switch_eval.tsv")))
+        .map(|case| case.input.to_ascii_lowercase())
+        .collect();
+    score_groups(
+        &mut seen,
+        cases(include_str!("data/boundary_eval.tsv")),
+        &[("particle", 11, 16), ("verb", 11, 16)],
+    );
+}
+
+fn score_groups(
+    seen: &mut std::collections::HashSet<String>,
+    data: Vec<Case>,
+    groups: &[(&str, usize, usize)],
+) {
     let mut scores = BTreeMap::<String, (usize, usize)>::new();
-    for case in cases(include_str!("data/chat_eval.tsv")) {
+    for case in data {
         assert!(
             seen.insert(case.input.to_ascii_lowercase()),
             "duplicate input: {}",
@@ -198,18 +230,13 @@ fn chat_evaluation() {
         }
     }
     // Preserve each category's first result without freezing its mistakes.
-    for (category, minimum, count) in [
-        ("ja", 20, 20),
-        ("en", 19, 20),
-        ("mixed", 16, 20),
-        ("syntax", 12, 12),
-    ] {
+    for &(category, minimum, count) in groups {
         let (hits, total) = scores[category];
         println!("chat {category}: {hits}/{total}");
         assert_eq!(total, count, "{category}");
         assert!(hits >= minimum, "{category}: {hits}/{total}");
     }
-    assert_eq!(scores.len(), 4);
+    assert_eq!(scores.len(), groups.len());
 }
 
 #[test]
