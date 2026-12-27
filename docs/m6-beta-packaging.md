@@ -113,6 +113,8 @@ All four use the text in `crates/trimasel-models/src/catalog.rs`. Unit tests che
 
 ## 5. Tests
 
+The Rust workflow runs the assembly checks on Windows and Linux with stand-in files in a new scratch folder. These checks cannot verify a first launch from a real ZIP. For a local run, choose an unused path because the script deletes the work folder before creating it.
+
 ```bat
 cargo test --workspace
 pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <empty scratch folder>
@@ -259,6 +261,8 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 4か所とも `crates/trimasel-models/src/catalog.rs` の文面を使います。`NOTICE.md` と `docs/design.md` が同じ文面を含むことを単体試験で確かめているため、1か所だけ変えると試験が失敗します。ライセンス画面は `LICENSE` と `NOTICE.md` をコンパイル時に取り込むため、配布物に入るファイルと常に同じ内容を表示します。
 
 ## 5. 試験
+
+Rust の CI は Windows と Linux で毎回新しい作業フォルダーに模擬ファイルを用意し、配布物の組み立てを検査します。実際の ZIP からの初回起動は別に確認します。手元で実行する場合は、スクリプトが作業フォルダーを削除してから作り直すため、未使用のパスを指定してください。
 
 ```bat
 cargo test --workspace
