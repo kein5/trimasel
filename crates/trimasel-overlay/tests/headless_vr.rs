@@ -1190,6 +1190,54 @@ fn more_opens_the_grid_and_grid_cells_select() {
 }
 
 #[test]
+fn grid_detail_follows_the_locked_hand_then_the_remaining_laser_on_tracking_loss() {
+    use trimasel_ui::{Item, Strings, Theme, build_scene};
+
+    let assert_detail = |rig: &Rig, expected: [&str; 2]| {
+        let layout = rig.app.layout();
+        let view = rig.app.shown_view().unwrap();
+        let scene = build_scene(layout, view, &Theme::default(), &Strings::japanese());
+        let labels: Vec<_> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { rect, text, .. }
+                    if layout.strip.contains(rect.center()) && rect.right() <= layout.more.x =>
+                {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, expected);
+    };
+
+    for held in Hand::ALL {
+        let other = held.other();
+        let mut rig = Rig::new();
+        rig.click(held, rig.key('x'));
+        rig.click(held, rig.kind(KeyKind::Space));
+        rig.click(held, Target::More);
+        rig.aim(held, Target::GridCell(8));
+        rig.trigger(held, 1.0);
+        rig.aim(other, Target::GridCell(2));
+        let view = rig.app.shown_view().unwrap();
+        assert_eq!(view.pressed[held.index()], Some(Target::GridCell(8)));
+        assert_eq!(view.hover[other.index()], Some(Target::GridCell(2)));
+        assert_detail(&rig, ["9", "x8"]);
+
+        rig.backend().frame.controllers[held.index()].aim = None;
+        rig.tick();
+        assert_detail(&rig, ["3", "x2"]);
+        rig.trigger(held, 0.0);
+        assert!(rig.sink().is_empty());
+        rig.trigger(other, 1.0);
+        rig.trigger(other, 0.0);
+        assert_eq!(rig.sink(), [SinkEvent::Text("x2".into())]);
+    }
+}
+
+#[test]
 fn clicking_a_withdrawn_grid_candidate_restores_the_keys() {
     let (engine, calls) = FakeEngine::new();
     let engine = engine.with_async_withdrawal(Duration::from_millis(500));
