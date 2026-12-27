@@ -61,12 +61,58 @@ fn desktop_mozc_dirs() -> Vec<PathBuf> {
     ]
 }
 
+fn key_present(status: u32) -> std::io::Result<bool> {
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
+    };
+    match status {
+        ERROR_SUCCESS => Ok(true),
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(false),
+        code => Err(std::io::Error::from_raw_os_error(code as i32)),
+    }
+}
+
 fn registry_key_exists(key: &str) -> bool {
-    std::process::Command::new("reg")
-        .args(["query", key])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_QUERY_VALUE, RegCloseKey, RegOpenKeyExW,
+    };
+    let name: Vec<u16> = key
+        .strip_prefix("HKCU\\")
+        .unwrap()
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut handle = std::ptr::null_mut();
+    // SAFETY: name is NUL-terminated and handle is a writable output slot.
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            name.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut handle,
+        )
+    };
+    let present = key_present(status).unwrap_or_else(|e| panic!("cannot query {key}: {e}"));
+    if present {
+        // SAFETY: only a successful open supplies a handle to close.
+        assert_eq!(unsafe { RegCloseKey(handle) }, 0);
+    }
+    present
+}
+
+#[test]
+fn registry_observation_rejects_access_errors() {
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
+    };
+    assert!(registry_key_exists(r"HKCU\Software"));
+    assert!(!key_present(ERROR_FILE_NOT_FOUND).unwrap());
+    assert!(!key_present(ERROR_PATH_NOT_FOUND).unwrap());
+    assert_eq!(
+        key_present(ERROR_ACCESS_DENIED).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
 }
 
 #[test]
