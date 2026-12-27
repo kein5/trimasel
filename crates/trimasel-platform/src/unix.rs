@@ -214,6 +214,54 @@ impl Drop for UnixSocketListener {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl UnixSocketStream {
+    /// Check the connecting process before sending the review greeting.
+    pub fn same_user(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut peer = libc::ucred {
+            pid: 0,
+            uid: 0,
+            gid: 0,
+        };
+        let mut len = std::mem::size_of_val(&peer) as libc::socklen_t;
+        // SAFETY: the socket is live and both output pointers refer to
+        // writable storage of the size specified by len.
+        unsafe {
+            libc::getsockopt(
+                self.0.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                std::ptr::from_mut(&mut peer).cast(),
+                &mut len,
+            ) == 0
+                && len as usize == std::mem::size_of_val(&peer)
+                && peer.uid == libc::geteuid()
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn bind_review(runtime: &Path) -> io::Result<UnixSocketListener> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    if !runtime.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let dir = runtime.join("trimasel");
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let meta = dir.symlink_metadata()?;
+    // SAFETY: geteuid takes no arguments.
+    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o777 != 0o700 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let path = dir.join("astarot.sock");
+    UnixSocketListener::bind(path.to_str().ok_or(io::ErrorKind::InvalidInput)?)
+        .map_err(io::Error::other)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

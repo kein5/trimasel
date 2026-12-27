@@ -25,6 +25,7 @@ mod laser;
 mod menu;
 mod one_euro;
 mod placement;
+mod review;
 mod settings;
 
 pub use app::{KEYBOARD_KEY, OverlayApp, TickOutcome};

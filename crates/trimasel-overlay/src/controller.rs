@@ -41,6 +41,7 @@ use crate::settings::UiLanguage;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RetryNotice {
+    Review((u64, usize)),
     // A generic retry can only shorten the waiting suffix. Keep private text out of the snapshot.
     Blocked(usize),
     Refused(trimasel_protocol::server::RetryRevision),
@@ -438,6 +439,7 @@ struct Remote {
 /// Keyboard state and the bridge to the conversion engine.
 #[derive(Debug)]
 pub struct KeyboardController {
+    reviews: Option<crate::review::Reviews>,
     host: EngineHost,
     session: Option<SessionHandle>,
     sink: SinkBox,
@@ -512,6 +514,25 @@ impl std::fmt::Debug for SinkBox {
 }
 
 impl KeyboardController {
+    /// Attach the optional one-way review queue. Only Windows has a typing adapter.
+    pub fn set_review_queue(&mut self, queue: Receiver<String>, can_insert: bool) {
+        self.reviews = Some(crate::review::Reviews::new(queue, can_insert));
+    }
+
+    fn review_allowed(&self) -> bool {
+        self.remote_field().is_none()
+            && !self.is_private()
+            && !self.has_draft()
+            && self.problem.is_none()
+            && !self.menu.is_open()
+    }
+
+    fn visible_review(&self) -> Option<&crate::review::Reviews> {
+        self.reviews
+            .as_ref()
+            .filter(|r| r.visible() && self.review_allowed())
+    }
+
     pub fn new(host: EngineHost, sink: Box<dyn OutputSink>) -> Self {
         Self {
             host,
@@ -532,6 +553,7 @@ impl KeyboardController {
             undelivered: String::new(),
             undelivered_private: false,
             problem: None,
+            reviews: None,
             menu: Menu::new(UiLanguage::default(), Layout::standard().panel_body.h),
             control: None,
             remote: None,
@@ -582,7 +604,7 @@ impl KeyboardController {
 
     /// `true` while a menu screen or a notice covers the keys.
     pub fn panel_open(&self) -> bool {
-        self.problem.is_some() || self.menu.is_open()
+        self.problem.is_some() || self.menu.is_open() || self.visible_review().is_some()
     }
 
     /// `true` for panel buttons that repeat while the trigger is held.
@@ -605,6 +627,9 @@ impl KeyboardController {
     }
 
     pub(crate) fn retry_notice(&self) -> Option<RetryNotice> {
+        if let Some(review) = self.visible_review() {
+            return Some(RetryNotice::Review(review.identity()));
+        }
         Some(match self.problem? {
             DeliveryProblem::Blocked => RetryNotice::Blocked(self.undelivered.len()),
             DeliveryProblem::Refused => {
@@ -1091,6 +1116,15 @@ impl KeyboardController {
         target: Target,
         now: Instant,
     ) -> Option<AppCommand> {
+        if self.visible_review().is_some() {
+            if let Target::PanelButton(i) = target
+                && let Some(reviews) = &mut self.reviews
+                && let Some(text) = reviews.activate(i, self.menu.review_page_size())
+            {
+                self.deliver(&text);
+            }
+            return None;
+        }
         match target {
             Target::Menu => {
                 // A delivery notice waits for its own buttons.
@@ -1353,6 +1387,11 @@ impl KeyboardController {
     pub fn poll(&mut self, now: Instant, candidates_hovered: bool) {
         self.menu.poll();
         self.poll_remote(now);
+        if self.review_allowed()
+            && let Some(reviews) = &mut self.reviews
+        {
+            reviews.poll();
+        }
         if self.host.poll_start() {
             // Direct input during warm-up never leaves a composition, so
             // nothing is lost by starting a fresh session.
@@ -1459,7 +1498,10 @@ impl KeyboardController {
                 &self.waiting_text(),
                 private || (problem == DeliveryProblem::Blocked && self.undelivered_private),
             )),
-            None => self.menu.panel(self.switch_on(), self.control.is_some()),
+            None => self
+                .menu
+                .panel(self.switch_on(), self.control.is_some())
+                .or_else(|| self.visible_review().map(|r| r.panel(&self.menu))),
         };
         KeyboardView {
             layer: self.layer,
@@ -2310,4 +2352,62 @@ mod tests {
             PendingEngine::Cancelled
         ));
     }
+}
+
+#[test]
+fn review_waits_for_idle_and_requires_a_fresh_explicit_choice() {
+    let sink = RecordingSink::new();
+    let events = sink.handle();
+    let mut c = KeyboardController::new(
+        EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+        Box::new(sink),
+    );
+    let control = ModelessControl::new();
+    c.set_modeless_control(control.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    c.set_review_queue(rx, true);
+    let now = Instant::now();
+    let layout = Layout::standard();
+    let text = " 受信した文💬\n".repeat(30);
+    tx.send(text.clone()).unwrap();
+    tx.send("破棄する文".into()).unwrap();
+    control.set_private(true);
+    c.poll(now, false);
+    assert!(!c.panel_open());
+    control.set_private(false);
+    c.state
+        .preedit
+        .segments
+        .push(trimasel_conversion::PreeditSegment {
+            text: "雨".into(),
+            reading: None,
+            style: SegmentStyle::Highlight,
+        });
+    c.poll(now, false);
+    assert!(!c.panel_open());
+    c.state.preedit.segments.clear();
+    c.poll(now, false);
+    assert!(c.panel_open());
+    assert!(!format!("{c:?}").contains("受信した文"));
+    assert!(!c.view().panel.unwrap().buttons[0].enabled);
+    c.activate(&layout, Target::PanelButton(0), now);
+    assert!(events.lock().unwrap().is_empty());
+    control.set_private(true);
+    assert!(c.view().panel.is_none());
+    control.set_private(false);
+    for _ in 0..30 {
+        if c.view().panel.unwrap().buttons[0].enabled {
+            break;
+        }
+        let before = c.retry_notice();
+        c.activate(&layout, Target::PanelButton(3), now);
+        assert_ne!(before, c.retry_notice());
+    }
+    c.activate(&layout, Target::PanelButton(0), now);
+    assert!(!c.panel_open());
+    c.poll(now, false);
+    assert!(c.panel_open());
+    c.activate(&layout, Target::PanelButton(1), now);
+    assert!(!c.panel_open());
+    assert_eq!(*events.lock().unwrap(), [SinkEvent::Text(text)]);
 }
