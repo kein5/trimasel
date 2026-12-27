@@ -679,6 +679,46 @@ fn the_word_key_switches_both_ways_and_the_choice_is_learned() {
 }
 
 #[test]
+fn partial_resend_cancels_the_other_hands_stale_notice_button() {
+    for (resend, simultaneous) in [
+        (Hand::Left, true),
+        (Hand::Left, false),
+        (Hand::Right, false),
+    ] {
+        let other = resend.other();
+        for button in [0, 1] {
+            let mut w = Wired::new();
+            *w.mode.lock().unwrap() = SinkMode::BlockAfter(1);
+            w.type_keys("kyouha \n");
+            assert_eq!(w.sent(), "今");
+            assert_eq!(w.rig.app.controller().undelivered(), "日は");
+            let retry = Target::PanelButton(0);
+            let held = Target::PanelButton(button);
+            w.rig.aim(other, held);
+            w.rig.trigger(other, 1.0);
+            w.rig.aim(resend, retry);
+            w.rig.trigger(resend, 1.0);
+            *w.mode.lock().unwrap() = SinkMode::BlockAfter(1);
+            w.rig.backend().set_trigger(resend, 0.0);
+            if !simultaneous {
+                w.rig.tick();
+                *w.mode.lock().unwrap() = SinkMode::Deliver;
+            }
+            w.rig.trigger(other, 0.0);
+            assert_eq!(w.sent(), "今日");
+            assert_eq!(w.view().preview.context, "今日");
+            assert_eq!(w.rig.app.controller().undelivered(), "は");
+            assert_eq!(w.panel().lines.last().unwrap(), "まだ送れていない文字：は");
+
+            *w.mode.lock().unwrap() = SinkMode::Deliver;
+            w.click(held);
+            assert!(w.view().panel.is_none());
+            assert_eq!(w.sent(), if button == 0 { "今日は" } else { "今日" });
+        }
+    }
+}
+
+#[test]
 fn text_the_window_refuses_is_kept_and_can_be_sent_again() {
     let mut w = Wired::new();
     *w.mode.lock().unwrap() = SinkMode::Block;
@@ -1234,6 +1274,34 @@ fn refusal_without_field_text_hides_only_the_preview_context() {
     w.until("the restored preview", |w| {
         w.view().preview.context == "前hello 今日は"
     });
+}
+
+#[test]
+fn a_second_notice_release_cannot_confirm_the_menu_underneath() {
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(&client, "s1", "chat", FieldHint::Chat, "");
+    w.until("field", |w| w.rig.app.controller().remote_field().is_some());
+    w.type_keys("hello ");
+    let commit = next_commit(&client);
+    w.click(Target::Menu);
+    w.click(Target::MenuItem(1));
+    assert_eq!(w.panel().title, "変換の学習を消しますか？");
+    ack(&client, &commit, false);
+    w.until("notice", |w| {
+        w.view()
+            .panel
+            .is_some_and(|p| p.title == "入力先が文字を受け取りませんでした")
+    });
+    for hand in Hand::ALL {
+        w.rig.aim(hand, Target::PanelButton(0));
+        w.rig.trigger(hand, 1.0);
+    }
+    w.rig.backend().set_trigger(Hand::Left, 0.0);
+    w.rig.trigger(Hand::Right, 0.0);
+    assert_eq!(next_commit(&client).text, "hello ");
+    assert_eq!(w.engine.log.lock().unwrap().clears, 0);
+    assert_eq!(w.panel().title, "変換の学習を消しますか？");
 }
 
 #[test]
