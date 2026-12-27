@@ -188,6 +188,41 @@ fn backspace_and_arrows_repeat_letters_do_not() {
 }
 
 #[test]
+fn cancelling_backspace_repeat_preserves_the_other_hands_press() {
+    for (moving, steady) in [(Hand::Left, Hand::Right), (Hand::Right, Hand::Left)] {
+        let mut rig = Rig::new();
+        let delete = rig.kind(KeyKind::Backspace);
+        let letter = rig.key('k');
+        rig.aim(steady, letter);
+        rig.aim(moving, delete);
+        rig.trigger(steady, 1.0);
+        rig.trigger(moving, 1.0);
+        rig.run_ms(650);
+        assert!(rig.sink().len() >= 2, "repeat started");
+
+        // Cross the other pointer while both triggers are still held.
+        rig.aim(moving, letter);
+        let view = rig.app.shown_view().unwrap();
+        assert_eq!(view.pressed[steady.index()], Some(letter));
+        assert_eq!(view.pressed[moving.index()], None);
+        let sent = rig.sink();
+        assert!(
+            sent.iter()
+                .all(|e| *e == SinkEvent::Key(Key::Backspace.into()))
+        );
+        rig.run_ms(600);
+        rig.trigger(moving, 0.0);
+        assert_eq!(rig.sink(), sent);
+        assert_eq!(rig.typed(), "");
+
+        rig.trigger(steady, 0.0);
+        assert_eq!(rig.typed(), "k");
+        rig.click(moving, rig.key('a'));
+        assert_eq!(rig.typed(), "ka");
+    }
+}
+
+#[test]
 fn stalled_frame_caps_backspace_and_discards_missed_repeats() {
     let mut rig = Rig::new();
     let bs = rig.kind(KeyKind::Backspace);
