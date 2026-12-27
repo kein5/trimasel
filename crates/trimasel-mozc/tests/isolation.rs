@@ -131,6 +131,65 @@ struct Endpoint {
     remote: Option<IpAddr>,
 }
 
+// The endpoint count can change between calls. Retry growth, but never
+// interpret a failed observation as a table with zero connections.
+fn read_table(mut query: impl FnMut(&mut [u8], &mut u32) -> u32) -> std::io::Result<Vec<u8>> {
+    use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+    let mut buf = vec![0u8; 4096];
+    for _ in 0..4 {
+        let mut size = buf.len() as u32;
+        let status = query(&mut buf, &mut size);
+        if status == ERROR_INSUFFICIENT_BUFFER && size as usize > buf.len() {
+            buf.resize(size as usize, 0);
+            continue;
+        }
+        if status != 0 {
+            return Err(std::io::Error::from_raw_os_error(status as i32));
+        }
+        if !(4..=buf.len()).contains(&(size as usize)) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        buf.truncate(size as usize);
+        return Ok(buf);
+    }
+    Err(std::io::Error::from_raw_os_error(
+        ERROR_INSUFFICIENT_BUFFER as i32,
+    ))
+}
+
+#[test]
+fn endpoint_query_distinguishes_empty_tables_from_failed_observations() {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER};
+    let empty = read_table(|buf, size| {
+        if buf.len() < 8192 {
+            *size = 8192;
+            return ERROR_INSUFFICIENT_BUFFER;
+        }
+        *size = 4;
+        buf[..4].copy_from_slice(&0u32.to_ne_bytes());
+        0
+    })
+    .unwrap();
+    assert_eq!(empty, [0; 4]);
+    let denied = read_table(|_, _| ERROR_ACCESS_DENIED).unwrap_err();
+    assert_eq!(denied.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32));
+    let short = read_table(|_, size| {
+        *size = 3;
+        0
+    })
+    .unwrap_err();
+    assert_eq!(short.kind(), std::io::ErrorKind::InvalidData);
+    let growing = read_table(|_, size| {
+        *size += 1;
+        ERROR_INSUFFICIENT_BUFFER
+    })
+    .unwrap_err();
+    assert_eq!(
+        growing.raw_os_error(),
+        Some(ERROR_INSUFFICIENT_BUFFER as i32)
+    );
+}
+
 fn tcp_udp_endpoints() -> Vec<Endpoint> {
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
@@ -139,41 +198,35 @@ fn tcp_udp_endpoints() -> Vec<Endpoint> {
     use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
     fn table(tcp: bool, af: u16) -> Vec<u8> {
-        let mut size = 0u32;
-        let call = |buf: *mut core::ffi::c_void, size: &mut u32| -> u32 {
-            // SAFETY: `buf` is null or points to `size` writable bytes.
+        read_table(|buf, size| {
+            let ptr = buf.as_mut_ptr().cast();
+            // SAFETY: read_table supplies exactly size writable bytes.
             unsafe {
                 if tcp {
-                    GetExtendedTcpTable(buf, size, 0, af as u32, TCP_TABLE_OWNER_PID_ALL, 0)
+                    GetExtendedTcpTable(ptr, size, 0, af as u32, TCP_TABLE_OWNER_PID_ALL, 0)
                 } else {
-                    GetExtendedUdpTable(buf, size, 0, af as u32, UDP_TABLE_OWNER_PID, 0)
+                    GetExtendedUdpTable(ptr, size, 0, af as u32, UDP_TABLE_OWNER_PID, 0)
                 }
             }
-        };
-        call(std::ptr::null_mut(), &mut size);
-        let mut buf = vec![0u8; size as usize + 4096];
-        let mut size = buf.len() as u32;
-        if call(buf.as_mut_ptr().cast(), &mut size) != 0 {
-            return Vec::new();
-        }
-        buf.truncate(size as usize);
-        buf
+        })
+        .unwrap_or_else(|e| panic!("endpoint table query failed (tcp={tcp}, family={af}): {e}"))
     }
 
     fn rows<T: Copy>(buf: &[u8]) -> Vec<T> {
-        if buf.len() < 4 {
-            return Vec::new();
-        }
         let n = u32::from_ne_bytes(buf[..4].try_into().unwrap()) as usize;
         // Rows start after the 4-byte count, aligned to the row type.
         let offset = std::mem::align_of::<T>().max(4);
+        assert!(
+            n <= buf.len().saturating_sub(offset) / std::mem::size_of::<T>(),
+            "truncated endpoint table"
+        );
         (0..n)
-            .filter_map(|i| {
+            .map(|i| {
                 let start = offset + i * std::mem::size_of::<T>();
-                let bytes = buf.get(start..start + std::mem::size_of::<T>())?;
+                let bytes = &buf[start..start + std::mem::size_of::<T>()];
                 // SAFETY: `bytes` has exactly size_of::<T>() bytes of a
                 // plain-data row; read_unaligned has no alignment needs.
-                Some(unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<T>()) })
+                unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<T>()) }
             })
             .collect()
     }
@@ -245,7 +298,9 @@ fn conversion_makes_no_outbound_connections() {
                         }
                     }
                 }
-                *polls.lock().unwrap() += 1;
+                if !pids.is_empty() {
+                    *polls.lock().unwrap() += 1;
+                }
                 std::thread::sleep(Duration::from_millis(20));
             }
         })
@@ -282,6 +337,10 @@ fn conversion_makes_no_outbound_connections() {
     stop.store(true, Ordering::SeqCst);
     watcher.join().unwrap();
 
+    assert!(
+        *polls.lock().unwrap() > 0,
+        "no endpoint poll covered a job process"
+    );
     let seen = seen.lock().unwrap();
     eprintln!(
         "polls: {}, endpoints of job processes: {seen:#?}",
