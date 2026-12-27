@@ -6,7 +6,7 @@ This guide covers the Windows x64 portable beta. Windows and SteamVR operation i
 
 ## 1. Install and open the keyboard
 
-1. Extract the entire ZIP to a folder you can write to. Keep `mozc` beside `trimasel.exe`. You can use Japanese conversion offline without downloading a model or registering a Windows IME.
+1. Extract the entire ZIP to a dedicated folder you can write to, such as `%USERPROFILE%\TRIMASEL-app`. Keep it separate from the data folder `%LOCALAPPDATA%\trimasel\`. Neither folder should contain the other. Keep `mozc` beside `trimasel.exe`. You can use Japanese conversion offline without downloading a model or registering a Windows IME.
 2. Start SteamVR, turn on both controllers and run `trimasel.exe` as a regular user. Close the SteamVR dashboard and release both triggers. Wait for `日本語変換オン` before typing Japanese. While conversion starts or is unavailable, keys go through as typed.
 3. Point either laser at a key, squeeze the trigger and release it to type. Move well away before releasing to cancel. TRIMASEL reads trigger and grip directly. There is no separate SteamVR binding to install.
 4. Hold the grip over the top bar to move the keyboard. Choose `正面に戻す` to bring it back in front of you. In Generic mode, `閉じる ×` hides the keyboard and keeps your draft. Aim the opposite controller at the wrist button `あ` (left wrist by default) to reopen it.
@@ -43,7 +43,10 @@ If a warning appears, check what arrived, focus the intended field and choose `�
 
 ## 7. Update or remove TRIMASEL
 
-Quit TRIMASEL and replace the extracted folder to update, or delete it to uninstall. Both keep your data in `%LOCALAPPDATA%\trimasel\`. To permanently erase settings, learning, the user dictionary and models, choose `メニュー` → `保存データを消して終了` → `消して終了` **before** deleting the program folder. Wait for TRIMASEL to quit.
+If the program and data folders are the same or one is inside the other, quit TRIMASEL and leave the old folder intact. Extract a fresh copy to a separate folder as described in section 1. Deleting a shared folder can erase your settings and learning history.
+
+- **Keep your data.** Quit TRIMASEL. Replace only the separate program folder to update, or delete it to uninstall.
+- **Permanently erase settings, learning, the user dictionary and models.** Choose `メニュー` → `保存データを消して終了` → `消して終了` **before** deleting the program folder. Wait for TRIMASEL to quit.
 
 ---
 
@@ -53,7 +56,7 @@ Windows x64 向けポータブルベータの利用ガイドです。Linux 上�
 
 ## 1. 導入してキーボードを開く
 
-1. 書き込みできるフォルダーに ZIP を丸ごと展開します。`mozc` フォルダーは `trimasel.exe` と同じ階層に置きます。モデルの取得や Windows IME の登録をせずに、オフラインで日本語変換を使えます。
+1. 書き込みできる専用フォルダー（例：`%USERPROFILE%\TRIMASEL-app`）に ZIP を丸ごと展開します。保存先の `%LOCALAPPDATA%\trimasel\` とは別にし、本体用と保存用のフォルダーは入れ子にしないでください。`mozc` フォルダーは `trimasel.exe` と同じ階層に置きます。モデルの取得や Windows IME の登録をせずに、オフラインで日本語変換を使えます。
 2. SteamVR を起動して両方のコントローラーの電源を入れ、通常の権限で `trimasel.exe` を起動します。SteamVR ダッシュボードを閉じ、両手のトリガーを一度離します。日本語を打つときは `日本語変換オン` の表示を待ちます。変換の起動中や停止中は打ったキーがそのまま入力されます。
 3. 左右どちらかのレーザーをキーに合わせ、トリガーを引いて離すと入力できます。離す前にキーから大きく外すと取り消せます。トリガーとグリップを直接読み取るため、SteamVR に専用のバインディングを追加する必要はありません。
 4. 上部のバーをグリップでつかんで移動します。`正面に戻す` で目の前に戻せます。汎用モードでは `閉じる ×` で下書きを残してキーボードを隠せます。手首（初期設定は左手）の `あ` を反対の手で選ぶと再び開きます。
@@ -90,4 +93,7 @@ Windows x64 向けポータブルベータの利用ガイドです。Linux 上�
 
 ## 7. 更新・削除する
 
-TRIMASEL を終了し、展開したフォルダーを置き換えると更新、削除するとアンインストールできます。どちらも `%LOCALAPPDATA%\trimasel\` のデータは残ります。設定、学習、ユーザー辞書、モデルも完全に消す場合は、本体フォルダーを削除する**前に** `メニュー` → `保存データを消して終了` → `消して終了` を選び、終了を待ってください。
+本体と保存データが同じフォルダーにある場合や、一方がもう一方の中にある場合は、TRIMASEL を終了して元のフォルダーを残してください。削除すると設定や学習履歴も失うおそれがあります。第1節に従って別の場所に ZIP を展開し直してください。
+
+- **データを残す場合**は TRIMASEL を終了します。更新するには本体専用のフォルダーだけを置き換えます。アンインストールするにはそのフォルダーだけを削除します。
+- **設定・学習履歴・ユーザー辞書・モデルも完全に消す場合**は、本体フォルダーを削除する**前に** `メニュー` → `保存データを消して終了` → `消して終了` を選び、終了を待ってください。
