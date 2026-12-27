@@ -933,6 +933,48 @@ fn mozkey_overrides_imported_dictionary_settings_and_scorer_pipe() {
 }
 
 #[test]
+fn startup_ignores_stale_endpoint_records_before_contacting_the_server() {
+    let profile = profile_dir("stale-endpoint");
+    let mut config = MozcBackendConfig::new(EngineFlavor::Mozkey, "bundle".into(), profile.clone());
+    config.startup_timeout = Duration::ZERO;
+    let transport = FakeTransport::default();
+    let mut engine = MozcIpcBackend::new(config, FakeSupervisor::default(), transport.clone());
+    let publish = |process_id, version, key: &str| {
+        let record = IpcPathInfo {
+            process_id,
+            protocol_version: Some(version),
+            key: Some(key.into()),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        for name in ["session.ipc", ".session.ipc"] {
+            std::fs::write(profile.join(name), &record).unwrap();
+        }
+    };
+
+    for pid in [None, Some(SERVER_PID + 1)] {
+        publish(pid, IPC_PROTOCOL_VERSION, "old");
+        assert!(matches!(engine.start(), Err(EngineError::Timeout)));
+        assert!(transport.take().is_empty());
+        assert!(engine.supervised_pids().is_empty());
+        assert!(engine.endpoint().is_none());
+    }
+
+    publish(Some(SERVER_PID), IPC_PROTOCOL_VERSION + 1, "incompatible");
+    assert!(matches!(engine.start(), Err(EngineError::Protocol(_))));
+    assert!(transport.take().is_empty());
+    assert!(engine.supervised_pids().is_empty());
+
+    publish(Some(SERVER_PID), IPC_PROTOCOL_VERSION, "fresh");
+    engine.start().unwrap();
+    assert_eq!(
+        engine.endpoint(),
+        Some(r"\\.\pipe\trimasel.mozc.fresh.session")
+    );
+    assert_eq!(transport.take()[0].r#type(), CommandType::NoOperation);
+}
+
+#[test]
 fn wrong_server_stops_startup_before_config_or_text_is_sent() {
     let (mut engine, transport) = backend("collision");
     transport
