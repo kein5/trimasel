@@ -2193,3 +2193,44 @@ fn field_open_cancels_a_held_review_and_keeps_the_text_for_later() {
     w.click(Target::PanelButton(0));
     assert_eq!(w.sent(), "確認用");
 }
+
+#[test]
+fn review_choices_from_both_hands_apply_only_to_the_visible_message() {
+    for first in Hand::ALL {
+        let other = first.other();
+        let mut w = Wired::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        w.rig.app.controller_mut().set_review_queue(rx, true);
+        // Consecutive messages can look identical even though each needs a fresh choice.
+        for text in ["最初", "同じ文", "同じ文"] {
+            tx.send(text.into()).unwrap();
+        }
+        w.rig.tick();
+        let insert = Target::PanelButton(0);
+        let discard = Target::PanelButton(1);
+        let original = w.panel();
+        w.rig.aim(first, insert);
+        w.rig.trigger(first, 1.0);
+        w.rig.aim(other, discard);
+        w.rig.trigger(other, 1.0);
+        w.rig.backend().set_trigger(first, 0.0);
+        w.rig.trigger(other, 0.0);
+        assert_eq!(w.sent(), "");
+        assert_eq!(w.panel(), original);
+
+        w.rig.click(other, discard);
+        let repeated = w.panel();
+        assert_eq!(repeated.lines, ["同じ文"]);
+        w.rig.aim(other, insert);
+        w.rig.trigger(other, 1.0);
+        w.rig.click(first, insert);
+        assert_eq!(w.sent(), "同じ文");
+        w.rig.trigger(other, 0.0);
+        assert_eq!(w.sent(), "同じ文");
+        assert_eq!(w.panel(), repeated);
+
+        w.rig.click(other, insert);
+        assert_eq!(w.sent(), "同じ文同じ文");
+        assert!(w.view().panel.is_none());
+    }
+}
