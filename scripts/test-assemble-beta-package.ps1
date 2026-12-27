@@ -245,6 +245,31 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     }
 }
 
+Invoke-Case 'checks the candidate ZIP against the first hardware run' {
+    $check = Join-Path $PSScriptRoot 'check-candidate-zip.ps1'
+    $bundle = New-Bundle 'bundle-candidate'
+    $a = Base-Args 'candidate 1' $bundle
+    $zip = (& $script @a).Zip
+    $hash = & $check -Zip $zip
+    if ($hash -cne (Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()) { throw 'wrong digest' }
+    if ((& $check -Zip $zip -ExpectedSha256 $hash) -cne $hash) { throw 'same ZIP refused' }
+    [IO.File]::AppendAllText($zip, 'changed')
+    try {
+        & $check -Zip $zip | Out-Null
+        throw 'accepted a changed ZIP'
+    } catch {
+        if ($_.Exception.Message -notlike 'The checksum file*') { throw }
+    }
+    $newHash = (Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
+    "$newHash  $(Split-Path $zip -Leaf)" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+    try {
+        & $check -Zip $zip -ExpectedSha256 $hash | Out-Null
+        throw 'accepted another ZIP with a matching checksum file'
+    } catch {
+        if ($_.Exception.Message -notlike 'The candidate changed*') { throw }
+    }
+}
+
 Invoke-Case 'accepts a bundle without the Visual C++ runtime (static runtime)' {
     $bundle = New-Bundle 'bundle-static'
     $a = Base-Args 'out-static' $bundle
