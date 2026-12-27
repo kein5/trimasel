@@ -14,7 +14,7 @@
   2026-12-01) and excludes them here: this script refuses any source file
   that lies inside the fork's source tree, so a committed binary can never
   enter the bundle. The Zenz model is not bundled (D2); pass -ModelForTests
-  only to build a local test bundle.
+  only to build a local test bundle. Use a new or empty output folder.
 
 .EXAMPLE
   pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <fork>\src `
@@ -33,7 +33,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$forkRoot = (Resolve-Path -LiteralPath $ForkSource).Path.TrimEnd('\') + '\'
+$forkRoot = (Resolve-Path -LiteralPath $ForkSource).Path.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
 
 function Copy-Built([string]$Source, [string]$Name) {
     $full = (Resolve-Path -LiteralPath $Source).Path
@@ -45,11 +45,19 @@ function Copy-Built([string]$Source, [string]$Name) {
     [pscustomobject]@{ File = $Name; Bytes = (Get-Item (Join-Path $Out $Name)).Length; SHA256 = $hash }
 }
 
-New-Item -ItemType Directory -Force -Path $Out | Out-Null
+# Reusing a test bundle would silently retain its model and stale binaries.
+if (Test-Path -LiteralPath $Out) {
+    if (!(Test-Path -LiteralPath $Out -PathType Container) -or
+        (Get-ChildItem -LiteralPath $Out -Force | Select-Object -First 1)) {
+        throw "$Out is not empty. Choose a new or empty bundle folder."
+    }
+} else {
+    New-Item -ItemType Directory -Path $Out | Out-Null
+}
 $manifest = @()
 function Find-Built([string]$Name) {
     $hit = Get-ChildItem -LiteralPath $BazelOut -Recurse -Filter $Name -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\x64_windows-opt[^\\]*\\bin\\' } |
+        Where-Object { $_.FullName.Replace('\', '/') -match '/x64_windows-opt[^/]*/bin/' } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $hit) { throw "$Name not found under $BazelOut" }
     $hit.FullName

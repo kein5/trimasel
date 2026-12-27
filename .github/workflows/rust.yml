@@ -34,6 +34,9 @@ jobs:
           version: 2026.11.14
           install_args: rust
           cache_save: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Check conversion bundle assembly with stand-in files
+        shell: pwsh
+        run: ./scripts/test-assemble-mozc-bundle.ps1 -WorkDir $env:RUNNER_TEMP
       - name: Check portable ZIP assembly with stand-in files
         shell: pwsh
         run: |

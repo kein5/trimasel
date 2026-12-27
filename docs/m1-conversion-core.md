@@ -66,6 +66,8 @@ pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <fork>\s
   -LlamaServer <llama-build>\bin\llama-server.exe -Out <bundle folder>
 ```
 
+Use a new or empty `-Out` folder for each build. The script refuses a nonempty folder to avoid carrying over a test model or an older executable.
+
 The ZIP excludes models (D2). Set `TRIMASEL_TEST_GGUF` to the separately obtained model file to test the extracted bundle. The test verifies it in a temporary profile. A local `-ModelForTests` model also works if the variable is unset.
 
 ## 4. TRIMASEL's Mozkey fork
@@ -172,6 +174,8 @@ cmake --build <llama-build> --target llama-server
 pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <フォーク>\src ^
   -LlamaServer <llama-build>\bin\llama-server.exe -Out <バンドルのフォルダー>
 ```
+
+毎回、`-Out` に新しいフォルダーか空のフォルダーを指定します。試験用モデルや古い実行ファイルが残らないよう、中身のあるフォルダーは受け付けません。
 
 ZIP にモデルは含めません（D2）。展開したバンドルの試験には、別途入手したモデルファイルを `TRIMASEL_TEST_GGUF` に指定します。試験用の一時プロファイルで照合します。環境変数を指定しない場合はローカルの `-ModelForTests` 用モデルも使えます。
 
