@@ -796,6 +796,41 @@ mod tests {
         std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
+    fn matches_embedded_notices(image: &[u8], notice: &[u8]) -> bool {
+        let start = b"TRIMASEL_NOTICE_BEGIN\0";
+        let end = b"\0TRIMASEL_NOTICE_END";
+        let mut found = false;
+        for (offset, bytes) in image.windows(start.len()).enumerate() {
+            if bytes == start {
+                let body = &image[offset + start.len()..];
+                if !body
+                    .strip_prefix(notice)
+                    .is_some_and(|tail| tail.starts_with(end))
+                {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_embedded_notice_must_match_the_packaged_copy() {
+        let valid = b"TRIMASEL_NOTICE_BEGIN\0terms\0TRIMASEL_NOTICE_END";
+        let stale = b"TRIMASEL_NOTICE_BEGIN\0terms extra\0TRIMASEL_NOTICE_END";
+        assert!(matches_embedded_notices(&valid.repeat(2), b"terms"));
+        assert!(!matches_embedded_notices(b"terms", b"terms"));
+        assert!(!matches_embedded_notices(
+            &[valid.as_slice(), stale].concat(),
+            b"terms"
+        ));
+        assert!(!matches_embedded_notices(
+            &valid[..valid.len() - 1],
+            b"terms"
+        ));
+    }
+
     fn check_packaged_consent(
         body: impl FnOnce() -> Vec<u8>,
     ) -> (AppServices, StoragePaths, Arc<AtomicU32>) {
@@ -807,15 +842,21 @@ mod tests {
                 .expect("set TRIMASEL_TEST_PACKAGE to the extracted package folder"),
         );
         check_package_layout(&package).unwrap();
-        let notice = std::fs::read_to_string(package.join("NOTICE.md")).unwrap();
-        assert_eq!(
-            notice.replace("\r\n", "\n"),
-            NOTICE_MD.replace("\r\n", "\n")
-        );
+        let check_document = |name: &str, source: &str| {
+            let document = std::fs::read_to_string(package.join(name)).unwrap();
+            assert!(
+                document.replace("\r\n", "\n") == source.replace("\r\n", "\n"),
+                "{name} differs from the source checkout"
+            );
+            document
+        };
+        check_document("LICENSE", trimasel_models::TRIMASEL_LICENSE);
+        check_document("USER-GUIDE.md", include_str!("../../../docs/user-guide.md"));
+        let notice = check_document("NOTICE.md", NOTICE_MD);
         let exe = std::fs::read(package.join("trimasel.exe")).unwrap();
         assert!(
-            exe.windows(NOTICE_MD.len())
-                .any(|w| w == NOTICE_MD.as_bytes())
+            matches_embedded_notices(&exe, notice.as_bytes()),
+            "rebuild trimasel.exe with the packaged NOTICE.md"
         );
         let body = body();
         let paths = StoragePaths::under(scratch("package"));
