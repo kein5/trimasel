@@ -593,6 +593,48 @@ fn a_key_reaches_a_new_session_when_the_server_dropped_the_unused_one() {
 }
 
 #[test]
+fn expired_session_cannot_retry_a_key_into_another_live_session() {
+    let (mut engine, transport, expired) = session("replacement-collision");
+    transport.reply(Output {
+        id: Some(92),
+        ..Output::default()
+    });
+    let active = engine.create_session().unwrap();
+    engine.set_context(expired, "前", "後").unwrap();
+    engine.set_context(active, "左", "右").unwrap();
+    transport.take();
+
+    transport.reply(session_failure());
+    transport.reply(Output {
+        id: Some(92),
+        ..Output::default()
+    });
+    assert!(matches!(
+        engine.send_key(expired, 'a'.into()),
+        Err(EngineError::Protocol(_))
+    ));
+    assert_eq!(
+        sent(&transport),
+        [
+            (CommandType::SendKey, Some(91)),
+            (CommandType::CreateSession, None),
+        ]
+    );
+
+    engine.delete_session(expired).unwrap();
+    engine.send_key(active, 'k'.into()).unwrap();
+    let requests = transport.take();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].r#type(), CommandType::DeleteSession);
+    assert_eq!(requests[0].id, Some(91));
+    assert_eq!(requests[1].r#type(), CommandType::SendKey);
+    assert_eq!(requests[1].id, Some(92));
+    let context = requests[1].context.as_ref().unwrap();
+    assert_eq!(context.preceding_text.as_deref(), Some("左"));
+    assert_eq!(context.following_text.as_deref(), Some("右"));
+}
+
+#[test]
 fn a_dropped_composition_is_reported_and_can_be_cleared() {
     let (mut engine, transport, s) = session("expired-composition");
     transport.reply(composing("に"));
