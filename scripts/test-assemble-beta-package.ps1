@@ -7,13 +7,14 @@
   Builds fake inputs (minimal PE images) in a new folder under -WorkDir, runs the
   packaging script for each rule, and prints PASS or FAIL per case. Exits
   with 1 when a case fails. Runs on Windows and, with PowerShell 7, on
-  Linux.
+  Linux. Use -PassThru to return the extracted package path on success.
 
 .EXAMPLE
   pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
 #>
 param(
-    [Parameter(Mandatory)] [string]$WorkDir
+    [Parameter(Mandatory)] [string]$WorkDir,
+    [switch]$PassThru
 )
 
 $ErrorActionPreference = 'Stop'
@@ -189,6 +190,7 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     $entries = @(Get-ChildItem -LiteralPath $unpacked -Force)
     if ($entries.Count -ne 1 -or $entries[0].Name -cne $folder) { throw 'unexpected ZIP root' }
     $root = Join-Path $unpacked $folder
+    $script:extractedPackage = $root
     $actual = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force |
             ForEach-Object { [IO.Path]::GetRelativePath($root, $_.FullName) -replace '\\', '/' }) | Sort-Object
     if (($actual -join ',') -cne ($expected -join ',')) { throw "ZIP layout: $($actual -join ', ')" }
@@ -332,3 +334,4 @@ if ($failures -gt 0) {
     exit 1
 }
 Write-Host 'All cases passed.'
+if ($PassThru) { $extractedPackage }
