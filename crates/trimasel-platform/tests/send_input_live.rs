@@ -26,7 +26,9 @@ use trimasel_platform::{ControlKey, TextEmitter};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows_sys::Win32::UI::Controls::EM_GETSEL;
-use windows_sys::Win32::UI::Input::Ime::{HIMC, ImmAssociateContext};
+use windows_sys::Win32::UI::Input::Ime::{
+    HIMC, ImmAssociateContext, ImmGetContext, ImmReleaseContext,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DestroyWindow, DispatchMessageW, ES_AUTOVSCROLL, ES_MULTILINE,
@@ -82,6 +84,24 @@ fn foreground_alone_does_not_authorize_input() {
     assert!(!owns_input(target, target, none));
     assert!(!owns_input(target, other, target));
     assert!(!owns_input(none, none, none));
+}
+
+fn ime_detached(context: HIMC, release: impl FnOnce(HIMC)) -> bool {
+    if context.is_null() {
+        return true;
+    }
+    release(context);
+    false
+}
+
+#[test]
+fn an_attached_ime_stops_input_and_releases_the_borrowed_context() {
+    assert!(ime_detached(std::ptr::null_mut(), |_| panic!("no context")));
+    let mut token = 0u8;
+    let attached = std::ptr::from_mut(&mut token).cast();
+    let mut released = None;
+    assert!(!ime_detached(attached, |ctx| released = Some(ctx)));
+    assert_eq!(released, Some(attached));
 }
 
 /// The test window; restores its IME context and destroys it on drop.
@@ -246,6 +266,14 @@ fn types_text_and_editing_keys_into_the_focused_window() {
             has_input(),
             "step {i}: focus moved away; leave the keyboard and mouse alone during the test"
         );
+        // SAFETY: the EDIT belongs to this thread. Return any context
+        // obtained from it to the same window before failing the check.
+        let detached = unsafe {
+            ime_detached(ImmGetContext(window.hwnd), |ctx| {
+                ImmReleaseContext(window.hwnd, ctx);
+            })
+        };
+        assert!(detached, "step {i}: the test window has an IME context");
         match step {
             Step::Text(t) => emitter.emit_text(t),
             Step::Key(k) => emitter.emit_control(*k),
