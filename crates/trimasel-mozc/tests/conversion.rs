@@ -187,3 +187,109 @@ fn upstream_mozc_switch_needs_no_caller_change() {
     exercise(&mut engine);
     engine.stop();
 }
+
+// Use fresh profiles and the same GGUF for each run. Only synthetic test
+// inputs belong here. The old engine uses its normal live-correction path.
+fn compare_cases(flavor: EngineFlavor, enabled: bool) -> Vec<String> {
+    let profile = common::TestProfile::new("homophones");
+    let dir = if flavor == EngineFlavor::Mozkey {
+        common::mozkey_bundle()
+    } else {
+        common::upstream_bundle()
+    };
+    let mut cfg = common::config_without_model(flavor, dir, &profile);
+    if enabled {
+        use trimasel_models::{ModelStore, ZENZ_V3_2_SMALL};
+        let file =
+            std::env::var_os("TRIMASEL_TEST_GGUF").expect("provide the consented test model");
+        let store = ModelStore::new(profile.0.parent().unwrap().join("models"));
+        let model = store
+            .install_from_file(&ZENZ_V3_2_SMALL, std::path::Path::new(&file))
+            .unwrap();
+        cfg.zenz_model = Some(model.path().to_owned());
+        cfg.zenz.enabled = true;
+    }
+    let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
+    engine.start().unwrap();
+    if enabled && flavor == EngineFlavor::Mozkey {
+        // Exclude initial model loading from the baseline, as in the V3 test.
+        let start = std::time::Instant::now();
+        while zenz_commit(&mut engine, "淹れたてのお茶が", "atsui") != "熱い" {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "baseline warm-up failed"
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+    let mut rows = Vec::new();
+    let mut applied = false;
+    for line in include_str!("data/homophones.tsv").lines() {
+        let mut case = line.split('\t');
+        let romaji = case.next().unwrap();
+        let reading = case.next().unwrap();
+        let left = case.next().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, left, "").unwrap();
+        let mut state = type_text(&mut engine, s, romaji);
+        if !enabled || flavor == EngineFlavor::UpstreamMozc {
+            assert_eq!(state.preedit.text(), reading);
+            state = engine.send_action(s, EngineAction::Convert).unwrap();
+        }
+        if let Some(update) = engine.settle_async(s, Duration::from_secs(10)).unwrap() {
+            state = update;
+        }
+        assert!(engine.next_async_delay(s).is_none());
+        applied |= state.zenz_applied;
+        let committed = engine
+            .send_key(s, Key::Enter.into())
+            .unwrap()
+            .committed
+            .unwrap();
+        assert_eq!(committed, state.preedit.text());
+        let top: Vec<_> = state
+            .candidates
+            .iter()
+            .flat_map(|list| &list.candidates)
+            .take(5)
+            .map(|c| &c.text)
+            .collect();
+        eprintln!(
+            "{flavor:?}\t{enabled}\t{line}\t{committed}\t{top:?}\t{:?}",
+            state.preedit.segments
+        );
+        rows.push(committed);
+        engine.delete_session(s).unwrap();
+    }
+    engine.stop();
+    assert!(
+        !enabled || applied,
+        "no successful Zenz correction in {flavor:?}"
+    );
+    rows
+}
+
+#[test]
+#[ignore = "requires both Windows bundles and TRIMASEL_TEST_GGUF"]
+fn upstream_candidate_quality_against_mozkey() {
+    let _guard = common::serial();
+    let mut regressions = Vec::new();
+    for enabled in [false, true] {
+        let old = compare_cases(EngineFlavor::Mozkey, enabled);
+        let new = compare_cases(EngineFlavor::UpstreamMozc, enabled);
+        for (index, case) in include_str!("data/homophones.tsv").lines().enumerate() {
+            let expected = case.rsplit('\t').next().unwrap();
+            if (old[index] == expected || (enabled && index < 2)) && new[index] != expected {
+                regressions.push((enabled, case, old[index].clone(), new[index].clone()));
+            }
+        }
+        if enabled {
+            assert_eq!(
+                &old[..2],
+                ["熱い", "暑い"],
+                "baseline must reproduce the control pair"
+            );
+        }
+    }
+    assert!(regressions.is_empty(), "{regressions:?}");
+}

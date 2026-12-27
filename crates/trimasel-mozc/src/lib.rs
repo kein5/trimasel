@@ -8,6 +8,8 @@
 //! [`trimasel_conversion::ZenzExtension`].
 
 mod backend;
+mod local_zenz;
+pub use local_zenz::SCORER as LOCAL_ZENZ_SCORER;
 mod mapping;
 pub mod proto;
 

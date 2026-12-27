@@ -1271,3 +1271,179 @@ fn profile_failure_prevents_launch_and_ipc() {
     assert!(transport.take().is_empty());
     assert_eq!(engine.server_pid(), None);
 }
+
+#[cfg(unix)]
+mod local_ranking {
+    use super::*;
+    use commands::preedit::{Segment, segment::Annotation};
+    use std::os::unix::fs::PermissionsExt;
+    use trimasel_conversion::{Key, SessionHandle};
+
+    fn converted() -> Output {
+        Output {
+            consumed: Some(true),
+            preedit: Some(commands::Preedit {
+                cursor: 2,
+                segment: vec![Segment {
+                    annotation: Annotation::Highlight as i32,
+                    key: Some("あつい".into()),
+                    value: "暑い".into(),
+                    value_length: 2,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            all_candidate_words: Some(commands::CandidateList {
+                candidates: [(11, "暑い"), (31, "熱い"), (74, "厚い")]
+                    .into_iter()
+                    .map(|(id, text)| commands::CandidateWord {
+                        id: Some(id),
+                        value: Some(text.into()),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn prepare(name: &str, response: &str) -> (Backend, FakeTransport, SessionHandle) {
+        let profile = profile_dir(name);
+        let dir = profile.parent().unwrap().to_owned();
+        let script = dir.join(trimasel_mozc::LOCAL_ZENZ_SCORER);
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{response}'\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut config = MozcBackendConfig::new(EngineFlavor::UpstreamMozc, dir, profile);
+        config.zenz_model = Some("model".into());
+        config.zenz.enabled = true;
+        config.zenz.debounce = Some(Duration::ZERO);
+        let t = FakeTransport::default();
+        let mut e = MozcIpcBackend::new(config, FakeSupervisor::default(), t.clone());
+        e.start().unwrap();
+        t.reply(Output {
+            id: Some(19),
+            ..Default::default()
+        });
+        let h = e.create_session().unwrap();
+        e.set_context(h, "淹れたてのお茶が", "").unwrap();
+        t.reply(converted());
+        assert!(
+            e.send_action(h, EngineAction::Convert)
+                .unwrap()
+                .async_pending
+        );
+        t.take();
+        (e, t, h)
+    }
+
+    #[test]
+    fn ranking_highlights_the_original_id_and_submits_once() {
+        let (mut e, t, h) = prepare("match", "熱い");
+        let mut reply = converted();
+        reply.preedit.as_mut().unwrap().segment[0].value = "熱い".into();
+        reply.candidate_window = Some(commands::CandidateWindow {
+            size: 3,
+            focused_index: Some(1),
+            candidate: [(11, "暑い"), (31, "熱い"), (74, "厚い")]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (id, text))| commands::candidate_window::Candidate {
+                    index: i as u32,
+                    id: Some(id),
+                    value: text.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        });
+        t.reply(reply);
+        let state = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
+        assert!(state.zenz_applied);
+        assert_eq!(state.preedit.text(), "熱い");
+        let list = state.candidates.unwrap();
+        assert_eq!(list.focused, Some(0));
+        assert_eq!(
+            list.candidates.iter().map(|c| c.id.0).collect::<Vec<_>>(),
+            [31, 11, 74]
+        );
+        let requests = t.take();
+        assert_eq!(requests.len(), 1);
+        let command = requests[0].command.as_ref().unwrap();
+        assert_eq!(command.r#type(), Command::HighlightCandidate);
+        assert_eq!(command.id, Some(31));
+        t.reply(Output {
+            result: Some(commands::Result {
+                r#type: commands::result::ResultType::String as i32,
+                value: "熱い".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(
+            e.send_action(h, EngineAction::Submit)
+                .unwrap()
+                .committed
+                .as_deref(),
+            Some("熱い")
+        );
+        assert_eq!(t.take().len(), 1);
+        assert!(e.next_async_delay(h).is_none());
+    }
+
+    #[test]
+    fn missing_scorer_and_manual_candidate_browsing_keep_mozc_in_control() {
+        let (mut e, t, h) = prepare("missing-scorer", "熱い");
+        std::fs::remove_file(e.config().server_dir.join(trimasel_mozc::LOCAL_ZENZ_SCORER)).unwrap();
+        let original = e.poll_async(h).unwrap().unwrap();
+        assert!(!original.async_pending && !original.zenz_applied);
+        assert_eq!(original.preedit.text(), "暑い");
+        assert!(t.take().is_empty());
+        t.reply(converted());
+        assert!(!e.send_key(h, Key::Space.into()).unwrap().async_pending);
+        assert!(e.next_async_delay(h).is_none());
+    }
+
+    #[test]
+    fn unknown_output_does_not_reach_mozc() {
+        let (mut e, t, h) = prepare("unknown", "熱いです");
+        let state = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
+        assert_eq!(state.preedit.text(), "暑い");
+        assert!(!state.async_pending && !state.zenz_applied);
+        assert!(t.take().is_empty());
+    }
+
+    #[test]
+    fn editing_or_changing_context_cancels_a_running_request() {
+        for name in ["edit", "context", "selection", "delete", "settings"] {
+            let (mut e, t, h) = prepare(name, "熱い");
+            assert!(e.poll_async(h).unwrap().is_none());
+            match name {
+                "edit" => {
+                    e.send_key(h, Key::Backspace.into()).unwrap();
+                }
+                "selection" => {
+                    e.send_action(h, EngineAction::SelectCandidate(CandidateId(74)))
+                        .unwrap();
+                }
+                "delete" => e.delete_session(h).unwrap(),
+                "settings" => e
+                    .zenz()
+                    .unwrap()
+                    .apply_zenz_settings(&ZenzSettings::default())
+                    .unwrap(),
+                _ => e.set_context(h, "別の文", "").unwrap(),
+            }
+            assert!(e.next_async_delay(h).is_none());
+            assert!(!t.take().iter().any(|i| {
+                i.command
+                    .as_ref()
+                    .is_some_and(|c| c.r#type() == Command::HighlightCandidate)
+            }));
+        }
+    }
+}

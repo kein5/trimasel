@@ -15,6 +15,7 @@ use trimasel_platform::{
     IpcTransport, LaunchMode, LaunchSpec, ProcessSupervisor, SupervisorError, TransportError,
 };
 
+use crate::local_zenz::{Ranking, promote};
 use crate::mapping;
 use crate::proto::mozc::commands::{
     CompositionMode, Context, Input, KeyEvent, Output, SessionCommand, input,
@@ -60,9 +61,10 @@ pub struct MozcBackendConfig {
     pub below_normal_priority: bool,
     /// `MOZC_ZENZ_THREADS` for the Zenz scorer (V3 decision 2: 2 threads).
     pub zenz_threads: Option<u32>,
-    /// Zenz settings applied after start (Mozkey only).
+    /// Zenz settings applied after start.
     pub zenz: ZenzSettings,
-    /// Verified Zenz model file (from `trimasel-models`), passed to the
+    /// Verified Zenz model file (from `trimasel-models`). For upstream Mozc
+    /// this enables the separate local scorer. For Mozkey it is passed to the
     /// server as `TRIMASEL_MOZC_ZENZ_MODEL` (Mozkey only). The packaged scorer reads
     /// this variable after the build step in `scripts/prepare-zenz-scorer.ps1`.
     pub zenz_model: Option<PathBuf>,
@@ -97,6 +99,8 @@ struct Session {
     pending: Option<(SessionCommand, Instant)>,
     /// The server holds text that is not committed yet.
     composing: bool,
+    converted: bool,
+    ranking: Option<Ranking>,
 }
 
 #[derive(Debug)]
@@ -141,6 +145,9 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         }
         if config.flavor == EngineFlavor::Mozkey {
             config.zenz.debounce = config.zenz.debounce.map(applied_debounce);
+        } else {
+            config.zenz.live_conversion = false;
+            config.zenz.feedback_learning = false;
         }
         Self {
             config,
@@ -344,8 +351,23 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         })
     }
 
-    fn finish(&mut self, handle: SessionHandle, out: Output) -> EngineResult<ConversionState> {
-        let state = mapping::conversion_state(&out);
+    fn finish(
+        &mut self,
+        handle: SessionHandle,
+        out: Output,
+        convert: bool,
+    ) -> EngineResult<ConversionState> {
+        let mut state = mapping::conversion_state(&out);
+        if convert && self.local_zenz() && self.config.zenz.enabled {
+            let delay = self
+                .config
+                .zenz
+                .debounce
+                .unwrap_or(Duration::from_millis(700));
+            let session = self.session(handle)?;
+            session.ranking = Ranking::new(&state, &out, session.context.as_ref(), delay);
+            state.async_pending |= session.ranking.is_some();
+        }
         let pending = out.callback.and_then(|cb| {
             let command = cb.session_command?;
             let delay = Duration::from_millis(u64::from(cb.delay_millisec.unwrap_or(0)));
@@ -354,6 +376,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         let session = self.session(handle)?;
         session.pending = pending;
         session.composing = !state.preedit.segments.is_empty();
+        session.converted = state.preedit.focused_segment().is_some();
         Ok(state)
     }
 
@@ -367,6 +390,14 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         handle: SessionHandle,
         mut input: Input,
     ) -> EngineResult<ConversionState> {
+        // A new command supersedes the exact candidate snapshot being scored.
+        let session = self.session(handle)?;
+        session.ranking = None;
+        let convert = input
+            .key
+            .as_ref()
+            .is_some_and(|k| k.special_key() == SpecialKey::Space)
+            && !session.converted;
         let mut result = self.call(&input);
         if matches!(result, Err(EngineError::Rejected(_))) {
             use session_command::CommandType as C;
@@ -381,7 +412,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
                 result = self.call(&input);
             }
         }
-        self.finish(handle, result?)
+        self.finish(handle, result?, convert)
     }
 
     /// Creates a session on the server, in Hiragana mode.
@@ -507,6 +538,37 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         }
     }
 
+    fn local_zenz(&self) -> bool {
+        self.config.flavor == EngineFlavor::UpstreamMozc && self.config.zenz_model.is_some()
+    }
+
+    fn poll_ranking(
+        &mut self,
+        handle: SessionHandle,
+        mut rank: Ranking,
+    ) -> EngineResult<Option<ConversionState>> {
+        let Some(model) = self.config.zenz_model.as_deref() else {
+            return Ok(None);
+        };
+        let Some(text) = rank.poll(&self.config.server_dir, model) else {
+            self.session(handle)?.ranking = Some(rank);
+            return Ok(None);
+        };
+        let (original, id) = rank.resolve(&text);
+        let Some(id) = id else {
+            return Ok(Some(original));
+        };
+        // Highlight updates Mozc's selected ID without submitting or learning.
+        let mut state = self.send_action(handle, EngineAction::HighlightCandidate(id))?;
+        if state.committed.is_none() && state.preedit.text() == text {
+            if let Some(list) = state.candidates.as_mut() {
+                promote(list, id);
+            }
+            state.zenz_applied = true;
+        }
+        Ok(Some(state))
+    }
+
     fn push_config(&mut self, settings: Option<&ZenzSettings>) -> EngineResult<()> {
         let mut config = self.get_config()?;
         self.apply_owned_settings(&mut config, settings.unwrap_or(&self.config.zenz));
@@ -580,7 +642,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
     fn capabilities(&self) -> EngineCapabilities {
         let mozkey = self.config.flavor == EngineFlavor::Mozkey;
         EngineCapabilities {
-            zenz_rescoring: mozkey,
+            zenz_rescoring: mozkey || self.local_zenz(),
             live_conversion: mozkey,
             kana_kanji: true,
         }
@@ -597,6 +659,8 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
                 context: None,
                 pending: None,
                 composing: false,
+                converted: false,
+                ranking: None,
             },
         );
         Ok(handle)
@@ -618,6 +682,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
         following_text: &str,
     ) -> EngineResult<()> {
         let s = self.session(handle)?;
+        s.ranking = None;
         s.context = if preceding_text.is_empty() && following_text.is_empty() {
             None
         } else {
@@ -689,12 +754,19 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
     }
 
     fn next_async_delay(&self, handle: SessionHandle) -> Option<AsyncDelay> {
-        let (_, due) = self.sessions.get(&handle.0)?.pending.as_ref()?;
+        let session = self.sessions.get(&handle.0)?;
+        if let Some(rank) = &session.ranking {
+            return Some(rank.delay());
+        }
+        let (_, due) = session.pending.as_ref()?;
         Some(due.saturating_duration_since(Instant::now()))
     }
 
     fn poll_async(&mut self, handle: SessionHandle) -> EngineResult<Option<ConversionState>> {
         let session = self.session(handle)?;
+        if let Some(rank) = session.ranking.take() {
+            return self.poll_ranking(handle, rank);
+        }
         let due = matches!(&session.pending, Some((_, at)) if *at <= Instant::now());
         if !due {
             return Ok(None);
@@ -704,7 +776,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
     }
 
     fn zenz(&mut self) -> Option<&mut dyn ZenzExtension> {
-        if self.config.flavor == EngineFlavor::Mozkey {
+        if self.config.flavor == EngineFlavor::Mozkey || self.local_zenz() {
             Some(self)
         } else {
             None
@@ -712,6 +784,9 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
     }
 
     fn clear_user_history(&mut self) -> EngineResult<()> {
+        for session in self.sessions.values_mut() {
+            session.ranking = None;
+        }
         // Mozc keeps two learning stores in the isolated profile: the user
         // history (conversion ranking) and the user prediction history.
         // Mozkey's Zenz feedback store stays off by default (Issue #5) and
@@ -738,8 +813,8 @@ impl<S: ProcessSupervisor, T: IpcTransport> ZenzExtension for MozcIpcBackend<S, 
     }
 
     fn apply_zenz_settings(&mut self, settings: &ZenzSettings) -> EngineResult<()> {
-        if self.config.flavor != EngineFlavor::Mozkey {
-            return Err(EngineError::Unsupported("Zenz needs the Mozkey backend"));
+        if self.config.flavor != EngineFlavor::Mozkey && !self.local_zenz() {
+            return Err(EngineError::Unsupported("Zenz unavailable"));
         }
         let mut effective = settings.clone();
         effective.debounce = effective.debounce.map(applied_debounce);
@@ -749,6 +824,13 @@ impl<S: ProcessSupervisor, T: IpcTransport> ZenzExtension for MozcIpcBackend<S, 
         }
         if self.running.is_some() {
             self.push_config(Some(&effective))?;
+        }
+        if self.local_zenz() {
+            effective.feedback_learning = false;
+            effective.live_conversion = false;
+            for session in self.sessions.values_mut() {
+                session.ranking = None;
+            }
         }
         self.config.zenz = effective;
         Ok(())
