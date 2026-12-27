@@ -94,7 +94,15 @@ For the two browser rows, open the same [local input check](fixtures/generic-inp
 | VRChat (chatbox and in-world text fields, in VR) | | | | | | Not verified |
 | A window running as administrator (UIPI) | | | | | | Not verified |
 
-Every row is not verified: this package was written and tested on Linux, which can type-check the Windows code but cannot run `SendInput`. If a major target, such as VRChat, drops `KEYEVENTF_UNICODE` input, record it here so D7 (no clipboard fallback) can be revisited.
+The full SteamVR matrix remains unverified. If a major target, such as VRChat, drops `KEYEVENTF_UNICODE` input, record it here so D7 (no clipboard fallback) can be revisited.
+
+### Notepad delivery probe (2026-12-28)
+
+A separate desktop probe used Windows 11 build 26320.9877 and classic Notepad 10.0.26100.6 (the Win32 EDIT control). It ran outside SteamVR. The probe checked the foreground window and focused control, sent each sample to an empty test document, then compared the UTF-16 units read through `WM_GETTEXT`. The keyboard layout and IME state were not recorded.
+
+`SendInput` delivered `abcかな漢字` and `😀𠮷` intact. Backspace removed the final kanji. For the long sample, repeat `a😀𠮷日本語` 64 times and send it in one call. An early read returned a matching prefix. A later run matched all 512 UTF-16 units. Wait for the complete text before clearing the document or starting another sample. A successful send alone does not establish delivery.
+
+A follow-up read timed out after the full match. The next probe confirmed that the complete sample was still present. In a separate `EM_REPLACESEL` experiment all three samples matched and the clipboard sequence number stayed unchanged. This experiment does not change the shipping input method or resolve the known limitation on other Notepad versions.
 
 ## 7. Dependencies
 
@@ -200,7 +208,15 @@ SteamVR が動く Windows の PC で記入します。Windows のビルド、Ste
 | VRChat（VR でのチャットボックスとワールド内の入力欄） | | | | | | 未検証 |
 | 管理者として動くウィンドウ（UIPI） | | | | | | 未検証 |
 
-すべての行が未検証です。この作業単位は Linux で書いて試験しました。Linux では Windows 向けのコードの型検査はできますが、`SendInput` は実行できません。VRChat などの主要な送り先が `KEYEVENTF_UNICODE` の入力を受け付けない場合は、D7（クリップボードを使う代替手段を持たない）を見直す材料として、この表に記録します。
+SteamVR を通した表の検証は全行とも未完了です。VRChat などの主要な送り先が `KEYEVENTF_UNICODE` の入力を受け付けない場合は、D7（クリップボードを使う代替手段を持たない）を見直す材料として、この表に記録します。
+
+### メモ帳への送出試験（2026-12-28）
+
+Windows 11 ビルド 26320.9877 の従来版メモ帳 10.0.26100.6 で、Win32 の EDIT 入力欄を使いました。SteamVR は起動していません。前面のウィンドウとフォーカス先を確認し、試験用の空の文書に各例を送りました。`WM_GETTEXT` で読み戻した値を UTF-16 単位で照合しました。キーボード配列と IME の状態は記録していません。
+
+`SendInput` で送った `abcかな漢字` と `😀𠮷` は一致しました。Backspace で末尾の漢字を削除できました。長文の試験では `a😀𠮷日本語` を64回繰り返し、一度に送ります。早い段階で読み戻すと先頭の一部だけが届いていました。再試験では全512単位の一致を確認しました。送出成功だけでは到達を判定できません。全文が届いてから文書を空にし、次の例を試します。
+
+全文が一致した後の再読み取りは時間切れになりました。次の試験の開始時に全文が残っていることを確認しました。別途 `EM_REPLACESEL` を試すと3例とも一致し、クリップボードのシーケンス番号も変わりませんでした。製品の送出方式は変更していません。別の版のメモ帳での既知の制約は残ります。
 
 ## 7. 依存
 
