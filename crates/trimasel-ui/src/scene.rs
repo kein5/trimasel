@@ -13,7 +13,7 @@ use crate::layout::{
 use crate::theme::{Strings, Theme};
 use crate::view::{
     ButtonLook, DeliveryMode, EngineStatus, KeyboardView, PanelButton, PanelView, PlacementView,
-    SegmentLook, ShiftState, WordSide, text_columns,
+    SegmentLook, ShiftState, WordSide, columns_of, text_columns,
 };
 
 /// Horizontal text alignment inside its box (text is centered vertically).
@@ -591,7 +591,7 @@ impl Builder<'_> {
         for row in 0..rows {
             let mut line: String = chars.by_ref().take(count.div_ceil(rows)).collect();
             while let Some(mark) = chars.next_if(|&c| {
-                matches!(c, '\u{3099}' | '\u{309a}')
+                columns_of(c) == 0
                     || (matches!(c, '\u{ff9e}' | '\u{ff9f}')
                         && matches!(line.chars().next_back(), Some('\u{ff66}'..='\u{ff9d}')))
             }) {
