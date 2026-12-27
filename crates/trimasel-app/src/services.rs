@@ -953,6 +953,49 @@ mod tests {
     }
 
     #[test]
+    fn startup_rechecks_an_installed_model_after_corruption_and_offline_repair() {
+        let s = setup("offline-repair", BODY, false, None);
+        let path = s.paths.models.join(spec().local_file_name);
+        std::fs::create_dir_all(&s.paths.models).unwrap();
+        std::fs::write(&path, BODY).unwrap();
+        assert!(s.services.check_at_startup().is_some());
+
+        // Keep the size unchanged so only a content check can detect the damage.
+        let mut damaged = BODY.to_vec();
+        damaged[0] ^= 1;
+        std::fs::write(&path, damaged).unwrap();
+        assert!(s.services.check_at_startup().is_none());
+        assert!(matches!(s.services.model_status(), ModelStatus::Invalid(_)));
+        assert!(
+            s.services
+                .licenses(UiLanguage::English)
+                .iter()
+                .all(|part| !part.title.contains("Test model"))
+        );
+
+        std::fs::write(&path, BODY).unwrap();
+        s.services.check_model_file();
+        s.services.wait_idle();
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Ready { active: false }
+        );
+        assert!(s.services.check_at_startup().is_some());
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Ready { active: true }
+        );
+        assert!(
+            s.services
+                .licenses(UiLanguage::English)
+                .iter()
+                .any(|part| part.title.contains("Test model"))
+        );
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
     fn a_file_that_does_not_match_is_deleted_and_reported() {
         let s = setup(
             "mismatch",
