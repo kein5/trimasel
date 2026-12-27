@@ -65,6 +65,7 @@ $notice = Join-Path $RepoRoot 'NOTICE.md'
 $guide = Join-Path $RepoRoot 'docs/user-guide.md'
 foreach ($f in $license, $notice, $guide) {
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing $f." }
+    if ((Get-Item -LiteralPath $f).Length -eq 0) { throw "Empty document: $f." }
 }
 # Same rule as trimasel_models::pending_notice_lines.
 $pending = @(Get-Content -LiteralPath $notice -Encoding utf8 |

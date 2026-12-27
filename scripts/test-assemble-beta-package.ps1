@@ -136,6 +136,15 @@ function Base-Args([string]$OutName, [string]$Bundle, [string]$Repo = $cleanRepo
     }
 }
 
+foreach ($doc in 'LICENSE', 'NOTICE.md', 'docs/user-guide.md') {
+    Invoke-Case "rejects an empty $doc" {
+        $id = $doc.Replace('/', '-')
+        $repo = New-Repo "repo-$id" $clean
+        [IO.File]::WriteAllText((Join-Path $repo $doc), '')
+        Assert-Refused (Base-Args "out-$id" (New-Bundle "bundle-$id") $repo) 'Empty document'
+    }
+}
+
 Invoke-Case 'rejects a stale embedded notice' {
     $bundle = New-Bundle 'bundle-stale'
     $stale = New-Repo 'repo-stale' 'A changed notice'
