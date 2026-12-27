@@ -72,6 +72,18 @@ fn find_bundle() -> Option<Bundle> {
 
 #[cfg(any(windows, test))]
 impl Bundle {
+    fn engine_profile(
+        &self,
+        paths: &StoragePaths,
+    ) -> (trimasel_conversion::EngineFlavor, std::path::PathBuf) {
+        use trimasel_conversion::EngineFlavor;
+        if self.mozkey {
+            (EngineFlavor::Mozkey, paths.mozc_profile.clone())
+        } else {
+            (EngineFlavor::UpstreamMozc, paths.upstream_profile())
+        }
+    }
+
     fn detect(dir: std::path::PathBuf, explicit: bool) -> Self {
         let mozkey = dir.join("mozc_zenz_scorer.exe").is_file();
         Self {
@@ -88,15 +100,31 @@ fn local_scorer_requires_an_explicit_bundle_and_never_changes_mozkey() {
     let dir = std::env::temp_dir().join(format!("trimasel-bundle-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let detect = |explicit| Bundle::detect(dir.clone(), explicit);
+    let paths = StoragePaths::under(dir.join("user data/trimasel"));
+    let upstream = (
+        trimasel_conversion::EngineFlavor::UpstreamMozc,
+        paths.root.join("profile/mozc-upstream"),
+    );
+    assert_eq!(detect(false).engine_profile(&paths), upstream);
     assert!(!detect(true).zenz_capable);
     std::fs::write(dir.join("trimasel_zenz.exe"), []).unwrap();
     assert!(!detect(false).zenz_capable);
     assert!(detect(true).zenz_capable);
-    assert!(!detect(true).mozkey);
+    // Adding local ranking must not switch to Mozkey's learning history.
+    for explicit in [false, true] {
+        assert_eq!(detect(explicit).engine_profile(&paths), upstream);
+    }
     std::fs::write(dir.join("mozc_zenz_scorer.exe"), []).unwrap();
     for explicit in [false, true] {
         let b = detect(explicit);
-        assert!(b.mozkey && b.zenz_capable);
+        assert!(b.zenz_capable);
+        assert_eq!(
+            b.engine_profile(&paths),
+            (
+                trimasel_conversion::EngineFlavor::Mozkey,
+                paths.root.join("profile/mozc")
+            )
+        );
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -117,23 +145,14 @@ fn make_engine(
     services: &AppServices,
     preferences: trimasel_overlay::ConversionPreferences,
 ) -> Box<dyn ConversionEngine> {
-    use trimasel_conversion::{EngineFlavor, ResilientEngine, RestartPolicy};
+    use trimasel_conversion::{ResilientEngine, RestartPolicy};
     use trimasel_mozc::{MozcBackendConfig, WindowsMozcBackend};
 
     let Some(bundle) = bundle else {
         eprintln!("trimasel: Japanese conversion is not installed; typing goes in directly");
         return Box::new(AsciiFallbackEngine::new());
     };
-    let flavor = if bundle.mozkey {
-        EngineFlavor::Mozkey
-    } else {
-        EngineFlavor::UpstreamMozc
-    };
-    let profile = if flavor == EngineFlavor::UpstreamMozc {
-        paths.upstream_profile()
-    } else {
-        paths.mozc_profile.clone()
-    };
+    let (flavor, profile) = bundle.engine_profile(paths);
     let mut config = MozcBackendConfig::new(flavor, bundle.dir, profile);
     config.zenz.history = preferences.history;
     if bundle.zenz_capable {
