@@ -172,20 +172,6 @@ impl JobObjectSupervisor {
         });
         cmd
     }
-
-    fn parse_launcher_output(text: &str) -> Result<u32, SupervisorError> {
-        for line in text.lines() {
-            if let Some(pid) = line.trim().strip_prefix("server_pid=") {
-                return pid
-                    .parse()
-                    .map_err(|_| SupervisorError::Launcher(format!("bad PID line {line:?}")));
-            }
-        }
-        Err(SupervisorError::Launcher(format!(
-            "launcher output without server_pid: {:?}",
-            text.trim()
-        )))
-    }
 }
 
 impl ProcessSupervisor for JobObjectSupervisor {
@@ -221,7 +207,7 @@ impl ProcessSupervisor for JobObjectSupervisor {
                         text.trim()
                     )));
                 }
-                Self::parse_launcher_output(&text)?
+                crate::process::parse_launcher_output(&text)?
             }
         };
         let main = Self::open_member(&job, main_pid)?;
@@ -336,15 +322,6 @@ mod tests {
         sup.shutdown();
         assert!(!sup.is_main_alive());
         assert!(sup.member_pids().is_empty());
-    }
-
-    #[test]
-    fn launcher_output_is_parsed() {
-        assert_eq!(
-            JobObjectSupervisor::parse_launcher_output("server_pid=1234\r\n"),
-            Ok(1234)
-        );
-        assert!(JobObjectSupervisor::parse_launcher_output("error=x code=5").is_err());
     }
 
     #[test]

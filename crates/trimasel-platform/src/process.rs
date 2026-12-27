@@ -78,6 +78,49 @@ impl fmt::Display for SupervisorError {
 
 impl std::error::Error for SupervisorError {}
 
+#[cfg(any(windows, test))]
+pub(crate) fn parse_launcher_output(text: &str) -> Result<u32, SupervisorError> {
+    let mut reports = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("server_pid="));
+    let Some(value) = reports.next() else {
+        return Err(SupervisorError::Launcher("missing server_pid".into()));
+    };
+    if reports.next().is_some() {
+        return Err(SupervisorError::Launcher(
+            "multiple server_pid lines".into(),
+        ));
+    }
+    value
+        .parse::<std::num::NonZeroU32>()
+        .map(std::num::NonZeroU32::get)
+        .map_err(|_| SupervisorError::Launcher("invalid server_pid".into()))
+}
+
+#[test]
+fn launcher_must_report_one_nonzero_server_pid() {
+    assert_eq!(
+        parse_launcher_output("ready\r\nserver_pid=1234\r\n"),
+        Ok(1234)
+    );
+    for output in [
+        "server_pid=1234\nserver_pid=5678",
+        "server_pid=1234\nserver_pid=1234",
+        "server_pid=0",
+        "server_pid=4294967296",
+        "server_pid=bad",
+        "error=x code=5",
+    ] {
+        assert!(
+            matches!(
+                parse_launcher_output(output),
+                Err(SupervisorError::Launcher(_))
+            ),
+            "{output:?}"
+        );
+    }
+}
+
 /// Owns a group of child processes that never outlive TRIMASEL.
 ///
 /// Contract: every process started through [`ProcessSupervisor::launch`],
