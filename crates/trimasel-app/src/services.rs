@@ -690,6 +690,9 @@ mod tests {
                         entry.path().display()
                     ));
                 }
+                if kind.is_file() && entry.metadata().map_err(|e| e.to_string())?.len() == 0 {
+                    return Err(format!("empty package file: {}", entry.path().display()));
+                }
                 remaining -= 1;
             }
             if remaining != 0 {
@@ -719,6 +722,15 @@ mod tests {
         assert!(check_package_layout(&root).is_err());
         std::fs::write(root.join("mozc/llama-server.exe"), b"fixture").unwrap();
         check_package_layout(&root).unwrap();
+        for file in ["LICENSE", "trimasel.exe", "mozc/llama-server.exe"] {
+            std::fs::write(root.join(file), b"").unwrap();
+            assert!(
+                check_package_layout(&root)
+                    .unwrap_err()
+                    .contains("empty package file")
+            );
+            std::fs::write(root.join(file), b"fixture").unwrap();
+        }
         for extra in ["model.gguf", "mozc/hidden.GGUF"] {
             std::fs::write(root.join(extra), b"fixture").unwrap();
             assert!(check_package_layout(&root).is_err());
