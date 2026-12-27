@@ -2195,6 +2195,33 @@ fn field_open_cancels_a_held_review_and_keeps_the_text_for_later() {
 }
 
 #[test]
+fn holding_disabled_insert_across_discard_cannot_send_the_next_review() {
+    for hand in Hand::ALL {
+        let mut w = Wired::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        w.rig.app.controller_mut().set_review_queue(rx, true);
+        tx.send("確認用\n".into()).unwrap();
+        tx.send("確認用".into()).unwrap();
+        w.rig.tick();
+
+        let insert = Target::PanelButton(0);
+        assert!(!w.panel().buttons[0].enabled);
+        w.rig.aim(hand, insert);
+        w.rig.trigger(hand, 1.0);
+        w.rig.click(hand.other(), Target::PanelButton(1));
+        let next = w.panel();
+        assert!(next.buttons[0].enabled);
+        w.rig.trigger(hand, 0.0);
+        assert_eq!(w.sent(), "");
+        assert_eq!(w.panel(), next);
+
+        w.rig.click(hand, insert);
+        assert_eq!(w.sent(), "確認用");
+        assert!(w.view().panel.is_none());
+    }
+}
+
+#[test]
 fn review_choices_from_both_hands_apply_only_to_the_visible_message() {
     for first in Hand::ALL {
         let other = first.other();
