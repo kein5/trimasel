@@ -2368,7 +2368,7 @@ fn review_waits_for_idle_and_requires_a_fresh_explicit_choice() {
     c.set_review_queue(rx, true);
     let now = Instant::now();
     let layout = Layout::standard();
-    let text = " 受信した文💬\n".repeat(30);
+    let text = " 受信した文💬 ".repeat(100);
     tx.send(text.clone()).unwrap();
     tx.send("破棄する文".into()).unwrap();
     control.set_private(true);
@@ -2410,4 +2410,58 @@ fn review_waits_for_idle_and_requires_a_fresh_explicit_choice() {
     c.activate(&layout, Target::PanelButton(1), now);
     assert!(!c.panel_open());
     assert_eq!(*events.lock().unwrap(), [SinkEvent::Text(text)]);
+}
+
+#[test]
+fn review_controls_never_reach_the_sink_even_on_the_last_page() {
+    let sink = RecordingSink::new();
+    let events = sink.handle();
+    let mut c = KeyboardController::new(
+        EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+        Box::new(sink),
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    c.set_review_queue(rx, true);
+    let layout = Layout::standard();
+    let now = Instant::now();
+    for text in [
+        "投稿\n",
+        "前\t後",
+        "前\r\n後",
+        "\r先頭",
+        "末尾\0",
+        "前\u{1b}後",
+        "前\u{7f}後",
+        "前\u{85}後",
+        "前\u{2028}後",
+        "前\u{2029}後",
+        &format!("先頭\n{}", "長い文".repeat(200)),
+    ] {
+        tx.send(text.to_owned()).unwrap();
+        c.poll(now, false);
+        loop {
+            let panel = c.view().panel.unwrap();
+            assert!(!panel.buttons[0].enabled, "{text:?}");
+            assert_eq!(panel.title, "ASTAROT：確認のみ");
+            assert!(panel.buttons[1].enabled);
+            c.activate(&layout, Target::PanelButton(0), now);
+            assert_eq!(c.view().panel.as_ref(), Some(&panel));
+            assert!(events.lock().unwrap().is_empty());
+            if !panel.buttons[3].enabled {
+                break;
+            }
+            c.activate(&layout, Target::PanelButton(3), now);
+            assert_ne!(c.view().panel.unwrap().note, panel.note);
+        }
+        c.activate(&layout, Target::PanelButton(1), now);
+        assert!(!c.panel_open());
+    }
+    tx.send("送信可 👩‍💻".into()).unwrap();
+    c.poll(now, false);
+    assert!(c.view().panel.unwrap().buttons[0].enabled);
+    c.activate(&layout, Target::PanelButton(0), now);
+    assert_eq!(
+        *events.lock().unwrap(),
+        [SinkEvent::Text("送信可 👩‍💻".into())]
+    );
 }

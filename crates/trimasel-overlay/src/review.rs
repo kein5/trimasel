@@ -6,6 +6,7 @@ use trimasel_ui::{PanelButton, PanelText, PanelView, wrap_text};
 pub(super) struct Reviews {
     queue: Receiver<String>,
     can_insert: bool,
+    review_only: bool,
     current: Option<String>,
     lines: Vec<String>,
     page: usize,
@@ -21,6 +22,7 @@ impl Reviews {
         Self {
             queue,
             can_insert,
+            review_only: false,
             current: None,
             lines: Vec::new(),
             page: 0,
@@ -31,6 +33,10 @@ impl Reviews {
         if self.current.is_none()
             && let Ok(text) = self.queue.try_recv()
         {
+            // Wrapping can hide trailing line breaks and turn tabs into spaces.
+            self.review_only = text
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'));
             self.lines = wrap_text(&text, PanelText::Large.columns());
             self.current = Some(text);
             self.page = 0;
@@ -46,9 +52,12 @@ impl Reviews {
     fn last(&self, size: usize) -> usize {
         self.lines.len().saturating_sub(1) / size
     }
+    fn insertion_enabled(&self, size: usize) -> bool {
+        self.can_insert && !self.review_only && self.page == self.last(size)
+    }
     pub(super) fn activate(&mut self, button: usize, size: usize) -> Option<String> {
         match button {
-            0 if self.can_insert && self.page == self.last(size) => {
+            0 if self.insertion_enabled(size) => {
                 self.lines.clear();
                 return self.current.take();
             }
@@ -68,9 +77,12 @@ impl Reviews {
         let page = self.page.min(last);
         let next = page < last;
         PanelView {
-            title: menu
-                .words("ASTAROT の文を確認", "Review ASTAROT text")
-                .into(),
+            title: if self.review_only {
+                menu.words("ASTAROT：確認のみ", "ASTAROT: review only")
+            } else {
+                menu.words("ASTAROT の文を確認", "Review ASTAROT text")
+            }
+            .into(),
             note: format!("{} / {}", page + 1, last + 1),
             lines: self
                 .lines
@@ -82,7 +94,7 @@ impl Reviews {
             text: PanelText::Large,
             buttons: vec![
                 PanelButton::new(menu.words("選択中の欄に入力", "Type in focused field"))
-                    .enabled(self.can_insert && !next),
+                    .enabled(self.insertion_enabled(size)),
                 PanelButton::new(menu.words("破棄", "Discard")),
                 PanelButton::new(menu.words("前へ", "Previous")).enabled(page > 0),
                 PanelButton::new(menu.words("次へ", "Next")).enabled(next),
