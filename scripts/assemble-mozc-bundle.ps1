@@ -35,14 +35,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $forkRoot = (Resolve-Path -LiteralPath $ForkSource).Path.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
 
-function Copy-Built([string]$Source, [string]$Name) {
+function Resolve-Built([string]$Source) {
     $full = (Resolve-Path -LiteralPath $Source).Path
     if ($full.StartsWith($forkRoot, [StringComparison]::OrdinalIgnoreCase)) {
         throw "Refusing $full`: files committed in the fork's source tree are never bundled."
     }
-    Copy-Item -LiteralPath $full -Destination (Join-Path $Out $Name) -Force
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Out $Name)).Hash
-    [pscustomobject]@{ File = $Name; Bytes = (Get-Item -LiteralPath (Join-Path $Out $Name)).Length; SHA256 = $hash }
+    if (!(Test-Path -LiteralPath $full -PathType Leaf)) { throw "Expected a file: $full" }
+    $full
 }
 
 # Reusing a test bundle would silently retain its model and stale binaries.
@@ -51,10 +50,8 @@ if (Test-Path -LiteralPath $Out) {
         (Get-ChildItem -LiteralPath $Out -Force | Select-Object -First 1)) {
         throw "$Out is not empty. Choose a new or empty bundle folder."
     }
-} else {
-    New-Item -ItemType Directory -Path $Out | Out-Null
 }
-$manifest = @()
+
 function Find-Built([string]$Name) {
     $hit = Get-ChildItem -LiteralPath $BazelOut -Recurse -Filter $Name -File -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName.Replace('\', '/') -match '/x64_windows-opt[^/]*/bin/' } |
@@ -63,14 +60,29 @@ function Find-Built([string]$Name) {
     $hit.FullName
 }
 
-$manifest += Copy-Built (Find-Built 'mozc_server_win.exe') 'mozc_server.exe'
-$manifest += Copy-Built (Find-Built 'mozc_zenz_scorer.exe') 'mozc_zenz_scorer.exe'
-$manifest += Copy-Built (Find-Built 'trimasel_mozc_launcher.exe') 'trimasel_mozc_launcher.exe'
+# Validate every input first so a corrected build can reuse the empty folder.
+$files = [ordered]@{
+    'mozc_server.exe' = Resolve-Built (Find-Built 'mozc_server_win.exe')
+    'mozc_zenz_scorer.exe' = Resolve-Built (Find-Built 'mozc_zenz_scorer.exe')
+    'trimasel_mozc_launcher.exe' = Resolve-Built (Find-Built 'trimasel_mozc_launcher.exe')
+}
 if ($LlamaServer) {
-    $manifest += Copy-Built $LlamaServer 'llama-server.exe'
+    $files['llama-server.exe'] = Resolve-Built $LlamaServer
 }
 if ($ModelForTests) {
-    New-Item -ItemType Directory -Force -Path (Join-Path $Out 'models') | Out-Null
-    $manifest += Copy-Built $ModelForTests 'models\zenz-v3.2-small-Q5_K_M.gguf'
+    $files['models\zenz-v3.2-small-Q5_K_M.gguf'] = Resolve-Built $ModelForTests
+}
+
+if (!(Test-Path -LiteralPath $Out)) {
+    New-Item -ItemType Directory -Path $Out | Out-Null
+}
+if ($ModelForTests) {
+    New-Item -ItemType Directory -Path (Join-Path $Out 'models') | Out-Null
+}
+$manifest = foreach ($name in $files.Keys) {
+    $dest = Join-Path $Out $name
+    Copy-Item -LiteralPath $files[$name] -Destination $dest
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash
+    [pscustomobject]@{ File = $name; Bytes = (Get-Item -LiteralPath $dest).Length; SHA256 = $hash }
 }
 $manifest | Format-Table -AutoSize | Out-String -Width 200

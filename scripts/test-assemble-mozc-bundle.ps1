@@ -53,5 +53,19 @@ if ((Get-ChildItem -LiteralPath $clean -Force).Count -ne 4 -or
 }
 $inputs.LlamaServer = Join-Path $inputs.ForkSource 'llama-server.exe'
 Set-Content -LiteralPath $inputs.LlamaServer -Value 'prebuilt'
-Assert-Refused (Join-Path $root 'invalid') 'source tree'
+$retry = Join-Path $root 'retry'
+New-Item -ItemType Directory -Path $retry | Out-Null
+Assert-Refused $retry 'source tree'
+if (Get-ChildItem -LiteralPath $retry -Force) { throw 'Rejected input left a partial bundle.' }
+
+$inputs.LlamaServer = $inputs.BazelOut
+Assert-Refused $retry 'Expected a file'
+$inputs.LlamaServer = Join-Path $root 'src-build/llama-server.exe'
+$inputs.ModelForTests = Join-Path $root 'missing.gguf'
+Assert-Refused $retry 'missing.gguf'
+$inputs.Remove('ModelForTests')
+& $script @inputs -Out $retry
+if ((Get-Content -LiteralPath (Join-Path $retry 'llama-server.exe')) -ne 'built') {
+    throw 'Cannot retry in the same folder after correcting the inputs.'
+}
 Write-Host 'Conversion bundle checks passed.'
