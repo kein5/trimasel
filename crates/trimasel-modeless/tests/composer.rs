@@ -469,6 +469,39 @@ fn toggle_flips_immediately_and_is_remembered_across_restarts() {
 }
 
 #[test]
+fn choosing_the_default_again_retries_a_failed_removal() {
+    let dir = fake::temp_dir("retry-default");
+    let path = dir.join("overrides.json");
+    let tmp = dir.join("overrides.json.tmp");
+    let mut c = ModelessComposer::new(FakeEngine::default(), OverrideStore::open(&path).unwrap());
+    type_keys(&mut c, "make");
+    c.toggle_language().unwrap();
+    press(&mut c, Key::Enter);
+
+    std::fs::create_dir(&tmp).unwrap();
+    let mut c = ModelessComposer::new(FakeEngine::default(), OverrideStore::open(&path).unwrap());
+    assert_eq!(type_keys(&mut c, "make").1.reason, Some(Reason::Learned));
+    c.toggle_language().unwrap();
+    press(&mut c, Key::Enter);
+    assert!(c.take_storage_error().is_some());
+    assert!(c.store().is_empty());
+    assert!(OverrideStore::open(&path).unwrap().get("make").is_some());
+
+    std::fs::remove_dir(&tmp).unwrap();
+    let mut c = ModelessComposer::new(FakeEngine::default(), c.store().clone());
+    type_keys(&mut c, "make");
+    c.toggle_language().unwrap();
+    assert_eq!(
+        c.toggle_language().unwrap().language,
+        Some(TokenLanguage::Japanese)
+    );
+    press(&mut c, Key::Enter);
+    assert!(c.take_storage_error().is_none());
+    drop(c);
+    assert!(OverrideStore::open(&path).unwrap().get("make").is_none());
+}
+
+#[test]
 fn toggle_while_converting_returns_to_the_typed_word() {
     let (mut c, _) = composer();
     type_keys(&mut c, "kyouha ");
