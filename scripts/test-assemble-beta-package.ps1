@@ -288,6 +288,22 @@ foreach ($delay in $false, $true) {
     }
 }
 
+foreach ($kind in 'dll', 'non-executable', 'pe32') {
+    Invoke-Case "rejects a $kind image named as an x64 executable" {
+        $bundle = New-Bundle "bundle-$kind"
+        $path = Join-Path $bundle 'llama-server.exe'
+        $image = [IO.File]::ReadAllBytes($path)
+        # COFF characteristics at 150, optional header magic at 152.
+        switch ($kind) {
+            'dll' { $image[151] = 0x20 }
+            'non-executable' { $image[150] = 0 }
+            'pe32' { $image[153] = 1 }
+        }
+        [IO.File]::WriteAllBytes($path, $image)
+        Assert-Refused (Base-Args "out-$kind" $bundle) 'Expected an x64 executable'
+    }
+}
+
 Invoke-Case 'refuses a file that is not a Windows executable' {
     $bundle = New-Bundle 'bundle-not-pe'
     Set-Content -LiteralPath (Join-Path $bundle 'llama-server.exe') -Value 'text'
