@@ -242,7 +242,10 @@ if (-not $releasable) {
     Set-Content -LiteralPath (Join-Path $pkg 'MANIFEST.txt') -Encoding utf8NoBOM -NoNewline
 
 if (-not $NoZip) {
-    Compress-Archive -LiteralPath $pkg -DestinationPath $zip
+    # Compress-Archive expands wildcards in the destination directory.
+    # Use the resolved filesystem path so brackets stay literal.
+    [IO.Compression.ZipFile]::CreateFromDirectory(
+        $pkgRoot, "$pkgRoot.zip", [IO.Compression.CompressionLevel]::Optimal, $true)
     $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
     "$zipHash  $name.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
 }

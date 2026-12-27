@@ -185,7 +185,10 @@ Invoke-Case 'rejects a scorer without the private model path' {
 
 Invoke-Case 'builds the documented layout with a manifest and a checksummed zip' {
     $bundle = New-Bundle 'bundle-ok'
-    $a = Base-Args 'out-ok' $bundle
+    # A wildcard expansion would redirect the archive to the sibling.
+    $sibling = Join-Path $WorkDir 'out 1'
+    New-Item -ItemType Directory -Path $sibling | Out-Null
+    $a = Base-Args 'out [1]' $bundle
     # Give each mock binary distinct bytes so a swapped input cannot pass.
     $sources = @{
         'trimasel.exe' = $a.TrimaselExe
@@ -203,6 +206,7 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     }
     $result = & $script @a
     if (-not $result.Releasable) { throw 'expected a releasable package' }
+    if (Get-ChildItem -LiteralPath $sibling -Force) { throw 'ZIP escaped the literal output folder' }
     $pkg = $result.Package
     $expected = @('LICENSE', 'MANIFEST.txt', 'NOTICE.md', 'trimasel.exe', 'USER-GUIDE.md',
         'mozc/llama-server.exe', 'mozc/mozc_server.exe', 'mozc/mozc_zenz_scorer.exe',
