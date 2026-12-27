@@ -160,6 +160,8 @@ On Linux x86_64 with Rust 1.100.1, 67/72 matched (93.1%). Japanese scored 20/20,
 
 The classifier read `gotcha` and all of `gamesiyouyo` as Japanese. It ended the English part too early in `voicegaokashii`, `screenshottotta` and `offlineninaru`. Four of the five misses involved joining an English word to romaji. This small, deliberately balanced exercise cannot predict accuracy in live conversations. Use new examples for an independent measurement after tuning.
 
+The separate `tests/data/switch_eval.tsv` set tests a change of language after the previous token. We committed 24 synthetic examples before scoring the classifier from `36c2f6e`. None repeats an input in either earlier set ignoring ASCII case. At the final decision stage with no learned preferences, all 12 English tokens after Japanese and all 12 Japanese tokens after English matched. The test preserves both scores. These are isolated tokens with a supplied previous language. They do not test mixed boundaries within a token or errors carried over from an earlier decision.
+
 ## 8. English lexicon: provenance and license
 
 `data/english.txt` was written for TRIMASEL by topic (function words, chat, everyday words, social VR, games, technology, services) and is distributed under TRIMASEL's MIT License. It is not copied or derived from any third-party word list, so it needs no separate notice (`NOTICE.md` Section 7 says so) and adds no dependency subject to the 14-day rule. A test (`builtin_lexicon_is_consistent`) checks that every word is lowercase ASCII, appears once, and carries a `+` (English in practice) or `?` (ambiguous) marker exactly when its letters read as natural romaji.
@@ -354,6 +356,10 @@ Linux x86_64 と Rust 1.100.1 で72件中67件が正解でした（93.1%）。�
 `gotcha` と `gamesiyouyo` は全体が日本語になりました。`voicegaokashii`、`screenshottotta`、`offlineninaru` では英単語の途中から日本語になりました。
 
 誤り5件のうち4件が英単語にローマ字を続けた例です。区分ごとに例数を決めた小規模な評価で、実際の会話での正解率は推定できません。今後の調整後に独立した評価をするには新しい例が必要です。
+
+別の評価用ファイル `tests/data/switch_eval.tsv` で、直前の語から言語が切り替わる場合を調べます。自作の24例をコミットしてから `36c2f6e` の判定処理で採点しました。英字の大小を区別せずに比べても、既存の2組と同じ入力はありません。
+
+学習結果を使わない確定時の判定で、日本語の次の英語と英語の次の日本語は各12例すべて正解でした。以降は両方の正解数を維持します。直前の言語を指定して1語ずつ調べたため、語の途中での切り替えや前の誤判定の影響は評価していません。
 
 ## 8. 英単語リストの出典とライセンス
 
