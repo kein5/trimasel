@@ -203,6 +203,89 @@ impl Drop for LocalSecurityDescriptor {
     }
 }
 
+/// Published only while the review pipe is reserved by this process.
+pub struct ReviewNonce {
+    path: std::path::PathBuf,
+    pub value: String,
+}
+
+impl std::fmt::Debug for ReviewNonce {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReviewNonce(..)")
+    }
+}
+
+impl ReviewNonce {
+    pub fn publish(root: &std::path::Path) -> io::Result<Self> {
+        use std::io::Write;
+        use std::os::windows::io::FromRawHandle;
+        use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Security::Cryptography::{
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL,
+        };
+
+        let mut bytes = [0u8; 16];
+        // SAFETY: the system RNG writes exactly the supplied buffer length.
+        if unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                bytes.as_mut_ptr(),
+                bytes.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        } != 0
+        {
+            return Err(io::Error::other("review nonce generation failed"));
+        }
+        let value = format!("{:032x}", u128::from_be_bytes(bytes));
+        let sid = current_user_sid()?;
+        let sd = LocalSecurityDescriptor::from_sddl(&format!("O:{sid}D:P(A;;GA;;;{sid})"))?;
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: 0,
+        };
+        std::fs::create_dir_all(root)?;
+        let path = root.join("astarot.nonce");
+        let tmp = root.join(format!("astarot.nonce.{}.tmp", std::process::id()));
+        let name = wide(&tmp);
+        // SAFETY: name and sa live through this call. CREATE_NEW never
+        // opens an existing file with inherited permissions.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_WRITE,
+                0,
+                &sa,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the new file takes sole ownership of the successful handle.
+        let mut file = unsafe { std::fs::File::from_raw_handle(handle) };
+        let written = file.write_all(value.as_bytes());
+        drop(file);
+        if let Err(e) = written.and_then(|_| std::fs::rename(&tmp, &path)) {
+            let _ = std::fs::remove_file(tmp);
+            return Err(e);
+        }
+        Ok(Self { path, value })
+    }
+}
+
+impl Drop for ReviewNonce {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// An unnamed manual-reset event, initially not signaled.
 fn new_event() -> io::Result<OwnedHandle> {
     // SAFETY: creating an unnamed event has no preconditions.

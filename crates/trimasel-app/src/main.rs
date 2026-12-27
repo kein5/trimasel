@@ -290,7 +290,7 @@ fn missing_fonts_block_startup_in_both_languages() {
     );
 }
 
-fn run_vr() -> Result<(), String> {
+fn run_vr(review: bool) -> Result<(), String> {
     let paths = StoragePaths::for_current_user()
         .map_err(|e| format!("cannot find your data folder: {e}"))?;
 
@@ -376,6 +376,19 @@ fn run_vr() -> Result<(), String> {
         KeyboardController::new(EngineHost::ready(Box::new(layer())), generic_sink());
     controller.set_modeless_control(control.clone());
     controller.set_services(Box::new(services.with_engine(shared.clone())));
+    #[cfg(any(windows, target_os = "linux"))]
+    let _review = if review {
+        let (server, queue) = trimasel_protocol::review::ReviewServer::start()
+            .map_err(|e| format!("cannot start ASTAROT review: {e}"))?;
+        controller.set_review_queue(queue, cfg!(windows));
+        Some(server)
+    } else {
+        None
+    };
+    #[cfg(not(any(windows, target_os = "linux")))]
+    if review {
+        return Err("ASTAROT review requires Windows or Linux".into());
+    }
     let runtime = start_protocol_server(layer(), &mut controller);
 
     let result = OverlayApp::new(backend, controller, renderer, settings, Some(settings_file))
@@ -402,6 +415,7 @@ TRIMASEL - Japanese keyboard overlay for SteamVR
 
 Usage:
   trimasel                          Connect to SteamVR and show the keyboard
+  trimasel --astarot-review         Accept local text from ASTAROT for review
   trimasel --render-preview <dir>   Write PNG previews of the keyboard to <dir>
   trimasel --help                   Show this help
 ";
@@ -409,7 +423,8 @@ Usage:
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        None => run_vr(),
+        None => run_vr(false),
+        Some("--astarot-review") if args.len() == 1 => run_vr(true),
         Some("--render-preview") => match &args[1..] {
             [dir] if !dir.is_empty() => preview::render_preview(Path::new(dir)),
             [] | [_] => Err("--render-preview needs a folder".into()),

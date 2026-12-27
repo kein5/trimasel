@@ -8,6 +8,7 @@ mod download;
 mod handle;
 mod job;
 mod local_pipe;
+pub use local_pipe::ReviewNonce;
 mod pipe;
 mod security;
 mod send_input;

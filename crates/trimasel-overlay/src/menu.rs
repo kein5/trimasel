@@ -780,7 +780,11 @@ impl Menu {
         }
     }
 
-    fn words(&self, ja: &'static str, en: &'static str) -> &'static str {
+    pub(crate) fn review_page_size(&self) -> usize {
+        PanelText::Large.lines(self.body_height)
+    }
+
+    pub(crate) fn words(&self, ja: &'static str, en: &'static str) -> &'static str {
         match self.language {
             UiLanguage::Japanese => ja,
             UiLanguage::English => en,

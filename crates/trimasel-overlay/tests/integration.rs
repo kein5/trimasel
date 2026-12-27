@@ -2169,3 +2169,27 @@ fn a_key_pressed_in_another_field_requires_a_fresh_press() {
         }
     }
 }
+
+#[test]
+fn field_open_cancels_a_held_review_and_keeps_the_text_for_later() {
+    let mut w = Wired::with_server();
+    let (tx, rx) = std::sync::mpsc::channel();
+    w.rig.app.controller_mut().set_review_queue(rx, true);
+    tx.send("確認用".into()).unwrap();
+    w.rig.tick();
+    assert!(w.panel().lines.iter().any(|line| line.contains("確認用")));
+    let hand = Hand::ALL[0];
+    w.rig.aim(hand, Target::PanelButton(0));
+    w.rig.trigger(hand, 1.0);
+    let client = w.connect("field");
+    open(&client, "s1", "chat", FieldHint::Chat, "hello");
+    w.until("field", |w| w.rig.app.controller().remote_field().is_some());
+    assert!(w.view().panel.is_none());
+    w.rig.trigger(hand, 0.0);
+    assert_eq!(w.view().preview.context, "hello");
+    drop(client);
+    w.until("review", |w| w.view().panel.is_some());
+    assert_eq!(w.sent(), "");
+    w.click(Target::PanelButton(0));
+    assert_eq!(w.sent(), "確認用");
+}

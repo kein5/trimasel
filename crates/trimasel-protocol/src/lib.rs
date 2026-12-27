@@ -15,7 +15,7 @@
 //!   socket on other systems).
 //! - [`testing`]: a composing test engine that records what reached it.
 //!
-//! Only [`local`] selects an OS adapter; messages, framing, and session
+//! [`review`] uses a separate one-way endpoint. [`local`] selects an OS adapter; messages, framing, and session
 //! rules carry no OS-specific code (design Section 4.7).
 
 pub mod client;
@@ -23,6 +23,8 @@ pub mod field;
 pub mod frame;
 pub mod local;
 pub mod message;
+#[cfg(any(windows, target_os = "linux"))]
+pub mod review;
 pub mod runtime;
 pub mod server;
 pub mod testing;

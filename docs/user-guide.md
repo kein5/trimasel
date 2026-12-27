@@ -16,6 +16,12 @@ This guide covers the Windows x64 portable beta. Windows and SteamVR operation i
 - **Generic (`汎用`)**. Click the destination text box in Windows first. Try a short word and check where it lands. Only committed text reaches the window. Composition stays on the keyboard. With no composition, editing keys such as Backspace and Enter go to the window. Enter may send a message.
 - **ASTAROT**. When a compatible app opens a field, the badge changes to `ASTAROT`. The app can supply surrounding text and receives commits directly over a local connection. Closing the field returns the keyboard to Generic mode. Check the badge before continuing.
 
+### Review text from ASTAROT 0.11.0
+
+Start TRIMASEL with `trimasel --astarot-review`. In ASTAROT, enable the TRIMASEL output and turn off direct chatbox output to avoid sending before review. Open the keyboard in Generic mode. Finish any composition and leave private typing before reviewing queued text.
+
+On Windows, focus the intended field and choose **Type in focused field** on the last page. TRIMASEL types the original text without pressing Enter. Choose **Discard** to skip it. Linux supports review and discard only. Quitting clears the queue.
+
 ## 3. Type Japanese and English together
 
 Type `nihon`, press `Space / 変換` and choose `日本` if offered. Use `▼ 他の候補` for more choices or keys 1–7 for the displayed candidates during conversion. Press `確定 / Enter` to commit a pending composition. For an English word such as `hello`, Space commits the word and a space when the keyboard selects English.
@@ -65,6 +71,12 @@ Windows x64 向けポータブルベータの利用ガイドです。Linux 上�
 
 - **`汎用`**。先に Windows の入力欄をクリックします。短い単語で入力先を確認してください。変換中の文字はキーボードにだけ表示され、確定すると入力先に届きます。変換中の文字がないときは Backspace や Enter なども入力先に届きます。Enter でメッセージが送信されることがあります。
 - **ASTAROT**。対応アプリが入力欄を開くと表示が `ASTAROT` に変わります。アプリは入力欄の前後の文章を渡すことができ、確定した文字をお使いの PC 内で直接受け取ります。入力欄を閉じると汎用モードに戻ります。続けて打つ前に表示を確認してください。
+
+### ASTAROT 0.11.0 から届く文を確認する
+
+`trimasel --astarot-review` で起動します。ASTAROT で TRIMASEL への出力を有効にしてください。確認前の送信を防ぐには、チャットボックスへの直接出力を切ります。汎用モードでキーボードを開きます。変換やプライベート入力を終えると、確認待ちの文が表示されます。
+
+Windows では入力先の欄を選び、最後のページで「選択中の欄に入力」を押します。原文が入力されます。Enter は押しません。入力しないときは「破棄」を選びます。Linux では確認と破棄だけができます。終了すると確認待ちの文は消えます。
 
 ## 3. 日本語と英語を続けて打つ
 

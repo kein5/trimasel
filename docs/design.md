@@ -288,6 +288,8 @@ Fallible calls return `EngineResult<T>`; the diagram leaves that out.
 
 ### 4.5 ASTAROT protocol (local IPC)
 
+**Optional text review.** The `--astarot-review` flag starts a separate [ADR-041](https://github.com/kein5/astarot/blob/main/docs/adr/adr-041-trimasel.md) receiver for ASTAROT 0.11.0. On Linux both ends check the peer UID at `$XDG_RUNTIME_DIR/trimasel/astarot.sock`. On Windows the user-only pipe `\\.\pipe\trimasel-astarot-<SID>` advertises a fresh nonce published in `%LOCALAPPDATA%\TRIMASEL\astarot.nonce`. Each connection accepts one review request of up to 256 KiB before LF. A positive reply means the text entered the in-memory queue (eight waiting plus one on screen). The receiver never opens a field or submits a message. This integration is outside the 1.0.0 release criteria.
+
 [ASTAROT PR #2203](https://github.com/kein5/astarot/pull/2203) uses only the conversion engine for a message field. The shipping UI and the overlay protocol below remain unconnected. Explicit selection on Windows supplies absolute server and private profile paths and disables history and Zenz. A host setting of `history_learning = false` keeps history off across settings changes. Switching back to system input or losing the connection releases the session and stops the server group.
 
 ASTAROT mode defines a small, versioned, local-only protocol so ASTAROT (and any other future VR application) keeps only a thin receiver. M5 implements version `v1` in `crates/trimasel-protocol`, and [m5-local-protocol.md](m5-local-protocol.md) is the wire reference with every field, limit, and error code. This section follows that implementation (updated 2026-12-02). Where the original section and [Issue #10](https://github.com/kein5/trimasel/issues/10) differed, M5 followed Issue #10 ([m5-local-protocol.md](m5-local-protocol.md) Section 5 lists the changes).
@@ -1023,6 +1025,8 @@ ConversionEngine（内部インターフェース、crates/trimasel-conversion�
 - **Mozkeyと上流Mozcの差分隔離**: 両者とも中核の`commands.proto`セッションプロトコルを共有します。Mozkey固有の機能（Zenzスコアラー管理、Zenz設定項目、スコアラー監視）はアダプター内の任意拡張（`ZenzExtension`）に閉じ込めます。上流`google/mozc`へ切り替える際は、同梱する`mozc_server.exe`を差し替えて`ZenzExtension`をオフにするだけで済みます。
 
 ### 4.5 ASTAROTプロトコル（ローカルIPC）
+
+**任意の文章確認機能**。起動時に `--astarot-review` を指定すると、ASTAROT 0.11.0 用に [ADR-041](https://github.com/kein5/astarot/blob/main/docs/adr/adr-041-trimasel.md) に沿った専用の受け口を開きます。Linux では双方が `$XDG_RUNTIME_DIR/trimasel/astarot.sock` で相手の UID を照合します。Windows では利用者専用のパイプ `\\.\pipe\trimasel-astarot-<SID>` で、起動ごとに `%LOCALAPPDATA%\TRIMASEL\astarot.nonce` に書いた確認値を通知します。1接続につき末尾の LF を除いて最大 256 KiB の確認依頼を1件受け付けます。成功の応答はメモリ上の確認待ちに入ったことを表します。表示中の1件のほかに8件まで待機できます。受信しても入力欄を開いたりメッセージを送信したりしません。この連携は 1.0.0 の公開条件に含めません。
 
 ASTAROT の [PR #2203](https://github.com/kein5/astarot/pull/2203) はメッセージ欄用に変換エンジンだけを利用します。配布画面と以下のオーバーレイ通信には未接続です。Windows で明示的に選んだときだけ、サーバーと専用プロファイルの絶対パスを渡し、履歴と Zenz を無効にします。ホストが `history_learning = false` を指定すると設定変更後も履歴は無効です。OS 入力に戻すときや通信失敗時にはセッションを破棄してサーバー群を停止します。
 
