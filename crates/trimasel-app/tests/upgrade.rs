@@ -1,6 +1,7 @@
 //! Exercise persisted v1 data independently of the installed application.
 use std::{fs, io, path::Path};
-use trimasel_modeless::{Language, OverrideStore};
+use trimasel_conversion::{AsciiFallbackEngine, SharedEngine};
+use trimasel_modeless::{Language, ModelessEngine, OverrideStore};
 use trimasel_overlay::{Settings, SettingsError, SettingsFile};
 use trimasel_platform::StoragePaths;
 
@@ -13,9 +14,28 @@ fn sandbox(name: &str) -> (std::path::PathBuf, StoragePaths) {
     (base, paths)
 }
 
+fn clear_learning(store: &OverrideStore) {
+    // The direct engine has no Mozc history. Check the shared word choices
+    // and the files that must survive clearing them.
+    let engine = SharedEngine::new(Box::new(AsciiFallbackEngine::new()));
+    let mut keyboard = ModelessEngine::new(engine.clone(), store.clone());
+    let protocol = ModelessEngine::new(engine, store.clone());
+    assert!(!protocol.store().is_empty());
+    let report = keyboard.clear_learning_history();
+    report.overrides.unwrap();
+    report.engine.unwrap();
+    assert!(protocol.store().is_empty());
+}
+
 #[test]
 fn v1_settings_and_choices_survive_edits_until_explicit_removal() {
     let (base, p) = sandbox("v1");
+    fs::create_dir(&p.mozc_profile).unwrap();
+    fs::create_dir(&p.models).unwrap();
+    let dictionary = p.mozc_profile.join("dictionary-marker");
+    let model = p.models.join("model-marker");
+    fs::write(&dictionary, b"dictionary").unwrap();
+    fs::write(&model, b"model").unwrap();
     let adjacent = p.root.with_file_name("Mozc");
     fs::create_dir(&adjacent).unwrap();
     let marker = adjacent.join("test");
@@ -43,6 +63,17 @@ fn v1_settings_and_choices_survive_edits_until_explicit_removal() {
     let reopened = OverrideStore::open(&p.overrides_file).unwrap();
     assert_eq!(reopened.get("make").unwrap().prefer, Language::English);
     assert_eq!(reopened.get("sushi").unwrap().prefer, Language::Japanese);
+    let config = fs::read(&p.config_file).unwrap();
+    let interrupted = p.overrides_file.with_extension("json.tmp");
+    fs::copy(&p.overrides_file, &interrupted).unwrap();
+    clear_learning(&reopened);
+    assert!(!p.overrides_file.exists());
+    assert!(!interrupted.exists());
+    assert!(OverrideStore::open(&p.overrides_file).unwrap().is_empty());
+    assert_eq!(fs::read(&p.config_file).unwrap(), config);
+    assert_eq!(fs::read(dictionary).unwrap(), b"dictionary");
+    assert_eq!(fs::read(model).unwrap(), b"model");
+
     p.remove_user_data().unwrap();
     assert!(!p.root.exists());
     assert_eq!(fs::read(marker).unwrap(), b"neighbor");
@@ -72,6 +103,13 @@ fn unsupported_files_survive_settings_save_and_in_memory_learning() {
     fallback.record("sushi", Language::Japanese).unwrap();
     assert_eq!(fallback.get("sushi").unwrap().prefer, Language::Japanese);
     assert_eq!(fs::read_to_string(&p.overrides_file).unwrap(), words);
+    clear_learning(&fallback);
+    assert!(!p.overrides_file.exists());
+    assert_eq!(
+        fs::read_to_string(p.root.join("config.backup.json")).unwrap(),
+        config
+    );
+    assert!(p.config_file.is_file());
     fs::remove_dir_all(base).unwrap();
 }
 
