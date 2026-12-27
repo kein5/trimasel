@@ -2395,3 +2395,54 @@ fn active_retries_keep_restored_text_first_then_follow_typing_order() {
         .collect::<String>();
     assert_eq!((waiting.as_str(), retry.as_str()), ("yacd", "yacd"));
 }
+
+#[test]
+fn late_ack_distinguishes_identical_commits_across_repeated_draft_restores() {
+    for parked in [false, true] {
+        let mut h = Harness::new();
+        // Different connections may legitimately reuse both IDs. The separator
+        // makes removal of the wrong "x" observable in the resend order.
+        for (conn, text) in [(1, "xy"), (2, "x")] {
+            h.client(conn, "astarot");
+            let mut open = open_msg("same", "chat");
+            open.field_hint = FieldHint::AsciiOnly;
+            h.open_with(conn, open);
+            let sent = h.type_text(text);
+            let first = commits(&sent[0]);
+            assert_eq!((first[0].commit_id, first[0].text.as_str()), (1, "x"));
+            assert!(closed(&h.close(conn, "same"), conn).has_draft);
+        }
+        h.client(3, "astarot");
+        if parked {
+            h.ack(2, "same", 1, true);
+            h.open(3, "restored", "chat");
+        } else {
+            h.open(3, "restored", "chat");
+            let field = h.server.active_session().unwrap();
+            assert_eq!(field.undelivered, ["x", "y", "x"]);
+            let before = field.retry_revision.clone();
+            let accepted = h.ack(2, "same", 1, true);
+            let field = h.server.active_session().unwrap();
+            assert_ne!(field.retry_revision, before);
+            assert!(matches!(
+                accepted.events.as_slice(),
+                [HostEvent::RestoredCommitAccepted { index: 2, revision }]
+                    if revision == &field.retry_revision
+            ));
+        }
+
+        // Repeating the acceptance cannot consume the other connection's entry.
+        assert!(h.ack(2, "same", 1, true).events.is_empty());
+        assert_eq!(h.server.active_session().unwrap().undelivered, ["x", "y"]);
+        let retry = commits(&h.server.resend_undelivered());
+        assert_eq!(
+            retry.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+            ["x", "y"]
+        );
+        for c in retry {
+            assert_eq!(c.session_id, "restored");
+            h.ack(3, "restored", c.commit_id, true);
+        }
+        assert!(!closed(&h.close(3, "restored"), 3).has_draft);
+    }
+}
