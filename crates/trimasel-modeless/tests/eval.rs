@@ -25,9 +25,8 @@ struct Case {
     expected: String,
 }
 
-fn cases() -> Vec<Case> {
-    include_str!("data/mixed_eval.tsv")
-        .lines()
+fn cases(data: &str) -> Vec<Case> {
+    data.lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
         .map(|line| {
             let cols: Vec<&str> = line.split('\t').collect();
@@ -73,7 +72,7 @@ fn ratio(hit: usize, total: usize) -> f64 {
 
 #[test]
 fn mixed_language_evaluation() {
-    let cases = cases();
+    let cases = cases(include_str!("data/mixed_eval.tsv"));
     let mut per_category: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     let mut failures = Vec::new();
     let (mut ok, mut ja_total, mut ja_wrong, mut en_total, mut en_hit) = (0, 0, 0, 0, 0);
@@ -159,4 +158,42 @@ fn mixed_language_evaluation() {
     );
     assert!(ambiguous >= MIN_AMBIGUOUS, "ambiguous {ambiguous:.3}");
     assert!(mixed >= MIN_MIXED_EXACT, "mixed {mixed:.3}");
+}
+
+#[test]
+fn chat_evaluation() {
+    let mut seen: std::collections::HashSet<_> = cases(include_str!("data/mixed_eval.tsv"))
+        .into_iter()
+        .map(|case| case.input.to_ascii_lowercase())
+        .collect();
+    let mut scores = BTreeMap::<String, (usize, usize)>::new();
+    for case in cases(include_str!("data/chat_eval.tsv")) {
+        assert!(
+            seen.insert(case.input.to_ascii_lowercase()),
+            "duplicate input: {}",
+            case.input
+        );
+        let ctx = Context::new(Stage::Final).with_previous(case.previous);
+        let got = label(&classify(&case.input, &ctx));
+        let (hits, total) = scores.entry(case.category).or_default();
+        *total += 1;
+        if got == case.expected {
+            *hits += 1;
+        } else {
+            println!("{} expected {} got {got}", case.input, case.expected);
+        }
+    }
+    // Preserve each category's first result without freezing its mistakes.
+    for (category, minimum, count) in [
+        ("ja", 20, 20),
+        ("en", 19, 20),
+        ("mixed", 16, 20),
+        ("syntax", 12, 12),
+    ] {
+        let (hits, total) = scores[category];
+        println!("chat {category}: {hits}/{total}");
+        assert_eq!(total, count, "{category}");
+        assert!(hits >= minimum, "{category}: {hits}/{total}");
+    }
+    assert_eq!(scores.len(), 4);
 }

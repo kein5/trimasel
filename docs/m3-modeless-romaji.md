@@ -152,6 +152,14 @@ Remaining errors: `hi` at the start of a message (read as `ひ`), `sushi` after 
 
 Limits of these figures: the cases were written for this package by the same work that tuned the classifier, so they show regressions, not general accuracy. The raw V3 traces mentioned in Issue #8 were not available in this work; only the mixed-input examples recorded in Issue #4 and the design's V3 step 4 were used.
 
+### Separate chat evaluation (2026-12-27)
+
+The same command also scores `tests/data/chat_eval.tsv`. The 72 synthetic examples were written for TRIMASEL and committed before scoring the classifier from `b3b9808`. No classifier or lexicon changes were made for this evaluation. The test rejects repeated inputs across the two sets, ignoring ASCII case. It scores one token at a time at the final decision stage, without previous words or learned preferences. Mixed tokens require exact boundaries and languages.
+
+On Linux x86_64 with Rust 1.100.1, 67/72 matched (93.1%). Japanese scored 20/20, English 19/20, mixed 16/20 and syntax 12/12. These counts set the minimum for each group on subsequent runs.
+
+The classifier read `gotcha` and all of `gamesiyouyo` as Japanese. It ended the English part too early in `voicegaokashii`, `screenshottotta` and `offlineninaru`. Four of the five misses involved joining an English word to romaji. This small, deliberately balanced exercise cannot predict accuracy in live conversations. Use new examples for an independent measurement after tuning.
+
 ## 8. English lexicon: provenance and license
 
 `data/english.txt` was written for TRIMASEL by topic (function words, chat, everyday words, social VR, games, technology, services) and is distributed under TRIMASEL's MIT License. It is not copied or derived from any third-party word list, so it needs no separate notice (`NOTICE.md` Section 7 says so) and adds no dependency subject to the 14-day rule. A test (`builtin_lexicon_is_consistent`) checks that every word is lowercase ASCII, appears once, and carries a `+` (English in practice) or `?` (ambiguous) marker exactly when its letters read as natural romaji.
@@ -334,6 +342,18 @@ V3 の基準測定にある混在トークン（`vrchatdeworldnihairu`・`github
 残った誤り: 文の頭の `hi`（`ひ` と読む）、英語の後の `sushi`（`すし` と読む）、`youtubedemiru`（全体が自然なローマ字なので分割しない）、`fortnitede`（`fortnite` が英単語リストにないので英語のまま）。
 
 数値の限界: 評価データは、判定処理を調整したのと同じ作業で書いたものです。そのため、この数値は回帰の検出に使うもので、一般的な正解率を示すものではありません。Issue #8 で触れている V3 の生のトレースはこの作業では参照できず、Issue #4 に記録された混在入力の例と、設計書 V3 の手順4の例だけを使いました。
+
+### 別に用意した会話例の評価（2026-12-27）
+
+同じコマンドで `tests/data/chat_eval.tsv` も採点します。TRIMASEL 用に会話を想定して作った72例をコミットしてから、`b3b9808` の判定処理で採点しました。採点に合わせた判定処理や辞書の変更はありません。
+
+既存の評価例との重複と新しい例どうしの重複は英字の大小を区別せずに検出します。直前の語と学習結果を使わず、1語ずつ確定時の判定を調べます。日英混在の場合は言語と区切りの両方が合えば正解です。
+
+Linux x86_64 と Rust 1.100.1 で72件中67件が正解でした（93.1%）。日本語は20/20、英語は19/20でした。日英混在は16/20で、記号やURLなどは12/12です。以降は各区分でこの正解数を下限とします。
+
+`gotcha` と `gamesiyouyo` は全体が日本語になりました。`voicegaokashii`、`screenshottotta`、`offlineninaru` では英単語の途中から日本語になりました。
+
+誤り5件のうち4件が英単語にローマ字を続けた例です。区分ごとに例数を決めた小規模な評価で、実際の会話での正解率は推定できません。今後の調整後に独立した評価をするには新しい例が必要です。
 
 ## 8. 英単語リストの出典とライセンス
 
