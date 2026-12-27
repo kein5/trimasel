@@ -39,12 +39,35 @@ fn snapshot(dir: &Path) -> Option<BTreeMap<PathBuf, (u64, Option<SystemTime>)>> 
 
 fn pipe_names() -> Vec<String> {
     std::fs::read_dir(r"\\.\pipe\")
-        .map(|it| {
-            it.flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect()
+        .expect("enumerate Windows named pipes")
+        .map(|entry| {
+            entry
+                .expect("read named pipe entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
         })
-        .unwrap_or_default()
+        .collect()
+}
+
+fn session_visible(endpoint: &str, names: &[String]) -> bool {
+    endpoint
+        .strip_prefix(r"\\.\pipe\")
+        .is_some_and(|session| names.iter().any(|name| name.eq_ignore_ascii_case(session)))
+}
+
+#[test]
+fn pipe_observation_requires_the_active_session() {
+    let endpoint = r"\\.\pipe\trimasel.mozc.example.session";
+    assert!(!session_visible(endpoint, &[]));
+    assert!(!session_visible(
+        endpoint,
+        &["trimasel.mozc.other.session".into()]
+    ));
+    assert!(session_visible(
+        endpoint,
+        &["TRIMASEL.mozc.example.session".into()]
+    ));
 }
 
 fn desktop_mozc_dirs() -> Vec<PathBuf> {
@@ -101,13 +124,17 @@ fn desktop_ime_profiles_and_pipes_are_untouched() {
     let pipes_during = pipe_names();
     engine.stop();
 
+    assert!(
+        session_visible(&endpoint, &pipes_during),
+        "active conversion pipe was not observed"
+    );
     // Every pipe the bundle created uses TRIMASEL's private names.
     let new_pipes: Vec<_> = pipes_during
         .iter()
         .filter(|p| !pipes_before.contains(p))
         .filter(|p| p.to_ascii_lowercase().contains("mozc"))
         .collect();
-    eprintln!("new Mozc-related pipes: {new_pipes:?}");
+    eprintln!("new Mozc-related pipe count: {}", new_pipes.len());
     for p in &new_pipes {
         assert!(p.starts_with("trimasel"), "non-isolated pipe {p}");
     }
