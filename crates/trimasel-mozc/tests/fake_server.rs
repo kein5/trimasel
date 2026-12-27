@@ -1279,6 +1279,11 @@ mod local_ranking {
     use std::os::unix::fs::PermissionsExt;
     use trimasel_conversion::{Key, SessionHandle};
 
+    // A concurrently spawned child can inherit another test's writable
+    // script descriptor until exec, causing ETXTBSY on Linux. Serialize
+    // only the tests that create and launch these stand-in executables.
+    static SCORER_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn converted() -> Output {
         Output {
             consumed: Some(true),
@@ -1309,14 +1314,14 @@ mod local_ranking {
     }
 
     fn start(name: &str, response: &str) -> (Backend, FakeTransport, SessionHandle) {
-        let profile = profile_dir(name);
+        start_script(name, &format!("printf '%s' '{response}'"))
+    }
+
+    fn start_script(name: &str, output: &str) -> (Backend, FakeTransport, SessionHandle) {
+        let profile = profile_dir(&format!("local-ranking-{name}"));
         let dir = profile.parent().unwrap().to_owned();
         let script = dir.join(trimasel_mozc::LOCAL_ZENZ_SCORER);
-        std::fs::write(
-            &script,
-            format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{response}'\n"),
-        )
-        .unwrap();
+        std::fs::write(&script, format!("#!/bin/sh\ncat >/dev/null\n{output}\n")).unwrap();
         std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut config = MozcBackendConfig::new(EngineFlavor::UpstreamMozc, dir, profile);
         config.zenz_model = Some("model".into());
@@ -1355,6 +1360,7 @@ mod local_ranking {
 
     #[test]
     fn live_ranking_needs_no_extra_space_and_editing_restores_kana() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         use commands::key_event::SpecialKey;
         let (mut e, t, h) = start("live-edit", "熱い");
         t.reply(kana("あつｉ"));
@@ -1392,6 +1398,7 @@ mod local_ranking {
 
     #[test]
     fn pending_live_conversion_is_cancelled_by_context_or_submit() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let (mut e, t, h) = start("live-cancel", "熱い");
         t.reply(kana("あつい"));
         e.send_key(h, 'i'.into()).unwrap();
@@ -1405,14 +1412,10 @@ mod local_ranking {
         assert_eq!(t.take().len(), 3);
     }
 
-    #[test]
-    fn ranking_highlights_the_original_id_and_submits_once() {
-        let (mut e, t, h) = prepare("match", "熱い");
-        let mut reply = converted();
-        reply.preedit.as_mut().unwrap().segment[0].value = "熱い".into();
-        reply.candidate_window = Some(commands::CandidateWindow {
+    fn window(focus: u32) -> commands::CandidateWindow {
+        commands::CandidateWindow {
             size: 3,
-            focused_index: Some(1),
+            focused_index: Some(focus),
             candidate: [(11, "暑い"), (31, "熱い"), (74, "厚い")]
                 .into_iter()
                 .enumerate()
@@ -1424,7 +1427,43 @@ mod local_ranking {
                 })
                 .collect(),
             ..Default::default()
-        });
+        }
+    }
+
+    #[test]
+    fn failed_or_malformed_corrections_preserve_the_visible_candidates() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        for (name, output) in [
+            ("failed-exit", "printf '熱い'; exit 1"),
+            ("invalid-utf8", r"printf '熱い\377'"),
+            ("empty-output", "exit 0"),
+        ] {
+            let (mut e, t, h) = start_script(name, output);
+            let mut reply = converted();
+            reply.candidate_window = Some(window(0));
+            t.reply(reply);
+            let mut original = e.send_action(h, EngineAction::Convert).unwrap();
+            assert!(original.async_pending);
+            assert_eq!(original.candidates.as_ref().unwrap().candidates.len(), 3);
+            t.take();
+
+            // The scorer started. A launch error would return the fallback immediately.
+            assert!(e.poll_async(h).unwrap().is_none(), "{name}");
+            let result = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
+            original.async_pending = false;
+            assert_eq!(result, original, "{name}");
+            assert!(e.next_async_delay(h).is_none());
+            assert!(t.take().is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn ranking_highlights_the_original_id_and_submits_once() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, h) = prepare("match", "熱い");
+        let mut reply = converted();
+        reply.preedit.as_mut().unwrap().segment[0].value = "熱い".into();
+        reply.candidate_window = Some(window(1));
         t.reply(reply);
         let state = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
         assert!(state.zenz_applied);
@@ -1461,6 +1500,7 @@ mod local_ranking {
 
     #[test]
     fn missing_scorer_and_manual_candidate_browsing_keep_mozc_in_control() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let (mut e, t, h) = prepare("missing-scorer", "熱い");
         std::fs::remove_file(e.config().server_dir.join(trimasel_mozc::LOCAL_ZENZ_SCORER)).unwrap();
         let original = e.poll_async(h).unwrap().unwrap();
@@ -1474,6 +1514,7 @@ mod local_ranking {
 
     #[test]
     fn unknown_output_does_not_reach_mozc() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let (mut e, t, h) = prepare("unknown", "熱いです");
         let state = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
         assert_eq!(state.preedit.text(), "暑い");
@@ -1483,6 +1524,7 @@ mod local_ranking {
 
     #[test]
     fn clearing_history_cancels_running_and_scheduled_local_work_across_sessions() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let (mut e, t, ranking) = prepare("clear-local-ranking", "熱い");
         t.reply(Output {
             id: Some(20),
@@ -1518,6 +1560,7 @@ mod local_ranking {
 
     #[test]
     fn editing_or_changing_context_cancels_a_running_request() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         for name in ["edit", "context", "selection", "delete", "settings"] {
             let (mut e, t, h) = prepare(name, "熱い");
             assert!(e.poll_async(h).unwrap().is_none());
