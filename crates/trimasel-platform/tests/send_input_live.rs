@@ -42,7 +42,7 @@ enum Step {
 }
 
 // Expected text and collapsed selection offset in UTF-16 code units.
-const STEPS: &[(Step, &str, u16)] = &[
+const STEPS: &[(Step, &str, u32)] = &[
     (Step::Text("ac"), "ac", 2),
     (Step::Key(ControlKey::Left), "ac", 1),
     (Step::Text("b"), "abc", 2),
@@ -135,11 +135,44 @@ fn window_text(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
-fn selection(hwnd: HWND) -> (u16, u16) {
-    // SAFETY: this thread owns the EDIT window. The packed result suffices
-    // for these short strings, so neither output pointer is needed.
-    let range = unsafe { SendMessageW(hwnd, EM_GETSEL, 0, 0) } as u32;
-    (range as u16, (range >> 16) as u16)
+// A packed return value of zero can also mean a caret at the start.
+// Require the control to supply both offsets before comparing them.
+fn read_selection(query: impl FnOnce(&mut u32, &mut u32)) -> Option<(u32, u32)> {
+    let (mut start, mut end) = (u32::MAX, u32::MAX);
+    query(&mut start, &mut end);
+    (start != u32::MAX && end != u32::MAX).then_some((start, end))
+}
+
+fn selection(hwnd: HWND) -> (u32, u32) {
+    read_selection(|start, end| {
+        // SAFETY: the EDIT control belongs to this thread. Both writable
+        // DWORDs remain live until the synchronous call returns.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                EM_GETSEL,
+                std::ptr::from_mut(start) as usize,
+                std::ptr::from_mut(end) as isize,
+            );
+        }
+    })
+    .expect("the test window did not return both selection offsets")
+}
+
+#[test]
+fn missing_selection_is_distinct_from_a_caret_at_zero() {
+    assert_eq!(read_selection(|_, _| {}), None);
+    assert_eq!(read_selection(|start, _| *start = 0), None);
+    assert_eq!(read_selection(|_, end| *end = 0), None);
+    for (first, last) in [(0, 0), (3, 5), (65536, 65537)] {
+        assert_eq!(
+            read_selection(|start, end| {
+                *start = first;
+                *end = last;
+            }),
+            Some((first, last))
+        );
+    }
 }
 
 #[test]
