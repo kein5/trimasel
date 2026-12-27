@@ -53,13 +53,16 @@ struct Wired {
 
 /// Menu services for headless tests.
 struct Services {
+    downloads: Option<Rc<Cell<u32>>>,
     conversion: Option<Rc<Cell<Option<trimasel_overlay::ConversionPreferences>>>>,
     removed: Rc<Cell<u32>>,
 }
 
 impl MenuServices for Services {
     fn model_status(&self) -> ModelStatus {
-        if self.conversion.is_some() {
+        if self.downloads.is_some() {
+            ModelStatus::Missing
+        } else if self.conversion.is_some() {
             ModelStatus::Ready { active: true }
         } else {
             ModelStatus::Unavailable
@@ -73,9 +76,19 @@ impl MenuServices for Services {
         true
     }
     fn model_consent(&self, _: trimasel_overlay::UiLanguage) -> ConsentText {
-        ConsentText::default()
+        ConsentText {
+            title: "Download Zenz?".into(),
+            body: "Offline test model".into(),
+            accept: "Download".into(),
+            decline: "Not now".into(),
+            ..Default::default()
+        }
     }
-    fn accept_model_download(&self) {}
+    fn accept_model_download(&self) {
+        if let Some(downloads) = &self.downloads {
+            downloads.set(downloads.get() + 1);
+        }
+    }
     fn cancel_model_download(&self) {}
     fn check_model_file(&self) {}
     fn model_folder(&self) -> String {
@@ -105,6 +118,7 @@ fn conversion_choices_survive_overlay_restart_and_placement_changes() {
     let start = |settings| {
         let mut rig = Rig::with(settings, Some(path.clone()), common::FakeEngine::new());
         rig.app.controller_mut().set_services(Box::new(Services {
+            downloads: None,
             conversion: Some(saved.clone()),
             removed: Rc::default(),
         }));
@@ -154,6 +168,7 @@ fn failed_save_warns_that_the_change_is_only_in_memory() {
         common::FakeEngine::new(),
     );
     rig.app.controller_mut().set_services(Box::new(Services {
+        downloads: None,
         conversion: Some(Rc::default()),
         removed: Rc::default(),
     }));
@@ -217,6 +232,7 @@ impl Wired {
         controller.set_modeless_control(control.clone());
         let removed = Rc::new(Cell::new(0));
         controller.set_services(Box::new(Services {
+            downloads: None,
             removed: removed.clone(),
             conversion: None,
         }));
@@ -382,6 +398,52 @@ fn ack(client: &ProtocolClient<LocalStream>, commit: &Commit, accepted: bool) {
             updated_cursor_pos: None,
         }))
         .unwrap();
+}
+
+#[test]
+fn two_hands_deliver_the_same_mixed_text_once_after_declining_zenz() {
+    for alternate in [true, false] {
+        let mut w = Wired::new();
+        let downloads = Rc::new(Cell::new(0));
+        w.rig.app.controller_mut().set_services(Box::new(Services {
+            conversion: None,
+            removed: Rc::default(),
+            downloads: Some(downloads.clone()),
+        }));
+        w.click(Target::Menu);
+        w.click(Target::MenuItem(2));
+        assert_eq!(w.panel().title, "Download Zenz?");
+        w.click(Target::PanelButton(2));
+        assert_eq!(w.panel().title, "メニュー");
+        w.click(Target::Menu);
+
+        // Alternate every press, then use the left and right halves of QWERTY.
+        for (i, ch) in "kyouha \nhello ame ".chars().enumerate() {
+            let key = match ch {
+                ' ' => w.rig.kind(KeyKind::Space),
+                '\n' => w.rig.kind(KeyKind::Enter),
+                _ => w.rig.key(ch),
+            };
+            let left = if alternate {
+                i % 2 == 0
+            } else {
+                "qwertasdfgzxcvb ".contains(ch)
+            };
+            w.rig
+                .click(if left { Hand::Left } else { Hand::Right }, key);
+        }
+        assert_eq!(w.sent(), "今日はhello ");
+        let index = w.candidates().iter().position(|c| c == "飴").unwrap();
+        w.rig.click(Hand::Left, Target::Candidate(index));
+        assert_eq!(w.sent(), "今日はhello 飴");
+        assert_eq!(downloads.get(), 0);
+
+        // Positive control for the same synthetic consent screen and counter.
+        w.click(Target::Menu);
+        w.click(Target::MenuItem(2));
+        w.click(Target::PanelButton(0));
+        assert_eq!(downloads.get(), 1);
+    }
 }
 
 #[test]
