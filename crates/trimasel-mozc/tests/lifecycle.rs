@@ -12,6 +12,24 @@ use trimasel_conversion::{
     ConversionEngine, EngineFlavor, EngineHealth, Key, ResilientEngine, RestartPolicy, ZenzSettings,
 };
 
+#[test]
+fn exit_code_259_does_not_mean_the_process_is_still_running() {
+    assert!(common::alive(std::process::id()));
+    let mut child = Command::new("cmd.exe")
+        .args(["/d", "/c", "exit 259"])
+        .spawn()
+        .unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(259));
+    // Retain the child handle so Windows keeps the exited process object.
+    assert!(!common::alive(child.id()));
+}
+
+#[test]
+#[should_panic(expected = "invalid process ID")]
+fn an_invalid_pid_cannot_prove_cleanup() {
+    common::alive(0);
+}
+
 /// Starts Zenz once so the scorer and llama-server join the job.
 fn start_with_zenz(
     dir: std::path::PathBuf,
