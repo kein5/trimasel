@@ -42,7 +42,7 @@ function Copy-Built([string]$Source, [string]$Name) {
     }
     Copy-Item -LiteralPath $full -Destination (Join-Path $Out $Name) -Force
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Out $Name)).Hash
-    [pscustomobject]@{ File = $Name; Bytes = (Get-Item (Join-Path $Out $Name)).Length; SHA256 = $hash }
+    [pscustomobject]@{ File = $Name; Bytes = (Get-Item -LiteralPath (Join-Path $Out $Name)).Length; SHA256 = $hash }
 }
 
 # Reusing a test bundle would silently retain its model and stale binaries.

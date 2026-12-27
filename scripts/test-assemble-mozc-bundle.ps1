@@ -37,9 +37,16 @@ Assert-Refused $test 'not empty'
 if ((Get-Content -LiteralPath $server) -ne 'keep' -or (Get-Content -LiteralPath $stored) -ne 'test') {
     throw 'Existing bundle changed.'
 }
-$clean = Join-Path $root 'clean'
+$clean = Join-Path $root 'clean [x64]'
 New-Item -ItemType Directory -Path $clean | Out-Null
-& $script @inputs -Out $clean
+$report = & $script @inputs -Out $clean
+foreach ($file in Get-ChildItem -LiteralPath $clean -File) {
+    $name = [regex]::Escape($file.Name)
+    $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+    if ($report -notmatch "(?m)^$name\s+$($file.Length)\s+$hash\s*$") {
+        throw "Incorrect size or hash for $($file.Name)."
+    }
+}
 if ((Get-ChildItem -LiteralPath $clean -Force).Count -ne 4 -or
     (Get-Content -LiteralPath (Join-Path $clean 'mozc_server.exe')) -ne 'mozc_server_win.exe') {
     throw 'Unexpected production bundle.'
