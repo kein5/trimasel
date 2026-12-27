@@ -119,6 +119,44 @@ fn zero_amplitude_mutes_only_the_selected_pulse() {
 }
 
 #[test]
+fn losing_aim_cancels_only_that_hand_even_if_tracking_returns_before_release() {
+    for lost in Hand::ALL {
+        let steady = lost.other();
+        let mut rig = Rig::new();
+        let (a, k) = (rig.key('a'), rig.key('k'));
+        rig.aim(lost, a);
+        rig.aim(steady, k);
+        rig.trigger(lost, 1.0);
+        rig.trigger(steady, 1.0);
+        let pointer = rig.app.pointer_overlay(lost);
+        let other_pointer = rig.app.pointer_overlay(steady);
+        assert!(rig.backend().overlay(pointer).visible);
+
+        // A one-frame pose dropout leaves the buttons connected.
+        let aim = rig.backend().frame.controllers[lost.index()]
+            .aim
+            .take()
+            .unwrap();
+        rig.tick();
+        assert!(!rig.backend().overlay(pointer).visible);
+        assert!(rig.backend().overlay(other_pointer).visible);
+        let view = rig.app.shown_view().unwrap();
+        assert_eq!(view.pressed[lost.index()], None);
+        assert_eq!(view.pressed[steady.index()], Some(k));
+
+        rig.backend().frame.controllers[lost.index()].aim = Some(aim);
+        rig.tick();
+        assert!(rig.backend().overlay(pointer).visible);
+        rig.trigger(lost, 0.0);
+        assert_eq!(rig.typed(), "");
+        rig.trigger(steady, 0.0);
+        assert_eq!(rig.typed(), "k");
+        rig.click(lost, a);
+        assert_eq!(rig.typed(), "ka");
+    }
+}
+
+#[test]
 fn drifting_beyond_cancel_margin_never_fires_the_neighbor() {
     let mut rig = Rig::new();
     let g = rig.key('g');
