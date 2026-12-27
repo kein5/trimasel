@@ -113,8 +113,11 @@ function Assert-PortableExecutable([string]$Path) {
     try {
         $pe = [Reflection.PortableExecutable.PEReader]::new($stream)
         $header = $pe.PEHeaders.PEHeader
-        if (!$header -or $pe.PEHeaders.CoffHeader.Machine -ne 'Amd64') {
-            throw 'Expected an x64 image.'
+        $coff = $pe.PEHeaders.CoffHeader
+        if (!$header -or $coff.Machine -ne 'Amd64' -or $header.Magic -ne 'PE32Plus' -or
+            !$coff.Characteristics.HasFlag([Reflection.PortableExecutable.Characteristics]::ExecutableImage) -or
+            $coff.Characteristics.HasFlag([Reflection.PortableExecutable.Characteristics]::Dll)) {
+            throw 'Expected an x64 executable (PE32+, not a DLL).'
         }
         # Normal imports use 20-byte descriptors, delay imports use 32.
         foreach ($delay in $false, $true) {
