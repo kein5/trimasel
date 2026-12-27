@@ -189,7 +189,7 @@ fn upstream_mozc_switch_needs_no_caller_change() {
 }
 
 // Use fresh profiles and the same GGUF for each run. Only synthetic test
-// inputs belong here. The old engine uses its normal live-correction path.
+// inputs belong here. Use the same keystrokes on both engines.
 fn compare_cases(flavor: EngineFlavor, enabled: bool) -> Vec<String> {
     let profile = common::TestProfile::new("homophones");
     let dir = if flavor == EngineFlavor::Mozkey {
@@ -232,7 +232,7 @@ fn compare_cases(flavor: EngineFlavor, enabled: bool) -> Vec<String> {
         let s = engine.create_session().unwrap();
         engine.set_context(s, left, "").unwrap();
         let mut state = type_text(&mut engine, s, romaji);
-        if !enabled || flavor == EngineFlavor::UpstreamMozc {
+        if !enabled {
             assert_eq!(state.preedit.text(), reading);
             state = engine.send_action(s, EngineAction::Convert).unwrap();
         }

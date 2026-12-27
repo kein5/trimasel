@@ -101,6 +101,9 @@ struct Session {
     composing: bool,
     converted: bool,
     ranking: Option<Ranking>,
+    live_due: Option<Instant>,
+    // An automatic conversion can be edited without committing it first.
+    live_preview: bool,
 }
 
 #[derive(Debug)]
@@ -146,7 +149,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         if config.flavor == EngineFlavor::Mozkey {
             config.zenz.debounce = config.zenz.debounce.map(applied_debounce);
         } else {
-            config.zenz.live_conversion = false;
+            config.zenz.live_conversion = config.zenz.enabled && config.zenz_model.is_some();
             config.zenz.feedback_learning = false;
         }
         Self {
@@ -393,6 +396,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         // A new command supersedes the exact candidate snapshot being scored.
         let session = self.session(handle)?;
         session.ranking = None;
+        session.live_due = None;
         let convert = input
             .key
             .as_ref()
@@ -559,7 +563,9 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
             return Ok(Some(original));
         };
         // Highlight updates Mozc's selected ID without submitting or learning.
-        let mut state = self.send_action(handle, EngineAction::HighlightCandidate(id))?;
+        let mut highlight = Self::command(session_command::CommandType::HighlightCandidate);
+        highlight.id = Some(id.0);
+        let mut state = self.send_command(handle, highlight)?;
         if state.committed.is_none() && state.preedit.text() == text {
             if let Some(list) = state.candidates.as_mut() {
                 promote(list, id);
@@ -643,7 +649,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
         let mozkey = self.config.flavor == EngineFlavor::Mozkey;
         EngineCapabilities {
             zenz_rescoring: mozkey || self.local_zenz(),
-            live_conversion: mozkey,
+            live_conversion: mozkey || self.local_zenz(),
             kana_kanji: true,
         }
     }
@@ -661,6 +667,8 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
                 composing: false,
                 converted: false,
                 ranking: None,
+                live_due: None,
+                live_preview: false,
             },
         );
         Ok(handle)
@@ -683,6 +691,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
     ) -> EngineResult<()> {
         let s = self.session(handle)?;
         s.ranking = None;
+        s.live_due = None;
         s.context = if preceding_text.is_empty() && following_text.is_empty() {
             None
         } else {
@@ -696,7 +705,57 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
     }
 
     fn send_key(&mut self, handle: SessionHandle, key: KeyStroke) -> EngineResult<ConversionState> {
-        self.send_key_event(handle, mapping::key_event(key))
+        let preview = std::mem::take(&mut self.session(handle)?.live_preview);
+        if preview
+            && matches!(
+                key.key,
+                Key::Char(_)
+                    | Key::Backspace
+                    | Key::Delete
+                    | Key::Left
+                    | Key::Right
+                    | Key::Home
+                    | Key::End
+            )
+        {
+            // MS-IME Escape returns to the kana composition. Otherwise a
+            // printable key would implicitly commit the automatic preview.
+            let mut restored =
+                self.send_key_event(handle, mapping::key_event(Key::Escape.into()))?;
+            if restored.committed.is_some() || restored.preedit.focused_segment().is_some() {
+                // The editing key itself has not been sent.
+                restored.consumed = false;
+                return Ok(restored);
+            }
+        }
+        let mut state = self.send_key_event(handle, mapping::key_event(key))?;
+        if self.local_zenz()
+            && self.config.zenz.enabled
+            && matches!(key.key, Key::Char(_) | Key::Backspace | Key::Delete)
+            && state.consumed
+            && state.committed.is_none()
+            && !state.async_pending
+            && state.preedit.focused_segment().is_none()
+        {
+            let text = state.preedit.text();
+            if !text.is_empty()
+                && state.preedit.cursor == text.chars().count()
+                && state.preedit.cursor <= 64
+                && text
+                    .chars()
+                    .all(|c| matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヶ' | 'ー'))
+            {
+                let delay = self
+                    .config
+                    .zenz
+                    .debounce
+                    .unwrap_or(Duration::from_millis(700));
+                let due = Instant::now().checked_add(delay);
+                self.session(handle)?.live_due = due;
+                state.async_pending = due.is_some();
+            }
+        }
+        Ok(state)
     }
 
     fn send_action(
@@ -705,6 +764,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
         action: EngineAction,
     ) -> EngineResult<ConversionState> {
         use session_command::CommandType as C;
+        self.session(handle)?.live_preview = false;
         match action {
             EngineAction::Convert => self.send_key(handle, Key::Space.into()),
             EngineAction::SelectCandidate(id) => {
@@ -755,6 +815,9 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
 
     fn next_async_delay(&self, handle: SessionHandle) -> Option<AsyncDelay> {
         let session = self.sessions.get(&handle.0)?;
+        if let Some(due) = session.live_due {
+            return Some(due.saturating_duration_since(Instant::now()));
+        }
         if let Some(rank) = &session.ranking {
             return Some(rank.delay());
         }
@@ -764,6 +827,18 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
 
     fn poll_async(&mut self, handle: SessionHandle) -> EngineResult<Option<ConversionState>> {
         let session = self.session(handle)?;
+        if let Some(due) = session.live_due {
+            if due > Instant::now() {
+                return Ok(None);
+            }
+            let state = self.send_key_event(handle, mapping::key_event(Key::Space.into()))?;
+            let session = self.session(handle)?;
+            session.live_preview = session.converted;
+            if let Some(rank) = &mut session.ranking {
+                rank.start_now();
+            }
+            return Ok(Some(state));
+        }
         if let Some(rank) = session.ranking.take() {
             return self.poll_ranking(handle, rank);
         }
@@ -786,6 +861,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
     fn clear_user_history(&mut self) -> EngineResult<()> {
         for session in self.sessions.values_mut() {
             session.ranking = None;
+            session.live_due = None;
         }
         // Mozc keeps two learning stores in the isolated profile: the user
         // history (conversion ranking) and the user prediction history.
@@ -827,9 +903,10 @@ impl<S: ProcessSupervisor, T: IpcTransport> ZenzExtension for MozcIpcBackend<S, 
         }
         if self.local_zenz() {
             effective.feedback_learning = false;
-            effective.live_conversion = false;
+            effective.live_conversion = effective.enabled;
             for session in self.sessions.values_mut() {
                 session.ranking = None;
+                session.live_due = None;
             }
         }
         self.config.zenz = effective;

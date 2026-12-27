@@ -1308,7 +1308,7 @@ mod local_ranking {
         }
     }
 
-    fn prepare(name: &str, response: &str) -> (Backend, FakeTransport, SessionHandle) {
+    fn start(name: &str, response: &str) -> (Backend, FakeTransport, SessionHandle) {
         let profile = profile_dir(name);
         let dir = profile.parent().unwrap().to_owned();
         let script = dir.join(trimasel_mozc::LOCAL_ZENZ_SCORER);
@@ -1331,6 +1331,12 @@ mod local_ranking {
         });
         let h = e.create_session().unwrap();
         e.set_context(h, "淹れたてのお茶が", "").unwrap();
+        t.take();
+        (e, t, h)
+    }
+
+    fn prepare(name: &str, response: &str) -> (Backend, FakeTransport, SessionHandle) {
+        let (mut e, t, h) = start(name, response);
         t.reply(converted());
         assert!(
             e.send_action(h, EngineAction::Convert)
@@ -1339,6 +1345,64 @@ mod local_ranking {
         );
         t.take();
         (e, t, h)
+    }
+
+    fn kana(text: &str) -> Output {
+        let mut output = composing(text);
+        output.preedit.as_mut().unwrap().cursor = text.chars().count() as u32;
+        output
+    }
+
+    #[test]
+    fn live_ranking_needs_no_extra_space_and_editing_restores_kana() {
+        use commands::key_event::SpecialKey;
+        let (mut e, t, h) = start("live-edit", "熱い");
+        t.reply(kana("あつｉ"));
+        assert!(!e.send_key(h, 'i'.into()).unwrap().async_pending);
+        t.reply(kana("あつい"));
+        assert!(e.send_key(h, 'i'.into()).unwrap().async_pending);
+        t.take();
+        t.reply(converted());
+        let mut corrected = converted();
+        corrected.preedit.as_mut().unwrap().segment[0].value = "熱い".into();
+        t.reply(corrected);
+        let preview = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
+        assert!(preview.zenz_applied);
+        assert_eq!(preview.preedit.text(), "熱い");
+        let requests = t.take();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[0].key.as_ref().unwrap().special_key(),
+            SpecialKey::Space
+        );
+        assert_eq!(requests[1].command.as_ref().unwrap().id, Some(31));
+        t.reply(kana("あつい"));
+        t.reply(kana("あついｄ"));
+        let edit = e.send_key(h, 'd'.into()).unwrap();
+        assert!(edit.committed.is_none());
+        assert_eq!(edit.preedit.text(), "あついｄ");
+        let requests = t.take();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[0].key.as_ref().unwrap().special_key(),
+            SpecialKey::Escape
+        );
+        assert_eq!(requests[1].key.as_ref().unwrap().key_code, Some('d' as u32));
+    }
+
+    #[test]
+    fn pending_live_conversion_is_cancelled_by_context_or_submit() {
+        let (mut e, t, h) = start("live-cancel", "熱い");
+        t.reply(kana("あつい"));
+        e.send_key(h, 'i'.into()).unwrap();
+        assert!(e.next_async_delay(h).is_some());
+        e.set_context(h, "別の文", "").unwrap();
+        assert!(e.poll_async(h).unwrap().is_none());
+        t.reply(kana("あつい"));
+        e.send_key(h, 'i'.into()).unwrap();
+        e.send_action(h, EngineAction::Submit).unwrap();
+        assert!(e.next_async_delay(h).is_none());
+        assert_eq!(t.take().len(), 3);
     }
 
     #[test]

@@ -151,6 +151,11 @@ impl Ranking {
         })
     }
 
+    // Live conversion already waited for the debounce before requesting candidates.
+    pub fn start_now(&mut self) {
+        self.due = Instant::now();
+    }
+
     pub fn delay(&self) -> Duration {
         if self.child.is_some() {
             Duration::from_millis(10)
