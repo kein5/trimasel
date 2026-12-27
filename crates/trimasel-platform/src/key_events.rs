@@ -102,14 +102,15 @@ pub(crate) struct Sent {
     pub os_code: i32,
 }
 
-/// Sends `inputs` with one call of `send` and turns a short count into
+/// Sends `inputs` and turns a short count after release recovery into
 /// [`EmitError::Blocked`]. `text` is the text the inputs came from (empty for
 /// a control key) and is used only to report how much of it arrived.
 ///
 /// `inputs` must be key-down/key-up pairs, as [`text_inputs`] and
 /// [`control_inputs`] build them. When the OS stops right after a key-down,
 /// the matching key-up is sent once more on its own so that no key stays
-/// pressed in the target application; the result of that retry is ignored.
+/// pressed in the target application. Count an accepted release before
+/// computing the prefix so a retry does not repeat a completed character.
 pub(crate) fn deliver(
     inputs: &[KeyInput],
     text: &str,
@@ -119,12 +120,12 @@ pub(crate) fn deliver(
         return Ok(());
     }
     let sent = send(inputs);
-    let inserted = sent.inserted.min(inputs.len());
+    let mut inserted = sent.inserted.min(inputs.len());
+    if inserted % 2 == 1 && send(&inputs[inserted..=inserted]).inserted == 1 {
+        inserted += 1;
+    }
     if inserted == inputs.len() {
         return Ok(());
-    }
-    if inserted % 2 == 1 {
-        let _ = send(&inputs[inserted..=inserted]);
     }
     Err(EmitError::Blocked {
         inserted,
@@ -374,7 +375,7 @@ mod tests {
             (8, 8), // "aあ😀"
             (9, 8), // b pressed but not released
         ] {
-            let mut fake = FakeSendInput::accepting(&[inserted, 1]);
+            let mut fake = FakeSendInput::accepting(&[inserted, 0]);
             let err = deliver(&inputs, text, |i| fake.send(i)).unwrap_err();
             assert_eq!(
                 err,
@@ -392,12 +393,51 @@ mod tests {
     }
 
     #[test]
+    fn recovered_release_counts_only_complete_characters() {
+        let text = "a😀b";
+        let inputs = text_inputs(text).unwrap();
+        for (first, released, accepted, remaining) in [
+            (1, 1, 2, "😀b"),
+            (3, 1, 4, "😀b"), // only the high surrogate was completed
+            (5, 1, 6, "b"),
+            (5, 0, 5, "😀b"),
+        ] {
+            let mut fake = FakeSendInput::accepting(&[first, released]);
+            let error = deliver(&inputs, text, |batch| fake.send(batch)).unwrap_err();
+            assert_eq!(
+                error,
+                EmitError::Blocked {
+                    inserted: accepted,
+                    total: 8,
+                    delivered_bytes: text.len() - remaining.len(),
+                    os_code: 5,
+                }
+            );
+            assert_eq!(fake.calls[1], [inputs[first]]);
+        }
+    }
+
+    #[test]
+    fn recovered_last_release_leaves_nothing_to_retry() {
+        for text in ["あ", "😀"] {
+            let inputs = text_inputs(text).unwrap();
+            let mut fake = FakeSendInput::accepting(&[inputs.len() - 1, 1]);
+            deliver(&inputs, text, |batch| fake.send(batch)).unwrap();
+        }
+        for key in [ControlKey::Enter, ControlKey::Tab] {
+            let inputs = control_inputs(key);
+            let mut fake = FakeSendInput::accepting(&[1, 1]);
+            deliver(&inputs, "", |batch| fake.send(batch)).unwrap();
+            assert_eq!(fake.calls, [inputs.to_vec(), vec![inputs[1]]]);
+        }
+    }
+
+    #[test]
     fn a_key_left_pressed_is_released() {
         let text = "ab";
         let inputs = text_inputs(text).unwrap();
         let mut fake = FakeSendInput::accepting(&[3, 1]);
-        let err = deliver(&inputs, text, |i| fake.send(i)).unwrap_err();
-        assert!(matches!(err, EmitError::Blocked { inserted: 3, .. }));
+        deliver(&inputs, text, |i| fake.send(i)).unwrap();
         // Second call: only the key-up of "b".
         assert_eq!(fake.calls.len(), 2);
         assert_eq!(fake.calls[1], [inputs[3]]);
