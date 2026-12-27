@@ -9,7 +9,7 @@ Status: first M3 work package (Issue #8), 2026-12-01. Authoritative language: En
 | `crates/trimasel-modeless` | OS-independent no-mode-switch layer above `ConversionEngine` (design Section 3.6). Depends only on `trimasel-conversion`; no third-party crates. |
 | `src/classify.rs` | Language decision for one token: signals, segmentation into Japanese and English runs, field hints. |
 | `src/romaji.rs` | Clean-room reader that decides whether letters read as natural romaji. |
-| `src/lexicon.rs`, `data/english.txt` | Compact English lexicon written for TRIMASEL (984 words). |
+| `src/lexicon.rs`, `data/english.txt` | Compact English lexicon written for TRIMASEL (988 words). |
 | `src/syntax.rs` | URL, e-mail, path, mention, tag, identifier, version, number, and contraction detection. |
 | `src/store.rs`, `src/json.rs` | Local override store (`overrides.json`) with a small JSON reader. |
 | `src/composer.rs` | `ModelessComposer`: the input controller that drives a `ConversionEngine` session. |
@@ -210,7 +210,7 @@ A word is worth adding when it comes out partly in kana although no Japanese wor
 | `crates/trimasel-modeless` | `ConversionEngine` の上に置く、OS に依存しないモード切替なしの層（設計書 3.6節）。依存は `trimasel-conversion` だけで、サードパーティのクレートは使いません。 |
 | `src/classify.rs` | 1語（トークン）の言語判定。手がかりの評価、日本語と英語の区間への分割、入力欄の種類（field hint）を扱います。 |
 | `src/romaji.rs` | 文字列が自然なローマ字として読めるかを判定する、クリーンルームで書いた読み取り処理。 |
-| `src/lexicon.rs`、`data/english.txt` | TRIMASEL のために書いた小さな英単語リスト（984語）。 |
+| `src/lexicon.rs`、`data/english.txt` | TRIMASEL のために書いた小さな英単語リスト（988語）。 |
 | `src/syntax.rs` | URL、メールアドレス、パス、メンション、タグ、識別子、版番号、数字、短縮形の検出。 |
 | `src/store.rs`、`src/json.rs` | 端末内の上書き記録（`overrides.json`）と、小さな JSON 読み取り処理。 |
 | `src/composer.rs` | `ModelessComposer`。`ConversionEngine` のセッションを操作する入力制御。 |

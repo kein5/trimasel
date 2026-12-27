@@ -866,6 +866,7 @@ apps
 +audio
 autopilot
 backup
+battery
 ?beta
 binary
 bitrate
@@ -937,6 +938,7 @@ monitoring
 network
 ?node
 notification
+offline
 online
 output
 +page
@@ -959,6 +961,7 @@ resetting
 router
 rust
 screen
+screenshot
 script
 search
 setting
@@ -983,6 +986,7 @@ url
 usb
 version
 video
+voice
 web
 website
 wifi
