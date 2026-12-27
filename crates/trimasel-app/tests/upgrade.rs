@@ -1,0 +1,76 @@
+//! Exercise persisted v1 data independently of the installed application.
+use std::{fs, io, path::Path};
+use trimasel_modeless::{Language, OverrideStore};
+use trimasel_overlay::{Settings, SettingsError, SettingsFile};
+use trimasel_platform::StoragePaths;
+
+fn sandbox(name: &str) -> (std::path::PathBuf, StoragePaths) {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("upgrade-{name}-{}", std::process::id()));
+    fs::create_dir(&base).unwrap();
+    let paths = StoragePaths::under(base.join("trimasel"));
+    fs::create_dir_all(base.join("trimasel/profile")).unwrap();
+    (base, paths)
+}
+
+#[test]
+fn v1_settings_and_choices_survive_edits_until_explicit_removal() {
+    let (base, p) = sandbox("v1");
+    let adjacent = p.root.with_file_name("Mozc");
+    fs::create_dir(&adjacent).unwrap();
+    let marker = adjacent.join("test");
+    fs::write(&marker, b"neighbor").unwrap();
+    fs::write(
+        base.join("trimasel/config.json"),
+        r#"{"version":1,"font_family":"Example"}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("trimasel/profile/overrides.json"),
+        r#"{"format":"trimasel-overrides","version":1,"entries":[{"token":"make","prefer":"english"}]}"#,
+    ).unwrap();
+    let mut file = SettingsFile::new(&p.config_file);
+    let mut settings = file.load().unwrap();
+    assert_eq!(settings.font_family.as_deref(), Some("Example"));
+    settings.haptics.enabled = !settings.haptics.enabled;
+    file.save(&settings).unwrap();
+    let mut store = OverrideStore::open(&p.overrides_file).unwrap();
+    store.record("sushi", Language::Japanese).unwrap();
+    drop(store);
+    let restored = Settings::load(&p.config_file).unwrap();
+    assert_eq!(restored.font_family.as_deref(), Some("Example"));
+    assert_eq!(restored.haptics.enabled, settings.haptics.enabled);
+    let reopened = OverrideStore::open(&p.overrides_file).unwrap();
+    assert_eq!(reopened.get("make").unwrap().prefer, Language::English);
+    assert_eq!(reopened.get("sushi").unwrap().prefer, Language::Japanese);
+    p.remove_user_data().unwrap();
+    assert!(!p.root.exists());
+    assert_eq!(fs::read(marker).unwrap(), b"neighbor");
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn unsupported_files_survive_settings_save_and_in_memory_learning() {
+    let (base, p) = sandbox("future");
+    let config = r#"{"version":99,"extra":true}"#;
+    let words = r#"{"format":"trimasel-overrides","version":99,"entries":[]}"#;
+    fs::write(&p.config_file, config).unwrap();
+    fs::write(&p.overrides_file, words).unwrap();
+    let mut file = SettingsFile::new(&p.config_file);
+    assert!(matches!(file.load(), Err(SettingsError::Parse { .. })));
+    assert_eq!(fs::read_to_string(&p.config_file).unwrap(), config);
+    file.save(&Settings::default()).unwrap();
+    assert_eq!(
+        fs::read_to_string(p.root.join("config.backup.json")).unwrap(),
+        config
+    );
+    assert_eq!(
+        OverrideStore::open(&p.overrides_file).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    let mut fallback = OverrideStore::in_memory_instead_of(&p.overrides_file);
+    fallback.record("sushi", Language::Japanese).unwrap();
+    assert_eq!(fallback.get("sushi").unwrap().prefer, Language::Japanese);
+    assert_eq!(fs::read_to_string(&p.overrides_file).unwrap(), words);
+    fs::remove_dir_all(base).unwrap();
+}
