@@ -83,6 +83,8 @@ if (-not (Test-Path -LiteralPath $ConversionBundle -PathType Container)) {
 }
 $bundleRoot = (Resolve-Path -LiteralPath $ConversionBundle).Path
 $entries = @(Get-ChildItem -LiteralPath $bundleRoot -Recurse -Force)
+# PowerShell's -contains can ignore characters such as soft hyphens in file names.
+$allowedNames = [Collections.Generic.HashSet[string]]::new([string[]]$required, [StringComparer]::OrdinalIgnoreCase)
 $problems = @()
 foreach ($e in $entries) {
     $rel = $e.FullName.Substring($bundleRoot.Length).TrimStart('\', '/')
@@ -96,7 +98,7 @@ foreach ($e in $entries) {
         $problems += "${rel}: model files are never bundled (D2)."
     } elseif ($e.Name -like 'Qt*.dll') {
         $problems += "${rel}: Qt (LGPL-3.0) is excluded from TRIMASEL's package."
-    } elseif ($rel -ne $e.Name -or $required -notcontains $e.Name) {
+    } elseif (!$rel.Equals($e.Name, [StringComparison]::Ordinal) -or !$allowedNames.Contains($e.Name)) {
         $problems += "${rel}: not part of the conversion bundle."
     }
 }

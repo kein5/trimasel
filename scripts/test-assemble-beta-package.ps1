@@ -339,6 +339,12 @@ Invoke-Case 'refuses unknown files' {
     Assert-Refused (Base-Args 'out-extra' $bundle) 'not part of the conversion bundle'
 }
 
+Invoke-Case 'refuses an extra executable with a soft hyphen in a required name' {
+    $bundle = New-Bundle 'bundle-lookalike'
+    New-Exe (Join-Path $bundle "mozc_`u{00ad}server.exe")
+    Assert-Refused (Base-Args 'out-lookalike' $bundle) 'not part of the conversion bundle'
+}
+
 Invoke-Case 'refuses a bundle without the scorer' {
     $bundle = New-Bundle 'bundle-missing'
     Remove-Item -LiteralPath (Join-Path $bundle 'mozc_zenz_scorer.exe')
