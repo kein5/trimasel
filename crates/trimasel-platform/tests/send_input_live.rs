@@ -108,6 +108,24 @@ fn pump(limit: Duration, done: impl Fn() -> bool) -> bool {
     }
 }
 
+// A zero result can mean the window station denies clipboard access.
+// Two unavailable readings are not evidence that the clipboard stayed unchanged.
+fn checked_sequence(value: u32) -> std::num::NonZeroU32 {
+    std::num::NonZeroU32::new(value).expect("clipboard sequence number unavailable")
+}
+
+#[test]
+#[should_panic(expected = "clipboard sequence number unavailable")]
+fn unavailable_clipboard_reading_stops_the_check() {
+    checked_sequence(0);
+}
+
+#[test]
+fn valid_clipboard_readings_keep_their_identity() {
+    assert_eq!(checked_sequence(1), checked_sequence(1));
+    assert_ne!(checked_sequence(1), checked_sequence(u32::MAX));
+}
+
 fn window_text(hwnd: HWND) -> String {
     // SAFETY: `hwnd` is a live window of this thread.
     let len = unsafe { GetWindowTextLengthW(hwnd) }.max(0) as usize;
@@ -170,7 +188,7 @@ fn types_text_and_editing_keys_into_the_focused_window() {
     );
 
     // SAFETY: plain query.
-    let clipboard_before = unsafe { GetClipboardSequenceNumber() };
+    let clipboard_before = checked_sequence(unsafe { GetClipboardSequenceNumber() });
     let mut emitter = Win32SendInputEmitter::new();
     for (i, (step, expected, caret)) in STEPS.iter().enumerate() {
         assert!(
@@ -192,7 +210,7 @@ fn types_text_and_editing_keys_into_the_focused_window() {
 
     assert!(is_foreground(), "the emitter must not move focus");
     // SAFETY: plain query.
-    let clipboard_after = unsafe { GetClipboardSequenceNumber() };
+    let clipboard_after = checked_sequence(unsafe { GetClipboardSequenceNumber() });
     assert_eq!(
         clipboard_before, clipboard_after,
         "the clipboard changed while typing (D7)"
