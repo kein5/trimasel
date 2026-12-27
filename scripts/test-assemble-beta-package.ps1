@@ -180,22 +180,36 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     $expected = @('LICENSE', 'MANIFEST.txt', 'NOTICE.md', 'trimasel.exe', 'USER-GUIDE.md',
         'mozc/llama-server.exe', 'mozc/mozc_server.exe', 'mozc/mozc_zenz_scorer.exe',
         'mozc/trimasel_mozc_launcher.exe') | Sort-Object
-    $root = (Resolve-Path -LiteralPath $pkg).Path
-    $actual = @(Get-ChildItem -LiteralPath $root -Recurse -File |
-            ForEach-Object { $_.FullName.Substring($root.Length + 1) -replace '\\', '/' }) | Sort-Object
-    if (($actual -join ',') -ne ($expected -join ',')) { throw "layout: $($actual -join ', ')" }
-    $manifest = Get-Content -LiteralPath (Join-Path $pkg 'MANIFEST.txt')
+    # Verify what a user extracts, including the single top-level folder.
+    $unpacked = Join-Path $WorkDir 'extracted package'
+    Expand-Archive -LiteralPath $result.Zip -DestinationPath $unpacked
+    $folder = "TRIMASEL-$($a.Version)-windows-x64"
+    $entries = @(Get-ChildItem -LiteralPath $unpacked -Force)
+    if ($entries.Count -ne 1 -or $entries[0].Name -cne $folder) { throw 'unexpected ZIP root' }
+    $root = Join-Path $unpacked $folder
+    $actual = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force |
+            ForEach-Object { [IO.Path]::GetRelativePath($root, $_.FullName) -replace '\\', '/' }) | Sort-Object
+    if (($actual -join ',') -cne ($expected -join ',')) { throw "ZIP layout: $($actual -join ', ')" }
+    $manifest = Get-Content -LiteralPath (Join-Path $root 'MANIFEST.txt')
     $listed = @($manifest | Where-Object { $_ -match '^[0-9a-f]{64}  ' })
-    if ($listed.Count -ne 8) { throw "manifest lists $($listed.Count) files" }
-    $line = $listed | Where-Object { $_ -match 'mozc\\mozc_server\.exe$' }
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg 'mozc/mozc_server.exe')).Hash.ToLowerInvariant()
-    if (-not $line -or -not $line.StartsWith($hash)) { throw 'manifest hash of mozc_server.exe is wrong' }
+    if ($listed.Count -ne $expected.Count - 1) { throw "manifest lists $($listed.Count) files" }
+    foreach ($path in $expected) {
+        $file = Get-Item -LiteralPath (Join-Path $root $path)
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash
+        $original = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg $path)).Hash
+        if ($hash -ne $original) { throw "ZIP changed $path" }
+        if ($path -eq 'MANIFEST.txt') { continue }
+        $name = [regex]::Escape($path.Replace('/', '\'))
+        if (-not ($listed -cmatch "^$($hash.ToLowerInvariant())  +$($file.Length)  $name$")) {
+            throw "manifest hash, size or path is wrong for $path"
+        }
+    }
     if ($manifest -match 'NOT FOR RELEASE') { throw 'releasable package marked not for release' }
     $guideHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $repo 'docs/user-guide.md')).Hash.ToLowerInvariant()
     if (-not ($listed -match "^$guideHash  +[0-9]+  USER-GUIDE[.]md$")) { throw 'missing or changed user guide' }
     $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $result.Zip).Hash.ToLowerInvariant()
-    $recorded = (Get-Content -LiteralPath "$($result.Zip).sha256").Split(' ')[0]
-    if ($zipHash -ne $recorded) { throw 'zip checksum file does not match' }
+    $recorded = (Get-Content -LiteralPath "$($result.Zip).sha256" -Raw).TrimEnd()
+    if ("$zipHash  $folder.zip" -cne $recorded) { throw 'zip checksum file does not match' }
     if ((Get-Content -LiteralPath (Join-Path $pkg 'NOTICE.md') -Raw) -ne (Get-Content -LiteralPath (Join-Path $cleanRepo 'NOTICE.md') -Raw)) {
         throw 'NOTICE.md was not copied unchanged'
     }
