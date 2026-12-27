@@ -237,6 +237,32 @@ mod tests {
     }
 
     #[test]
+    fn long_mixed_text_preserves_supplementary_characters_across_a_retry() {
+        // Check the event stream before Windows or the target editor processes it.
+        let sample = "かな漢字ABC123😀𠮷🍣𠮷東京";
+        let text = sample.repeat(64);
+        let inputs = text_inputs(&text).unwrap();
+        let prefix = format!("{}かな漢字ABC123😀", sample.repeat(32));
+        let accepted = prefix.encode_utf16().count() * 2;
+        let mut fake = FakeSendInput::accepting(&[accepted]);
+        let Err(EmitError::Blocked {
+            delivered_bytes, ..
+        }) = deliver(&inputs, &text, |batch| fake.send(batch))
+        else {
+            panic!("expected a partial delivery");
+        };
+        assert_eq!(&text[..delivered_bytes], prefix);
+        let remaining = &text[delivered_bytes..];
+        deliver(&text_inputs(remaining).unwrap(), remaining, |batch| {
+            fake.send(batch)
+        })
+        .unwrap();
+        let mut sent = fake.calls[0][..accepted].to_vec();
+        sent.extend_from_slice(&fake.calls[1]);
+        assert_eq!(sent, unicode(&text.encode_utf16().collect::<Vec<_>>()));
+    }
+
+    #[test]
     fn combining_sequences_are_sent_code_unit_by_code_unit() {
         // が as か + combining voiced mark, and a flag (two regional
         // indicators): no normalization, every code unit goes out as is.

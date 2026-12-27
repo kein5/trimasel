@@ -47,6 +47,8 @@ Check the underlined side of `英 / あ` before committing. Press once to switch
 
 ## 6. If text is missing in Generic mode
 
+**Windows Notepad can corrupt emoji and other supplementary characters such as 𠮷.** Before saving important text, compare what appeared with the original, especially in long passages. If a character is wrong, correct it in Notepad. Typing the whole passage again can duplicate text that already arrived.
+
 Check focus before retrying. A change of focus can send text to another window. TRIMASEL cannot read the existing text or confirm what appeared. Administrator windows and Windows confirmation prompts are unsupported. Some games ignore Unicode input, drop fast input or mishandle emoji. If your Windows IME interferes, try direct input in the target window. There is no clipboard fallback.
 
 If a warning appears, check what arrived, focus the intended field and choose `もう一度送る` to retry the unsent text or `この文字を捨てる` to discard it. For a failed editing key, close the notice and press the key again if needed.
@@ -106,6 +108,8 @@ Linux では確認と破棄だけができます。終了すると確認待ち�
 3. TRIMASEL がサイズと SHA-256 を照合します。不一致なら指定の版に置き換えます。再起動時に照合したファイルの場所を Mozkey に伝えます。`モデル照合済み` はファイルの確認だけを示します。
 
 ## 6. 汎用モードで文字が届かないとき
+
+**Windows のメモ帳では、絵文字や「𠮷」などの補助平面の文字が化けることがあります。** 特に長文では、保存前に入力結果を原文と見比べてください。文字が化けた場合はメモ帳で修正してください。全文を打ち直すと届いた部分が重複することがあります。
 
 再送前に入力先を確かめます。フォーカスが移ると別のウィンドウに届くことがあります。TRIMASEL は入力欄の既存の文章や実際の入力結果を読み取れません。管理者権限のウィンドウと Windows の確認画面は対象外です。ゲームによっては Unicode 入力を無視したり、速い入力の一部が抜けたり、絵文字が崩れたりします。Windows IME が干渉するときは、入力先を直接入力にして試してください。クリップボードによる代替入力はありません。
 
