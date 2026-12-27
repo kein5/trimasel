@@ -2,18 +2,18 @@
 //! multi-line Win32 edit window owned by this test, and the test reads the
 //! window text and selection back after each step.
 //!
-//! The test injects real keyboard input, so it runs only when
-//! `TRIMASEL_TEST_SENDINPUT=1` is set and prints `SKIPPED` otherwise. Run it
+//! The test injects real keyboard input, so it requires both `--ignored`
+//! and `TRIMASEL_TEST_SENDINPUT=1`. Run it
 //! in a desktop session and leave the keyboard and mouse alone for the few
 //! seconds it takes:
 //!
 //! ```bat
 //! set TRIMASEL_TEST_SENDINPUT=1
-//! cargo test -p trimasel-platform --test send_input_live -- --nocapture
+//! cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 //! ```
 //!
 //! If Windows does not bring the test window to the foreground (foreground
-//! lock), the test prints `SKIPPED` without typing anything. The window has
+//! lock), the test fails without typing anything. The window has
 //! no Windows IME context, so the result shows what the emitter sends, not
 //! how an IME treats it.
 
@@ -125,11 +125,12 @@ fn selection(hwnd: HWND) -> (u16, u16) {
 }
 
 #[test]
+#[ignore = "injects real keyboard input on Windows; requires TRIMASEL_TEST_SENDINPUT=1"]
 fn types_text_and_editing_keys_into_the_focused_window() {
-    if std::env::var_os("TRIMASEL_TEST_SENDINPUT").is_none_or(|v| v != "1") {
-        eprintln!("SKIPPED: set TRIMASEL_TEST_SENDINPUT=1 to inject real keyboard input");
-        return;
-    }
+    assert!(
+        std::env::var_os("TRIMASEL_TEST_SENDINPUT").is_some_and(|v| v == "1"),
+        "set TRIMASEL_TEST_SENDINPUT=1 to inject real keyboard input"
+    );
 
     let class = wide("EDIT");
     let empty = wide("");
@@ -163,10 +164,10 @@ fn types_text_and_editing_keys_into_the_focused_window() {
     }
     // SAFETY: plain query.
     let is_foreground = || unsafe { GetForegroundWindow() } == window.hwnd;
-    if !pump(Duration::from_millis(500), is_foreground) {
-        eprintln!("SKIPPED: Windows did not bring the test window to the foreground");
-        return;
-    }
+    assert!(
+        pump(Duration::from_millis(500), is_foreground),
+        "Windows did not bring the test window to the foreground; no input sent"
+    );
 
     // SAFETY: plain query.
     let clipboard_before = unsafe { GetClipboardSequenceNumber() };
