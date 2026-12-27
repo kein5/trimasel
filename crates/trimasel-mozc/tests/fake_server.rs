@@ -1482,6 +1482,41 @@ mod local_ranking {
     }
 
     #[test]
+    fn clearing_history_cancels_running_and_scheduled_local_work_across_sessions() {
+        let (mut e, t, ranking) = prepare("clear-local-ranking", "熱い");
+        t.reply(Output {
+            id: Some(20),
+            ..Output::default()
+        });
+        let typing = e.create_session().unwrap();
+        t.reply(kana("あつい"));
+        assert!(e.send_key(typing, 'i'.into()).unwrap().async_pending);
+        assert!(e.poll_async(ranking).unwrap().is_none());
+        for session in [ranking, typing] {
+            assert!(e.next_async_delay(session).is_some());
+        }
+        t.take();
+
+        e.clear_user_history().unwrap();
+        assert_eq!(
+            sent(&t),
+            [
+                (CommandType::ClearUserHistory, None),
+                (CommandType::ClearUserPrediction, None),
+            ]
+        );
+        for session in [ranking, typing] {
+            assert!(e.next_async_delay(session).is_none());
+            assert!(e.poll_async(session).unwrap().is_none());
+        }
+        assert!(t.take().is_empty());
+
+        // Clearing history must not permanently disable live conversion.
+        t.reply(kana("あつい"));
+        assert!(e.send_key(typing, 'i'.into()).unwrap().async_pending);
+    }
+
+    #[test]
     fn editing_or_changing_context_cancels_a_running_request() {
         for name in ["edit", "context", "selection", "delete", "settings"] {
             let (mut e, t, h) = prepare(name, "熱い");
