@@ -1159,6 +1159,82 @@ mod tests {
     }
 
     #[test]
+    fn erasure_times_out_without_deleting_data_while_a_download_is_stalled() {
+        use std::sync::mpsc;
+
+        struct StalledDownload {
+            started: mpsc::Sender<()>,
+            resume: Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl Downloader for StalledDownload {
+            fn download(
+                &self,
+                _: &DownloadRequest<'_>,
+                sink: &mut dyn DownloadSink,
+            ) -> Result<(), DownloadError> {
+                assert!(sink.on_response(Some(BODY.len() as u64)).is_continue());
+                assert!(sink.on_data(&BODY[..1]).is_continue());
+                self.started.send(()).unwrap();
+                self.resume
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(15))
+                    .unwrap();
+                if sink.on_data(&BODY[1..]).is_break() {
+                    return Err(DownloadError::Stopped);
+                }
+                Ok(())
+            }
+        }
+
+        let paths = StoragePaths::under(scratch("erase-stalled"));
+        std::fs::create_dir_all(&paths.mozc_profile).unwrap();
+        std::fs::write(&paths.overrides_file, b"keep").unwrap();
+        let (started, ready) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let stops = Arc::new(AtomicU32::new(0));
+        let count = stops.clone();
+        let services = AppServices::new(
+            spec(),
+            paths.clone(),
+            Box::new(StalledDownload {
+                started,
+                resume: Mutex::new(paused),
+            }),
+            true,
+            Box::new(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+        );
+        assert!(services.check_at_startup().is_none());
+        services.accept_model_download();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        let partial = paths.models.join("test-model.gguf.part");
+        assert!(partial.is_file());
+
+        // Deletion must fail before stopping conversion or removing any files.
+        assert!(services.remove_user_data().is_err());
+        assert_eq!(stops.load(Ordering::SeqCst), 0);
+        assert_eq!(std::fs::read(&paths.overrides_file).unwrap(), b"keep");
+        assert!(partial.is_file());
+
+        // The worker sees the cancellation as soon as the next chunk arrives.
+        resume.send(()).unwrap();
+        services.wait_idle();
+        assert_eq!(services.model_status(), ModelStatus::Missing);
+        assert!(!partial.exists());
+        assert!(!paths.models.join(spec().local_file_name).exists());
+        assert_eq!(std::fs::read(&paths.overrides_file).unwrap(), b"keep");
+
+        services.remove_user_data().unwrap();
+        assert_eq!(stops.load(Ordering::SeqCst), 1);
+        assert!(!paths.root.exists());
+        std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn erasing_saved_data_stops_conversion_first_and_deletes_the_folders() {
         let s = setup("remove", BODY, false, None);
         std::fs::create_dir_all(&s.paths.mozc_profile).unwrap();
