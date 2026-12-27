@@ -238,9 +238,10 @@ fn enabled_mask(buttons: &[PanelButton], limit: usize) -> u8 {
 }
 
 /// Display width of `c` in half-width columns.
-fn columns_of(c: char) -> usize {
+pub(crate) fn columns_of(c: char) -> usize {
     match c {
-        '\u{3099}' | '\u{309a}' => 0,
+        // Combining kana marks and variation selectors stay with the preceding character.
+        '\u{3099}' | '\u{309a}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}' => 0,
         '\u{0}'..='\u{7f}' | '\u{ff61}'..='\u{ff9f}' => 1,
         _ => 2,
     }
@@ -407,6 +408,8 @@ mod tests {
         assert_eq!(wrap_text("か\u{3099}A", 2), ["か\u{3099}", "A"]);
         assert_eq!(wrap_text("は\u{309a}ん", 2), ["は\u{309a}", "ん"]);
         assert_eq!(text_columns("か\u{3099}は\u{309a}"), text_columns("がぱ"));
+        assert_eq!(wrap_text("葛\u{e0100}城", 2), ["葛\u{e0100}", "城"]);
+        assert_eq!(wrap_text("❤\u{fe0f}A", 2), ["❤\u{fe0f}", "A"]);
         assert_eq!(text_columns("゛゜ﾞﾟ"), 6);
         assert_eq!(wrap_text("ｱｶﾞｲ", 2), ["ｱ", "ｶﾞ", "ｲ"]);
         assert_eq!(wrap_text("ｱｲﾊﾟﾝ", 3), ["ｱｲ", "ﾊﾟﾝ"]);
