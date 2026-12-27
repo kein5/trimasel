@@ -1013,16 +1013,33 @@ mod tests {
     }
 
     #[test]
-    fn inherited_model_variables_are_removed_before_ours_are_set() {
-        let spec = MozcIpcBackend::new(config(EngineFlavor::Mozkey), NoSupervisor, NoTransport)
-            .launch_spec();
-        // TRIMASEL_MOZC_ZENZ_MODEL from the user's environment is removed by
-        // the prefix rule, so only the value set by TRIMASEL reaches the
-        // server.
-        assert!(
-            spec.env_remove_prefixes
-                .iter()
-                .any(|p| ZENZ_MODEL_ENV.starts_with(p.as_str()))
-        );
+    fn both_servers_isolate_the_profile_and_inference_environment() {
+        for flavor in [EngineFlavor::Mozkey, EngineFlavor::UpstreamMozc] {
+            let mut c = config(flavor);
+            c.profile_dir = PathBuf::from("日本語 user").join("profile");
+            let profile = c.profile_dir.clone().into_os_string();
+            let spec = MozcIpcBackend::new(c, NoSupervisor, NoTransport).launch_spec();
+            for inherited in [
+                "LLAMA_ARG_MODEL",
+                "MOZC_ZENZ_THREADS",
+                "TRIMASEL_MOZC_PROFILE_DIR",
+                ZENZ_MODEL_ENV,
+            ] {
+                assert!(
+                    spec.env_remove_prefixes
+                        .iter()
+                        .any(|p| inherited.starts_with(p)),
+                    "{flavor:?}: {inherited}"
+                );
+            }
+            assert!(
+                spec.env_set
+                    .contains(&("TRIMASEL_MOZC_PROFILE_DIR".into(), profile))
+            );
+            assert!(
+                spec.env_set
+                    .contains(&("MOZC_ZENZ_THREADS".into(), "2".into()))
+            );
+        }
     }
 }
