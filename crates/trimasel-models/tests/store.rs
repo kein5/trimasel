@@ -338,6 +338,54 @@ fn cancel_deletes_the_partial_file() {
 }
 
 #[test]
+fn corrupt_replacements_leave_the_verified_model_ready_offline() {
+    let dir = scratch("corrupt-replacement");
+    let store = ModelStore::new(&dir);
+    let download = |server: &FakeServer| {
+        store.download(
+            store.consent_request(&TEST_SPEC).accept(),
+            server,
+            &mut no_cancel(),
+        )
+    };
+    let installed = download(&FakeServer::serving(CONTENT)).unwrap();
+    let mut damaged = CONTENT.to_vec();
+    damaged[0] ^= 1;
+    for body in [damaged.as_slice(), &CONTENT[..30]] {
+        let mut server = FakeServer::serving(body);
+        server.content_length = None;
+        let error = download(&server).unwrap_err();
+        if body.len() == CONTENT.len() {
+            assert!(matches!(
+                error,
+                InstallError::Mismatch(Mismatch::Sha256 { .. })
+            ));
+        } else {
+            assert!(matches!(
+                error,
+                InstallError::Mismatch(Mismatch::Size { .. })
+            ));
+        }
+
+        // Inspect before check() can remove partials or repair attribution.
+        assert_eq!(
+            files_in(&dir),
+            vec!["test-model.ATTRIBUTION.txt", "test-model.gguf"]
+        );
+        assert_eq!(fs::read(installed.path()).unwrap(), CONTENT);
+        assert_eq!(
+            fs::read_to_string(installed.attribution_path()).unwrap(),
+            TEST_SPEC.attribution_file_text()
+        );
+        let reopened = ModelStore::new(&dir);
+        assert_eq!(
+            reopened.check(&TEST_SPEC).unwrap(),
+            ModelState::Ready(installed.clone())
+        );
+    }
+}
+
+#[test]
 fn a_network_failure_keeps_the_previous_model() {
     let dir = scratch("download-network-failure");
     let store = ModelStore::new(&dir);
