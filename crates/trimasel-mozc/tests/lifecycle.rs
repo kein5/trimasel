@@ -50,43 +50,36 @@ fn no_orphans_after_normal_stop() {
 
 /// Helper run in a child process by `no_orphans_after_host_crash`: starts
 /// the backend, prints the job members, and waits to be killed.
-#[test]
-fn helper_host_process() {
-    if std::env::var_os("TRIMASEL_TEST_HELPER").is_none() {
-        return;
-    }
-    let dir = std::path::PathBuf::from(std::env::var_os("TRIMASEL_TEST_MOZKEY_DIR").unwrap());
-    let profile = common::TestProfile::borrowed(std::path::PathBuf::from(
-        std::env::var_os("TRIMASEL_TEST_HELPER_PROFILE").unwrap(),
-    ));
-    let engine = start_with_zenz(dir, &profile);
-    let pids: Vec<String> = engine
-        .supervised_pids()
-        .iter()
-        .map(u32::to_string)
-        .collect();
+fn helper_host_process(profile_path: std::ffi::OsString) -> ! {
+    let profile = common::TestProfile::borrowed(profile_path.into());
+    let engine = start_with_zenz(common::mozkey_bundle(), &profile);
+    let members = engine.supervised_pids();
+    assert!(members.contains(&engine.server_pid().expect("running server")));
+    let pids: Vec<String> = members.iter().map(u32::to_string).collect();
     println!("PIDS={}", pids.join(","));
     std::thread::sleep(Duration::from_secs(120));
-    drop(engine);
+    panic!("host was not stopped by the parent");
 }
 
 #[test]
 #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn no_orphans_after_host_crash() {
     let _g = common::serial();
-    let _dir = common::mozkey_bundle();
+    if let Some(path) = std::env::var_os("TRIMASEL_TEST_HELPER_PROFILE") {
+        helper_host_process(path);
+    }
+    common::mozkey_bundle();
     let profile = common::TestProfile::new("crash");
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "helper_host_process",
+            "no_orphans_after_host_crash",
+            "--ignored",
             "--nocapture",
             "--test-threads=1",
         ])
-        .env("TRIMASEL_TEST_HELPER", "1")
         .env("TRIMASEL_TEST_HELPER_PROFILE", &profile.0)
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
         .spawn()
         .unwrap();
     let pids = crash::crash_host(&mut child, Duration::from_secs(90)).unwrap();
