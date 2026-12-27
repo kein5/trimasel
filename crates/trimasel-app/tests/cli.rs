@@ -62,3 +62,18 @@ fn empty_preview_folder_does_not_write_to_the_working_directory() {
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("--render-preview needs a folder"));
 }
+
+#[test]
+fn review_rejects_extra_arguments_without_echoing_them() {
+    for extra in ["確認用の文", "--render-preview", ""] {
+        let out = Command::new(env!("CARGO_BIN_EXE_trimasel"))
+            .args(["--astarot-review", extra])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(error.contains("--astarot-review takes no arguments"));
+        assert!(!error.contains("確認用の文"));
+    }
+}
