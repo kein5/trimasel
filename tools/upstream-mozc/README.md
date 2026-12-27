@@ -10,11 +10,14 @@ Push-Location "$checkout/src"
 try {
     bazelisk --nowindows_enable_symlinks build --config release_build --features=static_link_msvcrt --platforms=//:windows-x86_64 //server:mozc_server_win //server:trimasel_mozc_launcher
     if ($LASTEXITCODE) { throw 'Bazel build failed' }
-    $bin = bazelisk --nowindows_enable_symlinks info bazel-bin --config release_build --features=static_link_msvcrt --platforms=//:windows-x86_64
+    $out = bazelisk --nowindows_enable_symlinks info output_path
     if ($LASTEXITCODE) { throw 'Missing Bazel output' }
     New-Item -ItemType Directory -Path $bundle -ErrorAction Stop
-    Copy-Item "$bin/server/mozc_server_win.exe" "$bundle/mozc_server.exe" -ErrorAction Stop
-    Copy-Item "$bin/server/trimasel_mozc_launcher.exe" $bundle -ErrorAction Stop
+    foreach ($exe in "mozc_server_win.exe", "trimasel_mozc_launcher.exe") {
+        $found = @(Get-ChildItem $out -Recurse -Filter $exe -File | Where-Object { $_.Directory.Name -eq "server" })
+        if ($found.Count -ne 1) { throw "Expected one build of $exe" }
+        Copy-Item $found[0].FullName (Join-Path $bundle ($exe.Replace("_win.exe", ".exe"))) -ErrorAction Stop
+    }
 } finally { Pop-Location }
 $env:TRIMASEL_TEST_UPSTREAM_MOZC_DIR = $bundle
 cargo test -p trimasel-mozc --test conversion upstream_mozc_switch -- --ignored
