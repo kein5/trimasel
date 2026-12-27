@@ -711,14 +711,16 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// Replay the pinned payload through the same worker as the menu. The
-    /// extracted package and the separately obtained model stay read-only.
-    #[test]
-    #[ignore = "set TRIMASEL_TEST_PACKAGE and TRIMASEL_TEST_GGUF for the offline package check"]
-    fn packaged_zenz_consent_and_attribution() {
+    fn check_packaged_consent(
+        body: impl FnOnce() -> Vec<u8>,
+    ) -> (AppServices, StoragePaths, Arc<AtomicU32>) {
         use trimasel_models::{NOTICE_MD, ZENZ_V3_2_SMALL};
         let spec = &ZENZ_V3_2_SMALL;
-        let package = PathBuf::from(std::env::var_os("TRIMASEL_TEST_PACKAGE").unwrap());
+        let package = PathBuf::from(
+            std::env::var_os("TRIMASEL_TEST_PACKAGE")
+                .filter(|p| !p.is_empty())
+                .expect("set TRIMASEL_TEST_PACKAGE to the extracted package folder"),
+        );
         check_package_layout(&package).unwrap();
         let notice = std::fs::read_to_string(package.join("NOTICE.md")).unwrap();
         assert_eq!(
@@ -730,7 +732,7 @@ mod tests {
             exe.windows(NOTICE_MD.len())
                 .any(|w| w == NOTICE_MD.as_bytes())
         );
-        let body = std::fs::read(std::env::var_os("TRIMASEL_TEST_GGUF").unwrap()).unwrap();
+        let body = body();
         let paths = StoragePaths::under(scratch("package"));
         let requests = Arc::new(AtomicU32::new(0));
         let app = AppServices::new(
@@ -763,6 +765,31 @@ mod tests {
             assert!(notice.replace("\r\n", "\n").contains(attribution));
         }
         assert_eq!(requests.load(Ordering::SeqCst), 0);
+        (app, paths, requests)
+    }
+
+    #[test]
+    #[ignore = "set TRIMASEL_TEST_PACKAGE to check the package without a model"]
+    fn packaged_consent_without_model() {
+        let (app, paths, requests) = check_packaged_consent(Vec::new);
+        app.wait_idle();
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
+        assert!(!paths.models.exists());
+        let _ = std::fs::remove_dir(paths.root.parent().unwrap());
+    }
+
+    /// Replay the pinned payload through the same worker as the menu. The
+    /// extracted package and the separately obtained model stay read-only.
+    #[test]
+    #[ignore = "set TRIMASEL_TEST_PACKAGE and TRIMASEL_TEST_GGUF for the offline package check"]
+    fn packaged_zenz_consent_and_attribution() {
+        let spec = &trimasel_models::ZENZ_V3_2_SMALL;
+        let (app, paths, requests) = check_packaged_consent(|| {
+            let file = std::env::var_os("TRIMASEL_TEST_GGUF")
+                .expect("set TRIMASEL_TEST_GGUF to the pinned model");
+            std::fs::read(file).expect("read TRIMASEL_TEST_GGUF")
+        });
+        let languages = [UiLanguage::English, UiLanguage::Japanese];
         app.accept_model_download();
         app.wait_idle();
         assert_eq!(app.model_status(), ModelStatus::Ready { active: false });
