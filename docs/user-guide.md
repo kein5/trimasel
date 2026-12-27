@@ -20,7 +20,11 @@ This guide covers the Windows x64 portable beta. Windows and SteamVR operation i
 
 Start TRIMASEL with `trimasel --astarot-review`. In ASTAROT, enable the TRIMASEL output and turn off direct chatbox output to avoid sending before review. Open the keyboard in Generic mode. Finish any composition and leave private typing before reviewing queued text.
 
-On Windows, focus the intended field and choose **Type in focused field** on the last page. TRIMASEL types the original text without pressing Enter. Choose **Discard** to skip it. Linux supports review and discard only. Quitting clears the queue.
+On Windows, use **Type in focused field** only for a single line without tabs. Check the original in ASTAROT first. A trailing line break can be invisible in the preview, and a tab can look like spaces. If you are unsure, choose **Discard**.
+
+When you choose to type, a line break (LF or CRLF) presses Enter, which can send a message. A tab presses Tab, which can move the rest of the text to another field. For a single line without tabs, focus the intended field and choose **Type in focused field** on the last page. TRIMASEL adds no Enter at the end.
+
+Linux supports review and discard only. Quitting clears the queue.
 
 ## 3. Type Japanese and English together
 
@@ -76,7 +80,11 @@ Windows x64 向けポータブルベータの利用ガイドです。Linux 上�
 
 `trimasel --astarot-review` で起動します。ASTAROT で TRIMASEL への出力を有効にしてください。確認前の送信を防ぐには、チャットボックスへの直接出力を切ります。汎用モードでキーボードを開きます。変換やプライベート入力を終えると、確認待ちの文が表示されます。
 
-Windows では入力先の欄を選び、最後のページで「選択中の欄に入力」を押します。原文が入力されます。Enter は押しません。入力しないときは「破棄」を選びます。Linux では確認と破棄だけができます。終了すると確認待ちの文は消えます。
+Windows で「選択中の欄に入力」を使うのは、タブを含まない1行の文だけにしてください。先に ASTAROT で原文を確認します。プレビューでは末尾の改行が見えず、タブが空白に見えることがあります。判断できない場合は「破棄」を選びます。
+
+入力を選ぶと、文中や末尾の改行（LF または CRLF）が Enter キーの操作になり、メッセージが送信されることがあります。タブは Tab キーの操作になり、続きの文字が別の欄に入ることがあります。改行やタブがない場合は入力先の欄を選び、最後のページで「選択中の欄に入力」を押します。文末に Enter が追加されることはありません。
+
+Linux では確認と破棄だけができます。終了すると確認待ちの文は消えます。
 
 ## 3. 日本語と英語を続けて打つ
 
