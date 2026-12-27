@@ -345,6 +345,18 @@ Invoke-Case 'refuses to overwrite an earlier package' {
     Assert-Refused $a 'already exists'
 }
 
+foreach ($versionCase in @(
+    @{ Name = 'full-width'; Value = '０.1.0' }
+    @{ Name = 'newline'; Value = "0.1.0-beta.1`n" }
+)) {
+    Invoke-Case "rejects a $($versionCase.Name) version before creating output" {
+        $a = Base-Args "out-$($versionCase.Name)" (New-Bundle "bundle-$($versionCase.Name)")
+        $a.Version = $versionCase.Value
+        Assert-Refused $a 'is not of the form'
+        if (Test-Path -LiteralPath $a.Out) { throw 'invalid version created output' }
+    }
+}
+
 Invoke-Case 'refuses a malformed version' {
     $bundle = New-Bundle 'bundle-version'
     $a = Base-Args 'out-version' $bundle
