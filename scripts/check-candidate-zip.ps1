@@ -15,7 +15,7 @@ if ($file.PSIsContainer -or $file.Extension -ne '.zip' -or !$file.Length) {
 }
 $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $record = [IO.File]::ReadAllLines("$($file.FullName).sha256")
-if ($record.Length -ne 1 -or $record[0] -cne "$hash  $($file.Name)") {
+if ($record.Length -ne 1 -or !$record[0].Equals("$hash  $($file.Name)", [StringComparison]::Ordinal)) {
     throw 'The checksum file does not match the candidate ZIP and its name.'
 }
 if ($ExpectedSha256 -and $ExpectedSha256 -ne $hash) {

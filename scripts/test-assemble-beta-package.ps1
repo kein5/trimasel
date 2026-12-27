@@ -249,6 +249,22 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     }
 }
 
+Invoke-Case 'rejects invisible extra characters in a candidate checksum record' {
+    $check = Join-Path $PSScriptRoot 'check-candidate-zip.ps1'
+    $zip = Join-Path $WorkDir 'candidate.zip'
+    [IO.File]::WriteAllText($zip, 'fixture')
+    $hash = (Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
+    foreach ($record in "`0$hash  candidate.zip", "$hash  candi`u{00ad}date.zip") {
+        [IO.File]::WriteAllText("$zip.sha256", $record)
+        try {
+            & $check -Zip $zip | Out-Null
+            throw 'accepted a checksum record with an extra character'
+        } catch {
+            if ($_.Exception.Message -notlike 'The checksum file*') { throw }
+        }
+    }
+}
+
 Invoke-Case 'checks the candidate ZIP against the first hardware run' {
     $check = Join-Path $PSScriptRoot 'check-candidate-zip.ps1'
     $bundle = New-Bundle 'bundle-candidate'
