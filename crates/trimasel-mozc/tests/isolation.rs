@@ -3,39 +3,16 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+#[path = "common/snapshot.rs"]
+mod snapshot;
+use snapshot::snapshot;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use trimasel_conversion::{ConversionEngine, EngineFlavor, ZenzSettings};
-
-/// Recursive listing (relative path -> size and modification time), or
-/// `None` when the folder does not exist.
-fn snapshot(dir: &Path) -> Option<BTreeMap<PathBuf, (u64, Option<SystemTime>)>> {
-    if !dir.exists() {
-        return None;
-    }
-    let mut map = BTreeMap::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            let Ok(m) = e.metadata() else { continue };
-            if m.is_dir() {
-                stack.push(p.clone());
-            }
-            let rel = p.strip_prefix(dir).unwrap().to_path_buf();
-            map.insert(rel, (m.len(), m.modified().ok()));
-        }
-    }
-    Some(map)
-}
 
 fn pipe_names() -> Vec<String> {
     std::fs::read_dir(r"\\.\pipe\")
@@ -75,7 +52,10 @@ fn desktop_ime_profiles_and_pipes_are_untouched() {
     let _g = common::serial();
     let dir = common::mozkey_bundle();
     let dirs = desktop_mozc_dirs();
-    let before: Vec<_> = dirs.iter().map(|d| snapshot(d)).collect();
+    let before: Vec<_> = dirs
+        .iter()
+        .map(|d| snapshot(d).expect("read desktop IME profile before conversion"))
+        .collect();
     let mozc_reg = r"HKCU\Software\Mozc Project";
     let reg_before = registry_key_exists(mozc_reg);
     let pipes_before = pipe_names();
@@ -116,7 +96,11 @@ fn desktop_ime_profiles_and_pipes_are_untouched() {
 
     // Desktop IME profiles: unchanged (or still absent).
     for (d, b) in dirs.iter().zip(before) {
-        assert_eq!(snapshot(d), b, "{} changed", d.display());
+        assert!(
+            snapshot(d).expect("read desktop IME profile after conversion") == b,
+            "{} changed",
+            d.display()
+        );
     }
     assert_eq!(registry_key_exists(mozc_reg), reg_before);
 }
