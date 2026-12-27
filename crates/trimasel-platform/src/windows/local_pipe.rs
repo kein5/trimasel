@@ -37,7 +37,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile,
     SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
 };
-use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
@@ -49,6 +49,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::core::{BOOL, PWSTR};
 
 use super::handle::OwnedHandle;
+use super::pipe::cancel_and_drain;
 use super::{SingleInstanceLock, last_error, wide};
 use crate::ipc::{IpcListener, IpcStream, TransportError};
 
@@ -212,21 +213,6 @@ fn new_event() -> io::Result<OwnedHandle> {
 fn is_signaled(event: &OwnedHandle) -> bool {
     // SAFETY: `event` is a valid event handle.
     unsafe { WaitForSingleObject(event.raw(), 0) == WAIT_OBJECT_0 }
-}
-
-/// Cancels the pending operation on `ov` and waits until the kernel no
-/// longer uses `ov` or its buffer.
-///
-/// # Safety
-///
-/// `ov` must belong to an operation issued on `pipe`.
-unsafe fn cancel_and_drain(pipe: &OwnedHandle, ov: &OVERLAPPED) {
-    let mut n = 0u32;
-    // SAFETY: per the function contract.
-    unsafe {
-        CancelIoEx(pipe.raw(), ov);
-        GetOverlappedResult(pipe.raw(), ov, &mut n, 1);
-    }
 }
 
 /// Server side of the local-protocol pipe.

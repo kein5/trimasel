@@ -107,6 +107,32 @@ pub(super) fn open(
     }
 }
 
+/// Cancels the pending operation on `ov` and waits until the kernel no
+/// longer uses `ov` or its buffer.
+///
+/// # Safety
+///
+/// `ov` must belong to an operation issued on `pipe`.
+pub(super) unsafe fn cancel_and_drain(pipe: &OwnedHandle, ov: &OVERLAPPED) {
+    let mut n = 0u32;
+    // SAFETY: per the function contract.
+    unsafe {
+        CancelIoEx(pipe.raw(), ov);
+        GetOverlappedResult(pipe.raw(), ov, &mut n, 1);
+    }
+}
+
+fn finish_wait(wait: u32, drain: impl FnOnce()) -> Result<(), TransportError> {
+    let error = match wait {
+        WAIT_OBJECT_0 => return Ok(()),
+        WAIT_TIMEOUT => TransportError::Timeout,
+        // Save the wait error before cancellation changes the last OS error.
+        _ => os("WaitForSingleObject"),
+    };
+    drain();
+    Err(error)
+}
+
 /// Runs one overlapped operation to completion or timeout. `start` issues
 /// the call and returns its BOOL result. Returns the bytes transferred and
 /// whether the message continues (`ERROR_MORE_DATA`).
@@ -136,20 +162,10 @@ where
             let ms = deadline.remaining_ms().unwrap_or(0);
             // SAFETY: `event` is a valid event handle.
             let wait = unsafe { WaitForSingleObject(event.raw(), ms) };
-            if wait == WAIT_TIMEOUT {
-                // SAFETY: `ov` is the OVERLAPPED of the pending operation on
-                // `pipe`; after cancelling we wait for completion so the
-                // kernel no longer references `ov` or the buffer.
-                unsafe {
-                    CancelIoEx(pipe.raw(), &ov);
-                    let mut n = 0;
-                    GetOverlappedResult(pipe.raw(), &ov, &mut n, 1);
-                }
-                return Err(TransportError::Timeout);
-            }
-            if wait != WAIT_OBJECT_0 {
-                return Err(os("WaitForSingleObject"));
-            }
+            finish_wait(wait, || {
+                // SAFETY: the operation on this pipe still owns ov and its buffer.
+                unsafe { cancel_and_drain(pipe, &ov) };
+            })?;
         }
     }
     let mut n = 0u32;
@@ -240,6 +256,37 @@ impl IpcTransport for NamedPipeTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unfinished_waits_drain_io_and_preserve_the_wait_error() {
+        use windows_sys::Win32::Foundation::{SetLastError, WAIT_FAILED};
+
+        assert_eq!(
+            finish_wait(WAIT_OBJECT_0, || panic!("already complete")),
+            Ok(())
+        );
+        for (wait, expected) in [
+            (WAIT_TIMEOUT, TransportError::Timeout),
+            (
+                WAIT_FAILED,
+                TransportError::Io {
+                    code: 6,
+                    context: "WaitForSingleObject",
+                },
+            ),
+        ] {
+            let mut drained = false;
+            // SAFETY: sets only this test thread's last error.
+            unsafe { SetLastError(6) };
+            let result = finish_wait(wait, || {
+                drained = true;
+                // SAFETY: simulate cancellation replacing this thread's error.
+                unsafe { SetLastError(0) };
+            });
+            assert!(drained);
+            assert_eq!(result, Err(expected));
+        }
+    }
 
     #[test]
     fn windows_wait_stays_finite_even_for_the_longest_timeout() {
