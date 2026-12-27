@@ -2302,6 +2302,42 @@ fn review_choices_from_both_hands_apply_only_to_the_visible_message() {
 }
 
 #[test]
+fn conversion_survives_grip_drag_and_recenter_from_the_other_hand() {
+    use trimasel_vr::{Pose, Vec3};
+
+    let mut w = Wired::new();
+    w.type_keys("hello ame ");
+    let draft = w.preedit();
+    let choices = w.candidates();
+    let index = choices.iter().position(|s| s == "飴").unwrap();
+    let keyboard = w.rig.app.keyboard_overlay();
+    let original = w.rig.backend().overlay(keyboard).pose.unwrap().position();
+
+    for hand in Hand::ALL {
+        w.rig.aim(hand, Target::DragBar);
+        w.rig.backend().set_grip(hand, true);
+        w.rig.tick();
+        let aim = &mut w.rig.backend().frame.controllers[hand.index()].aim;
+        *aim = Some(Pose::translation(Vec3::new(0.15, 0.0, 0.0)).then(&aim.unwrap()));
+        w.rig.tick();
+        w.rig.backend().set_grip(hand, false);
+        w.rig.tick();
+        let moved = w.rig.backend().overlay(keyboard).pose.unwrap().position();
+        assert!((moved - original).length() > 0.1);
+
+        w.rig.click(hand.other(), Target::Recenter);
+        let reset = w.rig.backend().overlay(keyboard).pose.unwrap().position();
+        assert!((reset - original).length() < 1e-3);
+        assert_eq!(w.preedit(), draft);
+        assert_eq!(w.candidates(), choices);
+        assert_eq!(w.sent(), "hello ");
+    }
+    w.rig.click(Hand::Right, Target::Candidate(index));
+    assert_eq!(w.sent(), "hello 飴");
+    assert!(w.preedit().is_empty());
+}
+
+#[test]
 fn opposite_hand_reopens_conversion_without_picking_a_candidate() {
     let mut w = Wired::new();
     w.type_keys("hello ame ");
