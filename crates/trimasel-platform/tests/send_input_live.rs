@@ -12,8 +12,8 @@
 //! cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 //! ```
 //!
-//! If Windows does not bring the test window to the foreground (foreground
-//! lock), the test fails without typing anything. The window has
+//! The test requires both foreground and keyboard focus before typing.
+//! It stops on any observed loss of either. The window has
 //! no Windows IME context, so the result shows what the emitter sends, not
 //! how an IME treats it.
 
@@ -27,7 +27,7 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows_sys::Win32::UI::Controls::EM_GETSEL;
 use windows_sys::Win32::UI::Input::Ime::{HIMC, ImmAssociateContext};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DestroyWindow, DispatchMessageW, ES_AUTOVSCROLL, ES_MULTILINE,
     GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, MSG, PM_REMOVE, PeekMessageW,
@@ -64,6 +64,24 @@ const STEPS: &[(Step, &str, u16)] = &[
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
+}
+
+fn owns_input(target: HWND, foreground: HWND, focus: HWND) -> bool {
+    !target.is_null() && foreground == target && focus == target
+}
+
+#[test]
+fn foreground_alone_does_not_authorize_input() {
+    // Stand-in identities only. No window is created and no keys are sent.
+    let mut handles = [0u8; 2];
+    let target = std::ptr::from_mut(&mut handles[0]).cast();
+    let other = std::ptr::from_mut(&mut handles[1]).cast();
+    let none = std::ptr::null_mut();
+    assert!(owns_input(target, target, target));
+    assert!(!owns_input(target, target, other));
+    assert!(!owns_input(target, target, none));
+    assert!(!owns_input(target, other, target));
+    assert!(!owns_input(none, none, none));
 }
 
 /// The test window; restores its IME context and destroys it on drop.
@@ -162,11 +180,11 @@ fn types_text_and_editing_keys_into_the_focused_window() {
         SetForegroundWindow(hwnd);
         SetFocus(hwnd);
     }
-    // SAFETY: plain query.
-    let is_foreground = || unsafe { GetForegroundWindow() } == window.hwnd;
+    // SAFETY: both queries run on the thread that owns the EDIT window.
+    let has_input = || unsafe { owns_input(window.hwnd, GetForegroundWindow(), GetFocus()) };
     assert!(
-        pump(Duration::from_millis(500), is_foreground),
-        "Windows did not bring the test window to the foreground; no input sent"
+        pump(Duration::from_millis(500), has_input),
+        "test window did not acquire foreground and keyboard focus; no input sent"
     );
 
     // SAFETY: plain query.
@@ -174,7 +192,7 @@ fn types_text_and_editing_keys_into_the_focused_window() {
     let mut emitter = Win32SendInputEmitter::new();
     for (i, (step, expected, caret)) in STEPS.iter().enumerate() {
         assert!(
-            is_foreground(),
+            has_input(),
             "step {i}: focus moved away; leave the keyboard and mouse alone during the test"
         );
         match step {
@@ -184,13 +202,14 @@ fn types_text_and_editing_keys_into_the_focused_window() {
         .unwrap_or_else(|e| panic!("step {i}: {e}"));
         let range = (*caret, *caret);
         pump(Duration::from_secs(2), || {
+            assert!(has_input(), "step {i}: lost focus while waiting for input");
             window_text(window.hwnd) == *expected && selection(window.hwnd) == range
         });
         assert_eq!(window_text(window.hwnd), *expected, "step {i}");
         assert_eq!(selection(window.hwnd), range, "step {i}: selection");
     }
 
-    assert!(is_foreground(), "the emitter must not move focus");
+    assert!(has_input(), "the emitter must not move focus");
     // SAFETY: plain query.
     let clipboard_after = unsafe { GetClipboardSequenceNumber() };
     assert_eq!(
