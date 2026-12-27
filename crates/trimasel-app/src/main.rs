@@ -425,6 +425,9 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         None => run_vr(false),
         Some("--astarot-review") if args.len() == 1 => run_vr(true),
+        Some("--astarot-review") => Err(
+            "--astarot-review takes no arguments. Start TRIMASEL with this option alone, then send text from ASTAROT.".into(),
+        ),
         Some("--render-preview") => match &args[1..] {
             [dir] if !dir.is_empty() => preview::render_preview(Path::new(dir)),
             [] | [_] => Err("--render-preview needs a folder".into()),
