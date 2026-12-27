@@ -632,6 +632,85 @@ mod tests {
         }
     }
 
+    // Check the extracted files before supplying a model from outside the ZIP.
+    fn check_package_layout(package: &std::path::Path) -> Result<(), String> {
+        for (dir, files, folders) in [
+            (
+                package.to_path_buf(),
+                &[
+                    "trimasel.exe",
+                    "LICENSE",
+                    "NOTICE.md",
+                    "USER-GUIDE.md",
+                    "MANIFEST.txt",
+                ][..],
+                &["mozc"][..],
+            ),
+            (
+                package.join("mozc"),
+                &[
+                    "mozc_server.exe",
+                    "mozc_zenz_scorer.exe",
+                    "trimasel_mozc_launcher.exe",
+                    "llama-server.exe",
+                ][..],
+                &[][..],
+            ),
+        ] {
+            let mut remaining = files.len() + folders.len();
+            for entry in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let kind = entry.file_type().map_err(|e| e.to_string())?;
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !(kind.is_file() && files.contains(&name.as_ref())
+                    || kind.is_dir() && folders.contains(&name.as_ref()))
+                {
+                    return Err(format!(
+                        "unexpected package entry: {}",
+                        entry.path().display()
+                    ));
+                }
+                remaining -= 1;
+            }
+            if remaining != 0 {
+                return Err(format!("incomplete package: {}", dir.display()));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn offline_check_requires_a_complete_model_free_package() {
+        let root = scratch("layout");
+        std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("mozc")).unwrap();
+        for file in [
+            "LICENSE",
+            "NOTICE.md",
+            "MANIFEST.txt",
+            "USER-GUIDE.md",
+            "trimasel.exe",
+            "mozc/mozc_server.exe",
+            "mozc/mozc_zenz_scorer.exe",
+            "mozc/trimasel_mozc_launcher.exe",
+        ] {
+            std::fs::write(root.join(file), b"fixture").unwrap();
+        }
+        assert!(check_package_layout(&root).is_err());
+        std::fs::write(root.join("mozc/llama-server.exe"), b"fixture").unwrap();
+        check_package_layout(&root).unwrap();
+        for extra in ["model.gguf", "mozc/hidden.GGUF"] {
+            std::fs::write(root.join(extra), b"fixture").unwrap();
+            assert!(check_package_layout(&root).is_err());
+            std::fs::remove_file(root.join(extra)).unwrap();
+        }
+        std::fs::create_dir(root.join("mozc/models")).unwrap();
+        assert!(check_package_layout(&root).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// Replay the pinned payload through the same worker as the menu. The
     /// extracted package and the separately obtained model stay read-only.
     #[test]
@@ -640,6 +719,7 @@ mod tests {
         use trimasel_models::{NOTICE_MD, ZENZ_V3_2_SMALL};
         let spec = &ZENZ_V3_2_SMALL;
         let package = PathBuf::from(std::env::var_os("TRIMASEL_TEST_PACKAGE").unwrap());
+        check_package_layout(&package).unwrap();
         let notice = std::fs::read_to_string(package.join("NOTICE.md")).unwrap();
         assert_eq!(
             notice.replace("\r\n", "\n"),
@@ -650,7 +730,6 @@ mod tests {
             exe.windows(NOTICE_MD.len())
                 .any(|w| w == NOTICE_MD.as_bytes())
         );
-        assert!(!package.join("mozc/models").exists());
         let body = std::fs::read(std::env::var_os("TRIMASEL_TEST_GGUF").unwrap()).unwrap();
         let paths = StoragePaths::under(scratch("package"));
         let requests = Arc::new(AtomicU32::new(0));
