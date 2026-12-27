@@ -205,8 +205,7 @@ pub(crate) fn promote(list: &mut CandidateList, id: CandidateId) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn a_correction_must_preserve_the_surrounding_segments() {
+    fn three_segments() -> (ConversionState, Output) {
         use crate::proto::mozc::commands::{CandidateList, CandidateWord};
         use trimasel_conversion::{PreeditSegment, SegmentStyle};
         let mut state = ConversionState {
@@ -238,6 +237,41 @@ mod tests {
             }),
             ..Default::default()
         };
+        (state, out)
+    }
+
+    #[test]
+    fn output_limit_counts_the_full_utf8_sentence_without_truncating_candidates() {
+        let (state, mut out) = three_segments();
+        // 9 bytes for 今日は, 497 for the candidate and 6 for です.
+        let exact = format!("{}ab", "暑".repeat(165));
+        let sentence = format!("今日は{exact}です");
+        assert_eq!(sentence.len(), 512);
+        let words = out.all_candidate_words.as_mut().unwrap();
+        words.candidates[1].value = Some(exact.clone());
+        let mut longer = words.candidates[1].clone();
+        longer.id = Some(42);
+        longer.value = Some(format!("{exact}c"));
+        words.candidates.push(longer);
+
+        let rank = || Ranking::new(&state, &out, None, Duration::ZERO).unwrap();
+        assert_eq!(rank().resolve(&sentence).1, Some(CandidateId(-2)));
+        let (unchanged, selected) = rank().resolve(&format!("今日は{exact}cです"));
+        assert_eq!(selected, None);
+        assert_eq!(unchanged, state);
+
+        // With only one eligible choice there is nothing to rank.
+        out.all_candidate_words
+            .as_mut()
+            .unwrap()
+            .candidates
+            .remove(1);
+        assert!(Ranking::new(&state, &out, None, Duration::ZERO).is_none());
+    }
+
+    #[test]
+    fn a_correction_must_preserve_the_surrounding_segments() {
+        let (state, out) = three_segments();
         let choose = |text| {
             Ranking::new(&state, &out, None, Duration::ZERO)
                 .unwrap()
@@ -248,6 +282,23 @@ mod tests {
         assert_eq!(choose("暑い"), None);
         assert_eq!(choose("明日は暑いです"), None);
         assert_eq!(choose("今日は暑いよ"), None);
+    }
+
+    #[test]
+    fn prompt_keeps_only_the_nearest_64_scalars_on_each_side() {
+        let left = "𠮷".repeat(64);
+        let right = "😀".repeat(64);
+        let context = Context {
+            preceding_text: Some(format!("除外{left}")),
+            following_text: Some(format!("{right}除外")),
+            ..Default::default()
+        };
+        let reading = "あ".repeat(64);
+        let expected = format!(
+            "\u{ee02}{left}\u{ee07}{right}\u{ee00}{}\u{ee01}",
+            "ア".repeat(64)
+        );
+        assert_eq!(prompt(&reading, Some(&context)), Some(expected));
     }
 
     #[test]
