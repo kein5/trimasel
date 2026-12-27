@@ -197,3 +197,39 @@ fn chat_evaluation() {
     }
     assert_eq!(scores.len(), 4);
 }
+
+#[test]
+fn language_switch_evaluation() {
+    let mut seen: std::collections::HashSet<_> = cases(include_str!("data/mixed_eval.tsv"))
+        .into_iter()
+        .chain(cases(include_str!("data/chat_eval.tsv")))
+        .map(|case| case.input.to_ascii_lowercase())
+        .collect();
+    let switches = cases(include_str!("data/switch_eval.tsv"));
+    assert_eq!(switches.len(), 24);
+    for (previous, expected) in [(Language::Japanese, "en"), (Language::English, "ja")] {
+        let mut hits = 0;
+        let mut count = 0;
+        for case in switches.iter().filter(|c| c.previous == Some(previous)) {
+            assert_eq!(case.expected, expected);
+            assert!(
+                seen.insert(case.input.to_ascii_lowercase()),
+                "duplicate input: {}",
+                case.input
+            );
+            let got = label(&classify(
+                &case.input,
+                &Context::new(Stage::Final).with_previous(case.previous),
+            ));
+            count += 1;
+            if got == expected {
+                hits += 1;
+            } else {
+                println!("{} expected {expected} got {got}", case.input);
+            }
+        }
+        println!("switch to {expected}: {hits}/{count}");
+        assert_eq!(count, 12);
+        assert_eq!(hits, count, "switch to {expected}");
+    }
+}
