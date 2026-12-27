@@ -113,7 +113,9 @@ fn startup_failure_degrades_to_ascii() {
     let profile = common::TestProfile::new("nostart");
     let empty = profile.0.with_file_name("empty");
     std::fs::create_dir_all(&empty).unwrap();
-    let backend = common::backend(EngineFlavor::Mozkey, empty, &profile);
+    // The missing server must be the only failure, even with a stale GGUF path.
+    let config = common::config_without_model(EngineFlavor::Mozkey, empty, &profile);
+    let backend = trimasel_mozc::WindowsMozcBackend::windows(config);
     let mut engine = ResilientEngine::new(Box::new(backend), RestartPolicy::default());
     engine.start().unwrap();
     assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));

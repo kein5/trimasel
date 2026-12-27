@@ -60,8 +60,23 @@ impl TestProfile {
     }
 }
 
-pub fn config(flavor: EngineFlavor, dir: PathBuf, profile: &TestProfile) -> MozcBackendConfig {
+pub fn config_without_model(
+    flavor: EngineFlavor,
+    dir: PathBuf,
+    profile: &TestProfile,
+) -> MozcBackendConfig {
     let mut c = MozcBackendConfig::new(flavor, dir, profile.0.clone());
+    // Deterministic results: no learning between test cases.
+    c.zenz = ZenzSettings {
+        history: trimasel_conversion::HistoryMode::Off,
+        ..Default::default()
+    };
+    c.request_timeout = Duration::from_secs(5);
+    c
+}
+
+pub fn config(flavor: EngineFlavor, dir: PathBuf, profile: &TestProfile) -> MozcBackendConfig {
+    let mut c = config_without_model(flavor, dir, profile);
     if flavor == EngineFlavor::Mozkey {
         use trimasel_models::{ModelStore, ZENZ_V3_2_SMALL};
         let supplied = std::env::var_os("TRIMASEL_TEST_GGUF").map(PathBuf::from);
@@ -77,12 +92,6 @@ pub fn config(flavor: EngineFlavor, dir: PathBuf, profile: &TestProfile) -> Mozc
             c.zenz_model = Some(model.path().to_owned());
         }
     }
-    // Deterministic results: no learning between test cases.
-    c.zenz = ZenzSettings {
-        history: trimasel_conversion::HistoryMode::Off,
-        ..Default::default()
-    };
-    c.request_timeout = Duration::from_secs(5);
     c
 }
 
