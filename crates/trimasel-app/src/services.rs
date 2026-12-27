@@ -590,15 +590,34 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        static N: AtomicU32 = AtomicU32::new(0);
-        // `remove_user_data` deletes only folders named `trimasel`.
-        std::env::temp_dir()
-            .join(format!(
-                "trimasel-app-test-{}-{}-{name}",
-                std::process::id(),
-                N.fetch_add(1, Ordering::SeqCst)
-            ))
-            .join("trimasel")
+        let parent = std::env::temp_dir();
+        // A previous run may have had the same PID. Only clean up a folder
+        // this run created, never a directory left by another process.
+        for serial in 0..1000 {
+            let base = parent.join(format!(
+                "trimasel-app-test-{}-{serial}-{name}",
+                std::process::id()
+            ));
+            match std::fs::create_dir(&base) {
+                Ok(()) => return base.join("trimasel"),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot reserve {}: {e}", base.display()),
+            }
+        }
+        panic!("no free test folder for {name}");
+    }
+
+    #[test]
+    fn cleaning_up_a_second_run_preserves_the_first_profile() {
+        let first = scratch("collision");
+        let marker = first.join("settings");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::write(&marker, "keep").unwrap();
+        let second = scratch("collision");
+        assert_ne!(first, second);
+        std::fs::remove_dir_all(second.parent().unwrap()).unwrap();
+        assert_eq!(std::fs::read_to_string(marker).unwrap(), "keep");
+        std::fs::remove_dir_all(first.parent().unwrap()).unwrap();
     }
 
     fn setup(name: &str, body: &[u8], cancel: bool, fail: Option<DownloadError>) -> Setup {
@@ -683,7 +702,6 @@ mod tests {
     #[test]
     fn offline_check_requires_a_complete_model_free_package() {
         let root = scratch("layout");
-        std::fs::create_dir_all(root.parent().unwrap()).unwrap();
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(root.join("mozc")).unwrap();
         for file in [
@@ -708,7 +726,7 @@ mod tests {
         }
         std::fs::create_dir(root.join("mozc/models")).unwrap();
         assert!(check_package_layout(&root).is_err());
-        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
     /// Replay the pinned payload through the same worker as the menu. The
@@ -781,6 +799,7 @@ mod tests {
         assert_eq!(requests.load(Ordering::SeqCst), 1);
         app.remove_user_data().unwrap();
         assert!(!paths.root.exists());
+        std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -844,6 +863,7 @@ mod tests {
         assert_eq!(requests.load(Ordering::SeqCst), 0);
         assert!(!paths.models.exists());
         assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        std::fs::remove_dir_all(paths.root.parent().unwrap()).unwrap();
     }
 
     #[test]
