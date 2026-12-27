@@ -679,14 +679,41 @@ fn the_word_key_switches_both_ways_and_the_choice_is_learned() {
 }
 
 #[test]
+fn simultaneous_retry_and_discard_wait_for_a_fresh_choice() {
+    for retry_hand in Hand::ALL {
+        for choice in [0, 1] {
+            let mut w = Wired::new();
+            *w.mode.lock().unwrap() = SinkMode::BlockAfter(1);
+            w.type_keys("kyouha \n");
+            assert_eq!(w.sent(), "今");
+            let notice = w.panel();
+            let discard_hand = retry_hand.other();
+            w.rig.aim(retry_hand, Target::PanelButton(0));
+            w.rig.trigger(retry_hand, 1.0);
+            w.rig.aim(discard_hand, Target::PanelButton(1));
+            w.rig.trigger(discard_hand, 1.0);
+
+            *w.mode.lock().unwrap() = SinkMode::Deliver;
+            w.rig.backend().set_trigger(retry_hand, 0.0);
+            w.rig.trigger(discard_hand, 0.0);
+            w.rig.tick();
+            assert_eq!(w.sent(), "今");
+            assert_eq!(w.rig.app.controller().undelivered(), "日は");
+            assert_eq!(w.panel(), notice);
+
+            w.click(Target::PanelButton(choice));
+            assert!(w.view().panel.is_none());
+            assert_eq!(w.sent(), if choice == 0 { "今日は" } else { "今" });
+        }
+    }
+}
+
+#[test]
 fn partial_resend_cancels_the_other_hands_stale_notice_button() {
-    for (resend, simultaneous) in [
-        (Hand::Left, true),
-        (Hand::Left, false),
-        (Hand::Right, false),
-    ] {
+    for resend in Hand::ALL {
         let other = resend.other();
-        for button in [0, 1] {
+        // Simultaneous releases here both request retry.
+        for (button, simultaneous) in [(0, true), (0, false), (1, false)] {
             let mut w = Wired::new();
             *w.mode.lock().unwrap() = SinkMode::BlockAfter(1);
             w.type_keys("kyouha \n");
@@ -1293,6 +1320,17 @@ fn a_second_notice_release_cannot_confirm_the_menu_underneath() {
             .panel
             .is_some_and(|p| p.title == "入力先が文字を受け取りませんでした")
     });
+    let notice = w.panel();
+    w.rig.aim(Hand::Left, Target::PanelButton(1));
+    w.rig.trigger(Hand::Left, 1.0);
+    w.rig.aim(Hand::Right, Target::PanelButton(0));
+    w.rig.trigger(Hand::Right, 1.0);
+    w.rig.backend().set_trigger(Hand::Left, 0.0);
+    w.rig.trigger(Hand::Right, 0.0);
+    assert_eq!(w.panel(), notice);
+    assert_eq!(w.engine.log.lock().unwrap().clears, 0);
+
+    // Both hands now choose retry on the still-visible notice.
     for hand in Hand::ALL {
         w.rig.aim(hand, Target::PanelButton(0));
         w.rig.trigger(hand, 1.0);
