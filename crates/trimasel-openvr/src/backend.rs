@@ -794,6 +794,38 @@ mod tests {
     }
 
     #[test]
+    fn tracking_loss_removes_aim_without_releasing_held_buttons() {
+        let state = ffi::ControllerState {
+            button_pressed: (1 << ffi::BUTTON_TRIGGER) | (1 << ffi::BUTTON_GRIP),
+            ..Default::default()
+        };
+        let mut pose = ffi::TrackedDevicePose {
+            device_is_connected: true,
+            device_to_absolute_tracking: pose_to_mat(&Pose::IDENTITY),
+            ..Default::default()
+        };
+        let held = ControllerSample {
+            connected: true,
+            aim: None,
+            trigger: 1.0,
+            grip: true,
+        };
+        assert_eq!(OpenVrBackend::controller_sample(pose, Some(state)), held);
+        pose.pose_is_valid = true;
+        pose.device_to_absolute_tracking.m[0][3] = f32::NAN;
+        assert_eq!(OpenVrBackend::controller_sample(pose, Some(state)), held);
+
+        pose.device_to_absolute_tracking = pose_to_mat(&Pose::IDENTITY);
+        assert_eq!(
+            OpenVrBackend::controller_sample(pose, Some(state)),
+            ControllerSample {
+                aim: Some(Pose::IDENTITY),
+                ..held
+            }
+        );
+    }
+
+    #[test]
     fn failed_controller_read_is_not_a_trigger_release() {
         let pose = ffi::TrackedDevicePose {
             device_is_connected: true,
