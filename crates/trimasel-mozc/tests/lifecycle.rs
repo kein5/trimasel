@@ -133,7 +133,13 @@ fn server_crash_falls_back_then_restarts() {
     let _g = common::serial();
     let dir = common::mozkey_bundle();
     let profile = common::TestProfile::new("restart");
-    let backend = common::backend(EngineFlavor::Mozkey, dir, &profile);
+    // Keep a handle to this test's server before moving the running backend
+    // into the wrapper. Starting a healthy backend again reuses the server.
+    let mut backend = common::backend(EngineFlavor::Mozkey, dir, &profile);
+    backend.start().unwrap();
+    let pid = backend.server_pid().expect("running server");
+    assert!(backend.supervised_pids().contains(&pid));
+    let server = common::open_test_server(pid);
     let policy = RestartPolicy {
         backoff: vec![Duration::from_millis(200)],
     };
@@ -144,10 +150,7 @@ fn server_crash_falls_back_then_restarts() {
     let st = engine.send_key(s, 'a'.into()).unwrap();
     assert_eq!(st.preedit.text(), "あ");
 
-    // Find and kill mozc_server.exe from outside, as a crash would.
-    let server = find_process("mozc_server.exe").expect("server running");
-    assert!(common::terminate(server));
-    common::wait_gone(&[server], Duration::from_secs(5));
+    common::crash_test_server(server);
 
     // The next key is not lost: it is committed as ASCII.
     let st = engine.send_key(s, 'b'.into()).unwrap();
@@ -162,15 +165,30 @@ fn server_crash_falls_back_then_restarts() {
     engine.stop();
 }
 
-/// PID of a running `name` whose image lies in the test bundle folder.
-fn find_process(name: &str) -> Option<u32> {
-    let dir = std::path::PathBuf::from(std::env::var_os("TRIMASEL_TEST_MOZKEY_DIR")?);
-    let out = Command::new("tasklist")
-        .args(["/FI", &format!("IMAGENAME eq {name}"), "/FO", "CSV", "/NH"])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines()
-        .filter_map(|l| l.split(',').nth(1)?.trim_matches('"').parse::<u32>().ok())
-        .find(|pid| common::image_path(*pid).is_some_and(|p| p.starts_with(&dir)))
+#[test]
+fn crash_targets_the_selected_child_of_the_same_executable() {
+    if std::env::var_os("TRIMASEL_TEST_WAIT_FOR_EOF").is_some() {
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
+        return;
+    }
+    let spawn = || {
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "crash_targets_the_selected_child_of_the_same_executable",
+            ])
+            .env("TRIMASEL_TEST_WAIT_FOR_EOF", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut other = spawn();
+    let mut selected = spawn();
+    let handle = common::open_test_server(selected.id());
+    common::crash_test_server(handle);
+    assert_eq!(selected.wait().unwrap().code(), Some(0xDEAD));
+    assert!(other.try_wait().unwrap().is_none());
+    // wait closes stdin, letting the untouched child finish normally.
+    assert!(other.wait().unwrap().success());
 }
