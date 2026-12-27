@@ -74,3 +74,54 @@ fn unsupported_files_survive_settings_save_and_in_memory_learning() {
     assert_eq!(fs::read_to_string(&p.overrides_file).unwrap(), words);
     fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn first_launch_rehearsal_restores_the_original_data_without_merging() {
+    let (base, p) = sandbox("first-launch");
+    fs::write(&p.config_file, r#"{"version":1,"font_family":"Original"}"#).unwrap();
+    OverrideStore::open(&p.overrides_file)
+        .unwrap()
+        .record("make", Language::English)
+        .unwrap();
+    fs::create_dir(&p.models).unwrap();
+    fs::write(p.models.join("marker"), b"original").unwrap();
+    let original = base.join("original");
+    fs::rename(&p.root, &original).unwrap();
+
+    let mut file = SettingsFile::new(&p.config_file);
+    let mut fresh = file.load().unwrap();
+    assert_eq!(fresh.font_family, Settings::default().font_family);
+    assert!(!p.models.exists());
+    let mut store = OverrideStore::open(&p.overrides_file).unwrap();
+    assert!(store.is_empty());
+    store.record("sushi", Language::Japanese).unwrap();
+    fresh.font_family = Some("Trial".into());
+    file.save(&fresh).unwrap();
+    drop(store);
+
+    let trial = StoragePaths::under(base.join("trial"));
+    fs::rename(&p.root, &trial.root).unwrap();
+    fs::rename(original, &p.root).unwrap();
+    assert_eq!(
+        Settings::load(&p.config_file)
+            .unwrap()
+            .font_family
+            .as_deref(),
+        Some("Original")
+    );
+    let restored = OverrideStore::open(&p.overrides_file).unwrap();
+    assert_eq!(restored.get("make").unwrap().prefer, Language::English);
+    assert!(restored.get("sushi").is_none());
+    assert_eq!(fs::read(p.models.join("marker")).unwrap(), b"original");
+    assert_eq!(
+        Settings::load(&trial.config_file).unwrap().font_family,
+        fresh.font_family
+    );
+    assert!(
+        OverrideStore::open(&trial.overrides_file)
+            .unwrap()
+            .get("sushi")
+            .is_some()
+    );
+    fs::remove_dir_all(base).unwrap();
+}
