@@ -1003,6 +1003,63 @@ mod tests {
     }
 
     #[test]
+    fn offline_trial_keeps_settings_and_learned_choices_separate() {
+        use trimasel_modeless::{Language, OverrideStore};
+        use trimasel_overlay::{Settings, SettingsFile};
+
+        let s = setup("offline-trial", BODY, false, None);
+        let paths = &s.paths;
+        let saved = paths.root.with_file_name("saved");
+        let trial = paths.root.with_file_name("trial");
+        let original = Settings {
+            language: UiLanguage::English,
+            ..Settings::default()
+        };
+        SettingsFile::new(&paths.config_file)
+            .save(&original)
+            .unwrap();
+        OverrideStore::open(&paths.overrides_file)
+            .unwrap()
+            .record("ame", Language::English)
+            .unwrap();
+        std::fs::rename(&paths.root, &saved).unwrap();
+
+        let mut settings = SettingsFile::new(&paths.config_file);
+        assert_eq!(settings.load().unwrap(), Settings::default());
+        assert!(
+            OverrideStore::open(&paths.overrides_file)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(s.services.check_at_startup().is_none());
+        assert_eq!(s.services.model_status(), ModelStatus::Missing);
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        settings.save(&Settings::default()).unwrap();
+        OverrideStore::open(&paths.overrides_file)
+            .unwrap()
+            .record("ame", Language::Japanese)
+            .unwrap();
+
+        std::fs::rename(&paths.root, &trial).unwrap();
+        std::fs::rename(&saved, &paths.root).unwrap();
+        assert_eq!(
+            SettingsFile::new(&paths.config_file).load().unwrap(),
+            original
+        );
+        let choice = |p: &StoragePaths| {
+            OverrideStore::open(&p.overrides_file)
+                .unwrap()
+                .get("ame")
+                .unwrap()
+                .prefer
+        };
+        assert_eq!(choice(paths), Language::English);
+        assert_eq!(choice(&StoragePaths::under(trial)), Language::Japanese);
+        drop(s.handle.lock().unwrap().take());
+        std::fs::remove_dir_all(paths.root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn startup_finds_no_model_and_uses_no_network() {
         let s = setup("startup", BODY, false, None);
         assert_eq!(s.services.model_status(), ModelStatus::Checking);
