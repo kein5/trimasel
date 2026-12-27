@@ -104,6 +104,12 @@ A separate desktop probe used Windows 11 build 26320.9877 and classic Notepad 10
 
 A follow-up read timed out after the full match. The next probe confirmed that the complete sample was still present. In a separate `EM_REPLACESEL` experiment all three samples matched and the clipboard sequence number stayed unchanged. This experiment does not change the shipping input method or resolve the known limitation on other Notepad versions.
 
+### Packaged Notepad (2026-12-28)
+
+On the same Windows build, the desktop probe also reached the packaged Notepad 11.2609.11.0. It used a separate empty document and checked the focused editor before each sample. For each of the three samples above, it tried `EM_REPLACESEL` first, cleared the document, then used TRIMASEL's `SendInput` emitter.
+
+Both methods returned the expected UTF-16 text for all three samples. Backspace removed the final kanji after each short mixed-script sample. The long text matched on the first poll after replacement and the 33rd poll after keyboard input. The clipboard sequence number stayed unchanged. These are observations from one run outside SteamVR. Keep the known limitation until the VR delivery path has been checked.
+
 ## 7. Dependencies
 
 No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinned in M1) gains the `Win32_UI_Input_KeyboardAndMouse` feature for `SendInput`, and, for the live test only, `Win32_System_DataExchange`, `Win32_UI_Input_Ime`, and `Win32_UI_WindowsAndMessaging`. `Cargo.lock` is unchanged.
@@ -217,6 +223,12 @@ Windows 11 ビルド 26320.9877 の従来版メモ帳 10.0.26100.6 で、Win32 �
 `SendInput` で送った `abcかな漢字` と `😀𠮷` は一致しました。Backspace で末尾の漢字を削除できました。長文の試験では `a😀𠮷日本語` を64回繰り返し、一度に送ります。早い段階で読み戻すと先頭の一部だけが届いていました。再試験では全512単位の一致を確認しました。送出成功だけでは到達を判定できません。全文が届いてから文書を空にし、次の例を試します。
 
 全文が一致した後の再読み取りは時間切れになりました。次の試験の開始時に全文が残っていることを確認しました。別途 `EM_REPLACESEL` を試すと3例とも一致し、クリップボードのシーケンス番号も変わりませんでした。製品の送出方式は変更していません。別の版のメモ帳での既知の制約は残ります。
+
+### パッケージ版のメモ帳（2026-12-28）
+
+同じ Windows ビルドで、パッケージ版のメモ帳 11.2609.11.0 もデスクトップから試しました。別の空の文書を開き、各例を送る前に入力欄のフォーカスを確認しました。上の3例について、先に `EM_REPLACESEL` を試しました。文書を空にしてから TRIMASEL の `SendInput` で送りました。
+
+両方式とも3例すべてで UTF-16 の値が一致しました。英字とかなと漢字を含む短文では、どちらも Backspace で末尾の漢字を削除できました。長文は選択範囲の置換では初回、キー入力では33回目の読み取りで全文が一致しました。クリップボードのシーケンス番号は変わりませんでした。SteamVR を使わずに1回試した結果です。VR 経由の送出を確認するまで既知の制約は残します。
 
 ## 7. 依存
 
