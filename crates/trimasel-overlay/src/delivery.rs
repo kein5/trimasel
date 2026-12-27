@@ -245,6 +245,39 @@ mod tests {
     }
 
     #[test]
+    fn repeated_partial_retries_never_replay_text_or_editing_keys() {
+        let mut sink = EmitterSink::new(Fake::default());
+        let mut pending = String::from("日😀本\r\n語\t末尾");
+        for (budget, block_keys, expected) in [
+            (2, false, "本\r\n語\t末尾"),
+            (1, true, "\r\n語\t末尾"),
+            (1, false, "末尾"),
+            (1, false, "尾"),
+        ] {
+            sink.emitter.text_budget = Some(budget);
+            sink.emitter.keys_blocked = block_keys;
+            let DeliveryError::Blocked { undelivered } = sink.commit_text(&pending).unwrap_err();
+            assert_eq!(undelivered, expected);
+            pending = undelivered;
+        }
+
+        sink.emitter.text_budget = None;
+        sink.commit_text(&pending).unwrap();
+        assert_eq!(
+            sink.emitter().sent,
+            [
+                text("日😀"),
+                text("本"),
+                Sent::Key(ControlKey::Enter),
+                text("語"),
+                Sent::Key(ControlKey::Tab),
+                text("末"),
+                text("尾"),
+            ]
+        );
+    }
+
+    #[test]
     fn unused_keys_are_pressed_in_the_focused_window() {
         let mut sink = EmitterSink::new(Fake::default());
         for key in [
