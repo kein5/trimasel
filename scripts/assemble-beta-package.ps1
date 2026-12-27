@@ -68,11 +68,13 @@ $utf8 = [Text.UTF8Encoding]::new($false, $true)
 foreach ($f in $license, $notice, $guide) {
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing $f." }
     $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $f).Path)
-    if ($bytes.Length -eq 0) { throw "Empty document: $f." }
     try {
-        [void]$utf8.GetCharCount($bytes)
+        $text = $utf8.GetString($bytes)
     } catch [Text.DecoderFallbackException] {
         throw "Invalid UTF-8 in $f."
+    }
+    if ([string]::IsNullOrWhiteSpace($text.TrimStart([char]0xFEFF))) {
+        throw "Empty document: $f."
     }
 }
 # Same rule as trimasel_models::pending_notice_lines.

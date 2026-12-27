@@ -144,6 +144,12 @@ foreach ($doc in 'LICENSE', 'NOTICE.md', 'docs/user-guide.md') {
         [IO.File]::WriteAllBytes($path, [IO.File]::ReadAllBytes($path) + [byte]0xff)
         Assert-Refused (Base-Args "out-$id" (New-Bundle "bundle-$id") $repo) 'Invalid UTF-8'
     }
+    Invoke-Case "rejects a blank $doc with a UTF-8 BOM" {
+        $id = 'blank-' + $doc.Replace('/', '-')
+        $repo = New-Repo "repo-$id" $clean
+        [IO.File]::WriteAllText((Join-Path $repo $doc), " `t`r`n", [Text.UTF8Encoding]::new($true))
+        Assert-Refused (Base-Args "out-$id" (New-Bundle "bundle-$id") $repo) 'Empty document'
+    }
     Invoke-Case "rejects an empty $doc" {
         $id = $doc.Replace('/', '-')
         $repo = New-Repo "repo-$id" $clean
