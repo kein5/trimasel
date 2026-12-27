@@ -131,40 +131,41 @@ pub fn wait_gone(pids: &[u32], limit: Duration) -> Vec<u32> {
     }
 }
 
-/// Full image path of a running process.
-pub fn image_path(pid: u32) -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::Foundation::CloseHandle;
+pub fn open_test_server(pid: u32) -> std::os::windows::io::OwnedHandle {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
-    let mut buf = vec![0u16; 32768];
-    let mut len = buf.len() as u32;
-    // SAFETY: plain Win32 calls; `buf` and `len` are valid; the handle is
-    // closed before returning.
-    let ok = unsafe {
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if h.is_null() {
-            return None;
-        }
-        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
-        CloseHandle(h);
-        ok
-    };
-    (ok != 0).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..len as usize])))
+    // SAFETY: the supervisor still holds the process open. Transfer ownership
+    // of the new handle exactly once after checking for failure.
+    unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
+        assert!(
+            !h.is_null(),
+            "open test server: {}",
+            std::io::Error::last_os_error()
+        );
+        OwnedHandle::from_raw_handle(h)
+    }
 }
 
-pub fn terminate(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
-    // SAFETY: plain Win32 calls; the handle is closed before returning.
+pub fn crash_test_server(server: std::os::windows::io::OwnedHandle) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
+    // SAFETY: the owned handle has terminate and synchronize access throughout.
     unsafe {
-        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
-        if h.is_null() {
-            return false;
-        }
-        let ok = TerminateProcess(h, 0xDEAD);
-        CloseHandle(h);
-        ok != 0
+        let h = server.as_raw_handle();
+        assert_ne!(
+            TerminateProcess(h, 0xDEAD),
+            0,
+            "terminate test server: {}",
+            std::io::Error::last_os_error()
+        );
+        assert_eq!(
+            WaitForSingleObject(h, 5_000),
+            WAIT_OBJECT_0,
+            "test server did not exit"
+        );
     }
 }
