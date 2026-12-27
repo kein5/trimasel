@@ -121,7 +121,7 @@ impl OverrideStore {
         self.lock().record(token, prefer)
     }
 
-    /// Forgets `token`; saves when something was removed.
+    /// Forgets `token`, retrying any removal that has not yet reached disk.
     pub fn forget(&mut self, token: &str) -> io::Result<bool> {
         self.lock().forget(token)
     }
@@ -165,6 +165,7 @@ struct State {
     next_seq: u64,
     capacity: usize,
     writes: u64,
+    pending_removal: bool,
 }
 
 impl std::fmt::Debug for State {
@@ -188,6 +189,7 @@ impl State {
             next_seq: 1,
             capacity: DEFAULT_CAPACITY,
             writes: 0,
+            pending_removal: false,
         }
     }
 
@@ -311,16 +313,21 @@ impl State {
     }
 
     fn forget(&mut self, token: &str) -> io::Result<bool> {
-        if self.entries.remove(token).is_some() {
+        let removed = self.entries.remove(token).is_some();
+        if removed {
             self.reindex();
-            self.save()?;
-            Ok(true)
-        } else {
-            Ok(false)
+            // A second choice of the default sees no entry in memory, even
+            // when the old override is still on disk after a failed save.
+            self.pending_removal = self.path.is_some();
         }
+        if self.pending_removal {
+            self.save()?;
+        }
+        Ok(removed)
     }
 
     fn clear(&mut self) -> io::Result<()> {
+        self.pending_removal = false;
         self.entries.clear();
         self.english_words.clear();
         self.next_seq = 1;
@@ -428,6 +435,7 @@ impl State {
             let _ = fs::remove_file(&tmp);
             return Err(e);
         }
+        self.pending_removal = false;
         self.writes += 1;
         Ok(())
     }

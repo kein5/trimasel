@@ -95,7 +95,7 @@ When no text is left in the context, TRIMASEL also opens a new session of the co
 
 Before saving, TRIMASEL removes any leftover `overrides.json.tmp` and creates a new file exclusively. This keeps a save from overwriting another file linked to the temporary path.
 
-If writing, flushing, or renaming the temporary file fails, TRIMASEL tries to delete `overrides.json.tmp` and returns the original error to the caller. The choices stay in memory and are included in the next successful save.
+If writing, flushing, or renaming the temporary file fails, TRIMASEL tries to delete `overrides.json.tmp` and returns the original error to the caller. The choices stay in memory and are included in the next successful save. If TRIMASEL cannot save the removal of a learned choice, select the default language for that word again and commit it to retry.
 
 Each JSON object must have unique keys after escape sequences are decoded. If a key occurs twice in one object, TRIMASEL reports a damaged file and leaves it untouched.
 
@@ -301,6 +301,8 @@ A word is worth adding when it comes out partly in kana although no Japanese wor
 保存時に `overrides.json.tmp` が残っていれば削除し、同名のファイルが存在しない場合だけ新規作成します。これにより、一時ファイルとリンクしている別のファイルへの上書きを防ぎます。
 
 一時ファイルへの書き込み、ディスクへの同期、名前の変更に失敗した場合は、`overrides.json.tmp` の削除を試み、元のエラーを呼び出し元に返します。言語選択の記録はメモリーに残り、次に保存が成功したときに一緒に書き込まれます。
+
+学習した語を既定の言語に戻しても保存できなかった場合は、もう一度その語で既定の言語を選んで確定すると保存を再試行します。
 
 JSON の各オブジェクト内で、エスケープを展開した後のキーが重複してはいけません。同じキーが複数ある場合、TRIMASEL はファイルの破損を報告し、元のファイルをそのまま残します。
 
