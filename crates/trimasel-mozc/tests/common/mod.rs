@@ -99,23 +99,35 @@ pub fn backend(flavor: EngineFlavor, dir: PathBuf, profile: &TestProfile) -> Win
     WindowsMozcBackend::windows(config(flavor, dir, profile))
 }
 
-/// Names of running processes by PID (Toolhelp snapshot through `tasklist`
-/// would be locale dependent, so this uses the process image path).
+/// A failed query cannot prove that the process has exited.
 pub fn alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-    use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
-    // SAFETY: plain Win32 calls; the handle is closed before returning.
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    assert_ne!(pid, 0, "invalid process ID");
+    // SAFETY: the process handle has synchronize access and is closed after the poll.
     unsafe {
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
         if h.is_null() {
+            let error = GetLastError();
+            assert_eq!(
+                error, ERROR_INVALID_PARAMETER,
+                "cannot open PID {pid}: {error}"
+            );
             return false;
         }
-        let mut code = 0u32;
-        let ok = GetExitCodeProcess(h, &mut code);
+        // Exit code 259 is also STILL_ACTIVE. Check the process signal instead.
+        let status = WaitForSingleObject(h, 0);
+        let error = GetLastError();
         CloseHandle(h);
-        ok != 0 && code == STILL_ACTIVE as u32
+        match status {
+            WAIT_TIMEOUT => true,
+            WAIT_OBJECT_0 => false,
+            _ => panic!("cannot poll PID {pid}: status {status}, error {error}"),
+        }
     }
 }
 
