@@ -392,6 +392,8 @@ Based on [koyasi777/mozkey](https://github.com/koyasi777/mozkey) documentation, 
 
 ### 5.3 Zenz model handling
 
+The [upstream comparison](../tools/local-zenz/README.md) runs the same verified model in a separate CPU process built with unmodified llama.cpp v0.7.0. When typing pauses at the end of a kana reading or the user requests conversion, Mozc supplies candidates. Zenz can promote an exact match for the focused segment only. Resuming typing restores the reading before applying the edit. The original Mozc ID controls selection and learning. The packaged default remains Mozkey.
+
 - Every Zenz model version supported by TRIMASEL is pinned by exact upstream repository, commit/revision, filename, byte size, and SHA-256 checksum.
 - Models are downloaded on demand ([D2](#d2-zenz-model-distribution-strategy), decided 2026-11-28): TRIMASEL displays the model name, download size, and license and requires explicit user consent before starting any network request.
 - Model files are verified against their pinned SHA-256 checksum before loading into `llama-server.exe`.
@@ -1125,6 +1127,8 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
   - **保守担当者の判断（[Issue #8](https://github.com/kein5/trimasel/issues/8)、2026-12-02）**: この自作の一覧を維持し、必要に応じて話題ごとに語を足します。外部の単語リストは採用しません。
 
 ### 5.3 Zenzモデルの扱い
+
+[上流版の比較試験](../tools/local-zenz/README.md)では同じ検証済みモデルを別プロセスでCPU実行します。llama.cpp v0.7.0は無改変で使います。かなの末尾で入力が止まるか、利用者が変換を指示するとMozcから候補を取得します。選択中の文節の既存候補と完全に一致した場合だけ順位を変えます。自動変換後に入力を再開するときは読みに戻してから編集します。選択と学習には元のMozcのIDを使います。配布版の既定はMozkeyのままです。
 
 - 対応するZenzモデルは、上流リポジトリ、コミット／リビジョン、ファイル名、サイズ、SHA-256チェックサムで厳密に固定します。
 - モデルはオンデマンドダウンロードで取得します（[D2](#d2-zenzモデルの配布方式)、2026-11-28決定済み）。モデル名、ファイルサイズ、ライセンスを表示して明示的な同意を得るまで通信を行いません。
