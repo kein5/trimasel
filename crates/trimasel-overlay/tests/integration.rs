@@ -2334,3 +2334,36 @@ fn opposite_hand_reopens_conversion_without_picking_a_candidate() {
     assert_eq!(w.sent(), "hello 飴");
     assert!(w.preedit().is_empty());
 }
+
+#[test]
+fn dashboard_cancels_both_candidate_and_enter_without_losing_conversion() {
+    for hand in Hand::ALL {
+        let mut w = Wired::new();
+        w.type_keys("hello ame ");
+        let draft = w.preedit();
+        let choices = w.candidates();
+        let candidate = Target::Candidate(choices.iter().position(|s| s == "飴").unwrap());
+        let enter = w.rig.kind(KeyKind::Enter);
+        w.rig.aim(hand, candidate);
+        w.rig.trigger(hand, 1.0);
+        w.rig.aim(hand.other(), enter);
+        w.rig.trigger(hand.other(), 1.0);
+        assert_eq!(w.view().pressed[hand.index()], Some(candidate));
+        assert_eq!(w.view().pressed[hand.other().index()], Some(enter));
+
+        w.rig.backend().frame.dashboard_visible = true;
+        w.rig.tick();
+        assert_eq!(w.view().pressed, [None, None]);
+        w.rig.backend().frame.dashboard_visible = false;
+        w.rig.tick();
+        w.rig.trigger(hand, 0.0);
+        w.rig.trigger(hand.other(), 0.0);
+        assert_eq!(w.sent(), "hello ");
+        assert_eq!(w.preedit(), draft);
+        assert_eq!(w.candidates(), choices);
+
+        w.rig.click(hand, candidate);
+        assert_eq!(w.sent(), "hello 飴");
+        assert!(w.preedit().is_empty());
+    }
+}
