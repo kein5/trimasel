@@ -37,13 +37,19 @@ Requirements on your PC: Windows 10 or later x64, Rust as specified in [mise.tom
 cargo test --workspace
 ```
 
-The unit tests need no bundle. The bundle tests in `crates/trimasel-mozc/tests/` need a conversion bundle and print `SKIPPED` when it is not configured:
+On Windows, Cargo marks the eight real bundle tests as ignored by default. Run the six base Mozkey checks first. Run the Zenz and upstream checks separately when their files are available. Missing required files fail an explicitly selected check.
 
 ```bat
 set TRIMASEL_TEST_MOZKEY_DIR=<bundle folder>
+cargo test -p trimasel-mozc --tests -- --ignored --test-threads=1 --skip mozkey_zenz_uses_preceding_text --skip upstream_mozc_switch_needs_no_caller_change
+
+rem Zenz context check
+set TRIMASEL_TEST_GGUF=<model file>
+cargo test -p trimasel-mozc --test conversion -- --ignored --exact mozkey_zenz_uses_preceding_text
+
 rem optional, for the D14 switch test:
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<upstream bundle folder>
-cargo test -p trimasel-mozc -- --test-threads=1
+cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
 ```
 
 Use a clean copy of `kein5/mozkey` at `5381ecda`. Apply the tokenizer and dual_liveness patches in its `src/zenz_runtime/llama_runtime.lock.json` to llama.cpp `620d222`. Run from the TRIMASEL root in an x64 MSVC shell with fresh output directories. The preparation step sets the server's `static_crt` flag because its Bazel transition otherwise cancels the global feature. The CMake cache selects /MT and disables UI assets and TLS. Cargo selects the static CRT for x64 MSVC.
@@ -60,7 +66,7 @@ pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <fork>\s
   -LlamaServer <llama-build>\bin\llama-server.exe -Out <bundle folder>
 ```
 
-The ZIP excludes models (D2). Set `TRIMASEL_TEST_GGUF` to the separately obtained model file to test the extracted bundle. The test verifies it in a temporary profile. Without this file or a local `-ModelForTests` model the Zenz test skips.
+The ZIP excludes models (D2). Set `TRIMASEL_TEST_GGUF` to the separately obtained model file to test the extracted bundle. The test verifies it in a temporary profile. A local `-ModelForTests` model also works if the variable is unset.
 
 ## 4. TRIMASEL's Mozkey fork
 
@@ -138,13 +144,19 @@ Mozc は、キーや操作が1時間届かなかったセッションを破棄�
 cargo test --workspace
 ```
 
-単体試験にバンドルは要りません。`crates/trimasel-mozc/tests/` のバンドル試験は変換バンドルが必要で、設定がないときは `SKIPPED` と表示して終わります。
+Windows では実際のバンドルを使う8件を Cargo が既定で ignored と表示します。まず Mozkey の基本6件を実行します。Zenz と上流版の試験はファイルを用意してから個別に実行してください。明示的に選んだ試験は必要なファイルがなければ失敗します。
 
 ```bat
 set TRIMASEL_TEST_MOZKEY_DIR=<バンドルのフォルダー>
+cargo test -p trimasel-mozc --tests -- --ignored --test-threads=1 --skip mozkey_zenz_uses_preceding_text --skip upstream_mozc_switch_needs_no_caller_change
+
+rem Zenz の文脈試験
+set TRIMASEL_TEST_GGUF=<モデルファイル>
+cargo test -p trimasel-mozc --test conversion -- --ignored --exact mozkey_zenz_uses_preceding_text
+
 rem D14 の切り替え試験を行う場合:
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<上流版バンドルのフォルダー>
-cargo test -p trimasel-mozc -- --test-threads=1
+cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
 ```
 
 `kein5/mozkey` の `5381ecda` の未変更のコピーを使います。`src/zenz_runtime/llama_runtime.lock.json` の tokenizer と dual_liveness のパッチを llama.cpp `620d222` に適用します。x64 MSVC のシェルで TRIMASEL のルートから実行し、新しい出力先を使います。サーバーの Bazel 設定が全体の静的リンク指定を取り消すため、準備時に `static_crt` も有効にします。CMake の初期設定で /MT を選び、UI 資産と TLS を無効にします。Cargo も x64 MSVC で CRT を静的リンクします。
@@ -161,7 +173,7 @@ pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <フォ�
   -LlamaServer <llama-build>\bin\llama-server.exe -Out <バンドルのフォルダー>
 ```
 
-ZIP にモデルは含めません（D2）。展開したバンドルの試験には、別途入手したモデルファイルを `TRIMASEL_TEST_GGUF` に指定します。試験用の一時プロファイルで照合します。指定がなく、ローカルの `-ModelForTests` 用モデルもなければ、Zenz の試験は飛ばされます。
+ZIP にモデルは含めません（D2）。展開したバンドルの試験には、別途入手したモデルファイルを `TRIMASEL_TEST_GGUF` に指定します。試験用の一時プロファイルで照合します。環境変数を指定しない場合はローカルの `-ModelForTests` 用モデルも使えます。
 
 ## 4. TRIMASEL の Mozkey フォーク
 

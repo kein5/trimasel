@@ -33,11 +33,10 @@ fn start_with_zenz(
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn no_orphans_after_normal_stop() {
     let _g = common::serial();
-    let Some(dir) = common::mozkey_bundle() else {
-        return;
-    };
+    let dir = common::mozkey_bundle();
     let profile = common::TestProfile::new("stop");
     let mut engine = start_with_zenz(dir, &profile);
     let pids = engine.supervised_pids();
@@ -72,11 +71,10 @@ fn helper_host_process() {
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn no_orphans_after_host_crash() {
     let _g = common::serial();
-    let Some(_dir) = common::mozkey_bundle() else {
-        return;
-    };
+    let _dir = common::mozkey_bundle();
     let profile = common::TestProfile::new("crash");
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
@@ -131,11 +129,10 @@ fn startup_failure_degrades_to_ascii() {
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn server_crash_falls_back_then_restarts() {
     let _g = common::serial();
-    let Some(dir) = common::mozkey_bundle() else {
-        return;
-    };
+    let dir = common::mozkey_bundle();
     let profile = common::TestProfile::new("restart");
     let backend = common::backend(EngineFlavor::Mozkey, dir, &profile);
     let policy = RestartPolicy {
