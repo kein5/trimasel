@@ -68,6 +68,7 @@ Authoritative language: English; the Japanese edition follows ([日本語](#日�
 | ADR | Title | Status | Date |
 |---|---|---|---|
 | [0001](0001-reject-unknown-field-hint.md) | Reject unknown `field_hint` values at the protocol boundary | Accepted | 2026-12-09 |
+| [0002](0002-mozc-zenz.md) | Run upstream Mozc and apply Zenz corrections in TRIMASEL | Proposed | 2026-12-27 |
 
 ---
 
@@ -141,3 +142,4 @@ Authoritative language: English; the Japanese edition follows ([日本語](#日�
 | ADR | 題名 | 状態 | 日付 |
 |---|---|---|---|
 | [0001](0001-reject-unknown-field-hint.md) | プロトコルの境界で未知の`field_hint`の値を拒否する | Accepted | 2026-12-09 |
+| [0002](0002-mozc-zenz.md) | 上流Mozcを使いTRIMASELでZenzの補正を適用する | Proposed | 2026-12-27 |
