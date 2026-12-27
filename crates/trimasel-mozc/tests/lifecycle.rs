@@ -55,7 +55,7 @@ fn helper_host_process() {
         return;
     }
     let dir = std::path::PathBuf::from(std::env::var_os("TRIMASEL_TEST_MOZKEY_DIR").unwrap());
-    let profile = common::TestProfile(std::path::PathBuf::from(
+    let profile = common::TestProfile::borrowed(std::path::PathBuf::from(
         std::env::var_os("TRIMASEL_TEST_HELPER_PROFILE").unwrap(),
     ));
     let engine = start_with_zenz(dir, &profile);
@@ -65,7 +65,6 @@ fn helper_host_process() {
         .map(u32::to_string)
         .collect();
     println!("PIDS={}", pids.join(","));
-    std::mem::forget(profile); // the parent removes it
     std::thread::sleep(Duration::from_secs(120));
     drop(engine);
 }
@@ -111,10 +110,10 @@ fn no_orphans_after_host_crash() {
 #[test]
 fn startup_failure_degrades_to_ascii() {
     let _g = common::serial();
-    let empty = std::env::temp_dir().join(format!("trimasel-empty-{}", std::process::id()));
-    std::fs::create_dir_all(&empty).unwrap();
     let profile = common::TestProfile::new("nostart");
-    let backend = common::backend(EngineFlavor::Mozkey, empty.clone(), &profile);
+    let empty = profile.0.with_file_name("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let backend = common::backend(EngineFlavor::Mozkey, empty, &profile);
     let mut engine = ResilientEngine::new(Box::new(backend), RestartPolicy::default());
     engine.start().unwrap();
     assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));
@@ -125,7 +124,6 @@ fn startup_failure_degrades_to_ascii() {
     }
     assert_eq!(typed, "hello");
     assert!(!engine.send_key(s, Key::Enter.into()).unwrap().consumed);
-    let _ = std::fs::remove_dir_all(&empty);
 }
 
 #[test]

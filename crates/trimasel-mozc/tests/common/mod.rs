@@ -49,25 +49,14 @@ pub fn upstream_bundle() -> PathBuf {
     bundle("TRIMASEL_TEST_UPSTREAM_MOZC_DIR")
 }
 
-/// A fresh profile folder under `%LOCALAPPDATA%\trimasel-test\<name>`,
-/// deleted when dropped.
-pub struct TestProfile(pub PathBuf);
+mod profile;
+pub use profile::TestProfile;
 
 impl TestProfile {
     pub fn new(name: &str) -> Self {
-        let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
-            .join("trimasel-test")
-            .join(format!("{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        Self(base.join("profile").join("mozc"))
-    }
-}
-
-impl Drop for TestProfile {
-    fn drop(&mut self) {
-        if let Some(root) = self.0.parent().and_then(|p| p.parent()) {
-            let _ = std::fs::remove_dir_all(root);
-        }
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"));
+        assert!(local.is_absolute());
+        Self::reserve(&local.join("trimasel-test"), name)
     }
 }
 
