@@ -391,7 +391,12 @@ fn losing_tracking_or_connection_on_the_dragging_hand_cancels_the_grip() {
         .aim
         .take()
         .unwrap();
+    rig.backend().set_grip(hand, false);
     rig.tick();
+    rig.backend().set_grip(hand, true);
+    rig.backend().frame.controllers[hand.index()].aim = Some(aim);
+    rig.tick();
+    assert_eq!(rig.app.placement().dragging(), None);
     rig.backend().frame.controllers[hand.index()].aim =
         Some(Pose::translation(Vec3::new(0.5, 0.0, 0.0)).then(&aim));
     rig.tick();
@@ -782,6 +787,27 @@ fn launcher_requires_a_fresh_pull_after_appearing() {
         rig.app.close().unwrap();
         rig.trigger(Hand::Right, 0.0);
     }
+}
+
+#[test]
+fn a_missing_pointer_pose_cannot_rearm_the_launcher() {
+    let mut rig = Rig::new();
+    rig.app.close().unwrap();
+    rig.tick();
+    let launcher = rig.app.launcher_overlay();
+    let pose = rig.backend().overlay(launcher).pose.unwrap();
+    let hand = Hand::Right;
+    rig.backend().frame.controllers[hand.index()].aim =
+        Some(Pose::translation(pose.position() + pose.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(hand, launcher, [0.5, 0.5]));
+    let aim = rig.backend().frame.controllers[hand.index()].aim.take();
+    rig.trigger(hand, 0.0);
+    rig.backend().frame.controllers[hand.index()].aim = aim;
+    rig.trigger(hand, 1.0);
+    assert!(!rig.app.is_visible());
+    rig.trigger(hand, 0.0);
+    rig.trigger(hand, 1.0);
+    assert!(rig.app.is_visible());
 }
 
 #[test]
@@ -1187,6 +1213,31 @@ fn more_opens_the_grid_and_grid_cells_select() {
     rig.click(Hand::Right, Target::GridCell(8));
     assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("x8".into())));
     assert!(!rig.app.shown_view().unwrap().grid_open);
+}
+
+#[test]
+fn a_held_trigger_cannot_select_another_candidate_when_aim_returns() {
+    for hand in Hand::ALL {
+        let mut rig = Rig::new();
+        rig.click(hand, rig.key('x'));
+        rig.click(hand, rig.kind(KeyKind::Space));
+        rig.click(hand, Target::More);
+        rig.aim(hand, Target::GridCell(8));
+        rig.trigger(hand, 1.0);
+        let aim = rig.backend().frame.controllers[hand.index()].aim.take();
+        // A missing pose can coincide with a zero trigger sample.
+        rig.trigger(hand, 0.0);
+        assert_eq!(rig.app.shown_view().unwrap().pressed[hand.index()], None);
+
+        rig.backend().frame.controllers[hand.index()].aim = aim;
+        rig.backend().set_trigger(hand, 1.0);
+        rig.aim(hand, Target::GridCell(2));
+        rig.trigger(hand, 0.0);
+        assert!(rig.sink().is_empty());
+        assert!(rig.app.shown_view().unwrap().grid_open);
+        rig.click(hand, Target::GridCell(2));
+        assert_eq!(rig.sink(), [SinkEvent::Text("x2".into())]);
+    }
 }
 
 #[test]
