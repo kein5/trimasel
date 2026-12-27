@@ -47,7 +47,7 @@ pub enum EmitError {
     /// or the lock screen, or another thread blocking input. Windows does
     /// not report which cause applies.
     Blocked {
-        /// Events the OS accepted.
+        /// Events the OS accepted, including a recovered key release.
         inserted: usize,
         /// Events TRIMASEL tried to send.
         total: usize,
