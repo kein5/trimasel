@@ -582,6 +582,7 @@ impl<B: VrBackend> OverlayApp<B> {
             .unwrap_or_default();
         let eye = input.hmd.map(|h| h.position());
         let mut commands = Vec::new();
+        let mut notice_buttons = [None; 2];
         for hand in Hand::ALL {
             let i = hand.index();
             let sample = *input.controller(hand);
@@ -634,6 +635,10 @@ impl<B: VrBackend> OverlayApp<B> {
                             let h = &self.settings.haptics;
                             let (us, amp) = (h.press_us, h.press_amplitude);
                             self.haptic(hand, us, amp);
+                        }
+                        LaserEvent::Activate(Target::PanelButton(button)) if notice.is_some() => {
+                            // Wait for both hands before sending or discarding any text.
+                            notice_buttons[i] = Some(button);
                         }
                         LaserEvent::Activate(t) => {
                             // The other hand may have changed the notice or list earlier in this frame.
@@ -701,6 +706,17 @@ impl<B: VrBackend> OverlayApp<B> {
                     self.backend.set_visible(self.beams[i], true)?;
                 }
                 None => self.backend.set_visible(self.beams[i], false)?,
+            }
+        }
+        // Opposite choices cancel each other. A second identical choice still
+        // belongs to the original notice, never to a newly exposed menu.
+        if !matches!(notice_buttons, [Some(0), Some(1)] | [Some(1), Some(0)]) {
+            for button in notice_buttons.into_iter().flatten() {
+                if notice != self.controller.retry_notice().as_ref() {
+                    break;
+                }
+                self.controller
+                    .activate(&self.layout, Target::PanelButton(button), now);
             }
         }
         let changed = !commands.is_empty();
