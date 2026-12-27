@@ -876,6 +876,67 @@ fn headset_standby_releases_presses_and_repeat() {
 }
 
 #[test]
+fn a_reordered_candidate_requires_a_fresh_press_in_the_strip_and_grid() {
+    for grid in [false, true] {
+        for (hold_ms, expected, cancelled) in [(800, "a1", false), (2400, "a0", true)] {
+            let (engine, calls) = FakeEngine::new();
+            let engine = engine.with_async_reorder(Duration::from_millis(1100));
+            let mut rig = Rig::with(Settings::default(), None, (engine, calls));
+            rig.click(Hand::Right, rig.key('a'));
+            rig.click(Hand::Right, rig.kind(KeyKind::Space));
+            let target = if grid {
+                rig.click(Hand::Right, Target::More);
+                Target::GridCell(1)
+            } else {
+                Target::Candidate(1)
+            };
+            rig.aim(Hand::Left, target);
+            rig.trigger(Hand::Left, 1.0);
+            assert_eq!(rig.app.shown_view().unwrap().candidates[1].text, "a1");
+            rig.run_ms(hold_ms);
+            let view = rig.app.shown_view().unwrap();
+            assert_eq!(
+                view.pressed[Hand::Left.index()],
+                (!cancelled).then_some(target)
+            );
+            assert_eq!(view.candidates[1].text, expected);
+            rig.trigger(Hand::Left, 0.0);
+            if cancelled {
+                assert!(
+                    rig.sink().is_empty(),
+                    "stale press committed in grid={grid}"
+                );
+                assert!(
+                    !rig.calls()
+                        .iter()
+                        .any(|c| matches!(c, EngineCall::Action(EngineAction::SelectCandidate(_))))
+                );
+                assert_eq!(rig.app.shown_view().unwrap().grid_open, grid);
+                rig.click(Hand::Left, target);
+            }
+            assert_eq!(rig.sink(), vec![SinkEvent::Text(expected.into())]);
+        }
+    }
+}
+
+#[test]
+fn opening_the_grid_cancels_a_strip_release_in_the_same_frame() {
+    let mut rig = Rig::new();
+    rig.click(Hand::Right, rig.key('a'));
+    rig.click(Hand::Right, rig.kind(KeyKind::Space));
+    rig.aim(Hand::Left, Target::More);
+    rig.aim(Hand::Right, Target::Candidate(1));
+    rig.trigger(Hand::Left, 1.0);
+    rig.trigger(Hand::Right, 1.0);
+    rig.backend().set_trigger(Hand::Left, 0.0);
+    rig.trigger(Hand::Right, 0.0);
+    assert!(rig.sink().is_empty());
+    assert!(rig.app.shown_view().unwrap().grid_open);
+    rig.click(Hand::Right, Target::GridCell(1));
+    assert_eq!(rig.sink(), vec![SinkEvent::Text("a1".into())]);
+}
+
+#[test]
 fn candidates_freeze_under_the_laser_until_it_leaves() {
     let (engine, calls) = FakeEngine::new();
     let engine = engine.with_async_reorder(Duration::from_millis(100));

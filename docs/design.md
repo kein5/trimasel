@@ -107,7 +107,7 @@ The primary typing surface is an on-screen QWERTY layout designed for romaji inp
 ### 3.5 Composition and candidate display
 
 - **Immediate visual feedback**: every laser key press updates the preview bar on the next rendered frame (target <16 ms key-to-photon for key echo).
-- **Non-blocking neural rescoring**: base Mozc conversion candidates appear immediately. When Zenz context correction finishes asynchronously (or synchronously within budget), updated rankings refresh smoothly without locking input or discarding keys typed in the meantime. If a user is already aiming at a candidate button, candidate positions freeze (hover-lock) for up to 1.5 s or until the laser leaves, so the list does not jump underneath the laser right before a click.
+- **Non-blocking neural rescoring**: base Mozc conversion candidates appear immediately. When Zenz context correction finishes asynchronously (or synchronously within budget), updated rankings refresh smoothly without locking input or discarding keys typed in the meantime. If a user is already aiming at a candidate button, candidate positions freeze (hover-lock) for up to 1.5 s or until the laser leaves, so the list does not jump underneath the laser right before a click. If the text at the pressed position in the strip or grid changes before you release the trigger, the press is cancelled. Press the candidate you want again.
 - **Segment editing**: multi-clause sentences show each segment with its own underline, and the focused segment is highlighted. `←` and `→` move the focus. Selecting a segment by pointing at it in the preview bar is not implemented (M2, 2026-12-01).
 
 ### 3.6 The no-mode-switch romaji flow
@@ -843,7 +843,7 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
 ### 3.5 変換中表示と候補表示
 
 - **即時フィードバック**: キー押下の反響は次フレームでプレビューバーへ反映します（目標: キー押下から表示更新まで16 ms未満）。
-- **入力を止めない文脈補正**: まずMozcの基本候補を即座に表示し、Zenzの文脈補正が終わり次第、入力を止めずに候補順位を更新します。利用者が候補ボタンを狙ってレーザーを乗せている間は、押下直前の候補飛びを防ぐため、最大1.5秒間、またはレーザーが離れるまで、候補の並びを固定します（ホバーロック）。
+- **入力を止めない文脈補正**: まずMozcの基本候補を即座に表示し、Zenzの文脈補正が終わり次第、入力を止めずに候補順位を更新します。利用者が候補ボタンを狙ってレーザーを乗せている間は、押下直前の候補飛びを防ぐため、最大1.5秒間、またはレーザーが離れるまで、候補の並びを固定します（ホバーロック）。候補欄や一覧で候補を押している間に、その位置の文字が変わると操作は取り消されます。最新の表示を確認して、入力したい候補を押し直してください。
 - **文節の編集**: 複数文節の文は、文節ごとに下線を引き、注目文節を強調表示します。注目文節は`←`と`→`で移します。プレビューバー上の文節をレーザーで直接選ぶ操作は実装していません（M2、2026-12-01）。
 
 ### 3.6 モード切替なしローマ字入力の設計（Mozcの到達範囲と追加実装の境界）
