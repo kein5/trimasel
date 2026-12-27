@@ -38,13 +38,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 /// One action and the full window text expected after it.
-enum Step {
-    Text(&'static str),
+enum Step<'a> {
+    Text(&'a str),
     Key(ControlKey),
 }
 
 // Expected text and collapsed selection offset in UTF-16 code units.
-const STEPS: &[(Step, &str, u32)] = &[
+const STEPS: &[(Step<'static>, &str, u32)] = &[
     (Step::Text("ac"), "ac", 2),
     (Step::Key(ControlKey::Left), "ac", 1),
     (Step::Text("b"), "abc", 2),
@@ -303,7 +303,13 @@ fn types_text_and_editing_keys_into_the_focused_window() {
     // SAFETY: plain query.
     let clipboard_before = checked_sequence(unsafe { GetClipboardSequenceNumber() });
     let mut emitter = Win32SendInputEmitter::new();
-    for (i, (step, expected, caret)) in STEPS.iter().enumerate() {
+    // A short surrogate pair can arrive intact even when a long burst fails.
+    // Send the entire mixed sample in one call, then verify the trailing caret.
+    let burst = "a😀𠮷日本語".repeat(64);
+    let (_, prefix, offset) = STEPS.last().unwrap();
+    let full = format!("{prefix}{burst}");
+    let tail = (Step::Text(&burst), full.as_str(), offset + 512);
+    for (i, (step, expected, caret)) in STEPS.iter().chain([&tail]).enumerate() {
         assert!(
             has_input(),
             "step {i}: focus moved away; leave the keyboard and mouse alone during the test"
