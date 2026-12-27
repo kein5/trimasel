@@ -435,3 +435,73 @@ fn stopping_the_server_closes_the_session_and_connections() {
         }
     }
 }
+
+#[test]
+fn late_acceptance_after_reopen_retries_only_the_refused_commit() {
+    let (rt, _events) = start(ServerConfig::default());
+    let host = rt.host();
+    let client = connect(&rt, true);
+    hello(&client, "astarot-test");
+    let next = || loop {
+        match client.recv_skipping_pings(WAIT).unwrap() {
+            ServerMessage::CompositionUpdate(_) => continue,
+            msg => break msg,
+        }
+    };
+    let type_word = |ch: char| {
+        assert!(host.key(ch.into()));
+        assert!(host.key(Key::Enter.into()));
+        let ServerMessage::Commit(commit) = next() else {
+            panic!("expected a commit");
+        };
+        assert_eq!(commit.text, ch.to_string());
+        commit
+    };
+    let reply = |commit: &Commit, accepted, text: &str| {
+        client
+            .send(&ClientMessage::CommitAck(CommitAck {
+                session_id: commit.session_id.clone(),
+                commit_id: commit.commit_id,
+                accepted,
+                updated_text: Some(text.into()),
+                updated_cursor_pos: Some(text.chars().count() as u32),
+            }))
+            .unwrap();
+    };
+
+    open(&client, "first", "");
+    let old = type_word('雨');
+    assert!(host.dismiss());
+    assert!(matches!(next(), ServerMessage::KeyboardClosed(k) if k.has_draft));
+
+    open(&client, "second", "雨");
+    let new = type_word('傘');
+    assert_eq!(old.commit_id, new.commit_id);
+    reply(&new, false, "雨");
+    reply(&old, true, "雨");
+    // Order the host retry after both replies without a timing assumption.
+    client
+        .send(&ClientMessage::Ping(Ping { ts_ms: 17 }))
+        .unwrap();
+    assert!(matches!(next(), ServerMessage::Pong(Ping { ts_ms: 17 })));
+    assert!(host.resend_undelivered());
+    let ServerMessage::Commit(retry) = next() else {
+        panic!("expected a retry");
+    };
+    assert_eq!(retry.session_id, "second");
+    assert_eq!(retry.commit_id, new.commit_id + 1);
+    assert_eq!(retry.text, "傘");
+    assert_eq!(retry.edit_mode, EditMode::InsertAtCursor);
+    reply(&retry, true, "雨傘");
+    // Closing bounds the output stream: no extra commit or pending draft.
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "second".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    assert!(
+        matches!(next(), ServerMessage::KeyboardClosed(k) if !k.has_draft && k.session_id == "second")
+    );
+    rt.stop();
+}
