@@ -186,6 +186,21 @@ Invoke-Case 'rejects a scorer without the private model path' {
 Invoke-Case 'builds the documented layout with a manifest and a checksummed zip' {
     $bundle = New-Bundle 'bundle-ok'
     $a = Base-Args 'out-ok' $bundle
+    # Give each mock binary distinct bytes so a swapped input cannot pass.
+    $sources = @{
+        'trimasel.exe' = $a.TrimaselExe
+        'LICENSE' = Join-Path $a.RepoRoot 'LICENSE'
+        'NOTICE.md' = Join-Path $a.RepoRoot 'NOTICE.md'
+        'USER-GUIDE.md' = Join-Path $a.RepoRoot 'docs/user-guide.md'
+    }
+    foreach ($binary in Get-ChildItem -LiteralPath $bundle -File) {
+        [IO.File]::AppendAllText($binary.FullName, $binary.Name)
+        $sources["mozc/$($binary.Name)"] = $binary.FullName
+    }
+    $inputHashes = @{}
+    foreach ($path in $sources.Keys) {
+        $inputHashes[$path] = (Get-FileHash -Algorithm SHA256 -LiteralPath $sources[$path]).Hash
+    }
     $result = & $script @a
     if (-not $result.Releasable) { throw 'expected a releasable package' }
     $pkg = $result.Package
@@ -212,14 +227,13 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
         $original = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg $path)).Hash
         if ($hash -ne $original) { throw "ZIP changed $path" }
         if ($path -eq 'MANIFEST.txt') { continue }
+        if ($hash -ne $inputHashes[$path]) { throw "ZIP does not match the input for $path" }
         $name = [regex]::Escape($path.Replace('/', '\'))
         if (-not ($listed -cmatch "^$($hash.ToLowerInvariant())  +$($file.Length)  $name$")) {
             throw "manifest hash, size or path is wrong for $path"
         }
     }
     if ($manifest -match 'NOT FOR RELEASE') { throw 'releasable package marked not for release' }
-    $guideHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $repo 'docs/user-guide.md')).Hash.ToLowerInvariant()
-    if (-not ($listed -match "^$guideHash  +[0-9]+  USER-GUIDE[.]md$")) { throw 'missing or changed user guide' }
     $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $result.Zip).Hash.ToLowerInvariant()
     $recorded = (Get-Content -LiteralPath "$($result.Zip).sha256" -Raw).TrimEnd()
     if ("$zipHash  $folder.zip" -cne $recorded) { throw 'zip checksum file does not match' }
