@@ -505,3 +505,53 @@ fn late_acceptance_after_reopen_retries_only_the_refused_commit() {
     );
     rt.stop();
 }
+
+#[test]
+fn backspace_uses_the_acknowledged_scalar_cursor_and_preserves_the_suffix() {
+    let (rt, _events) = start(ServerConfig::default());
+    let host = rt.host();
+    let client = connect(&rt, true);
+    hello(&client, "astarot-test");
+    open(&client, "unicode", "前😀");
+    let next_commit = || loop {
+        match client.recv_skipping_pings(WAIT).unwrap() {
+            ServerMessage::CompositionUpdate(_) => continue,
+            ServerMessage::Commit(c) => break c,
+            other => panic!("expected a commit, got {other:?}"),
+        }
+    };
+
+    assert!(host.key('𠮷'.into()));
+    assert!(host.key(Key::Enter.into()));
+    let first = next_commit();
+    assert_eq!(first.text, "𠮷");
+    // The host application also added a suffix. The cursor is after
+    // three scalars (five UTF-16 units), just before that suffix.
+    client
+        .send(&ClientMessage::CommitAck(CommitAck {
+            session_id: first.session_id,
+            commit_id: first.commit_id,
+            accepted: true,
+            updated_text: Some("前😀𠮷後".into()),
+            updated_cursor_pos: Some(3),
+        }))
+        .unwrap();
+    // Only the suffix changed, so there need not be a context event.
+    client
+        .send(&ClientMessage::Ping(Ping { ts_ms: 23 }))
+        .unwrap();
+    assert!(
+        matches!(client.recv_skipping_pings(WAIT).unwrap(), ServerMessage::CompositionUpdate(c) if c.preedit.is_empty())
+    );
+    assert!(matches!(
+        client.recv_skipping_pings(WAIT).unwrap(),
+        ServerMessage::Pong(Ping { ts_ms: 23 })
+    ));
+    assert!(host.key(Key::Backspace.into()));
+    let edit = next_commit();
+    assert_eq!(edit.session_id, "unicode");
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "前😀後");
+    assert_eq!(edit.cursor_pos, Some(2));
+    rt.stop();
+}
