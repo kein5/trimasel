@@ -122,9 +122,9 @@ impl Drop for TestWindow {
 }
 
 /// Dispatches this thread's messages until `done` holds or `limit` passes.
-fn pump(limit: Duration, done: impl Fn() -> bool) -> bool {
+fn pump(limit: Duration, guard: impl Fn(), done: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + limit;
-    pump_until(|| Instant::now() >= deadline, dispatch_one, done)
+    pump_until(|| Instant::now() >= deadline, guard, dispatch_one, done)
 }
 
 fn dispatch_one() -> bool {
@@ -144,11 +144,14 @@ fn dispatch_one() -> bool {
 
 fn pump_until(
     expired: impl Fn() -> bool,
+    guard: impl Fn(),
     mut dispatch: impl FnMut() -> bool,
     done: impl Fn() -> bool,
 ) -> bool {
     // Keep checking the deadline even when the queue never empties.
     while !expired() {
+        // A later message may restore focus before the queue drains.
+        guard();
         if dispatch() {
             continue;
         }
@@ -165,6 +168,7 @@ fn a_busy_queue_cannot_extend_the_input_deadline() {
     let remaining = std::cell::Cell::new(3u32);
     assert!(!pump_until(
         || remaining.get() == 0,
+        || {},
         || {
             remaining.set(remaining.get().checked_sub(1).expect("past deadline"));
             true
@@ -175,11 +179,27 @@ fn a_busy_queue_cannot_extend_the_input_deadline() {
 }
 
 #[test]
+#[should_panic(expected = "focus lost during dispatch")]
+fn a_busy_queue_cannot_hide_a_temporary_focus_loss() {
+    let dispatched = std::cell::Cell::new(0);
+    pump_until(
+        || false,
+        || assert_ne!(dispatched.get(), 1, "focus lost during dispatch"),
+        || {
+            dispatched.set(dispatched.get() + 1);
+            dispatched.get() <= 2
+        },
+        || true,
+    );
+}
+
+#[test]
 fn input_must_match_before_the_deadline() {
     let expired = std::cell::Cell::new(false);
-    assert!(pump_until(|| false, || false, || true));
+    assert!(pump_until(|| false, || {}, || false, || true));
     assert!(!pump_until(
         || expired.get(),
+        || {},
         || false,
         || {
             expired.set(true);
@@ -296,7 +316,7 @@ fn types_text_and_editing_keys_into_the_focused_window() {
     // SAFETY: both queries run on the thread that owns the EDIT window.
     let has_input = || unsafe { owns_input(window.hwnd, GetForegroundWindow(), GetFocus()) };
     assert!(
-        pump(Duration::from_millis(500), has_input),
+        pump(Duration::from_millis(500), || {}, has_input),
         "test window did not acquire foreground and keyboard focus; no input sent"
     );
 
@@ -322,10 +342,13 @@ fn types_text_and_editing_keys_into_the_focused_window() {
         }
         .unwrap_or_else(|e| panic!("step {i}: {e}"));
         let range = (*caret, *caret);
-        let matched = pump(Duration::from_secs(2), || {
-            assert!(has_input(), "step {i}: lost focus while waiting for input");
-            window_text(window.hwnd) == *expected && selection(window.hwnd) == range
-        });
+        let matched = pump(
+            Duration::from_secs(2),
+            || {
+                assert!(has_input(), "step {i}: lost focus while waiting for input");
+            },
+            || window_text(window.hwnd) == *expected && selection(window.hwnd) == range,
+        );
         assert_eq!(window_text(window.hwnd), *expected, "step {i}");
         assert_eq!(selection(window.hwnd), range, "step {i}: selection");
         assert!(
