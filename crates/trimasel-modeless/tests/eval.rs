@@ -63,16 +63,24 @@ fn label(d: &Decision) -> String {
 }
 
 fn ratio(hit: usize, total: usize) -> f64 {
-    if total == 0 {
-        1.0
-    } else {
-        hit as f64 / total as f64
-    }
+    assert!(total > 0, "cannot score an empty evaluation group");
+    hit as f64 / total as f64
 }
 
 #[test]
 fn mixed_language_evaluation() {
-    let cases = cases(include_str!("data/mixed_eval.tsv"));
+    evaluate_mixed(cases(include_str!("data/mixed_eval.tsv")));
+}
+
+#[test]
+#[should_panic(expected = "no examples for mixed")]
+fn missing_mixed_cases_cannot_pass_the_threshold() {
+    let mut data = cases(include_str!("data/mixed_eval.tsv"));
+    data.retain(|case| case.category != "mixed");
+    evaluate_mixed(data);
+}
+
+fn evaluate_mixed(cases: Vec<Case>) {
     let mut per_category: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     let mut failures = Vec::new();
     let (mut ok, mut ja_total, mut ja_wrong, mut en_total, mut en_hit) = (0, 0, 0, 0, 0);
@@ -108,8 +116,14 @@ fn mixed_language_evaluation() {
     let overall = ratio(ok, cases.len());
     let ja_fp = 1.0 - ratio(ja_total - ja_wrong, ja_total);
     let en_recall = ratio(en_hit, en_total);
-    let (amb_hit, amb_total) = per_category.get("ambiguous").copied().unwrap_or((0, 0));
-    let (mix_hit, mix_total) = per_category.get("mixed").copied().unwrap_or((0, 0));
+    let (amb_hit, amb_total) = per_category
+        .get("ambiguous")
+        .copied()
+        .expect("no examples for ambiguous");
+    let (mix_hit, mix_total) = per_category
+        .get("mixed")
+        .copied()
+        .expect("no examples for mixed");
     let ambiguous = ratio(amb_hit, amb_total);
     let mixed = ratio(mix_hit, mix_total);
 
