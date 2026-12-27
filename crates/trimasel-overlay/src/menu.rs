@@ -638,6 +638,10 @@ impl Menu {
         &self.text
     }
 
+    pub(super) fn download_consent_ready(&self) -> bool {
+        matches!(self.screen, Some(Screen::Consent { read: true, .. }))
+    }
+
     pub fn is_open(&self) -> bool {
         self.screen.is_some()
     }

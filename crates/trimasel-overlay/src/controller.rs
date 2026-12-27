@@ -626,6 +626,10 @@ impl KeyboardController {
         self.remote_session().map(|s| &s.info)
     }
 
+    pub(crate) fn download_consent_ready(&self) -> bool {
+        self.menu.download_consent_ready()
+    }
+
     pub(crate) fn retry_notice(&self) -> Option<RetryNotice> {
         if let Some(review) = self.visible_review() {
             return Some(RetryNotice::Review(review.identity()));
