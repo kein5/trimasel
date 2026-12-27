@@ -76,7 +76,7 @@ set TRIMASEL_TEST_SENDINPUT=1
 cargo test -p trimasel-platform --test send_input_live -- --nocapture
 ```
 
-It creates a multi-line edit window without a Windows IME context, types ASCII, kana, kanji, 😀, and 𠮷, presses every `ControlKey`, and compares the window text after each step. If Windows does not bring the window to the foreground, it prints `SKIPPED` without typing anything.
+It creates a multi-line edit window without a Windows IME context, types ASCII, kana, kanji, 😀, and 𠮷, presses every `ControlKey`, and checks the text and caret position after each step. The selection must be empty at the expected UTF-16 offset, even when an arrow key leaves the text unchanged. If Windows does not bring the window to the foreground, it prints `SKIPPED` without typing anything.
 
 ## 6. Compatibility matrix
 
@@ -177,7 +177,7 @@ set TRIMASEL_TEST_SENDINPUT=1
 cargo test -p trimasel-platform --test send_input_live -- --nocapture
 ```
 
-試験は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとにウィンドウの文字列を比べます。Windows がウィンドウをフォアグラウンドにしなかった場合は、何も入力せずに `SKIPPED` と表示します。
+試験は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとに文字列とカーソル位置を確かめます。矢印キーで文字列が変わらないときも、UTF-16 で数えた位置が期待どおりで選択範囲が空かを確認します。Windows がウィンドウをフォアグラウンドにしなかった場合は、何も入力せずに `SKIPPED` と表示します。
 
 ## 6. 互換性検証表
 

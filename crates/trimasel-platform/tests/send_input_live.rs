@@ -1,6 +1,6 @@
 //! Live Generic-mode check on Windows: `Win32SendInputEmitter` types into a
 //! multi-line Win32 edit window owned by this test, and the test reads the
-//! window text back after each step.
+//! window text and selection back after each step.
 //!
 //! The test injects real keyboard input, so it runs only when
 //! `TRIMASEL_TEST_SENDINPUT=1` is set and prints `SKIPPED` otherwise. Run it
@@ -25,12 +25,14 @@ use trimasel_platform::windows::Win32SendInputEmitter;
 use trimasel_platform::{ControlKey, TextEmitter};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows_sys::Win32::UI::Controls::EM_GETSEL;
 use windows_sys::Win32::UI::Input::Ime::{HIMC, ImmAssociateContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DestroyWindow, DispatchMessageW, ES_AUTOVSCROLL, ES_MULTILINE,
     GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, MSG, PM_REMOVE, PeekMessageW,
-    SW_SHOW, SetForegroundWindow, ShowWindow, TranslateMessage, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    SW_SHOW, SendMessageW, SetForegroundWindow, ShowWindow, TranslateMessage, WS_OVERLAPPEDWINDOW,
+    WS_VISIBLE,
 };
 
 /// One action and the full window text expected after it.
@@ -39,24 +41,25 @@ enum Step {
     Key(ControlKey),
 }
 
-const STEPS: &[(Step, &str)] = &[
-    (Step::Text("ac"), "ac"),
-    (Step::Key(ControlKey::Left), "ac"),
-    (Step::Text("b"), "abc"),
-    (Step::Key(ControlKey::Home), "abc"),
-    (Step::Text("かな漢字"), "かな漢字abc"),
-    (Step::Key(ControlKey::End), "かな漢字abc"),
-    (Step::Key(ControlKey::Backspace), "かな漢字ab"),
-    (Step::Key(ControlKey::Home), "かな漢字ab"),
-    (Step::Key(ControlKey::Delete), "な漢字ab"),
-    (Step::Key(ControlKey::End), "な漢字ab"),
-    (Step::Text(" 😀𠮷"), "な漢字ab 😀𠮷"),
-    (Step::Key(ControlKey::Enter), "な漢字ab 😀𠮷\r\n"),
-    (Step::Key(ControlKey::Tab), "な漢字ab 😀𠮷\r\n\t"),
-    (Step::Text("x"), "な漢字ab 😀𠮷\r\n\tx"),
-    (Step::Key(ControlKey::Left), "な漢字ab 😀𠮷\r\n\tx"),
-    (Step::Key(ControlKey::Right), "な漢字ab 😀𠮷\r\n\tx"),
-    (Step::Text("!"), "な漢字ab 😀𠮷\r\n\tx!"),
+// Expected text and collapsed selection offset in UTF-16 code units.
+const STEPS: &[(Step, &str, u16)] = &[
+    (Step::Text("ac"), "ac", 2),
+    (Step::Key(ControlKey::Left), "ac", 1),
+    (Step::Text("b"), "abc", 2),
+    (Step::Key(ControlKey::Home), "abc", 0),
+    (Step::Text("かな漢字"), "かな漢字abc", 4),
+    (Step::Key(ControlKey::End), "かな漢字abc", 7),
+    (Step::Key(ControlKey::Backspace), "かな漢字ab", 6),
+    (Step::Key(ControlKey::Home), "かな漢字ab", 0),
+    (Step::Key(ControlKey::Delete), "な漢字ab", 0),
+    (Step::Key(ControlKey::End), "な漢字ab", 5),
+    (Step::Text(" 😀𠮷"), "な漢字ab 😀𠮷", 10),
+    (Step::Key(ControlKey::Enter), "な漢字ab 😀𠮷\r\n", 12),
+    (Step::Key(ControlKey::Tab), "な漢字ab 😀𠮷\r\n\t", 13),
+    (Step::Text("x"), "な漢字ab 😀𠮷\r\n\tx", 14),
+    (Step::Key(ControlKey::Left), "な漢字ab 😀𠮷\r\n\tx", 13),
+    (Step::Key(ControlKey::Right), "な漢字ab 😀𠮷\r\n\tx", 14),
+    (Step::Text("!"), "な漢字ab 😀𠮷\r\n\tx!", 15),
 ];
 
 fn wide(s: &str) -> Vec<u16> {
@@ -114,6 +117,13 @@ fn window_text(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
+fn selection(hwnd: HWND) -> (u16, u16) {
+    // SAFETY: this thread owns the EDIT window. The packed result suffices
+    // for these short strings, so neither output pointer is needed.
+    let range = unsafe { SendMessageW(hwnd, EM_GETSEL, 0, 0) } as u32;
+    (range as u16, (range >> 16) as u16)
+}
+
 #[test]
 fn types_text_and_editing_keys_into_the_focused_window() {
     if std::env::var_os("TRIMASEL_TEST_SENDINPUT").is_none_or(|v| v != "1") {
@@ -161,7 +171,7 @@ fn types_text_and_editing_keys_into_the_focused_window() {
     // SAFETY: plain query.
     let clipboard_before = unsafe { GetClipboardSequenceNumber() };
     let mut emitter = Win32SendInputEmitter::new();
-    for (i, (step, expected)) in STEPS.iter().enumerate() {
+    for (i, (step, expected, caret)) in STEPS.iter().enumerate() {
         assert!(
             is_foreground(),
             "step {i}: focus moved away; leave the keyboard and mouse alone during the test"
@@ -171,10 +181,12 @@ fn types_text_and_editing_keys_into_the_focused_window() {
             Step::Key(k) => emitter.emit_control(*k),
         }
         .unwrap_or_else(|e| panic!("step {i}: {e}"));
+        let range = (*caret, *caret);
         pump(Duration::from_secs(2), || {
-            window_text(window.hwnd) == *expected
+            window_text(window.hwnd) == *expected && selection(window.hwnd) == range
         });
         assert_eq!(window_text(window.hwnd), *expected, "step {i}");
+        assert_eq!(selection(window.hwnd), range, "step {i}: selection");
     }
 
     assert!(is_foreground(), "the emitter must not move focus");
