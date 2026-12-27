@@ -45,7 +45,9 @@ use services::AppServices;
 struct Bundle {
     #[cfg_attr(not(windows), allow(dead_code))]
     dir: std::path::PathBuf,
-    /// The bundle has the Zenz scorer (Mozkey).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    mozkey: bool,
+    /// The packaged Mozkey scorer or an explicitly selected validation build.
     zenz_capable: bool,
 }
 
@@ -59,14 +61,44 @@ fn find_bundle() -> Option<Bundle> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
-    let dir = std::env::var_os("TRIMASEL_MOZC_DIR")
+    let override_dir = std::env::var_os("TRIMASEL_MOZC_DIR");
+    let explicit = override_dir.is_some();
+    let dir = override_dir
         .map(PathBuf::from)
         .or_else(|| exe_dir.map(|d| d.join("mozc")))
         .filter(|d| d.join(LAUNCHER_EXE).is_file())?;
-    Some(Bundle {
-        zenz_capable: dir.join("mozc_zenz_scorer.exe").is_file(),
-        dir,
-    })
+    Some(Bundle::detect(dir, explicit))
+}
+
+#[cfg(any(windows, test))]
+impl Bundle {
+    fn detect(dir: std::path::PathBuf, explicit: bool) -> Self {
+        let mozkey = dir.join("mozc_zenz_scorer.exe").is_file();
+        Self {
+            mozkey,
+            zenz_capable: mozkey
+                || (explicit && dir.is_absolute() && dir.join("trimasel_zenz.exe").is_file()),
+            dir,
+        }
+    }
+}
+
+#[test]
+fn local_scorer_requires_an_explicit_bundle_and_never_changes_mozkey() {
+    let dir = std::env::temp_dir().join(format!("trimasel-bundle-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let detect = |explicit| Bundle::detect(dir.clone(), explicit);
+    assert!(!detect(true).zenz_capable);
+    std::fs::write(dir.join("trimasel_zenz.exe"), []).unwrap();
+    assert!(!detect(false).zenz_capable);
+    assert!(detect(true).zenz_capable);
+    assert!(!detect(true).mozkey);
+    std::fs::write(dir.join("mozc_zenz_scorer.exe"), []).unwrap();
+    for explicit in [false, true] {
+        let b = detect(explicit);
+        assert!(b.mozkey && b.zenz_capable);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(not(windows))]
@@ -92,7 +124,7 @@ fn make_engine(
         eprintln!("trimasel: Japanese conversion is not installed; typing goes in directly");
         return Box::new(AsciiFallbackEngine::new());
     };
-    let flavor = if bundle.zenz_capable {
+    let flavor = if bundle.mozkey {
         EngineFlavor::Mozkey
     } else {
         EngineFlavor::UpstreamMozc

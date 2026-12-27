@@ -216,7 +216,7 @@ impl AppServices {
     }
 
     /// `zenz_capable` is `true` when the installed conversion bundle can
-    /// run Zenz (Mozkey). Then the model is `Checking` until
+    /// run Zenz. Then the model is `Checking` until
     /// [`AppServices::check_at_startup`] ran; otherwise it is `Unavailable`.
     pub fn new(
         spec: &'static ModelSpec,
