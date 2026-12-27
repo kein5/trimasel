@@ -653,6 +653,7 @@ mod tests {
 
     // Check the extracted files before supplying a model from outside the ZIP.
     fn check_package_layout(package: &std::path::Path) -> Result<(), String> {
+        let mut expected = Vec::new();
         for (dir, files, folders) in [
             (
                 package.to_path_buf(),
@@ -693,11 +694,36 @@ mod tests {
                 if kind.is_file() && entry.metadata().map_err(|e| e.to_string())?.len() == 0 {
                     return Err(format!("empty package file: {}", entry.path().display()));
                 }
+                if kind.is_file() && name != "MANIFEST.txt" {
+                    let path = entry.path();
+                    let bytes =
+                        std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                    let hash = trimasel_models::sha256_hex(&bytes);
+                    let relative = path
+                        .strip_prefix(package)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('/', "\\");
+                    expected.push(format!("{hash}  {:>10}  {relative}", bytes.len()));
+                }
                 remaining -= 1;
             }
             if remaining != 0 {
                 return Err(format!("incomplete package: {}", dir.display()));
             }
+        }
+        // Compare the inventory as data. Never open paths supplied by the manifest.
+        let manifest =
+            std::fs::read_to_string(package.join("MANIFEST.txt")).map_err(|e| e.to_string())?;
+        let mut lines = manifest.lines();
+        if !lines.any(|line| line.is_empty()) {
+            return Err("missing MANIFEST.txt file list".into());
+        }
+        let mut listed: Vec<_> = lines.collect();
+        listed.sort_unstable();
+        expected.sort_unstable();
+        if listed != expected {
+            return Err("extracted files do not match MANIFEST.txt".into());
         }
         Ok(())
     }
@@ -707,20 +733,49 @@ mod tests {
         let root = scratch("layout");
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(root.join("mozc")).unwrap();
-        for file in [
+        let files = [
             "LICENSE",
             "NOTICE.md",
-            "MANIFEST.txt",
             "USER-GUIDE.md",
             "trimasel.exe",
             "mozc/mozc_server.exe",
             "mozc/mozc_zenz_scorer.exe",
             "mozc/trimasel_mozc_launcher.exe",
-        ] {
+            "mozc/llama-server.exe",
+        ];
+        let hash = trimasel_models::sha256_hex(b"fixture");
+        let mut manifest = String::from("Test package\r\n\r\n");
+        for file in files {
+            manifest.push_str(&format!(
+                "{hash}           7  {}\r\n",
+                file.replace('/', "\\")
+            ));
             std::fs::write(root.join(file), b"fixture").unwrap();
         }
+        let inventory = root.join("MANIFEST.txt");
+        std::fs::write(&inventory, &manifest).unwrap();
+        std::fs::remove_file(root.join("mozc/llama-server.exe")).unwrap();
         assert!(check_package_layout(&root).is_err());
         std::fs::write(root.join("mozc/llama-server.exe"), b"fixture").unwrap();
+        check_package_layout(&root).unwrap();
+        let server = root.join("mozc/mozc_server.exe");
+        std::fs::write(&server, b"Fixture").unwrap();
+        assert!(check_package_layout(&root).is_err());
+        std::fs::write(&server, b"fixture").unwrap();
+        for invalid in [
+            manifest.replace("7  LICENSE", "8  LICENSE"),
+            manifest.replace("LICENSE", "NOTICE.md"),
+            manifest
+                .lines()
+                .filter(|line| !line.ends_with("LICENSE"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            format!("{manifest}{hash}           7  LICENSE\n"),
+        ] {
+            std::fs::write(&inventory, invalid).unwrap();
+            assert!(check_package_layout(&root).is_err());
+        }
+        std::fs::write(&inventory, &manifest).unwrap();
         check_package_layout(&root).unwrap();
         for file in ["LICENSE", "trimasel.exe", "mozc/llama-server.exe"] {
             std::fs::write(root.join(file), b"").unwrap();
