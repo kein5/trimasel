@@ -82,6 +82,8 @@ It creates a multi-line edit window without a Windows IME context, types ASCII, 
 
 Fill in on a Windows PC with SteamVR. Record the Windows build, SteamVR version, keyboard layout, Windows IME state of the target window, and the exact version of each application.
 
+For the two browser rows, open the same [local input check](fixtures/generic-input.html) from disk in each browser. Use Generic mode and follow steps 1–3 without pasting. Record both field values after each focus change and any unexpected focus movement. Mark unavailable characters as untested. Record a missing glyph separately from a changed character. The page has no scripts or submit action. The automated Win32 edit test alone cannot establish browser compatibility.
+
 | Target | Version | ASCII, kana, kanji | 😀, 𠮷 | Editing keys | Limits found | Status |
 |---|---|---|---|---|---|---|
 | Notepad | | | | | | Not verified |
@@ -182,6 +184,10 @@ cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 ## 6. 互換性検証表
 
 SteamVR が動く Windows の PC で記入します。Windows のビルド、SteamVR の版、キーボード配列、送り先ウィンドウでの Windows IME の状態、各アプリの正確な版を記録します。
+
+ブラウザーの2行は、同じ[入力確認用ページ](fixtures/generic-input.html)を各ブラウザーでローカルから開きます。汎用モードで貼り付けを使わず、手順1〜3を進めます。フォーカスを切り替えるたびに両方の欄の内容と意図しないフォーカス移動を記録します。
+
+入力できない文字は未検証とします。字形が表示されない場合と別の文字に変わった場合は分けて記録します。このページにはスクリプトも送信操作もありません。Win32 の入力欄での自動試験だけではブラウザーでの動作は確認できません。
 
 | 送り先 | 版 | ASCII、かな、漢字 | 😀、𠮷 | 編集キー | 見つかった制約 | 状態 |
 |---|---|---|---|---|---|---|
