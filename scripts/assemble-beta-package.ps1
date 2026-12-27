@@ -55,7 +55,8 @@ Set-StrictMode -Version Latest
 $required = @('mozc_server.exe', 'mozc_zenz_scorer.exe', 'trimasel_mozc_launcher.exe', 'llama-server.exe')
 
 
-if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') {
+# The ASCII checksum line must name the ZIP exactly, without a line break.
+if ($Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.]*)?\z') {
     throw "Version '$Version' is not of the form 1.2.3 or 1.2.3-beta.1."
 }
 
