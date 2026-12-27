@@ -69,14 +69,14 @@ These tests cover UTF-16 encoding (ASCII, kana, kanji, full-width characters), s
 
 On Windows, `cargo test --workspace` also runs unit tests that compare the flag and virtual-key values with `windows-sys`, compare the scan codes with `MapVirtualKeyW` for your keyboard layout, and check the `INPUT` records. On Linux, `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` type-checks the Windows code and tests without linking or running them.
 
-The live test injects real keyboard input, so it runs only when you ask for it. Run it in a desktop session and leave the keyboard and mouse alone for a few seconds:
+The live test injects real keyboard input. Cargo reports it as ignored by default. It requires both the flag and the environment variable below. Run it in a desktop session and leave the keyboard and mouse alone for a few seconds:
 
 ```bat
 set TRIMASEL_TEST_SENDINPUT=1
-cargo test -p trimasel-platform --test send_input_live -- --nocapture
+cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 ```
 
-It creates a multi-line edit window without a Windows IME context, types ASCII, kana, kanji, 😀, and 𠮷, presses every `ControlKey`, and checks the text and caret position after each step. The selection must be empty at the expected UTF-16 offset, even when an arrow key leaves the text unchanged. If Windows does not bring the window to the foreground, it prints `SKIPPED` without typing anything.
+It creates a multi-line edit window without a Windows IME context, types ASCII, kana, kanji, 😀, and 𠮷, presses every `ControlKey`, and checks the text and caret position after each step. The selection must be empty at the expected UTF-16 offset, even when an arrow key leaves the text unchanged. If Windows does not bring the window to the foreground, the test fails before sending any input.
 
 ## 6. Compatibility matrix
 
@@ -170,14 +170,14 @@ cargo test -p trimasel-platform
 
 Windows では `cargo test --workspace` で次の単体試験も動きます。フラグと仮想キーの値を `windows-sys` と比べる試験、スキャンコードをお使いのキーボード配列での `MapVirtualKeyW` の結果と比べる試験、`INPUT` レコードの中身を確かめる試験です。Linux では、`cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` で Windows 向けのコードと試験の型検査ができます（リンクと実行はしません）。
 
-実機試験は本物のキーボード入力を送るため、明示的に指定したときだけ動きます。デスクトップのセッションで実行し、数秒の間キーボードとマウスに触れないでください。
+実機試験は本物のキーボード入力を送ります。既定では Cargo が `ignored` と表示します。実行には次の環境変数とフラグの両方が必要です。デスクトップのセッションで実行し、数秒の間キーボードとマウスに触れないでください。
 
 ```bat
 set TRIMASEL_TEST_SENDINPUT=1
-cargo test -p trimasel-platform --test send_input_live -- --nocapture
+cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 ```
 
-試験は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとに文字列とカーソル位置を確かめます。矢印キーで文字列が変わらないときも、UTF-16 で数えた位置が期待どおりで選択範囲が空かを確認します。Windows がウィンドウをフォアグラウンドにしなかった場合は、何も入力せずに `SKIPPED` と表示します。
+試験は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとに文字列とカーソル位置を確かめます。矢印キーで文字列が変わらないときも、UTF-16 で数えた位置が期待どおりで選択範囲が空かを確認します。Windows がウィンドウをフォアグラウンドにしなかった場合は、何も入力せずに試験が失敗します。
 
 ## 6. 互換性検証表
 
