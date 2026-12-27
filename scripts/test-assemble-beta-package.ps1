@@ -78,7 +78,7 @@ function New-Repo([string]$Name, [string]$Notice) {
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $dir 'LICENSE')
     New-Item -ItemType Directory -Path (Join-Path $dir 'docs') | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'docs/user-guide.md') -Destination (Join-Path $dir 'docs/user-guide.md')
-    Set-Content -LiteralPath (Join-Path $dir 'NOTICE.md') -Value $Notice -Encoding utf8
+    Set-Content -LiteralPath (Join-Path $dir 'NOTICE.md') -Value $Notice -Encoding utf8 -NoNewline
     $dir
 }
 
@@ -212,8 +212,11 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $result.Zip).Hash.ToLowerInvariant()
     $recorded = (Get-Content -LiteralPath "$($result.Zip).sha256" -Raw).TrimEnd()
     if ("$zipHash  $folder.zip" -cne $recorded) { throw 'zip checksum file does not match' }
-    if ((Get-Content -LiteralPath (Join-Path $pkg 'NOTICE.md') -Raw) -ne (Get-Content -LiteralPath (Join-Path $cleanRepo 'NOTICE.md') -Raw)) {
-        throw 'NOTICE.md was not copied unchanged'
+    # Both the stand-in executable and the package read the fixture, so
+    # compare the extracted bytes with the input from before fixture creation.
+    $actualNotice = [IO.File]::ReadAllBytes((Join-Path $root 'NOTICE.md'))
+    if (![Linq.Enumerable]::SequenceEqual([Text.Encoding]::UTF8.GetBytes($clean), $actualNotice)) {
+        throw 'Extracted NOTICE.md differs from the original notice text.'
     }
 }
 
