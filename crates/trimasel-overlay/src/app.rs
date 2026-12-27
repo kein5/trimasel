@@ -582,6 +582,7 @@ impl<B: VrBackend> OverlayApp<B> {
             .unwrap_or_default();
         let eye = input.hmd.map(|h| h.position());
         let mut commands = Vec::new();
+        let consent_ready = self.controller.download_consent_ready();
         let mut notice_buttons = [None; 2];
         for hand in Hand::ALL {
             let i = hand.index();
@@ -641,6 +642,11 @@ impl<B: VrBackend> OverlayApp<B> {
                             notice_buttons[i] = Some(button);
                         }
                         LaserEvent::Activate(t) => {
+                            if t == Target::PanelButton(0)
+                                && consent_ready != self.controller.download_consent_ready()
+                            {
+                                continue;
+                            }
                             // The other hand may have changed the notice or list earlier in this frame.
                             if matches!(t, Target::PanelButton(_))
                                 && notice != self.controller.retry_notice().as_ref()
@@ -706,6 +712,14 @@ impl<B: VrBackend> OverlayApp<B> {
                     self.backend.set_visible(self.beams[i], true)?;
                 }
                 None => self.backend.set_visible(self.beams[i], false)?,
+            }
+        }
+        // A press must start and finish on the same enabled download button.
+        if consent_ready != self.controller.download_consent_ready() {
+            for laser in &mut self.lasers {
+                if laser.locked() == Some(Target::PanelButton(0)) {
+                    laser.suspend();
+                }
             }
         }
         // Opposite choices cancel each other. A second identical choice still

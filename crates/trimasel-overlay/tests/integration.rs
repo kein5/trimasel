@@ -401,6 +401,45 @@ fn ack(client: &ProtocolClient<LocalStream>, commit: &Commit, accepted: bool) {
 }
 
 #[test]
+fn reopening_zenz_consent_requires_a_fresh_press_from_either_hand() {
+    for hand in Hand::ALL {
+        let mut w = Wired::new();
+        let downloads = Rc::new(Cell::new(0));
+        w.rig.app.controller_mut().set_services(Box::new(Services {
+            conversion: None,
+            removed: Rc::default(),
+            downloads: Some(downloads.clone()),
+        }));
+        w.click(Target::Menu);
+        // Back to the keyboard and Download share the first button slot. Open the consent
+        // screen with the first hand as the second hand releases Back.
+        let accept = Target::PanelButton(0);
+        w.rig.aim(Hand::Right, accept);
+        w.rig.trigger(Hand::Right, 1.0);
+        w.rig.aim(Hand::Left, Target::MenuItem(2));
+        w.rig.trigger(Hand::Left, 1.0);
+        w.rig.backend().set_trigger(Hand::Right, 0.0);
+        w.rig.trigger(Hand::Left, 0.0);
+        assert_eq!(downloads.get(), 0);
+        let consent = w.panel();
+        assert_eq!(consent.title, "Download Zenz?");
+        assert!(consent.buttons[0].enabled);
+        w.rig.aim(hand, accept);
+        w.rig.trigger(hand, 1.0);
+        w.rig.click(hand.other(), Target::PanelButton(2));
+        assert_eq!(w.panel().title, "メニュー");
+        w.rig.click(hand.other(), Target::MenuItem(2));
+        assert_eq!(w.panel(), consent);
+        w.rig.trigger(hand, 0.0);
+        assert_eq!(downloads.get(), 0);
+        assert_eq!(w.panel(), consent);
+
+        w.rig.click(hand, accept);
+        assert_eq!(downloads.get(), 1);
+    }
+}
+
+#[test]
 fn two_hands_deliver_the_same_mixed_text_once_after_declining_zenz() {
     for alternate in [true, false] {
         let mut w = Wired::new();
