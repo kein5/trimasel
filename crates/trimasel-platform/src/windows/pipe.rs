@@ -251,6 +251,80 @@ mod tests {
     }
 
     #[test]
+    fn only_the_expected_server_receives_the_request() {
+        use windows_sys::Win32::Foundation::{
+            ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
+        };
+        use windows_sys::Win32::System::Pipes::{
+            CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE,
+        };
+
+        let actual = std::process::id();
+        for expected in [actual.wrapping_add(1), actual] {
+            let endpoint = format!(r"\\.\pipe\trimasel-test-{actual}-{expected}");
+            let name = wide(&endpoint);
+            // SAFETY: the name is NUL-terminated. The server owns the new
+            // synchronous handle and uses the default security descriptor.
+            let server = OwnedHandle::new(unsafe {
+                CreateNamedPipeW(
+                    name.as_ptr(),
+                    PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                    PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS,
+                    1,
+                    256,
+                    256,
+                    0,
+                    std::ptr::null(),
+                )
+            })
+            .unwrap();
+            // The instance accepts a client immediately. With no reply the
+            // matching client times out, leaving its queued message to read.
+            let result = NamedPipeTransport.round_trip(
+                &endpoint,
+                b"probe",
+                Some(expected),
+                Duration::from_millis(200),
+            );
+            if expected == actual {
+                assert_eq!(result, Err(TransportError::Timeout));
+            } else {
+                assert_eq!(
+                    result,
+                    Err(TransportError::WrongServer { expected, actual })
+                );
+            }
+            let mut bytes = [0u8; 16];
+            let mut count = 0;
+            // SAFETY: this synchronous read has a writable buffer and count.
+            // The client has closed, so it cannot block waiting for more data.
+            let ok = unsafe {
+                ReadFile(
+                    server.raw(),
+                    bytes.as_mut_ptr(),
+                    bytes.len() as u32,
+                    &mut count,
+                    std::ptr::null_mut(),
+                )
+            };
+            if expected == actual {
+                assert_ne!(ok, 0);
+                assert_eq!(&bytes[..count as usize], b"probe");
+            } else {
+                assert_eq!(ok, 0);
+                assert!(matches!(
+                    last_error() as u32,
+                    ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA
+                ));
+                assert_eq!(count, 0);
+            }
+        }
+    }
+
+    #[test]
     fn missing_pipe_is_not_found() {
         for timeout in [Duration::ZERO, Duration::from_millis(200), Duration::MAX] {
             let r = NamedPipeTransport.round_trip(
