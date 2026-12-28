@@ -153,6 +153,16 @@ In an empty test document, send `ab` with `emit_text`, one key with `emit_contro
 
 The text calls use synchronous `EM_REPLACESEL`. The intervening `SendInput` call queues a key and can return before the application processes it. The results are consistent with this ordering risk. The pause is a comparison condition, not a guaranteed remedy. The text-only test above cannot detect this failure.
 
+### Decision 628
+
+For direct text targets, the emitter records the focused window, its thread and the selection offsets before injecting Enter, Left or Backspace. It uses `EM_GETSEL` without reading the text. Before sending the next key or nonempty text, it allows up to 200 ms for a collapsed selection in the same focused field. Enter must advance past the old selection start. Left and Backspace must move back or collapse a selection to its start. The first matching observation ends the wait.
+
+If the field changes, a query fails or the caret stays put, the next input is withheld. This includes Left at the start of a document. Unrelated caret movement can resemble an edit. Check the field before retrying. In a commit such as `ab\nX`, a failure before sending Enter keeps `\nX`. Once the key has been injected, only `X` waits. Standalone key presses are never queued for retry.
+
+On Windows 11 build 26320.9877, the release build produced the expected text in 20 consecutive trials per key in both packaged Notepad 11.2609.11.0 and a standard multiline EDIT. Each trial sent `ab`, the key and `X` without pauses between calls. The EDIT test runs the sender on a worker thread while the window processes input. Left in an empty EDIT withheld `X` as expected.
+
+A separate SteamVR test with two virtual controllers stopped before sending any keys because the test EDIT did not have foreground focus. The frequency of this problem through SteamVR remains unmeasured.
+
 ## 7. Dependencies
 
 No new crate. The existing `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0) now enables `Win32_UI_Controls` in production as well as tests. `Cargo.lock` is unchanged.
@@ -315,6 +325,16 @@ Windows 11 ビルド26320.9877のメモ帳11.2609.11.0（RichEditD2DPT）では�
 | Backspace | `aX` | `ab` | `aX` |
 
 確定文は`EM_REPLACESEL`で同期的に渡します。間に挟む`SendInput`はキーを入力キューに入れ、アプリが処理する前に戻る場合があります。結果はこの処理順のずれと整合します。500ミリ秒は比較用の条件で、解決を保証する値ではありません。上の文字だけの試験ではこの問題を検出できません。
+
+### 判断セット628
+
+文字を直接渡す欄では、Enter、左矢印、Backspaceの送出前にフォーカス先のウィンドウとスレッド、選択範囲を記録します。`EM_GETSEL`で位置だけを調べ、本文は読みません。次のキーや空でない文字列を送る前に、同じ欄で選択が解けていることを確かめます。Enterなら元の選択範囲の先頭より後ろに進み、左矢印とBackspaceなら手前に戻るか、選択範囲の先頭に移るのが条件です。最長200ミリ秒待ち、条件を満たせばすぐに送ります。
+
+欄の切り替わりや照会の失敗、文頭で左矢印を押した場合など、移動を確認できないときは次の入力を止めます。別の操作でカーソルが同じ方向に動く場合もあるため、再送前に欄を確認してください。たとえば確定文が`ab\nX`なら、Enterの送出前に止まると`\nX`が残ります。送出後なら`X`だけを再送待ちにします。単独のキー操作は再送待ちにしません。
+
+Windows 11 ビルド26320.9877でリリース設定のビルドを使いました。パッケージ版メモ帳11.2609.11.0と標準の複数行EDITの両方で、キーごとに20回連続で期待した本文と一致しました。各回とも`ab`、編集キー、`X`の呼び出しの間に待ち時間を入れていません。EDITの試験ではウィンドウが入力を処理する間に、別スレッドから送信します。空のEDITで左矢印を押した場合は、想定どおり`X`を送りませんでした。
+
+SteamVRと仮想コントローラー2本を使った別の試験では、試験用EDITが前面にないためキーを送る前に止めました。SteamVR経由の発生頻度は未測定です。
 
 ## 7. 依存
 

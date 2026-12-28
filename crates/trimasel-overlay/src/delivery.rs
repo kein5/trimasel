@@ -212,6 +212,29 @@ mod tests {
     }
 
     #[test]
+    fn a_block_after_enter_only_retries_the_unsent_suffix() {
+        let mut sink = EmitterSink::new(Fake {
+            text_budget: Some(2),
+            ..Fake::default()
+        });
+        let DeliveryError::Blocked { undelivered } =
+            sink.commit_text("ab\r\n日本\t語").unwrap_err();
+        assert_eq!(undelivered, "日本\t語");
+        sink.emitter.text_budget = None;
+        sink.commit_text(&undelivered).unwrap();
+        assert_eq!(
+            sink.emitter.sent,
+            [
+                text("ab"),
+                Sent::Key(ControlKey::Enter),
+                text("日本"),
+                Sent::Key(ControlKey::Tab),
+                text("語")
+            ]
+        );
+    }
+
+    #[test]
     fn a_partly_typed_commit_keeps_exactly_the_rest() {
         let mut sink = EmitterSink::new(Fake {
             text_budget: Some(2),

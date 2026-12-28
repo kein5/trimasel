@@ -341,6 +341,8 @@ Fields marked `?` are optional.
 
 In Generic mode, TRIMASEL sends committed text to the focused Windows control. For Unicode Edit and supported Rich Edit controls, it sends one undoable UTF-16 string with `EM_REPLACESEL`. If the call fails, it reports the failure without automatically sending the text again. Other targets use `SendInput`.
 
+For controls that accept direct text, TRIMASEL checks the selection before sending Enter, Left or Backspace. Before the next input it checks that the same field still has focus and that the caret moved as expected. If it cannot confirm the change, only the unsent part of the commit waits for retry. It never repeats an injected key. See [editing key order](m4-generic-delivery.md#decision-628).
+
 - **SendInput path**
   - For each committed UTF-8 string, encode to UTF-16 code units.
   - Emit paired `INPUT_KEYBOARD` records with `wVk = 0`, `wScan = code_unit`, and `KEYEVENTF_UNICODE` (down, then down + `KEYEVENTF_KEYUP`).
@@ -1081,6 +1083,8 @@ ASTAROT（および将来対応する他VRアプリ）が薄い受信側だけ�
 ### 4.6 汎用モード（Unicodeキー入力）
 
 汎用モードでは、フォーカスのあるWindowsの入力欄へ確定文を送ります。Unicode版のEditと対応するRich Editには、`EM_REPLACESEL`でUTF-16文字列を一度に渡します。入力は元に戻せます。失敗した場合は自動で送り直さず、失敗を通知します。ほかの入力先には`SendInput`を使います。
+
+文字を直接渡す欄では、Enter、左矢印、Backspaceを送る前に選択範囲を調べます。次の入力を渡す前に、同じ欄にフォーカスがあり、カーソルが想定どおりに動いたことを確かめます。確認できなければ、確定文のうち未送信の部分だけを再送待ちにします。送ったキーは繰り返しません。詳しくは[編集キーの処理順](m4-generic-delivery.md#判断セット628)を参照してください。
 
 - **SendInputを使う場合**
   - 確定したUTF-8文字列をUTF-16コード単位列へ変換します。
