@@ -169,6 +169,12 @@ On Windows 11 build 26320.9877, the release build produced the expected text in 
 
 A separate SteamVR test with two virtual controllers stopped before sending any keys because the test EDIT did not have foreground focus.
 
+### Left inside a two-letter selection (decision 642)
+
+Select `bc` in `abcd` from offset 1 to 3. If Left collapses the selection between `b` and `c` (offset 2), that position does not confirm the edit. If the caret stays there, the following `X` waits for retry. Check the caret before retrying. The retry does not repeat Left.
+
+On Windows 11 build 26320.9877, a desktop probe using the debug emitter at `b592c68` sent Left immediately followed by `X` to a standard multiline EDIT. In all 20 trials the caret ended at offset 2, the text remained `abcd`, and the emitter reported zero bytes delivered for `X`. Three calls reported Windows error 1460 (timeout). The probe did not exercise the retry UI.
+
 ### Supplementary characters in Notepad (2026-12-29)
 
 On Windows 11 build 26320.9877, a desktop probe used the release build of the platform emitter at `a1d5c8f` with packaged Notepad 11.2609.11.0 (`RichEditD2DPT`). In an empty test document, send the initial string, one editing key and `X` without pauses. Read the text with `WM_GETTEXT` and the selection with `EM_GETSEL` after the last call. Clear the document between trials. All nine combinations matched in 20 consecutive trials each. The selection was always empty.
@@ -373,6 +379,12 @@ Windows 11 ビルド26320.9877のメモ帳11.2609.11.0（RichEditD2DPT）では�
 Windows 11 ビルド26320.9877でリリース設定のビルドを使いました。パッケージ版メモ帳11.2609.11.0と標準の複数行EDITの両方で、キーごとに20回連続で期待した本文と一致しました。各回とも`ab`、編集キー、`X`の呼び出しの間に待ち時間を入れていません。EDITの試験ではウィンドウが入力を処理する間に、別スレッドから送信します。空のEDITで左矢印を押した場合は、想定どおり`X`を送りませんでした。
 
 SteamVRと仮想コントローラー2本を使った別の試験では、試験用EDITが前面にないためキーを送る前に止めました。
+
+### 英字2文字の間に左矢印で移動した場合（判断セット642）
+
+`abcd`のうち`bc`を位置1から3まで選択します。左矢印で選択が解除されても、`b`と`c`の間（位置2）では編集の完了を確認できません。その位置にとどまると、後続の`X`は再送待ちになります。再送前にカーソル位置を確認してください。再送時に左矢印は繰り返しません。
+
+Windows 11 ビルド26320.9877の標準の複数行EDITで、`b592c68`のデバッグ版の送出処理を使い、左矢印と`X`を間隔なしで送りました。20回ともカーソル位置は2、本文は`abcd`のままで、`X`の送出量は0バイトでした。うち3回はWindowsのエラー1460（タイムアウト）が返りました。再送画面の操作は試験の対象外です。
 
 ### メモ帳で補助平面の文字を編集した結果（2026-12-29）
 
