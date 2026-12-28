@@ -344,27 +344,25 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_stale_edit_target_cannot_receive_a_commit() {
+    fn with_hidden_edit<T>(text: &str, style: u32, run: impl FnOnce(HWND) -> T) -> (T, String) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, GetWindowTextW, WS_POPUP,
         };
         use windows_sys::core::w;
 
-        // A hidden writable EDIT models the old focus without moving focus
-        // or injecting input into the interactive desktop.
-        // SAFETY: both literals are NUL-terminated. The system EDIT class
-        // needs no parent, menu, instance or creation data.
+        let text: Vec<_> = text.encode_utf16().chain([0]).collect();
+        // SAFETY: both strings are NUL-terminated and live through creation.
+        // The hidden system EDIT needs no parent or instance.
         let hwnd = unsafe {
             CreateWindowExW(
                 0,
                 w!("EDIT"),
-                w!("old"),
-                WS_POPUP,
+                text.as_ptr(),
+                WS_POPUP | style,
                 0,
                 0,
                 120,
-                30,
+                60,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
@@ -372,7 +370,7 @@ mod tests {
             )
         };
         assert!(!hwnd.is_null());
-        let result = replace_selection(hwnd, "新😀");
+        let result = run(hwnd);
         let mut buf = [0u16; 16];
         // SAFETY: this thread owns the live EDIT. The buffer holds the
         // requested number of units and the window is unused after destruction.
@@ -381,7 +379,43 @@ mod tests {
             assert_ne!(DestroyWindow(hwnd), 0);
             n as usize
         };
-        assert_eq!(String::from_utf16(&buf[..len]).unwrap(), "old");
+        (result, String::from_utf16(&buf[..len]).unwrap())
+    }
+
+    #[test]
+    fn selection_guard_recognizes_edits_across_a_surrogate_pair() {
+        use windows_sys::Win32::UI::{
+            Controls::EM_SETSEL,
+            WindowsAndMessaging::{ES_MULTILINE, SendMessageW, WM_CHAR, WM_KEYDOWN},
+        };
+
+        for (key, message, code, expected, caret) in [
+            (ControlKey::Enter, WM_CHAR, km::VK_RETURN, "a\r\nb", 3),
+            (ControlKey::Backspace, WM_CHAR, km::VK_BACK, "ab", 1),
+            (ControlKey::Left, WM_KEYDOWN, km::VK_LEFT, "a😀b", 1),
+        ] {
+            let ((before, after), text) = with_hidden_edit("a😀b", ES_MULTILINE as u32, |hwnd| {
+                // SAFETY: only this thread's hidden control receives the
+                // numeric messages. No global keyboard input is injected.
+                unsafe { SendMessageW(hwnd, EM_SETSEL, 1, 3) };
+                let before = selection(hwnd, EDIT_TIMEOUT_MS).unwrap();
+                // SAFETY: the same live EDIT handles this message synchronously.
+                unsafe { SendMessageW(hwnd, message, code.into(), 1) };
+                (before, selection(hwnd, EDIT_TIMEOUT_MS).unwrap())
+            });
+            assert_eq!(before, (1, 3));
+            let pending = edit(key, before);
+            assert!(!pending.observed(before));
+            assert_eq!(text, expected, "{key:?}");
+            assert_eq!(after, (caret, caret), "{key:?}");
+            assert!(pending.observed(after), "{key:?}: {after:?}");
+        }
+    }
+
+    #[test]
+    fn a_stale_edit_target_cannot_receive_a_commit() {
+        let (result, text) = with_hidden_edit("old", 0, |hwnd| replace_selection(hwnd, "新😀"));
+        assert_eq!(text, "old");
         assert!(matches!(
             result,
             Err(EmitError::Blocked {
