@@ -7,9 +7,9 @@ Versions are cut by what has been verified, not by date. No release dates are pr
 ## Decisions of 2026-12-19
 
 1. **Version cuts follow this roadmap.** 0.1.0 through 0.5.0 each have one theme, described below. 0.6 and later are not filled in advance.
-2. **0.1.0 waits for three hardware checks.** Two-handed typing, readability and comfort while wearing the headset, and a first launch with the network disconnected must pass before publication. The wearing check is the maintainer's own step, because readability and fatigue cannot be measured unattended.
+2. **Track three hardware checks.** The original 0.1.0 gate covered two-handed typing, headset readability and comfort, and offline first launch. See the updated publication condition under 0.1.0 below.
 3. **`main` is created from the 0.1.0 integration commit.** The stable branch appears for the first time at 0.1.0, taken from the approved integration commit rather than tagging `develop` alone. This matches the branch policy in `AGENTS.md`.
-4. **A clipboard fallback is decided again only after the VRChat result.** Generic mode stays SendInput-only (D7). If testing in an isolated VRChat field shows that text does not arrive, the clipboard alternative goes back to the maintainer as a fresh decision. Nothing is pre-approved.
+4. **A clipboard fallback is decided again only after the VRChat result.** Generic mode uses EM_REPLACESEL and SendInput (D7). If testing in an isolated VRChat field shows that text does not arrive, the clipboard alternative goes back to the maintainer as a fresh decision. Nothing is pre-approved.
 5. **Protocol v1 freezes after the 0.3.0 end-to-end check.** The freeze waits until a real ASTAROT VR field has opened the keyboard and received committed text. Optional fields can still be added inside v1 afterwards, because unknown fields are ignored.
 6. **The standalone Steam Frame build runs in parallel as an experimental separate artifact.** It is not a 1.0.0 condition. The Linux build is also outside 1.0.0.
 7. **Distribution is the portable ZIP only.** No installer is added, and no self-update either. Updating means replacing the extracted folder.
@@ -17,17 +17,17 @@ Versions are cut by what has been verified, not by date. No release dates are pr
 
 ## Where things stand
 
-M1–M6 are all in `develop`, and `trimasel.exe` connects them: the conversion core, the SteamVR overlay with two laser pointers, no-mode-switch Japanese-English detection (390 of 394 on the evaluation set), Generic mode over SendInput, the versioned local protocol v1, and the Windows portable ZIP with the consent flow and notices. The Mozkey migration is also done. PR #227 moved the bundle directly to Mozkey v1.4.0 on 2026-12-18 under an approved exception to the 14-day rule, so the migration is not what 0.1.0 waits for.
+M1–M6 are all in `develop`, and `trimasel.exe` connects them: the conversion core, the SteamVR overlay with two laser pointers, no-mode-switch Japanese-English detection (390 of 394 on the evaluation set), Generic mode over EM_REPLACESEL and SendInput, the versioned local protocol v1, and the Windows portable ZIP with the consent flow and notices. The Mozkey migration is also done. PR #227 moved the bundle directly to Mozkey v1.4.0 on 2026-12-18 under an approved exception to the 14-day rule, so the migration is not what 0.1.0 waits for.
 
 Issues #6–#11 stay open because verification gates remain, not because implementation is missing. #6 and #8 are candidates for closure after independent verification. #7 needs tracked hands and the wearing check, #9 needs per-app delivery and focus, #10 needs a real ASTAROT VR field, and #11 needs offline setup and removal in VR. Draft PR #228 holds the 0.1.0 notes, the changelog, and the compatibility and installation evidence. The compatibility matrix in [m4-generic-delivery.md](m4-generic-delivery.md) still has six empty rows: Notepad, Chromium-based browsers, Firefox, Discord, VRChat, and administrator windows.
 
-Two pull requests stay out of every version below. #43 is never merged, because measurement on 2026-12-14 showed that even 30 ms spacing does not save long input from Notepad corruption. #45 (`windows-sys` 0.61.2 to 0.101.0) stays held.
+Decision 621 lifts the hold on #43 only for the switch to `EM_REPLACESEL`. The key timing workaround remains rejected. #45 (`windows-sys` 0.61.2 to 0.101.0) stays held.
 
 ## Versions
 
 ### 0.1.0 — first public release (Windows, portable ZIP)
 
-The contents are the current `develop`. The cut condition is the three hardware checks from decision 2: two-handed typing works, candidates stay readable and comfortable while wearing the headset, and basic conversion works on a first launch with the network disconnected. The procedure and pass criteria live in [0.1.0-hardware-checks.md](0.1.0-hardware-checks.md). Notepad corruption of emoji and supplementary-plane characters goes into the notes as a known limitation. `main` is created from the integration commit at this point (decision 3).
+The maintainer approved 0.1.0 once the change in #43 reaches `develop`. Continue tracking [the three hardware checks](0.1.0-hardware-checks.md) separately. Approval does not imply that all three passed. Create `main` from the integration commit (decision 3).
 
 ### 0.2.0 — text that reliably arrives
 
@@ -94,9 +94,9 @@ Tracking Mozkey is the standing external cost. The fork carries patches for the 
 ## 2026-12-19の決定
 
 1. **版の切り方はこのロードマップどおりです。** 0.1.0から0.5.0までは版ごとにテーマを1つ持ち、内容は下に書きます。0.6以降は先に埋めません。
-2. **0.1.0は実機の3点を通してから公開します。** 両手で打てること、装着して候補が読めて疲れないこと、通信を切った初回起動で基本変換が動くことが条件です。読みやすさと疲れは無人では測れないため、装着確認は保守担当者自身の手番です。
+2. **実機の3点を追跡します。** 当初の0.1.0の条件は両手操作、装着時の読みやすさと快適さ、オフラインでの初回起動でした。変更後の公開条件は下の0.1.0の節に記載します。
 3. **`main`は0.1.0の統合コミットから作ります。** 安定版ブランチは0.1.0で初めて作り、`develop`だけにタグを付けるのではなく承認済みの統合コミットから取ります。`AGENTS.md`のブランチ規約に合わせた形です。
-4. **クリップボード代替はVRChatの結果を見てから再判断します。** 汎用モードはSendInputのみのままです（D7）。隔離したVRChatの入力欄で文字が届かないと分かれば、クリップボード案は新しい判断として保守担当者へ戻ります。先回りの承認はありません。
+4. **クリップボード代替はVRChatの結果を見てから再判断します。** 汎用モードはEM_REPLACESELとSendInputを使います（D7）。隔離したVRChatの入力欄で文字が届かないと分かれば、クリップボード案は新しい判断として保守担当者へ戻ります。先回りの承認はありません。
 5. **プロトコルv1は0.3.0の通し確認のあとで凍結します。** ASTAROTの実際のVR入力欄がキーボードを開き、確定文字を受け取るところまで確かめてから凍結します。知らない項目を無視する仕様なので、任意項目の追加は凍結後もv1の中でできます。
 6. **Steam Frame単体版は実験的な別成果物として並行します。** 1.0.0の条件には入れません。Linux版も1.0.0の外です。
 7. **配布はポータブルZIPのみです。** インストーラーも自己更新も足しません。更新は展開したフォルダーの入れ替えで行います。
@@ -104,17 +104,17 @@ Tracking Mozkey is the standing external cost. The fork carries patches for the 
 
 ## いまの実物
 
-M1〜M6は全部`develop`に入っていて、`trimasel.exe`がそれらをつないでいます。変換コア、両手レーザーのSteamVRオーバーレイ、モード切替なしの日英判定（評価セットで390/394）、SendInputの汎用モード、版管理つきローカルプロトコルv1、同意フローとNOTICEつきのWindowsポータブルZIPです。Mozkey移行も終わっています。2026-12-18に14日ルールの例外が承認され、PR #227がMozkey v1.4.0への直接移行として入ったため、0.1.0が待つのは移行ではありません。
+M1〜M6は全部`develop`に入っていて、`trimasel.exe`がそれらをつないでいます。変換コア、両手レーザーのSteamVRオーバーレイ、モード切替なしの日英判定（評価セットで390/394）、EM_REPLACESELとSendInputの汎用モード、版管理つきローカルプロトコルv1、同意フローとNOTICEつきのWindowsポータブルZIPです。Mozkey移行も終わっています。2026-12-18に14日ルールの例外が承認され、PR #227がMozkey v1.4.0への直接移行として入ったため、0.1.0が待つのは移行ではありません。
 
 Issue #6〜#11が開いたままなのは実装が無いからではなく、検証の関門が残っているからです。#6と#8は独立検証のあとで完了候補です。#7は両手と装着確認、#9はアプリ別の到達とフォーカス、#10はASTAROTのVR入力欄、#11はオフライン導入とVRでの削除が残っています。ドラフトPR #228には0.1.0のノート、変更履歴、互換性と導入の記録が用意されています。[m4-generic-delivery.md](m4-generic-delivery.md#日本語)の互換性検証表は、メモ帳、Chromium系、Firefox、Discord、VRChat、管理者権限の窓の6行ともまだ空欄です。
 
-2つのPRは下のどの版にも入れません。#43は絶対にマージしません。2026-12-14の実測で、30ms間隔でも長い入力の文字化けを救えないことが出ているためです。#45（`windows-sys` 0.61.2→0.101.0）は保留のままです。
+判断セット621で、`EM_REPLACESEL`への切り替えに限り#43の保留を解除しました。キーの送出間隔を変える案は採用しません。#45（`windows-sys` 0.61.2→0.101.0）は保留のままです。
 
 ## 版の切り方
 
 ### 0.1.0 — 最初の公開版（Windows、ポータブルZIP）
 
-中身は今の`develop`のままです。切る条件は決定2の実機3点で、両手で打てること、装着して候補が読めて疲れないこと、通信を切った初回起動で基本変換が動くことです。手順と合格条件は[0.1.0-hardware-checks.md](0.1.0-hardware-checks.md#日本語)に置きます。メモ帳の絵文字と補助平面の文字化けは既知の制約としてノートに明記します。`main`はこの時に統合コミットから作ります（決定3）。
+保守担当者は#43の変更が`develop`に入ることを条件に0.1.0の公開を承認しました。[実機3点の確認](0.1.0-hardware-checks.md#日本語)は別途続けます。公開の承認だけで3点を合格にはしません。 `main`は統合コミットから作ります（決定3）。
 
 ### 0.2.0 — 文字が確実に届く版
 

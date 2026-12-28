@@ -51,14 +51,19 @@ pub(crate) const fn virtual_key(key: ControlKey) -> VirtualKey {
     }
 }
 
+pub(crate) fn validate_text(text: &str) -> Result<(), EmitError> {
+    if let Some((byte_offset, ch)) = text.char_indices().find(|(_, c)| c.is_control()) {
+        return Err(EmitError::ControlCharacter { ch, byte_offset });
+    }
+    Ok(())
+}
+
 /// Key-down then key-up for every UTF-16 code unit of `text`. A character
 /// outside the Basic Multilingual Plane becomes its high surrogate pair
 /// followed by its low surrogate pair. Refuses control characters before
 /// building anything.
 pub(crate) fn text_inputs(text: &str) -> Result<Vec<KeyInput>, EmitError> {
-    if let Some((byte_offset, ch)) = text.char_indices().find(|(_, c)| c.is_control()) {
-        return Err(EmitError::ControlCharacter { ch, byte_offset });
-    }
+    validate_text(text)?;
     let mut inputs = Vec::with_capacity(2 * text.len());
     for unit in text.encode_utf16() {
         let down = KeyInput {
