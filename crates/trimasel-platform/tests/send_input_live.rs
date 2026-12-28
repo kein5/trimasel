@@ -124,22 +124,27 @@ impl Drop for TestWindow {
 /// Dispatches this thread's messages until `done` holds or `limit` passes.
 fn pump(limit: Duration, guard: impl Fn(), done: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + limit;
-    pump_until(|| Instant::now() >= deadline, guard, dispatch_one, done)
+    pump_until(
+        || Instant::now() >= deadline,
+        guard,
+        || dispatch_one().is_some(),
+        done,
+    )
 }
 
-fn dispatch_one() -> bool {
+fn dispatch_one() -> Option<MSG> {
     // SAFETY: MSG is plain data; PeekMessageW fills it before use.
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     // SAFETY: msg is writable. A null window reads this thread's messages.
     if unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } == 0 {
-        return false;
+        return None;
     }
     // SAFETY: PeekMessageW supplied the message.
     unsafe {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    true
+    Some(msg)
 }
 
 fn pump_until(
@@ -411,30 +416,34 @@ fn types_text_and_editing_keys_into_the_focused_window() {
     assert_eq!(selection(window.hwnd), before);
 
     // Keep the same foreground window while the focused EDIT changes.
-    // SAFETY: the parent belongs to this thread and outlives the child.
-    // Both strings are terminated and the system EDIT needs no instance.
-    let child = unsafe {
-        CreateWindowExW(
-            0,
-            class.as_ptr(),
-            empty.as_ptr(),
-            WS_CHILD | WS_VISIBLE,
-            0,
-            0,
-            200,
-            32,
-            hwnd,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-        )
+    let make_child = |name: &str| {
+        let name = wide(name);
+        // SAFETY: the parent belongs to this thread and outlives the child.
+        // Both strings are terminated and the system classes need no instance.
+        let child = unsafe {
+            CreateWindowExW(
+                0,
+                name.as_ptr(),
+                empty.as_ptr(),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                200,
+                32,
+                hwnd,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!child.is_null());
+        TestWindow {
+            hwnd: child,
+            // SAFETY: the child belongs to this thread. Its guard restores the IME on drop.
+            old_ime: unsafe { ImmAssociateContext(child, std::ptr::null_mut()) },
+        }
     };
-    assert!(!child.is_null());
-    let child = TestWindow {
-        hwnd: child,
-        // SAFETY: the child belongs to this thread. Its guard restores the IME on drop.
-        old_ime: unsafe { ImmAssociateContext(child, std::ptr::null_mut()) },
-    };
+    let child = make_child("EDIT");
     assert!(has_input());
     // SAFETY: only direct focus to our child and check both handles before sending.
     unsafe {
@@ -455,6 +464,44 @@ fn types_text_and_editing_keys_into_the_focused_window() {
     assert!(emitter.emit_text("拒否").unwrap_err().nothing_delivered());
     assert_eq!(window_text(child.hwnd), "入力😀");
     assert_eq!(window_text(hwnd), burst);
+
+    // STATIC is not an edit control. Its thread must receive the fallback
+    // keystrokes as WM_CHAR, including both halves of each surrogate pair.
+    let other = make_child("STATIC");
+    assert!(has_input());
+    // SAFETY: both handles belong to this thread.
+    unsafe { SetFocus(other.hwnd) };
+    // SAFETY: query focus on the thread that owns both windows.
+    let check_focus = || unsafe {
+        assert_eq!(GetForegroundWindow(), hwnd);
+        assert_eq!(GetFocus(), other.hwnd);
+    };
+    let sample = "a😀𠮷日本語";
+    let expected: Vec<_> = sample.encode_utf16().collect();
+    let mut units = Vec::new();
+    check_focus();
+    emitter.emit_text(sample).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        check_focus();
+        assert!(Instant::now() < deadline, "missing fallback input");
+        if let Some(msg) = dispatch_one() {
+            if msg.hwnd == other.hwnd
+                && msg.message == windows_sys::Win32::UI::WindowsAndMessaging::WM_CHAR
+            {
+                units.push(u16::try_from(msg.wParam).unwrap());
+            }
+        } else if units.len() >= expected.len() {
+            break;
+        } else {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert_eq!(units, expected);
+    assert_eq!(window_text(child.hwnd), "入力😀");
+    assert_eq!(window_text(hwnd), burst);
+    // SAFETY: restore focus to the parent owned by this thread.
+    unsafe { SetFocus(hwnd) };
 
     assert!(has_input(), "the emitter must not move focus");
     // SAFETY: plain query.
