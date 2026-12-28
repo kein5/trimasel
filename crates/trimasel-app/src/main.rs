@@ -417,6 +417,7 @@ Usage:
   trimasel                          Connect to SteamVR and show the keyboard
   trimasel --astarot-review         Accept local text from ASTAROT for review
   trimasel --render-preview <dir>   Write PNG previews of the keyboard to <dir>
+  trimasel --version                Show the version
   trimasel --help                   Show this help
 ";
 
@@ -435,6 +436,11 @@ fn main() -> ExitCode {
                 "unexpected argument {extra}. Quote folder paths that contain spaces."
             )),
         },
+        Some("--version" | "-V") if args.len() == 1 => {
+            println!("TRIMASEL {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        Some("--version" | "-V") => Err("--version takes no arguments.".into()),
         Some("--help" | "-h") => {
             print!("{HELP}");
             Ok(())

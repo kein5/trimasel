@@ -1341,7 +1341,15 @@ mod tests {
         let english = s.services.licenses(UiLanguage::English);
         assert_eq!(japanese.len(), english.len());
         assert!(japanese.len() > 10, "{}", japanese.len());
-        assert_eq!(japanese[0].title, "TRIMASEL（MITライセンス）");
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(
+            japanese[0].title,
+            format!("TRIMASEL {version}（MITライセンス）")
+        );
+        assert_eq!(
+            english[0].title,
+            format!("TRIMASEL {version} (MIT License)")
+        );
         assert_eq!(japanese[1].title, "サードパーティ製コンポーネントの表記");
         assert!(japanese[1].body.starts_with("日本語"));
         assert_eq!(english[1].title, "Third-party notices");
