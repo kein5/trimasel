@@ -63,6 +63,8 @@ In [Mozkey 5381ecda](https://github.com/kein5/mozkey/blob/5381ecda2234b27063d72a
 
 The context test reports `pipe_open_error=true` for a warm-up attempt only if Mozkey reported `pipe_open_failed` or `pipe_open_timeout` during that conversion. A value of `false` does not establish that the scorer was ready. The test expects `暑い` before correction and `熱い` when Zenz applies the correction.
 
+After each warm-up or recovery conversion, the test looks for `mozc_zenz_scorer.exe` in its Windows job. It logs `scorer=present` if it finds the process and `scorer=absent` if it checks every member without a match. An empty list or incomplete lookup without a match gives `scorer=unknown`. The trace omits process IDs and paths. The snapshot cannot tell whether the process was running when Mozkey tried to open the pipe or whether it was ready to serve requests.
+
 The trace prints selected codes only. It omits free-form diagnostics. Read the codes by stage.
 
 - `pipe_write_timeout`, `pipe_read_header_timeout` and `pipe_read_payload_timeout` indicate a timeout after opening the pipe.
@@ -189,6 +191,8 @@ cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_cand
 [Mozkey 5381ecda](https://github.com/kein5/mozkey/blob/5381ecda2234b27063d72a2b02a5ddd1fb9fa1d1/src/session/zenz_named_pipe_client.cc#L382-L563)は、パイプが見つからないとスコアラーの起動を要求します。起動の試行は2秒に1回までです。要求と通信の期限内で50ミリ秒ごとにパイプを開き直します。最初からパイプが使用中なら別の処理で最大3回試し直します。パイプを開けなかったという情報だけではスコアラーを使えなかった原因は分かりません。
 
 文脈試験の準備中は、変換ごとにパイプの接続結果を表示します。Mozkeyが`pipe_open_failed`か`pipe_open_timeout`を返したときだけ`pipe_open_error=true`になります。`false`でもスコアラーの準備が済んだとは限りません。補正前に「暑い」が確定し、Zenzの補正が働くと「熱い」が確定することを確認します。
+
+準備中と復帰試験では、変換の直後に試験用のWindowsジョブ内で`mozc_zenz_scorer.exe`を探します。見つかれば`scorer=present`、全プロセスを調べても見つからなければ`scorer=absent`と表示します。一覧が空の場合や、一部を照会できずに見つからなかった場合は`scorer=unknown`です。プロセスIDとパスは記録しません。変換後の状態だけでは、パイプの接続を試みた時点でプロセスが動いていたか、要求を受け付けられたかは分かりません。
 
 試験では決められた診断コードだけを表示し、自由記述の診断文は省きます。どの段階で何が起きたかを次のように読み取れます。
 
