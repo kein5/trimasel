@@ -33,8 +33,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DestroyWindow, DispatchMessageW, ES_AUTOVSCROLL, ES_MULTILINE,
     GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, MSG, PM_REMOVE, PeekMessageW,
-    SW_SHOW, SendMessageW, SetForegroundWindow, ShowWindow, TranslateMessage, WS_OVERLAPPEDWINDOW,
-    WS_VISIBLE,
+    SW_SHOW, SendMessageW, SetForegroundWindow, ShowWindow, TranslateMessage, WS_CHILD,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 /// One action and the full window text expected after it.
@@ -409,6 +409,52 @@ fn types_text_and_editing_keys_into_the_focused_window() {
     assert!(err.nothing_delivered());
     assert_eq!(window_text(window.hwnd), burst);
     assert_eq!(selection(window.hwnd), before);
+
+    // Keep the same foreground window while the focused EDIT changes.
+    // SAFETY: the parent belongs to this thread and outlives the child.
+    // Both strings are terminated and the system EDIT needs no instance.
+    let child = unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            empty.as_ptr(),
+            WS_CHILD | WS_VISIBLE,
+            0,
+            0,
+            200,
+            32,
+            hwnd,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    assert!(!child.is_null());
+    let child = TestWindow {
+        hwnd: child,
+        // SAFETY: the child belongs to this thread. Its guard restores the IME on drop.
+        old_ime: unsafe { ImmAssociateContext(child, std::ptr::null_mut()) },
+    };
+    assert!(has_input());
+    // SAFETY: only direct focus to our child and check both handles before sending.
+    unsafe {
+        SetFocus(child.hwnd);
+        assert_eq!(GetForegroundWindow(), hwnd);
+        assert_eq!(GetFocus(), child.hwnd);
+    }
+    emitter.emit_text("入力😀").unwrap();
+    assert_eq!(window_text(child.hwnd), "入力😀");
+    assert_eq!(window_text(hwnd), burst);
+    // SAFETY: restore focus within the same foreground window.
+    unsafe {
+        assert_eq!(GetForegroundWindow(), hwnd);
+        assert_eq!(GetFocus(), child.hwnd);
+        SetFocus(hwnd);
+    }
+    assert!(has_input());
+    assert!(emitter.emit_text("拒否").unwrap_err().nothing_delivered());
+    assert_eq!(window_text(child.hwnd), "入力😀");
+    assert_eq!(window_text(hwnd), burst);
 
     assert!(has_input(), "the emitter must not move focus");
     // SAFETY: plain query.
