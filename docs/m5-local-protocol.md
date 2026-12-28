@@ -258,6 +258,15 @@ For comparison, run each of the following scripts once with a fresh profile, `--
 
 Both committed `暑い` with `zenz_applied=false`. Waiting after opening the field did not prevent the miss in this sample. The comparison does not establish whether clearing the composition caused the correction.
 
+To keep both waits and the host lifetime the same, use the tools from `878a1eb` with `--zenz --once`. Start a new host with a fresh profile for each of four runs. Use the tea context each time. The field has no pending text and the composition is empty before `atsui`.
+
+| Runs | Host script (`--type`) | Commit on both runs |
+|---|---|---|
+| 1 and 4 | `{wait:8000}atsui{wait:8000}{enter}` | 暑い |
+| 2 and 3 | `{wait:8000}{clear}atsui{wait:8000}{enter}` | 暑い |
+
+Only runs 2 and 3 logged an empty composition before the first key. All four runs ended with `async_pending=false` and `zenz_applied=false` immediately before the commit. The same clear script produced `熱い` in the two-connection test above. Clearing an empty composition did not reliably prevent the first miss.
+
 ## 7. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
 
 Release dates come from crates.io; licenses come from the `license` field and the license files in each published package.
@@ -538,6 +547,15 @@ trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cu
 - `{wait:15000}atsui{wait:8000}{enter}`
 
 どちらも`zenz_applied=false`のまま「暑い」が確定しました。この試験では欄を開いてから待っても初回の誤変換は防げませんでした。消去操作が補正の原因だったかは、この比較だけでは分かりません。
+
+待ち時間とホストの終了条件を揃えるため、`878a1eb`のツールで`--zenz --once`を指定します。4回とも新しいプロファイルでホストを起動し、お茶の文を使います。再送待ちの文はなく、`atsui`を打つ前の変換欄は空です。
+
+| 試行順 | ホストの入力指定（`--type`） | 2回とも確定した文字列 |
+|---|---|---|
+| 1回目と4回目 | `{wait:8000}atsui{wait:8000}{enter}` | 暑い |
+| 2回目と3回目 | `{wait:8000}{clear}atsui{wait:8000}{enter}` | 暑い |
+
+最初のキー入力前にホストが空の変換状態を記録したのは2回目と3回目だけでした。全4回とも確定直前は`async_pending=false`、`zenz_applied=false`でした。上記の2回接続する試験では同じ消去操作を含むキー列で「熱い」が確定しました。空の変換欄を消去しても初回の誤変換を確実には防げません。
 
 ## 7. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
 
