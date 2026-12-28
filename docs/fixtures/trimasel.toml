@@ -1,0 +1,12 @@
+name="TRIMASEL"
+[app]
+process="trimasel.exe"
+[overlays]
+"trimasel.keyboard"="keyboard"
+"trimasel.launcher"="launcher"
+"trimasel.pointer.left"="left pointer"
+"trimasel.pointer.right"="right pointer"
+"trimasel.beam.left"="left beam"
+"trimasel.beam.right"="right beam"
+[laser]
+pitch_up_deg=0.0
