@@ -49,7 +49,7 @@ This package does not contain:
 - If events remain unsent after any key-up retry, `emit_*` returns `EmitError::Blocked { inserted, total, delivered_bytes, os_code }`. `inserted == 0` (`EmitError::nothing_delivered`) means the focused window received nothing.
 - `delivered_bytes` is the length of the start of the text whose events were all inserted (0 for a control key), so the keyboard can keep the rest instead of losing it.
 - If insertion stops after a key-down, the emitter retries just its key-up once. An accepted release counts toward `inserted`. If it completes the input, delivery succeeds. Otherwise only complete characters count toward `delivered_bytes`, including both UTF-16 units of a supplementary character.
-- `os_code` is `GetLastError` after the short count. Microsoft Learn states that `SendInput` fails when UIPI blocks it, but that neither the return value nor `GetLastError` identifies UIPI as the cause. How Windows reports a window that runs as administrator is not verified yet; the compatibility matrix records it (Section 6).
+- `os_code` is `GetLastError` after the short count. Microsoft Learn states that `SendInput` fails when UIPI blocks it, but that neither the return value nor `GetLastError` identifies UIPI as the cause. Section 6 compares desktop delivery at two integrity levels.
 - The overlay shows a notice for a `Blocked` result since 2026-12-09 (design Section 3.9). `EmitterSink` keeps the text after `delivered_bytes`, and the notice offers to send it again or to drop it. A blocked control key is not kept: the notice says the key was not sent, and the user presses it again. Not verified on Windows: the notice has run only against a scripted `TextEmitter`, because a Windows PC with SteamVR was not available.
 - If one hand resends part of the text while the other holds a notice button, the keyboard cancels the held action. Review the remaining text and press again.
 
@@ -96,6 +96,17 @@ For the two browser rows, open the same [local input check](fixtures/generic-inp
 | A window running as administrator (UIPI) | | | | | | Not verified |
 
 The full SteamVR matrix remains unverified. If a major target, such as VRChat, drops `KEYEVENTF_UNICODE` input, record it here so D7 (no clipboard fallback) can be revisited.
+
+### Administrator window desktop check (2026-12-28)
+
+On Windows 11 build 26320.9877, the Generic mode emitter at `3241028` ran at medium integrity. A separate process created a writable Win32 EDIT containing `seed` with the caret at offset 4. The probe checked the foreground window, process and focused control before sending `abc日本語😀𠮷` and again before pressing Home. The receiver read its own text and selection after processing messages. Each condition ran once.
+
+| Receiver integrity | Text result | Home result | Final text | Caret |
+|---|---|---|---|---|
+| Medium | Accepted | Accepted | `seedabc日本語😀𠮷` | 0 |
+| High | Blocked, OS error 5, zero bytes delivered | Accepted by SendInput | `seed` | 4 |
+
+The foreground window and clipboard sequence number stayed unchanged. An accepted key did not guarantee a caret move. An error code alone cannot establish why delivery failed. The keyboard layout was Japanese (0411). The probe did not record IME state or run through SteamVR, so the matrix row remains open.
 
 ### Browser desktop check (2026-12-28)
 
@@ -185,7 +196,7 @@ No new crate. The existing `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apa
 - 必要な再試行の後も未送出のイベントが残る場合、`emit_*` は `EmitError::Blocked { inserted, total, delivered_bytes, os_code }` を返します。`inserted == 0`（`EmitError::nothing_delivered`）は、フォーカス中のウィンドウに何も届かなかったことを表します。
 - `delivered_bytes` は、イベントがすべて挿入された先頭部分の長さ（バイト数。制御キーでは 0）です。キーボードは残りを捨てずに保持できます。
 - 押下直後に送出が止まると、対応する解放だけを一度再送します。受理された解放は `inserted` に加えます。これで全件がそろえば送出成功です。未送出分がある場合は、全イベントがそろった文字だけを `delivered_bytes` に含めます。補助平面の文字は UTF-16 の2単位がそろう必要があります。
-- `os_code` は件数が足りなかった直後の `GetLastError` です。Microsoft Learn には、UIPI に遮断されると `SendInput` は失敗するが、戻り値でも `GetLastError` でも原因が UIPI だとは分からない、とあります。管理者として動くウィンドウに対して Windows が実際にどう報告するかは未検証で、互換性検証表（6節）で記録します。
+- `os_code` は件数が足りなかった直後の `GetLastError` です。Microsoft Learn には、UIPI に遮断されると `SendInput` は失敗するが、戻り値でも `GetLastError` でも原因が UIPI だとは分からない、とあります。6節では受信側の権限を変えて結果を比較しています。
 - 2026-12-09 以降、オーバーレイは `Blocked` のときに通知を表示します（設計書 3.9節）。`EmitterSink` が `delivered_bytes` より後ろの文字を保持し、通知で送り直すか捨てるかを選べます。遮断された制御キーは保持しません。通知はキーを送れなかったことを伝え、利用者がもう一度押します。Windows では未検証です。SteamVR が動く Windows の PC がなかったため、通知は台本どおりに動く `TextEmitter` でしか動かしていません。
 - 片手で通知のボタンを押している間に、もう一方の手で再送して一部の文字が届くと、押していた操作は取り消されます。残りの文字を確認してから押し直してください。
 
@@ -234,6 +245,17 @@ SteamVR が動く Windows の PC で記入します。Windows のビルド、Ste
 | 管理者として動くウィンドウ（UIPI） | | | | | | 未検証 |
 
 SteamVR を通した表の検証は全行とも未完了です。VRChat などの主要な送り先が `KEYEVENTF_UNICODE` の入力を受け付けない場合は、D7（クリップボードを使う代替手段を持たない）を見直す材料として、この表に記録します。
+
+### 管理者権限のウィンドウを使ったデスクトップ試験（2026-12-28）
+
+Windows 11 ビルド26320.9877で、`3241028`の汎用モードの送出処理を通常権限で実行しました。別のプロセスで書き込み可能な標準編集欄を作り、本文を`seed`、カーソル位置を末尾の4に設定しました。`abc日本語😀𠮷`を送る前とHomeを押す前に、前面のウィンドウとプロセス、フォーカス先を照合しました。受信側でメッセージを処理した後に本文と選択範囲を読み戻しました。各条件で1回ずつ試しました。
+
+| 受信側の権限 | 文字の送信結果 | Homeの送信結果 | 最終的な本文 | カーソル位置 |
+|---|---|---|---|---|
+| 通常 | 受理 | 受理 | `seedabc日本語😀𠮷` | 0 |
+| 管理者 | 拒否、OSエラー5、送信済み0バイト | SendInputが受理 | `seed` | 4 |
+
+前面のウィンドウとクリップボードのシーケンス番号は変わりませんでした。キーを受理してもカーソルが動くとは限りません。エラーコードだけで失敗の原因は特定できません。キーボードは日本語配列（0411）です。IMEの状態は記録しておらず、SteamVRを介していないため、互換性検証表の判定は保留しています。
 
 ### デスクトップでのブラウザー試験（2026-12-28）
 
