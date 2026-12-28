@@ -161,7 +161,21 @@ If the field changes, a query fails or the caret stays put, the next input is wi
 
 On Windows 11 build 26320.9877, the release build produced the expected text in 20 consecutive trials per key in both packaged Notepad 11.2609.11.0 and a standard multiline EDIT. Each trial sent `ab`, the key and `X` without pauses between calls. The EDIT test runs the sender on a worker thread while the window processes input. Left in an empty EDIT withheld `X` as expected.
 
-A separate SteamVR test with two virtual controllers stopped before sending any keys because the test EDIT did not have foreground focus. The frequency of this problem through SteamVR remains unmeasured.
+A separate SteamVR test with two virtual controllers stopped before sending any keys because the test EDIT did not have foreground focus.
+
+### Editing keys through SteamVR (2026-12-28)
+
+On Windows 11 build 26320.9877, all 15 trials in packaged Notepad 11.2609.11.0 (RichEditD2DPT) matched the expected text. The test used a release build of `0793361` with direct ASCII input, a virtual headset and two virtual controllers. Two setup attempts stopped before input because the foreground process or document did not match. Neither counts as a trial.
+
+For each trial, the harness set the document to `ab` with the caret at the end. It checked the controller rays against the overlay, pressed the editing key with the left trigger, then pressed `x` with the right trigger. It held each trigger for 100 ms and read the document 450 ms after the second release. The test normalized line endings to LF.
+
+| Left trigger | Expected text | Matches |
+|---|---|---|
+| Enter | `ab`, line break, `x` | 5/5 |
+| Left arrow | `axb` | 5/5 |
+| Backspace | `ax` | 5/5 |
+
+These results cover the scripted trigger sequence. They do not measure the error rate during manual typing or the back-to-back emitter calls tested above.
 
 ## 7. Dependencies
 
@@ -334,7 +348,21 @@ Windows 11 ビルド26320.9877のメモ帳11.2609.11.0（RichEditD2DPT）では�
 
 Windows 11 ビルド26320.9877でリリース設定のビルドを使いました。パッケージ版メモ帳11.2609.11.0と標準の複数行EDITの両方で、キーごとに20回連続で期待した本文と一致しました。各回とも`ab`、編集キー、`X`の呼び出しの間に待ち時間を入れていません。EDITの試験ではウィンドウが入力を処理する間に、別スレッドから送信します。空のEDITで左矢印を押した場合は、想定どおり`X`を送りませんでした。
 
-SteamVRと仮想コントローラー2本を使った別の試験では、試験用EDITが前面にないためキーを送る前に止めました。SteamVR経由の発生頻度は未測定です。
+SteamVRと仮想コントローラー2本を使った別の試験では、試験用EDITが前面にないためキーを送る前に止めました。
+
+### SteamVR経由の編集キー（2026-12-28）
+
+Windows 11 ビルド26320.9877のパッケージ版メモ帳11.2609.11.0（RichEditD2DPT）で、15回すべての本文が期待どおりでした。`0793361`をリリース設定でビルドし、英字を直接入力する状態で仮想ヘッドセットと仮想コントローラー2本を使いました。準備中に前面のプロセスまたは文書が一致せず、入力前に止めた2回は集計に含めていません。
+
+試験側で毎回、本文を`ab`にしてカーソルを末尾に置きました。左右のレーザーが狙ったキーに当たることを確認し、左のトリガーで編集キーを押してから右のトリガーで`x`を押しました。それぞれ100ミリ秒押し、右を離した450ミリ秒後に本文を読み戻しました。改行はLFに揃えました。
+
+| 左のトリガー | 期待した本文 | 一致した回数 |
+|---|---|---|
+| Enter | `ab`、改行、`x` | 5/5 |
+| 左矢印 | `axb` | 5/5 |
+| Backspace | `ax` | 5/5 |
+
+この結果は自動操作での値です。装着して手で入力した場合の発生頻度は未測定です。上記の送信処理を間隔なしで呼び出す試験とは操作の間隔が異なります。
 
 ## 7. 依存
 
