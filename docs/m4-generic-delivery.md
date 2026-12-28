@@ -76,9 +76,12 @@ The live test injects real keyboard input. Cargo reports it as ignored by defaul
 ```bat
 set TRIMASEL_TEST_SENDINPUT=1
 cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
+cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 ```
 
 It creates a multi-line edit window without a Windows IME context, types ASCII, kana, kanji, 😀, and 𠮷, presses every `ControlKey`, and checks the text and caret position after each step. The selection must be empty at the expected UTF-16 offset, even when an arrow key leaves the text unchanged. The test checks that the edit window is in the foreground and has keyboard focus before each action and while waiting for its result. If it detects a loss of either, it stops before the next action. Before each action it also stops if Windows returns an IME context for the edit window. Leave the keyboard and mouse alone because focus can change between a check and delivery.
+
+A separate test, `appends_each_recovery_commit_once`, replays one sequence from the [Zenz recovery test](m1-conversion-core.md). It appends `暑い` five times and then `熱い` once to `文😀𠮷`. After each separate call it checks the full text and the collapsed selection at the UTF-16 end offset before pumping messages. Run the two test binaries separately so each can acquire foreground focus. Only the editing-key test checks the clipboard sequence number. This fixed sequence tests delivery only. It does not start Zenz or assume a fixed number of attempts before recovery.
 
 ## 6. Compatibility matrix
 
@@ -261,9 +264,12 @@ Windows では `cargo test --workspace` で次の単体試験も動きます。�
 ```bat
 set TRIMASEL_TEST_SENDINPUT=1
 cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
+cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 ```
 
 試験は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとに文字列とカーソル位置を確かめます。矢印キーで文字列が変わらないときも、UTF-16 で数えた位置が期待どおりで選択範囲が空かを確認します。各操作の直前と結果を待つ間に、試験用の入力欄が前面にあり、キーボードフォーカスを持つことを確認します。どちらかが外れたことを検出すると、次の操作に進まず試験を中止します。また、各操作の直前に試験用の入力欄から IME コンテキストを取得できた場合も中止します。確認から入力が届くまでの間にもフォーカスは変わり得るため、試験中はキーボードやマウスを操作しないでください。
+
+別の試験`appends_each_recovery_commit_once`で[Zenzの復帰試験](m1-conversion-core.md)の一例を再現します。入力欄の「文😀𠮷」に「暑い」を5回、続けて「熱い」を1回、1語ずつ書き足します。送るたびにメッセージを処理する前に全文を読み戻し、選択範囲がなくカーソルがUTF-16で数えた末尾にあることを確認します。各試験が前面でフォーカスを取得できるように、2つの実行ファイルは別々に起動してください。クリップボードの変更番号は編集キーの試験だけで確認します。送出だけを調べるため、Zenzは起動しません。実際に補正が復帰するまでの回数は一定ではありません。
 
 ## 6. 互換性検証表
 

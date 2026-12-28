@@ -29,7 +29,7 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_Controls",
 ] }
 
-# Only for the opt-in live test in tests/send_input_live.rs.
+# For the opt-in Windows EDIT tests.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_System_DataExchange",
