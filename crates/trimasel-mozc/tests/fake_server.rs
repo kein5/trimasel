@@ -437,6 +437,61 @@ fn new_output_cancels_a_deferred_callback() {
 }
 
 #[test]
+fn retyping_the_same_reading_only_polls_the_new_zenz_generation() {
+    let (mut engine, transport, s) = session("zenz-retype");
+    let correction = |generation| commands::SessionCommand {
+        r#type: Command::ApplyZenzLiveCorrection as i32,
+        live_conversion_generation: Some(generation),
+        live_conversion_key: Some("あ".into()),
+        ..Default::default()
+    };
+    let pending = |generation| Output {
+        callback: Some(output::Callback {
+            session_command: Some(correction(generation)),
+            delay_millisec: Some(0),
+        }),
+        zenz_live_correction_pending: Some(true),
+        ..Default::default()
+    };
+
+    // Start the first correction. Its follow-up poll is already due at revert.
+    transport.reply(pending(7));
+    engine.send_key(s, 'a'.into()).unwrap();
+    transport.take();
+    transport.reply(pending(7));
+    assert!(engine.poll_async(s).unwrap().unwrap().async_pending);
+    let start = transport.take();
+    assert_eq!(start.len(), 1);
+    assert_eq!(start[0].command, Some(correction(7)));
+    assert_eq!(engine.next_async_delay(s), Some(Duration::ZERO));
+
+    assert!(
+        !engine
+            .send_action(s, EngineAction::Revert)
+            .unwrap()
+            .async_pending
+    );
+    assert!(engine.poll_async(s).unwrap().is_none());
+    let revert = transport.take();
+    assert_eq!(revert.len(), 1);
+    assert_eq!(
+        revert[0].command.as_ref().unwrap().r#type(),
+        Command::Revert
+    );
+
+    transport.reply(pending(9));
+    assert!(engine.send_key(s, 'a'.into()).unwrap().async_pending);
+    assert!(!engine.poll_async(s).unwrap().unwrap().async_pending);
+    assert!(engine.poll_async(s).unwrap().is_none());
+    let requests = transport.take();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].r#type(), CommandType::SendKey);
+    assert_eq!(requests[1].r#type(), CommandType::SendCommand);
+    assert_eq!(requests[1].id, Some(91));
+    assert_eq!(requests[1].command, Some(correction(9)));
+}
+
+#[test]
 fn rejected_ime_setup_releases_the_server_session() {
     let (mut engine, transport) = backend("rejected-ime");
     engine.start().unwrap();
