@@ -45,12 +45,14 @@ cargo test -p trimasel-mozc --tests -- --ignored --test-threads=1 --skip mozkey_
 
 rem Zenz context check
 set TRIMASEL_TEST_GGUF=<model file>
-cargo test -p trimasel-mozc --test conversion -- --ignored --exact mozkey_zenz_uses_preceding_text
+cargo test -p trimasel-mozc --test conversion -- --ignored --exact mozkey_zenz_uses_preceding_text --nocapture
 
 rem optional, for the D14 switch test:
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<upstream bundle folder>
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
 ```
+
+During the context check, `pipe_open_failed` means Mozkey could not open the scorer pipe. `pipe_open_timeout` means the open attempt timed out. `same_as_mozc` means the scorer returned the same text as Mozc. The test prints only these three reason codes, so a missing line does not confirm success. Check the committed words after warm-up.
 
 Use a clean copy of `kein5/mozkey` at `5381ecda`. Apply the tokenizer and dual_liveness patches in its `src/zenz_runtime/llama_runtime.lock.json` to llama.cpp `620d222`. Run from the TRIMASEL root in an x64 MSVC shell with fresh output directories. The preparation step sets the server's `static_crt` flag because its Bazel transition otherwise cancels the global feature. The CMake cache selects /MT and disables UI assets and TLS. Cargo selects the static CRT for x64 MSVC.
 
@@ -154,12 +156,14 @@ cargo test -p trimasel-mozc --tests -- --ignored --test-threads=1 --skip mozkey_
 
 rem Zenz の文脈試験
 set TRIMASEL_TEST_GGUF=<モデルファイル>
-cargo test -p trimasel-mozc --test conversion -- --ignored --exact mozkey_zenz_uses_preceding_text
+cargo test -p trimasel-mozc --test conversion -- --ignored --exact mozkey_zenz_uses_preceding_text --nocapture
 
 rem D14 の切り替え試験を行う場合:
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<上流版バンドルのフォルダー>
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
 ```
+
+文脈の試験で`pipe_open_failed`が出た場合、Mozkeyはスコアラーのパイプを開けませんでした。`pipe_open_timeout`は開く処理が時間切れになったことを示します。`same_as_mozc`ならスコアラーが返した文字列はMozcの結果と同じです。試験が表示する理由はこの3種類だけなので、表示がなくても成功とは限りません。準備後に確定した語を確認してください。
 
 `kein5/mozkey` の `5381ecda` の未変更のコピーを使います。`src/zenz_runtime/llama_runtime.lock.json` の tokenizer と dual_liveness のパッチを llama.cpp `620d222` に適用します。x64 MSVC のシェルで TRIMASEL のルートから実行し、新しい出力先を使います。サーバーの Bazel 設定が全体の静的リンク指定を取り消すため、準備時に `static_crt` も有効にします。CMake の初期設定で /MT を選び、UI 資産と TLS を無効にします。Cargo も x64 MSVC で CRT を静的リンクします。
 
