@@ -190,6 +190,24 @@ The test `accept_recovers_when_windows_refuses_a_spare_pipe` limited a single te
 
 In a separate two-process test, the headless host received `前の文。` as context. After the client acknowledged the commit and closed the keyboard, the field contained `前の文。HELLO`. This test used the echo engine and the test client.
 
+### Mozkey through the Windows host
+
+In an interactive Windows session, run the host and client in separate terminals. Use the same private pipe name for both. Point the host at the folder containing the Mozc launcher and use a fresh profile for each run. Repeat with `--refuse` on the client.
+
+```text
+trimasel-protocol-host --endpoint <pipe> --engine mozkey --bundle <bundle> --profile <profile> --type "nihongo{space}{enter}" --once
+trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cursor 4 --close-after 1 --timeout 12
+```
+
+Check that `welcome.engine_status` is `ready`. When started directly over SSH, the host reported `degraded` and committed ASCII one character at a time. The cause is unknown.
+
+With the tools from `4f90c24` and the test bundle from `fdd4370`, both interactive runs received `前の文。` as context. The preedit changed from `にほんご` to `日本語`. Each session produced one insert commit for `日本語` and a matching acknowledgement.
+
+| Client response | Field after acknowledgement | Cursor | `has_draft` on close |
+|---|---|---|---|
+| Accept | 前の文。日本語後ろ | 7 | false |
+| Refuse | 前の文。後ろ | 4 | true |
+
 ## 7. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
 
 Release dates come from crates.io; licenses come from the `license` field and the license files in each published package.
@@ -210,7 +228,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 - **Entra ID.** Repeat the pipe checks in Section 6 under an Entra ID account whose SID starts with `S-1-12-1-`. The native run covered a local account only.
 - **Resource exhaustion.** The per-pipe limit test does not cover system-wide memory or handle exhaustion.
 - **ASTAROT thin receiver.** No end-to-end check with ASTAROT's receiver has been run, and no versions can be recorded yet. It needs ASTAROT's receiver built against Section 3 of this document. Since 2026-12-09 `trimasel.exe` starts `ServerRuntime` and drives the keyboard overlay from its events (design Section 4.1); that path is checked on Linux with `ProtocolClient` over a Unix socket and is not verified on Windows or with ASTAROT. The headless host remains for tests without VR.
-- **Mozkey through the host.** `--engine mozkey` has not been run; the M1 bundle tests cover the context path into Mozc (`set_context`).
+- **Zenz through the host.** The Mozkey sessions in Section 6 ran without `--zenz`.
 
 ---
 
@@ -408,6 +426,24 @@ cargo test --offline --locked -p trimasel-platform -p trimasel-protocol -p trima
 
 別の2プロセス試験では、画面のないホストが「前の文。」を文脈として受け取りました。クライアントが確定に応答してキーボードを閉じた後、欄の本文は「前の文。HELLO」でした。変換にはechoエンジンを使い、接続にはテストクライアントを使いました。
 
+### Windowsのホスト経由でのMozkeyの確認
+
+Windowsの対話セッションで端末を2つ開き、ホストとクライアントに同じ試験専用のパイプ名を指定します。ホストにはMozcのランチャーがあるフォルダーと、試験ごとに用意した新しいプロファイルを指定してください。2回目はクライアントに`--refuse`を追加します。
+
+```text
+trimasel-protocol-host --endpoint <pipe> --engine mozkey --bundle <bundle> --profile <profile> --type "nihongo{space}{enter}" --once
+trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cursor 4 --close-after 1 --timeout 12
+```
+
+`welcome.engine_status`が`ready`であることを確認してください。SSHから直接起動したときは`degraded`となり、英字が1文字ずつ確定しました。原因は未特定です。
+
+`4f90c24`のツールと`fdd4370`の試験用バンドルを使いました。対話セッションでは2回ともホストに文脈として「前の文。」が届き、変換中の表示が「にほんご」から「日本語」に変わりました。どちらも「日本語」の挿入要求は1回で、応答の確定IDも一致しました。
+
+| クライアントの応答 | 応答後の本文 | カーソル位置 | 終了時の`has_draft` |
+|---|---|---|---|
+| 受け入れ | 前の文。日本語後ろ | 7 | false |
+| 拒否 | 前の文。後ろ | 4 | true |
+
 ## 7. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
 
 公開日は crates.io、ライセンスは各パッケージの `license` 項目と同梱のライセンスファイルで確認しました。
@@ -428,4 +464,4 @@ cargo test --offline --locked -p trimasel-platform -p trimasel-protocol -p trima
 - **Entra ID。** 実機で確認したのはローカルアカウントだけです。SIDが`S-1-12-1-`で始まるEntra IDアカウントで6章のパイプ試験を再実行してください。
 - **資源不足。** パイプの本数を制限した試験では、システム全体のメモリやハンドルが不足した場合の復帰は未検証です。
 - **ASTAROT の薄い受信側。** ASTAROT の受信側との結合試験はまだ行っておらず、記録できる版もありません。この文書の3章に沿って作った ASTAROT 側の受信部が必要です。2026-12-09 以降、`trimasel.exe` は `ServerRuntime` を起動し、そのイベントでキーボードオーバーレイを動かします（設計書 4.1節）。この経路は Linux で `ProtocolClient` と Unix ソケットを使って確認しましたが、Windows と ASTAROT では未検証です。画面なしのホストは、VR を使わない試験のために残しています。
-- **ホスト経由の Mozkey。** `--engine mozkey` はまだ動かしていません。Mozc への文脈の受け渡し（`set_context`）は M1 のバンドル試験で確認しています。
+- **ホスト経由のZenz。** 第6節のMozkeyの試験では`--zenz`を指定していません。
