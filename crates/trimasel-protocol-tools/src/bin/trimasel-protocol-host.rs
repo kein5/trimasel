@@ -118,8 +118,10 @@ fn run() -> Result<(), String> {
                     })
                     .unwrap_or_default();
                 println!(
-                    "composition {:?} candidates [{candidates}]",
-                    state.preedit.text()
+                    "composition {:?} candidates [{candidates}] async_pending={} zenz_applied={}",
+                    state.preedit.text(),
+                    state.async_pending,
+                    state.zenz_applied
                 );
             }
             HostEvent::Committed {

@@ -171,6 +171,13 @@ fn test_client_runs_a_full_session_against_the_headless_host() {
     assert!(status.success());
     let host_out: Vec<String> = host_lines.try_iter().collect();
     assert!(
+        host_out.iter().any(|line| {
+            line.starts_with(r#"composition "hello" "#)
+                && line.ends_with("async_pending=false zenz_applied=false")
+        }),
+        "{host_out:?}"
+    );
+    assert!(
         host_out
             .iter()
             .any(|l| l.starts_with("opened ") && l.contains(r#"preceding="前の文。""#)),
