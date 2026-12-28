@@ -208,6 +208,21 @@ With the tools from `4f90c24` and the test bundle from `fdd4370`, both interacti
 | Accept | 前の文。日本語後ろ | 7 | false |
 | Refuse | 前の文。後ろ | 4 | true |
 
+### Context and Zenz on Windows
+
+Use the interactive setup above with the tools from `c50d133` and the same test bundle. Place the verified Zenz v3.2 small Q5_K_M model in the test bundle's `models` directory. Replace the host script with `--type "atsui{wait:8000}{enter}"`. The pause allows asynchronous updates before Enter. The script never presses Space.
+
+Use the following client arguments in place of the sample text and cursor. Accept one commit per connection.
+
+| Client arguments | Fresh host without `--zenz` | Fresh host with `--zenz` |
+|---|---|---|
+| `--text "淹れたてのお茶が" --cursor 8` | あつい | 暑い |
+| `--text "今日は気温が高くて" --cursor 9` | あつい | 暑い |
+
+For a second pass, start a fresh host with `--zenz` and omit `--once`. Use a new client for each connection. Try the tea example twice, then the weather example, then tea again. The commits were `暑い`, `熱い`, `暑い`, and `熱い`. On the second and fourth connections, the client received a preedit change from `暑い` to `熱い` before the commit. The scorer and llama-server processes were present after each connection.
+
+Across all eight connections the host received the expected context and each client acknowledged exactly one insertion. The first tea conversion missed the expected `熱い` even though the host reported `ready`. This status alone cannot confirm a correction. The test did not establish the cause of the first result.
+
 ## 7. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
 
 Release dates come from crates.io; licenses come from the `license` field and the license files in each published package.
@@ -228,7 +243,6 @@ Release dates come from crates.io; licenses come from the `license` field and th
 - **Entra ID.** Repeat the pipe checks in Section 6 under an Entra ID account whose SID starts with `S-1-12-1-`. The native run covered a local account only.
 - **Resource exhaustion.** The per-pipe limit test does not cover system-wide memory or handle exhaustion.
 - **ASTAROT thin receiver.** No end-to-end check with ASTAROT's receiver has been run, and no versions can be recorded yet. It needs ASTAROT's receiver built against Section 3 of this document. Since 2026-12-09 `trimasel.exe` starts `ServerRuntime` and drives the keyboard overlay from its events (design Section 4.1); that path is checked on Linux with `ProtocolClient` over a Unix socket and is not verified on Windows or with ASTAROT. The headless host remains for tests without VR.
-- **Zenz through the host.** The Mozkey sessions in Section 6 ran without `--zenz`.
 
 ---
 
@@ -444,6 +458,21 @@ trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cu
 | 受け入れ | 前の文。日本語後ろ | 7 | false |
 | 拒否 | 前の文。後ろ | 4 | true |
 
+### Windowsでの文脈とZenzの確認
+
+上記と同じ試験用バンドルと`c50d133`のツールを使い、Windowsの対話セッションで試します。照合済みのZenz v3.2 small Q5_K_Mモデルを試験用バンドルの`models`フォルダーに置きます。ホストの入力指定は`--type "atsui{wait:8000}{enter}"`に変更してください。スペースは押さず、非同期の更新を待ってからEnterを押します。
+
+クライアントの本文とカーソル位置を次の表のとおりに変更し、接続ごとに1回だけ確定を受け入れます。
+
+| クライアントの引数 | 起動直後（`--zenz`なし） | 起動直後（`--zenz`あり） |
+|---|---|---|
+| `--text "淹れたてのお茶が" --cursor 8` | あつい | 暑い |
+| `--text "今日は気温が高くて" --cursor 9` | あつい | 暑い |
+
+次に、新しいホストに`--zenz`を指定し、`--once`を外して起動します。お茶、お茶、気温、お茶の順にクライアントを毎回つなぎ直すと、「暑い」「熱い」「暑い」「熱い」の順で確定しました。2回目と4回目は確定前にクライアントの変換中の表示が「暑い」から「熱い」に変わりました。各接続の終了後にスコアラーとllama-serverのプロセスを確認しました。
+
+全8接続で指定した文脈がホストに届き、各クライアントが1回ずつ挿入に応答しました。初回のお茶はホストが`ready`を返しても「熱い」になりませんでした。この状態だけでは補正の有無を判定できません。初回の結果が異なる原因は未特定です。
+
 ## 7. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
 
 公開日は crates.io、ライセンスは各パッケージの `license` 項目と同梱のライセンスファイルで確認しました。
@@ -464,4 +493,3 @@ trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cu
 - **Entra ID。** 実機で確認したのはローカルアカウントだけです。SIDが`S-1-12-1-`で始まるEntra IDアカウントで6章のパイプ試験を再実行してください。
 - **資源不足。** パイプの本数を制限した試験では、システム全体のメモリやハンドルが不足した場合の復帰は未検証です。
 - **ASTAROT の薄い受信側。** ASTAROT の受信側との結合試験はまだ行っておらず、記録できる版もありません。この文書の3章に沿って作った ASTAROT 側の受信部が必要です。2026-12-09 以降、`trimasel.exe` は `ServerRuntime` を起動し、そのイベントでキーボードオーバーレイを動かします（設計書 4.1節）。この経路は Linux で `ProtocolClient` と Unix ソケットを使って確認しましたが、Windows と ASTAROT では未検証です。画面なしのホストは、VR を使わない試験のために残しています。
-- **ホスト経由のZenz。** 第6節のMozkeyの試験では`--zenz`を指定していません。
