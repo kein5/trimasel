@@ -174,6 +174,54 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_edit_target_cannot_receive_a_commit() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetWindowTextW, WS_POPUP,
+        };
+        use windows_sys::core::w;
+
+        // A hidden writable EDIT models the old focus without moving focus
+        // or injecting input into the interactive desktop.
+        // SAFETY: both literals are NUL-terminated. The system EDIT class
+        // needs no parent, menu, instance or creation data.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                w!("EDIT"),
+                w!("old"),
+                WS_POPUP,
+                0,
+                0,
+                120,
+                30,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        let result = replace_selection(hwnd, "新😀");
+        let mut buf = [0u16; 16];
+        // SAFETY: this thread owns the live EDIT. The buffer holds the
+        // requested number of units and the window is unused after destruction.
+        let len = unsafe {
+            let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            assert_ne!(DestroyWindow(hwnd), 0);
+            n as usize
+        };
+        assert_eq!(String::from_utf16(&buf[..len]).unwrap(), "old");
+        assert!(matches!(
+            result,
+            Err(EmitError::Blocked {
+                inserted: 0,
+                delivered_bytes: 0,
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn flags_match_windows_sys() {
         assert_eq!(KEYEVENTF_EXTENDEDKEY, km::KEYEVENTF_EXTENDEDKEY);
         assert_eq!(KEYEVENTF_KEYUP, km::KEYEVENTF_KEYUP);
