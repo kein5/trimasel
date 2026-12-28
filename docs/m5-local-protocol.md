@@ -186,6 +186,8 @@ cargo test --offline --locked -p trimasel-platform -p trimasel-protocol -p trima
 
 The pipe belonged to the current user. Its DACL contained exactly one entry allowing that user. A second listener could not claim the same name. After shutdown, a read returned no bytes and a write failed. A zero-byte write completed successfully and the next message arrived intact. The client also read data written just before the server closed.
 
+The test `accept_recovers_when_windows_refuses_a_spare_pipe` limited a single test endpoint to one pipe instance. Once a client connected, Windows refused a spare instance with `ERROR_PIPE_BUSY`. The first connection still carried data. After both ends closed, the listener retained its name reservation and accepted a new client that sent data successfully. The public listener still uses `PIPE_UNLIMITED_INSTANCES`.
+
 In a separate two-process test, the headless host received `前の文。` as context. After the client acknowledged the commit and closed the keyboard, the field contained `前の文。HELLO`. This test used the echo engine and the test client.
 
 ## 7. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
@@ -206,7 +208,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 ## 8. Not verified yet
 
 - **Entra ID.** Repeat the pipe checks in Section 6 under an Entra ID account whose SID starts with `S-1-12-1-`. The native run covered a local account only.
-- **Resource exhaustion.** Recovery after the OS refuses a replacement instance still needs a native Windows test.
+- **Resource exhaustion.** The per-pipe limit test does not cover system-wide memory or handle exhaustion.
 - **ASTAROT thin receiver.** No end-to-end check with ASTAROT's receiver has been run, and no versions can be recorded yet. It needs ASTAROT's receiver built against Section 3 of this document. Since 2026-12-09 `trimasel.exe` starts `ServerRuntime` and drives the keyboard overlay from its events (design Section 4.1); that path is checked on Linux with `ProtocolClient` over a Unix socket and is not verified on Windows or with ASTAROT. The headless host remains for tests without VR.
 - **Mozkey through the host.** `--engine mozkey` has not been run; the M1 bundle tests cover the context path into Mozc (`set_context`).
 
@@ -402,6 +404,8 @@ cargo test --offline --locked -p trimasel-platform -p trimasel-protocol -p trima
 
 パイプの所有者は実行中の利用者で、DACLにはその利用者を許可する項目が1つだけありました。同じ名前で2つ目の待ち受け口を作る操作は拒否されました。通信を停止すると読み取りは0バイトを返し、書き込みは失敗しました。0バイトの書き込みは正常に完了し、次のメッセージも欠けずに届きました。サーバーが閉じる直前に書いたデータもクライアントから読めました。
 
+`accept_recovers_when_windows_refuses_a_spare_pipe`では、試験用の接続先に限ってパイプの上限を1本にしました。クライアントが接続すると、Windowsは待機用パイプの追加を拒否し、`ERROR_PIPE_BUSY`を返しました。最初の接続では引き続きデータが届きました。両端を閉じた後も名前の予約は保たれ、同じ待ち受け口が次のクライアントを受け付けてデータを受信できました。公開APIでは引き続き`PIPE_UNLIMITED_INSTANCES`を使います。
+
 別の2プロセス試験では、画面のないホストが「前の文。」を文脈として受け取りました。クライアントが確定に応答してキーボードを閉じた後、欄の本文は「前の文。HELLO」でした。変換にはechoエンジンを使い、接続にはテストクライアントを使いました。
 
 ## 7. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
@@ -422,6 +426,6 @@ cargo test --offline --locked -p trimasel-platform -p trimasel-protocol -p trima
 ## 8. 未検証の事項
 
 - **Entra ID。** 実機で確認したのはローカルアカウントだけです。SIDが`S-1-12-1-`で始まるEntra IDアカウントで6章のパイプ試験を再実行してください。
-- **資源不足。** OS が待機用パイプの補充を拒否したときの復帰は Windows 実機で未検証です。
+- **資源不足。** パイプの本数を制限した試験では、システム全体のメモリやハンドルが不足した場合の復帰は未検証です。
 - **ASTAROT の薄い受信側。** ASTAROT の受信側との結合試験はまだ行っておらず、記録できる版もありません。この文書の3章に沿って作った ASTAROT 側の受信部が必要です。2026-12-09 以降、`trimasel.exe` は `ServerRuntime` を起動し、そのイベントでキーボードオーバーレイを動かします（設計書 4.1節）。この経路は Linux で `ProtocolClient` と Unix ソケットを使って確認しましたが、Windows と ASTAROT では未検証です。画面なしのホストは、VR を使わない試験のために残しています。
 - **ホスト経由の Mozkey。** `--engine mozkey` はまだ動かしていません。Mozc への文脈の受け渡し（`set_context`）は M1 のバンドル試験で確認しています。
