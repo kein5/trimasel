@@ -874,17 +874,14 @@ mod tests {
             NamedPipeStream::connect(listener.endpoint(), Duration::from_secs(2)).unwrap();
         let mut server = listener.accept().unwrap();
         let pipe = client.inner.pipe.raw();
-        let event = new_event().unwrap();
-        // SAFETY: OVERLAPPED is plain data; all-zero is its initial state.
-        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
-        ov.hEvent = event.raw();
-        let mut written = 0u32;
-        // SAFETY: a zero-length write reads no buffer; GetOverlappedResult
-        // waits until the kernel is done with `ov`.
-        unsafe {
-            WriteFile(pipe, std::ptr::null(), 0, std::ptr::null_mut(), &mut ov);
-            GetOverlappedResult(pipe, &ov, &mut written, 1);
-        }
+        // Write::write returns early for empty slices. Issue a real zero-byte
+        // write and require completion before checking the next message.
+        // SAFETY: no buffer is read and run keeps the OVERLAPPED alive.
+        let written = client
+            .inner
+            .run(|ov| unsafe { WriteFile(pipe, std::ptr::null(), 0, std::ptr::null_mut(), ov) })
+            .unwrap();
+        assert_eq!(written, Some(0));
         client.write_all(b"ok\n").unwrap();
         let mut buf = [0u8; 3];
         server.read_exact(&mut buf).unwrap();

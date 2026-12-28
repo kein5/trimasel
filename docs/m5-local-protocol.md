@@ -176,6 +176,18 @@ cargo test --workspace
 | Test client runs a full session | `crates/trimasel-protocol-tools/tests/demo.rs` (two processes: hello → open_keyboard → composition_update → commit/commit_ack → close_keyboard → keyboard_closed) |
 | Named Pipe and DACL | `crates/trimasel-platform/src/windows/local_pipe.rs` tests (Windows only) |
 
+### Native Windows pipe checks (2026-12-28)
+
+The following command passed under a local account on Windows 11 build 26320.9877 with Rust 1.100.1 (x86_64 MSVC). The Windows GNU build had also passed the pipe and transport tests under Wine 11.23.
+
+```text
+cargo test --offline --locked -p trimasel-platform -p trimasel-protocol -p trimasel-protocol-tools
+```
+
+The pipe belonged to the current user. Its DACL contained exactly one entry allowing that user. A second listener could not claim the same name. After shutdown, a read returned no bytes and a write failed. A zero-byte write completed successfully and the next message arrived intact. The client also read data written just before the server closed.
+
+In a separate two-process test, the headless host received `前の文。` as context. After the client acknowledged the commit and closed the keyboard, the field contained `前の文。HELLO`. This test used the echo engine and the test client.
+
 ## 7. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
 
 Release dates come from crates.io; licenses come from the `license` field and the license files in each published package.
@@ -193,14 +205,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 
 ## 8. Not verified yet
 
-- **Windows run.** The Windows GNU build passed the pipe and transport tests under Wine 11.23. The MSVC target passed Clippy. Native Windows still needs `cargo test --workspace` to confirm the following behaviors.
-  - The DACL holds exactly one entry, which allows the current user.
-  - A second server on the same name is refused.
-  - After shutdown, no read or write succeeds.
-  - A zero-byte write does not end the stream.
-  - Data written before the server closes is still read.
-
-  Run them once under a local account and once under an Entra ID account, whose SIDs start with `S-1-12-1-`.
+- **Entra ID.** Repeat the pipe checks in Section 6 under an Entra ID account whose SID starts with `S-1-12-1-`. The native run covered a local account only.
 - **Resource exhaustion.** Recovery after the OS refuses a replacement instance still needs a native Windows test.
 - **ASTAROT thin receiver.** No end-to-end check with ASTAROT's receiver has been run, and no versions can be recorded yet. It needs ASTAROT's receiver built against Section 3 of this document. Since 2026-12-09 `trimasel.exe` starts `ServerRuntime` and drives the keyboard overlay from its events (design Section 4.1); that path is checked on Linux with `ProtocolClient` over a Unix socket and is not verified on Windows or with ASTAROT. The headless host remains for tests without VR.
 - **Mozkey through the host.** `--engine mozkey` has not been run; the M1 bundle tests cover the context path into Mozc (`set_context`).
@@ -387,6 +392,18 @@ cargo test --workspace
 | テストクライアントで一連のセッション | `crates/trimasel-protocol-tools/tests/demo.rs`（2プロセス: hello → open_keyboard → composition_update → commit/commit_ack → close_keyboard → keyboard_closed） |
 | 名前付きパイプと DACL | `crates/trimasel-platform/src/windows/local_pipe.rs` の試験（Windows のみ） |
 
+### Windows実機での名前付きパイプの確認（2026-12-28）
+
+Windows 11 ビルド26320.9877のローカルアカウントで、Rust 1.100.1（x86_64 MSVC）を使って次の試験を実行し、すべて合格しました。Windows GNU版もWine 11.23でパイプと通信の試験を通過しています。
+
+```text
+cargo test --offline --locked -p trimasel-platform -p trimasel-protocol -p trimasel-protocol-tools
+```
+
+パイプの所有者は実行中の利用者で、DACLにはその利用者を許可する項目が1つだけありました。同じ名前で2つ目の待ち受け口を作る操作は拒否されました。通信を停止すると読み取りは0バイトを返し、書き込みは失敗しました。0バイトの書き込みは正常に完了し、次のメッセージも欠けずに届きました。サーバーが閉じる直前に書いたデータもクライアントから読めました。
+
+別の2プロセス試験では、画面のないホストが「前の文。」を文脈として受け取りました。クライアントが確定に応答してキーボードを閉じた後、欄の本文は「前の文。HELLO」でした。変換にはechoエンジンを使い、接続にはテストクライアントを使いました。
+
 ## 7. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
 
 公開日は crates.io、ライセンスは各パッケージの `license` 項目と同梱のライセンスファイルで確認しました。
@@ -404,14 +421,7 @@ cargo test --workspace
 
 ## 8. 未検証の事項
 
-- **Windows での実行。** Windows GNU 版は Wine 11.23 でパイプと通信の試験を通りました。MSVC 向け Clippy も通りました。Windows 実機で `cargo test --workspace` を実行し、以下を確認する必要があります。
-  - DACL の項目が現在の利用者を許可する1つだけであること。
-  - 同じ名前の2つ目のサーバーが拒否されること。
-  - 終了後は読み書きが成功しないこと。
-  - 0バイトの書き込みで通信が終わらないこと。
-  - サーバーが閉じる前に書いたデータを読めること。
-
-  ローカルアカウントと、SID が `S-1-12-1-` で始まる Entra ID のアカウントの両方で実行してください。
+- **Entra ID。** 実機で確認したのはローカルアカウントだけです。SIDが`S-1-12-1-`で始まるEntra IDアカウントで6章のパイプ試験を再実行してください。
 - **資源不足。** OS が待機用パイプの補充を拒否したときの復帰は Windows 実機で未検証です。
 - **ASTAROT の薄い受信側。** ASTAROT の受信側との結合試験はまだ行っておらず、記録できる版もありません。この文書の3章に沿って作った ASTAROT 側の受信部が必要です。2026-12-09 以降、`trimasel.exe` は `ServerRuntime` を起動し、そのイベントでキーボードオーバーレイを動かします（設計書 4.1節）。この経路は Linux で `ProtocolClient` と Unix ソケットを使って確認しましたが、Windows と ASTAROT では未検証です。画面なしのホストは、VR を使わない試験のために残しています。
 - **ホスト経由の Mozkey。** `--engine mozkey` はまだ動かしていません。Mozc への文脈の受け渡し（`set_context`）は M1 のバンドル試験で確認しています。
