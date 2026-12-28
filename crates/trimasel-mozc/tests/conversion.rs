@@ -149,7 +149,7 @@ impl trimasel_platform::IpcTransport for ScorerTrace {
 
 /// Commits the reading `romaji` after `preceding` with Zenz on, following
 /// the server's callbacks until Zenz has finished.
-fn zenz_commit(e: &mut dyn ConversionEngine, preceding: &str, romaji: &str) -> String {
+fn zenz_commit(e: &mut dyn ConversionEngine, preceding: &str, romaji: &str) -> (String, bool) {
     let s = e.create_session().unwrap();
     e.set_context(s, preceding, "").unwrap();
     type_text(e, s, romaji);
@@ -159,7 +159,7 @@ fn zenz_commit(e: &mut dyn ConversionEngine, preceding: &str, romaji: &str) -> S
     e.delete_session(s).unwrap();
     let out = st.committed.unwrap_or_default();
     eprintln!("{preceding} + {romaji} -> {out} (zenz applied: {applied})");
-    out
+    (out, applied)
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn mozkey_zenz_uses_preceding_text() {
     // Warm up the scorer and model (the first request can time out while
     // the model loads).
     let t0 = std::time::Instant::now();
-    while zenz_commit(&mut engine, "淹れたてのお茶が", "atsui") != "熱い"
+    while zenz_commit(&mut engine, "淹れたてのお茶が", "atsui").0 != "熱い"
         && t0.elapsed() < Duration::from_secs(60)
     {
         std::thread::sleep(Duration::from_millis(500));
@@ -198,13 +198,67 @@ fn mozkey_zenz_uses_preceding_text() {
 
     // The same reading gives different words depending only on the
     // preceding text (V3 rows 12 and 13).
-    let hot_tea = zenz_commit(&mut engine, "淹れたてのお茶が", "atsui");
-    let hot_day = zenz_commit(&mut engine, "今日は気温が高くて", "atsui");
+    let (hot_tea, _) = zenz_commit(&mut engine, "淹れたてのお茶が", "atsui");
+    let (hot_day, _) = zenz_commit(&mut engine, "今日は気温が高くて", "atsui");
     assert_eq!(hot_tea, "熱い");
     assert_eq!(hot_day, "暑い");
 
     // Feedback learning stays off: nothing is written to the profile.
     assert!(!profile.0.join("zenz_feedback.tsv").exists());
+    engine.stop();
+}
+
+#[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR and a verified Zenz model"]
+fn mozkey_zenz_recovers_when_scorer_becomes_available() {
+    let _g = common::serial();
+    let source = common::mozkey_bundle();
+    let profile = common::TestProfile::new("zenz-recovery");
+    let mut cfg = common::config(EngineFlavor::Mozkey, source.clone(), &profile);
+    assert!(cfg.zenz_model.is_some(), "supply a verified Zenz model");
+    cfg.zenz.enabled = true;
+
+    // Never move executables out of the supplied bundle.
+    let staged = profile.0.parent().unwrap().join("bundle");
+    std::fs::create_dir(&staged).unwrap();
+    for name in [
+        trimasel_mozc::LAUNCHER_EXE,
+        "mozc_server.exe",
+        "llama-server.exe",
+    ] {
+        std::fs::copy(source.join(name), staged.join(name)).unwrap();
+    }
+    cfg.server_dir = staged.clone();
+    let mut engine = trimasel_mozc::MozcIpcBackend::new(
+        cfg,
+        trimasel_platform::windows::JobObjectSupervisor::new(),
+        ScorerTrace,
+    );
+    engine.start().unwrap();
+    let pid = engine.server_pid().unwrap();
+    let tea = "淹れたてのお茶が";
+    let (fallback, applied) = zenz_commit(&mut engine, tea, "atsui");
+    assert_eq!(fallback, "暑い");
+    assert!(!applied);
+
+    let scorer = "mozc_zenz_scorer.exe";
+    std::fs::copy(source.join(scorer), staged.join(scorer)).unwrap();
+    // Each attempt is a new conversion. Mozkey throttles launches and the
+    // scorer can still be loading the model on the next request.
+    let start = std::time::Instant::now();
+    loop {
+        let (text, applied) = zenz_commit(&mut engine, tea, "atsui");
+        if applied {
+            assert_eq!(text, "熱い");
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "scorer did not recover"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(engine.server_pid(), Some(pid));
     engine.stop();
 }
 
@@ -250,7 +304,7 @@ fn compare_cases(flavor: EngineFlavor, enabled: bool, cases: &[&str]) -> Vec<Str
     if enabled && flavor == EngineFlavor::Mozkey {
         // Exclude initial model loading from the baseline, as in the V3 test.
         let start = std::time::Instant::now();
-        while zenz_commit(&mut engine, "淹れたてのお茶が", "atsui") != "熱い" {
+        while zenz_commit(&mut engine, "淹れたてのお茶が", "atsui").0 != "熱い" {
             assert!(
                 start.elapsed() < Duration::from_secs(60),
                 "baseline warm-up failed"
