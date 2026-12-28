@@ -17,9 +17,9 @@ use crate::text::{ControlKey, EmitError, TextEmitter};
 
 /// [`TextEmitter`] that types into the window that has keyboard focus.
 ///
-/// Each nonempty, valid input goes to `SendInput` in one batch. A short
-/// count becomes [`EmitError::Blocked`] after one best-effort release
-/// call if any keys remain pressed.
+/// Every call is one `SendInput` call, so Windows inserts the events without
+/// mixing in other keyboard or mouse input. A short count from `SendInput`
+/// becomes [`EmitError::Blocked`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Win32SendInputEmitter;
 

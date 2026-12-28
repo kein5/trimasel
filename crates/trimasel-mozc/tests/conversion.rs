@@ -3,6 +3,8 @@
 #![cfg(windows)]
 
 mod common;
+#[path = "common/homophones.rs"]
+mod homophones;
 
 use std::time::Duration;
 
@@ -52,6 +54,11 @@ pub fn exercise(e: &mut dyn ConversionEngine) {
     assert_eq!(st.committed.as_deref(), Some(pick.text.as_str()));
     assert!(st.is_idle(), "{st:?}");
 
+    // A repeated selection after commit must not insert the text again.
+    let repeated = e.commit_candidate(s, pick.id).unwrap();
+    assert!(repeated.committed.is_none());
+    assert!(repeated.is_idle());
+
     // Multi-segment conversion, focus move, and resize.
     type_text(e, s, "kyouhaiitenkidesu");
     let st = e.send_action(s, EngineAction::Convert).unwrap();
@@ -91,14 +98,21 @@ pub fn exercise(e: &mut dyn ConversionEngine) {
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn mozkey_conversion_flow() {
     let _g = common::serial();
-    let Some(dir) = common::mozkey_bundle() else {
-        return;
-    };
+    let dir = common::mozkey_bundle();
     let profile = common::TestProfile::new("flow");
     let mut engine = common::backend(EngineFlavor::Mozkey, dir, &profile);
     engine.start().expect("start");
+    // Check what the server persisted after applying its own defaults.
+    use prost::Message;
+    use trimasel_mozc::proto::mozc::config::Config;
+    let bytes = std::fs::read(profile.0.join("config1.db")).unwrap();
+    let config = Config::decode(bytes.as_slice()).unwrap();
+    assert_eq!(config.enable_english_input_exceptions, Some(false));
+    assert_eq!(config.auto_update_english_presets, Some(false));
+    assert_eq!(config.enable_external_dictionary, Some(false));
     exercise(&mut engine);
     engine.stop();
 }
@@ -119,17 +133,16 @@ fn zenz_commit(e: &mut dyn ConversionEngine, preceding: &str, romaji: &str) -> S
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR and a verified Zenz model"]
 fn mozkey_zenz_uses_preceding_text() {
     let _g = common::serial();
-    let Some(dir) = common::mozkey_bundle() else {
-        return;
-    };
+    let dir = common::mozkey_bundle();
     let profile = common::TestProfile::new("zenz");
     let mut cfg = common::config(EngineFlavor::Mozkey, dir, &profile);
-    if cfg.zenz_model.is_none() {
-        eprintln!("SKIPPED: supply TRIMASEL_TEST_GGUF or a local test model");
-        return;
-    }
+    assert!(
+        cfg.zenz_model.is_some(),
+        "supply TRIMASEL_TEST_GGUF or a local test model"
+    );
     cfg.zenz = ZenzSettings {
         enabled: true,
         ..cfg.zenz
@@ -162,11 +175,10 @@ fn mozkey_zenz_uses_preceding_text() {
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_UPSTREAM_MOZC_DIR"]
 fn upstream_mozc_switch_needs_no_caller_change() {
     let _g = common::serial();
-    let Some(upstream) = common::upstream_bundle() else {
-        return;
-    };
+    let upstream = common::upstream_bundle();
     let profile = common::TestProfile::new("upstream");
     // Only the configuration differs; `exercise` is the same caller code
     // used for Mozkey.
@@ -176,4 +188,107 @@ fn upstream_mozc_switch_needs_no_caller_change() {
     assert!(engine.zenz().is_none());
     exercise(&mut engine);
     engine.stop();
+}
+
+// Use fresh profiles and the same GGUF for each run. Only synthetic test
+// inputs belong here. Use the same keystrokes on both engines.
+fn compare_cases(flavor: EngineFlavor, enabled: bool, cases: &[&str]) -> Vec<String> {
+    let profile = common::TestProfile::new("homophones");
+    let dir = if flavor == EngineFlavor::Mozkey {
+        common::mozkey_bundle()
+    } else {
+        common::upstream_bundle()
+    };
+    let mut cfg = common::config_without_model(flavor, dir, &profile);
+    if enabled {
+        use trimasel_models::{ModelStore, ZENZ_V3_2_SMALL};
+        let file =
+            std::env::var_os("TRIMASEL_TEST_GGUF").expect("provide the consented test model");
+        let store = ModelStore::new(profile.0.parent().unwrap().join("models"));
+        let model = store
+            .install_from_file(&ZENZ_V3_2_SMALL, std::path::Path::new(&file))
+            .unwrap();
+        cfg.zenz_model = Some(model.path().to_owned());
+        cfg.zenz.enabled = true;
+    }
+    let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
+    engine.start().unwrap();
+    if enabled && flavor == EngineFlavor::Mozkey {
+        // Exclude initial model loading from the baseline, as in the V3 test.
+        let start = std::time::Instant::now();
+        while zenz_commit(&mut engine, "淹れたてのお茶が", "atsui") != "熱い" {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "baseline warm-up failed"
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+    let mut rows = Vec::new();
+    let mut applied = false;
+    for &line in cases {
+        let mut case = line.split('\t');
+        let romaji = case.next().unwrap();
+        let reading = case.next().unwrap();
+        let left = case.next().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, left, "").unwrap();
+        let mut state = type_text(&mut engine, s, romaji);
+        if !enabled {
+            assert_eq!(state.preedit.text(), reading);
+            state = engine.send_action(s, EngineAction::Convert).unwrap();
+        }
+        if let Some(update) = engine.settle_async(s, Duration::from_secs(10)).unwrap() {
+            state = update;
+        }
+        assert!(engine.next_async_delay(s).is_none());
+        applied |= state.zenz_applied;
+        let committed = engine
+            .send_key(s, Key::Enter.into())
+            .unwrap()
+            .committed
+            .unwrap();
+        assert_eq!(committed, state.preedit.text());
+        let top: Vec<_> = state
+            .candidates
+            .iter()
+            .flat_map(|list| &list.candidates)
+            .take(5)
+            .map(|c| &c.text)
+            .collect();
+        eprintln!(
+            "{flavor:?}\t{enabled}\t{line}\t{committed}\t{top:?}\t{:?}",
+            state.preedit.segments
+        );
+        rows.push(committed);
+        engine.delete_session(s).unwrap();
+    }
+    engine.stop();
+    assert!(
+        !enabled || applied,
+        "no successful Zenz correction in {flavor:?}"
+    );
+    rows
+}
+
+#[test]
+#[ignore = "requires both Windows bundles and TRIMASEL_TEST_GGUF"]
+fn upstream_candidate_quality_against_mozkey() {
+    let _guard = common::serial();
+    let cases = homophones::cases(include_str!("data/homophones.tsv"));
+    let mut regressions = Vec::new();
+    for enabled in [false, true] {
+        let old = compare_cases(EngineFlavor::Mozkey, enabled, &cases);
+        let new = compare_cases(EngineFlavor::UpstreamMozc, enabled, &cases);
+        for (index, &case) in cases.iter().enumerate() {
+            let expected = case.rsplit('\t').next().unwrap();
+            if enabled && homophones::is_control(case) {
+                assert_eq!(old[index], expected, "baseline missed control {case:?}");
+            }
+            if old[index] == expected && new[index] != expected {
+                regressions.push((enabled, case, old[index].clone(), new[index].clone()));
+            }
+        }
+    }
+    assert!(regressions.is_empty(), "{regressions:?}");
 }

@@ -360,6 +360,9 @@ pub struct CandidateWindow {
     /// The number of candidates per page.
     #[prost(uint32, optional, tag = "18", default = "9")]
     pub page_size: ::core::option::Option<u32>,
+    /// Full reading for the normal, single-segment candidate context menu.
+    #[prost(string, optional, tag = "19")]
+    pub pin_reading: ::core::option::Option<::prost::alloc::string::String>,
 }
 /// Nested message and enum types in `CandidateWindow`.
 pub mod candidate_window {
@@ -378,6 +381,12 @@ pub mod candidate_window {
         pub annotation: ::core::option::Option<super::Annotation>,
         #[prost(int32, optional, tag = "10")]
         pub information_id: ::core::option::Option<i32>,
+        #[prost(bool, optional, tag = "11", default = "false")]
+        pub pinned: ::core::option::Option<bool>,
+        /// Server-verified eligibility; renderers must not offer PIN for meta,
+        /// command, or non-promotable candidates. Pinned legacy entries may UNPIN.
+        #[prost(bool, optional, tag = "12", default = "false")]
+        pub pin_eligible: ::core::option::Option<bool>,
     }
     /// The direction of candidates in the window.  This is just a
     /// suggestion from the server and client does not have to follow.
@@ -1052,6 +1061,9 @@ pub struct SessionCommand {
     pub live_conversion_key: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(uint32, optional, tag = "14")]
     pub command_sequence_generation: ::core::option::Option<u32>,
+    /// Exact reading captured by the renderer to reject stale candidate IDs.
+    #[prost(string, optional, tag = "15")]
+    pub pin_reading: ::core::option::Option<::prost::alloc::string::String>,
 }
 /// Nested message and enum types in `SessionCommand`.
 pub mod session_command {
@@ -1193,6 +1205,9 @@ pub mod session_command {
         /// Continue an interrupted user keymap macro after a client callback or
         /// a bounded timer. Requires command_sequence_generation to reject stales.
         ResumeCommandSequence = 31,
+        /// Explicit user preference; does not commit a candidate.
+        PinCandidate = 32,
+        UnpinCandidate = 33,
     }
     impl CommandType {
         /// String value of the enum field names used in the ProtoBuf definition.
@@ -1230,6 +1245,8 @@ pub mod session_command {
                     "RECONVERT_SELECTION_OR_INSERT_SPACE"
                 }
                 Self::ResumeCommandSequence => "RESUME_COMMAND_SEQUENCE",
+                Self::PinCandidate => "PIN_CANDIDATE",
+                Self::UnpinCandidate => "UNPIN_CANDIDATE",
             }
         }
         /// Creates an enum from field names used in the ProtoBuf definition.
@@ -1264,6 +1281,8 @@ pub mod session_command {
                     Some(Self::ReconvertSelectionOrInsertSpace)
                 }
                 "RESUME_COMMAND_SEQUENCE" => Some(Self::ResumeCommandSequence),
+                "PIN_CANDIDATE" => Some(Self::PinCandidate),
+                "UNPIN_CANDIDATE" => Some(Self::UnpinCandidate),
                 _ => None,
             }
         }
@@ -1300,6 +1319,16 @@ pub struct Context {
     /// context must not be persisted as new personalization.
     #[prost(bool, optional, tag = "1004", default = "false")]
     pub is_private_input: ::core::option::Option<bool>,
+    /// One-shot Windows typing feedback request. Never persisted, replayed, or
+    /// passed through to the conversion engine. Absent means no request.
+    #[prost(bool, optional, tag = "1005", default = "false")]
+    pub request_typing_sound: ::core::option::Option<bool>,
+    /// Per-key presentation information from a client whose candidate UI is
+    /// owned by the application. Such a UI exposes all_candidate_words as a
+    /// flat, fixed-page list. Zero/absent selects the normal sliding viewport.
+    /// This is not a persistent preference or a conversion/learning parameter.
+    #[prost(uint32, optional, tag = "1006", default = "0")]
+    pub app_owned_candidate_page_size: ::core::option::Option<u32>,
     /// If this is true, suggestion feature is disabled regardless the
     /// configuration.  If this is false, suggestion feature is followed
     /// by the user's configuration.  If you want to omit interim
@@ -1390,6 +1419,10 @@ pub struct Capability {
         default = "NoTextDeletionCapability"
     )]
     pub text_deletion: ::core::option::Option<i32>,
+    /// Session creation only: use ordinary conversion in dictionary editing
+    /// tools without modifying the user's global configuration.
+    #[prost(bool, optional, tag = "2", default = "false")]
+    pub suppress_live_conversion: ::core::option::Option<bool>,
 }
 /// Nested message and enum types in `Capability`.
 pub mod capability {
@@ -2303,6 +2336,79 @@ pub struct UserHistoryData {
     #[prost(string, optional, tag = "2")]
     pub value: ::core::option::Option<::prost::alloc::string::String>,
 }
+/// Local, read-only dictionary word-cost inspection request.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DictionaryCostLookupRequest {
+    #[prost(string, optional, tag = "1")]
+    pub reading: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(uint32, optional, tag = "2", default = "128")]
+    pub max_entries_per_source: ::core::option::Option<u32>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DictionaryCostEntry {
+    #[prost(enumeration = "dictionary_cost_entry::Source", optional, tag = "1")]
+    pub source: ::core::option::Option<i32>,
+    #[prost(string, optional, tag = "2")]
+    pub reading: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag = "3")]
+    pub value: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(int32, optional, tag = "4")]
+    pub cost: ::core::option::Option<i32>,
+    #[prost(uint32, optional, tag = "5")]
+    pub lid: ::core::option::Option<u32>,
+    #[prost(uint32, optional, tag = "6")]
+    pub rid: ::core::option::Option<u32>,
+    #[prost(uint32, optional, tag = "7")]
+    pub attributes: ::core::option::Option<u32>,
+}
+/// Nested message and enum types in `DictionaryCostEntry`.
+pub mod dictionary_cost_entry {
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum Source {
+        System = 0,
+        User = 1,
+    }
+    impl Source {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::System => "SYSTEM",
+                Self::User => "USER",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "SYSTEM" => Some(Self::System),
+                "USER" => Some(Self::User),
+                _ => None,
+            }
+        }
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct DictionaryCostLookupResult {
+    #[prost(message, repeated, tag = "1")]
+    pub entries: ::prost::alloc::vec::Vec<DictionaryCostEntry>,
+    #[prost(bool, optional, tag = "2")]
+    pub system_truncated: ::core::option::Option<bool>,
+    #[prost(bool, optional, tag = "3")]
+    pub user_truncated: ::core::option::Option<bool>,
+}
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Input {
     #[prost(enumeration = "input::CommandType", required, tag = "1")]
@@ -2356,6 +2462,13 @@ pub struct Input {
     pub engine_reload_request: ::core::option::Option<super::EngineReloadRequest>,
     #[prost(message, optional, tag = "18")]
     pub user_history_data: ::core::option::Option<UserHistoryData>,
+    #[prost(message, optional, tag = "19")]
+    pub dictionary_cost_lookup_request: ::core::option::Option<
+        DictionaryCostLookupRequest,
+    >,
+    /// Required for COMPARE_AND_SET_CONFIG. Full server snapshot, not UI state.
+    #[prost(message, optional, tag = "20")]
+    pub expected_config: ::core::option::Option<super::config::Config>,
 }
 /// Nested message and enum types in `Input`.
 pub mod input {
@@ -2448,10 +2561,14 @@ pub mod input {
         ImportUserDictionary = 31,
         /// Add a specific entry to the user history storage.
         AddUserHistory = 32,
+        /// Read-only dictionary metadata query for the native cost editor.
+        LookupDictionaryCostEntries = 33,
+        /// Atomically compare the current config and save the requested config.
+        CompareAndSetConfig = 34,
         /// Number of commands.
         /// When new command is added, the command should use below number
         /// and NUM_OF_COMMANDS should be incremented.
-        NumOfCommands = 33,
+        NumOfCommands = 35,
     }
     impl CommandType {
         /// String value of the enum field names used in the ProtoBuf definition.
@@ -2483,6 +2600,8 @@ pub mod input {
                 Self::GetServerVersion => "GET_SERVER_VERSION",
                 Self::ImportUserDictionary => "IMPORT_USER_DICTIONARY",
                 Self::AddUserHistory => "ADD_USER_HISTORY",
+                Self::LookupDictionaryCostEntries => "LOOKUP_DICTIONARY_COST_ENTRIES",
+                Self::CompareAndSetConfig => "COMPARE_AND_SET_CONFIG",
                 Self::NumOfCommands => "NUM_OF_COMMANDS",
             }
         }
@@ -2512,6 +2631,10 @@ pub mod input {
                 "GET_SERVER_VERSION" => Some(Self::GetServerVersion),
                 "IMPORT_USER_DICTIONARY" => Some(Self::ImportUserDictionary),
                 "ADD_USER_HISTORY" => Some(Self::AddUserHistory),
+                "LOOKUP_DICTIONARY_COST_ENTRIES" => {
+                    Some(Self::LookupDictionaryCostEntries)
+                }
+                "COMPARE_AND_SET_CONFIG" => Some(Self::CompareAndSetConfig),
                 "NUM_OF_COMMANDS" => Some(Self::NumOfCommands),
                 _ => None,
             }
@@ -2661,6 +2784,13 @@ pub struct Preedit {
     /// received.
     #[prost(bool, optional, tag = "4", default = "false")]
     pub is_toggleable: ::core::option::Option<bool>,
+    #[prost(
+        enumeration = "preedit::TransliterationScope",
+        optional,
+        tag = "5",
+        default = "Unspecified"
+    )]
+    pub transliteration_scope: ::core::option::Option<i32>,
 }
 /// Nested message and enum types in `Preedit`.
 pub mod preedit {
@@ -2690,6 +2820,12 @@ pub mod preedit {
         /// continue to render the segment according to |annotation|.
         #[prost(bool, optional, tag = "7", default = "false")]
         pub is_pending_roman: ::core::option::Option<bool>,
+        /// Presentation provenance for a retained ordinary Mozc live clause.
+        /// A pending preview can contain both previously converted clauses and
+        /// newly composed text. This flag does not imply focus, commit or a
+        /// transliteration scope, and is not set on a synthetic Zenz correction.
+        #[prost(bool, optional, tag = "8", default = "false")]
+        pub is_stable_mozc_clause: ::core::option::Option<bool>,
     }
     /// Nested message and enum types in `Segment`.
     pub mod segment {
@@ -2730,6 +2866,48 @@ pub mod preedit {
                     "HIGHLIGHT" => Some(Self::Highlight),
                     _ => None,
                 }
+            }
+        }
+    }
+    /// Presentation-only scope of script conversion for materialized conversion.
+    /// Unspecified means no materialized-conversion scope. A pending preview
+    /// may still style retained clauses using Segment.is_stable_mozc_clause.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum TransliterationScope {
+        Unspecified = 0,
+        Whole = 1,
+        Focused = 2,
+    }
+    impl TransliterationScope {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::Unspecified => "TRANSLITERATION_SCOPE_UNSPECIFIED",
+                Self::Whole => "TRANSLITERATION_SCOPE_WHOLE",
+                Self::Focused => "TRANSLITERATION_SCOPE_FOCUSED",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "TRANSLITERATION_SCOPE_UNSPECIFIED" => Some(Self::Unspecified),
+                "TRANSLITERATION_SCOPE_WHOLE" => Some(Self::Whole),
+                "TRANSLITERATION_SCOPE_FOCUSED" => Some(Self::Focused),
+                _ => None,
             }
         }
     }
@@ -2783,7 +2961,7 @@ pub struct DeletionRange {
     #[prost(int32, optional, tag = "2")]
     pub length: ::core::option::Option<i32>,
 }
-/// Next ID: 33
+/// Next ID: 36
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Output {
     #[prost(uint64, optional, tag = "1")]
@@ -2884,6 +3062,13 @@ pub struct Output {
     pub zenz_preceding_text_request_length: ::core::option::Option<u32>,
     #[prost(uint32, optional, tag = "1002", default = "0")]
     pub zenz_following_text_request_length: ::core::option::Option<u32>,
+    /// Raw dictionary entries. No user data is sent to a remote service.
+    #[prost(message, optional, tag = "34")]
+    pub dictionary_cost_lookup_result: ::core::option::Option<
+        DictionaryCostLookupResult,
+    >,
+    #[prost(enumeration = "output::ConfigUpdateResult", optional, tag = "35")]
+    pub config_update_result: ::core::option::Option<i32>,
     #[prost(message, optional, tag = "22")]
     pub engine_reload_response: ::core::option::Option<super::EngineReloadResponse>,
     /// For debug. Candidate words removed throuth the conversion process.
@@ -3036,6 +3221,53 @@ pub mod output {
                 "CONFIG_DIALOG" => Some(Self::ConfigDialog),
                 "DICTIONARY_TOOL" => Some(Self::DictionaryTool),
                 "WORD_REGISTER_DIALOG" => Some(Self::WordRegisterDialog),
+                _ => None,
+            }
+        }
+    }
+    /// Explicit acknowledgement; absent on older servers. On success, config
+    /// contains the exact committed (or unchanged) server snapshot. For legacy
+    /// SET_CONFIG and input commands, failure means persistence failed; config
+    /// may contain a runtime-only update. Conditional saves never publish on failure.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        ::prost::Enumeration
+    )]
+    #[repr(i32)]
+    pub enum ConfigUpdateResult {
+        ConfigUpdateFailed = 0,
+        ConfigUpdateSuccess = 1,
+        ConfigUpdateConflict = 2,
+        /// Client could not verify the outcome. Never retry as an unconditional save.
+        ConfigUpdateUnknown = 3,
+    }
+    impl ConfigUpdateResult {
+        /// String value of the enum field names used in the ProtoBuf definition.
+        ///
+        /// The values are not transformed in any way and thus are considered stable
+        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+        pub fn as_str_name(&self) -> &'static str {
+            match self {
+                Self::ConfigUpdateFailed => "CONFIG_UPDATE_FAILED",
+                Self::ConfigUpdateSuccess => "CONFIG_UPDATE_SUCCESS",
+                Self::ConfigUpdateConflict => "CONFIG_UPDATE_CONFLICT",
+                Self::ConfigUpdateUnknown => "CONFIG_UPDATE_UNKNOWN",
+            }
+        }
+        /// Creates an enum from field names used in the ProtoBuf definition.
+        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+            match value {
+                "CONFIG_UPDATE_FAILED" => Some(Self::ConfigUpdateFailed),
+                "CONFIG_UPDATE_SUCCESS" => Some(Self::ConfigUpdateSuccess),
+                "CONFIG_UPDATE_CONFLICT" => Some(Self::ConfigUpdateConflict),
+                "CONFIG_UPDATE_UNKNOWN" => Some(Self::ConfigUpdateUnknown),
                 _ => None,
             }
         }

@@ -64,6 +64,17 @@ fn sample(layout: &Layout, name: &str) -> KeyboardView {
 }
 
 #[test]
+fn beam_opacity_scales_the_fade_and_edges_without_changing_rgb() {
+    for (alpha, top, bottom, edge) in [(255, 40, 190, 63), (128, 20, 95, 32), (0, 0, 0, 0)] {
+        let beam = trimasel_ui::beam_image(trimasel_ui::Color::rgba(10, 20, 30, alpha), 3, 2);
+        assert_eq!(beam.pixel(1, 0), [10, 20, 30, top]);
+        assert_eq!(beam.pixel(1, 1), [10, 20, 30, bottom]);
+        assert_eq!(beam.pixel(0, 1), [10, 20, 30, edge]);
+        assert_eq!(beam.pixel(2, 1), [10, 20, 30, edge]);
+    }
+}
+
+#[test]
 fn scene_snapshots_match_golden_files() {
     let layout = Layout::standard();
     let (theme, strings) = (Theme::default(), Strings::japanese());
@@ -189,8 +200,39 @@ fn expanded_candidate_tracks_the_laser_and_locked_press_above_the_grid() {
                 && text == &view.candidates[index].text)));
         view.pressed[0] = Some(Target::GridCell(0));
     }
-    view.grid_open = false;
     view.candidates.truncate(1);
+    for (base, mark) in [
+        ('は', '\u{3099}'),
+        ('は', '\u{309a}'),
+        ('ﾊ', 'ﾞ'),
+        ('ﾊ', 'ﾟ'),
+        ('葛', '\u{e0100}'),
+        ('❤', '\u{fe0f}'),
+        ('✈', '\u{fe0e}'),
+    ] {
+        let text = format!("{}{base}{mark}{}", "あ".repeat(29), "い".repeat(29));
+        view.candidates[0].text = text.clone();
+        let scene = build_scene(&layout, &view, &Theme::default(), &Strings::japanese());
+        let lines: Vec<_> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { rect, text, .. }
+                    if rect.y >= layout.strip.y
+                        && rect.bottom() <= layout.strip.bottom()
+                        && rect.x > layout.strip.x
+                        && rect.right() <= layout.more.x =>
+                {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(lines.len() > 1);
+        assert_eq!(lines.concat(), text);
+        assert!(lines.iter().all(|line| !line.starts_with(mark)));
+    }
+    view.grid_open = false;
     assert!(view.hit_context().more_enabled);
 }
 
@@ -199,6 +241,31 @@ fn long_composition_keeps_the_caret_and_focused_segment_visible() {
     use trimasel_ui::{SegmentLook, SegmentView};
     let layout = Layout::standard();
     let theme = Theme::default();
+    let mut view = KeyboardView::default();
+    view.preview.context = "前🦀".into();
+    for text in ["か", "な"] {
+        view.preview.segments.push(SegmentView {
+            text: text.into(),
+            look: SegmentLook::Composing,
+        });
+    }
+    for (cursor, expected) in [
+        (None, None),
+        (Some(0), Some(2)),
+        (Some(1), Some(3)),
+        (Some(2), Some(4)),
+        (Some(3), Some(4)),
+        (Some(usize::MAX), Some(4)),
+    ] {
+        view.preview.caret = cursor;
+        let scene = build_scene(&layout, &view, &theme, &Strings::japanese());
+        let caret = scene.items.iter().find_map(|item| match item {
+            trimasel_ui::Item::Spans { caret, .. } => caret.map(|(at, _)| at),
+            _ => None,
+        });
+        assert_eq!(caret, expected, "cursor {cursor:?}");
+    }
+
     let mut renderer = Renderer::new(system_fonts(None).as_ref());
     if renderer.face_count() == 0 {
         return;
@@ -355,4 +422,59 @@ fn word_underline_tracks_the_selected_half_during_hover_and_press() {
             }
         }
     }
+}
+
+#[test]
+fn candidate_dots_hide_when_top_row_is_shifted_or_on_symbols() {
+    use trimasel_ui::{Item, ShiftState};
+
+    let layout = Layout::standard();
+    let theme = Theme::default();
+    let strings = Strings::japanese();
+    let mut view = sample(&layout, "preedit_segments");
+    assert!(view.digits_select);
+
+    let count_dots = |v: &KeyboardView| {
+        build_scene(&layout, v, &theme, &strings)
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    Item::Fill {
+                        rect,
+                        radius,
+                        color,
+                    } if rect.y >= layout.keys_area.y
+                        && (rect.w - 12.0).abs() < 1e-3
+                        && (rect.h - 12.0).abs() < 1e-3
+                        && (*radius - 6.0).abs() < 1e-3
+                        && *color == theme.focus
+                )
+            })
+            .count()
+    };
+
+    assert_eq!(count_dots(&view), 7);
+
+    for shift in [ShiftState::Once, ShiftState::Locked] {
+        view.shift = shift;
+        let scene = build_scene(&layout, &view, &theme, &strings);
+        assert_eq!(count_dots(&view), 0, "no dots under {shift:?}");
+        for (i, expected) in ['!', '@', '#', '$', '%', '^', '&'].into_iter().enumerate() {
+            let cap = layout.cap_rect(Target::Key(i));
+            assert!(
+                scene.items.iter().any(|item| matches!(
+                    item,
+                    Item::Text { rect, text, .. }
+                        if *rect == cap && text == &expected.to_string()
+                )),
+                "top-row key {i} shows {expected} under {shift:?}"
+            );
+        }
+    }
+
+    view.shift = ShiftState::Off;
+    view.layer = Layer::Symbols;
+    assert_eq!(count_dots(&view), 0, "no dots on symbols layer");
 }

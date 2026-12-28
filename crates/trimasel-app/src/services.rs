@@ -141,6 +141,15 @@ impl Inner {
         *self.status() = status;
     }
 
+    /// Publishes the worker's final status while clearing `busy` under the
+    /// status lock, so a retry started right after observing the new status
+    /// never races with a stale `busy` flag.
+    fn finish_worker(&self, status: ModelStatus) {
+        let mut current = self.status();
+        self.busy.store(false, Ordering::SeqCst);
+        *current = status;
+    }
+
     /// What is in the model folder right now, without the network. A model
     /// found here is passed to the conversion server at the next start.
     fn local_status(&self) -> ModelStatus {
@@ -148,7 +157,31 @@ impl Inner {
             Ok(ModelState::Ready(_)) => ModelStatus::Ready { active: false },
             Ok(ModelState::Missing) => ModelStatus::Missing,
             Ok(ModelState::Invalid { mismatch, .. }) => ModelStatus::Invalid(mismatch.to_string()),
-            Err(e) => ModelStatus::Failed(format!("file error: {e}")),
+            Err(e) => ModelStatus::CheckFailed(format!("file error: {e}")),
+        }
+    }
+}
+
+/// Clears `busy` and reports failure if a worker thread unwinds before
+/// calling [`WorkerGuard::finish`].
+struct WorkerGuard {
+    inner: Arc<Inner>,
+    finished: bool,
+}
+
+impl WorkerGuard {
+    fn finish(mut self, status: ModelStatus) {
+        self.finished = true;
+        self.inner.finish_worker(status);
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.inner.finish_worker(ModelStatus::Failed(
+                "background task stopped unexpectedly".into(),
+            ));
         }
     }
 }
@@ -183,7 +216,7 @@ impl AppServices {
     }
 
     /// `zenz_capable` is `true` when the installed conversion bundle can
-    /// run Zenz (Mozkey). Then the model is `Checking` until
+    /// run Zenz. Then the model is `Checking` until
     /// [`AppServices::check_at_startup`] ran; otherwise it is `Unavailable`.
     pub fn new(
         spec: &'static ModelSpec,
@@ -217,6 +250,9 @@ impl AppServices {
     /// takes a moment, so call this off the UI thread. No network use.
     pub fn check_at_startup(&self) -> Option<VerifiedModel> {
         let inner = &self.inner;
+        if matches!(*inner.status(), ModelStatus::Unavailable) {
+            return None;
+        }
         let (status, model) = match inner.store.check(inner.spec) {
             Ok(ModelState::Ready(model)) => (ModelStatus::Ready { active: true }, Some(model)),
             Ok(ModelState::Missing) => (ModelStatus::Missing, None),
@@ -225,21 +261,21 @@ impl AppServices {
             }
             Err(e) => {
                 eprintln!("trimasel: the model folder could not be checked: {e}");
-                (ModelStatus::Missing, None)
+                (ModelStatus::CheckFailed(format!("file error: {e}")), None)
             }
         };
         inner.set_status(status);
         model
     }
 
-    /// Marks a worker as running and shows `status`. `false` when a check
-    /// or a download is already running.
+    /// Marks a worker as running and shows `status`. Returns `false` when
+    /// Zenz is unavailable or a check or download is already running.
     fn begin(&self, status: ModelStatus) -> bool {
         let inner = &self.inner;
         let mut current = inner.status();
         if matches!(
             *current,
-            ModelStatus::Checking | ModelStatus::Downloading { .. }
+            ModelStatus::Unavailable | ModelStatus::Checking | ModelStatus::Downloading { .. }
         ) || inner.busy.swap(true, Ordering::SeqCst)
         {
             return false;
@@ -256,14 +292,16 @@ impl AppServices {
         let spawned = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
-                let status = work(&inner);
-                inner.set_status(status);
-                inner.busy.store(false, Ordering::SeqCst);
+                let guard = WorkerGuard {
+                    inner,
+                    finished: false,
+                };
+                let status = work(&guard.inner);
+                guard.finish(status);
             });
         if let Err(e) = spawned {
             self.inner
-                .set_status(ModelStatus::Failed(format!("no worker thread: {e}")));
-            self.inner.busy.store(false, Ordering::SeqCst);
+                .finish_worker(ModelStatus::Failed(format!("no worker thread: {e}")));
         }
     }
 
@@ -552,15 +590,34 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        static N: AtomicU32 = AtomicU32::new(0);
-        // `remove_user_data` deletes only folders named `trimasel`.
-        std::env::temp_dir()
-            .join(format!(
-                "trimasel-app-test-{}-{}-{name}",
-                std::process::id(),
-                N.fetch_add(1, Ordering::SeqCst)
-            ))
-            .join("trimasel")
+        let parent = std::env::temp_dir();
+        // A previous run may have had the same PID. Only clean up a folder
+        // this run created, never a directory left by another process.
+        for serial in 0..1000 {
+            let base = parent.join(format!(
+                "trimasel-app-test-{}-{serial}-{name}",
+                std::process::id()
+            ));
+            match std::fs::create_dir(&base) {
+                Ok(()) => return base.join("trimasel"),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot reserve {}: {e}", base.display()),
+            }
+        }
+        panic!("no free test folder for {name}");
+    }
+
+    #[test]
+    fn cleaning_up_a_second_run_preserves_the_first_profile() {
+        let first = scratch("collision");
+        let marker = first.join("settings");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::write(&marker, "keep").unwrap();
+        let second = scratch("collision");
+        assert_ne!(first, second);
+        std::fs::remove_dir_all(second.parent().unwrap()).unwrap();
+        assert_eq!(std::fs::read_to_string(marker).unwrap(), "keep");
+        std::fs::remove_dir_all(first.parent().unwrap()).unwrap();
     }
 
     fn setup(name: &str, body: &[u8], cancel: bool, fail: Option<DownloadError>) -> Setup {
@@ -594,26 +651,257 @@ mod tests {
         }
     }
 
-    /// Replay the pinned payload through the same worker as the menu. The
-    /// extracted package and the separately obtained model stay read-only.
+    // Check the extracted files before supplying a model from outside the ZIP.
+    fn check_package_layout(package: &std::path::Path) -> Result<(), String> {
+        let mut expected = Vec::new();
+        for (dir, files, folders) in [
+            (
+                package.to_path_buf(),
+                &[
+                    "trimasel.exe",
+                    "LICENSE",
+                    "NOTICE.md",
+                    "USER-GUIDE.md",
+                    "MANIFEST.txt",
+                ][..],
+                &["mozc"][..],
+            ),
+            (
+                package.join("mozc"),
+                &[
+                    "mozc_server.exe",
+                    "mozc_zenz_scorer.exe",
+                    "trimasel_mozc_launcher.exe",
+                    "llama-server.exe",
+                ][..],
+                &[][..],
+            ),
+        ] {
+            let mut remaining = files.len() + folders.len();
+            for entry in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let kind = entry.file_type().map_err(|e| e.to_string())?;
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !(kind.is_file() && files.contains(&name.as_ref())
+                    || kind.is_dir() && folders.contains(&name.as_ref()))
+                {
+                    return Err(format!(
+                        "unexpected package entry: {}",
+                        entry.path().display()
+                    ));
+                }
+                if kind.is_file() && entry.metadata().map_err(|e| e.to_string())?.len() == 0 {
+                    return Err(format!("empty package file: {}", entry.path().display()));
+                }
+                if kind.is_file() && name != "MANIFEST.txt" {
+                    let path = entry.path();
+                    let bytes =
+                        std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                    let hash = trimasel_models::sha256_hex(&bytes);
+                    let relative = path
+                        .strip_prefix(package)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('/', "\\");
+                    expected.push(format!("{hash}  {:>10}  {relative}", bytes.len()));
+                }
+                remaining -= 1;
+            }
+            if remaining != 0 {
+                return Err(format!("incomplete package: {}", dir.display()));
+            }
+        }
+        // Compare the inventory as data. Never open paths supplied by the manifest.
+        let manifest =
+            std::fs::read_to_string(package.join("MANIFEST.txt")).map_err(|e| e.to_string())?;
+        let mut lines = manifest.lines();
+        if !lines.any(|line| line.is_empty()) {
+            return Err("missing MANIFEST.txt file list".into());
+        }
+        let mut listed: Vec<_> = lines.collect();
+        listed.sort_unstable();
+        expected.sort_unstable();
+        if listed != expected {
+            return Err("extracted files do not match MANIFEST.txt".into());
+        }
+        Ok(())
+    }
+
     #[test]
-    #[ignore = "set TRIMASEL_TEST_PACKAGE and TRIMASEL_TEST_GGUF for the offline package check"]
-    fn packaged_zenz_consent_and_attribution() {
+    fn offline_check_requires_a_complete_model_free_package() {
+        let root = scratch("layout");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("mozc")).unwrap();
+        let files = [
+            "LICENSE",
+            "NOTICE.md",
+            "USER-GUIDE.md",
+            "trimasel.exe",
+            "mozc/mozc_server.exe",
+            "mozc/mozc_zenz_scorer.exe",
+            "mozc/trimasel_mozc_launcher.exe",
+            "mozc/llama-server.exe",
+        ];
+        let hash = trimasel_models::sha256_hex(b"fixture");
+        let mut manifest = String::from("Test package\r\n\r\n");
+        for file in files {
+            manifest.push_str(&format!(
+                "{hash}           7  {}\r\n",
+                file.replace('/', "\\")
+            ));
+            std::fs::write(root.join(file), b"fixture").unwrap();
+        }
+        let inventory = root.join("MANIFEST.txt");
+        std::fs::write(&inventory, &manifest).unwrap();
+        std::fs::remove_file(root.join("mozc/llama-server.exe")).unwrap();
+        assert!(check_package_layout(&root).is_err());
+        std::fs::write(root.join("mozc/llama-server.exe"), b"fixture").unwrap();
+        check_package_layout(&root).unwrap();
+        let server = root.join("mozc/mozc_server.exe");
+        std::fs::write(&server, b"Fixture").unwrap();
+        assert!(check_package_layout(&root).is_err());
+        std::fs::write(&server, b"fixture").unwrap();
+        for invalid in [
+            manifest.replace("7  LICENSE", "8  LICENSE"),
+            manifest.replace("LICENSE", "NOTICE.md"),
+            manifest
+                .lines()
+                .filter(|line| !line.ends_with("LICENSE"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            format!("{manifest}{hash}           7  LICENSE\n"),
+        ] {
+            std::fs::write(&inventory, invalid).unwrap();
+            assert!(check_package_layout(&root).is_err());
+        }
+        std::fs::write(&inventory, &manifest).unwrap();
+        check_package_layout(&root).unwrap();
+        for file in ["LICENSE", "trimasel.exe", "mozc/llama-server.exe"] {
+            std::fs::write(root.join(file), b"").unwrap();
+            assert!(
+                check_package_layout(&root)
+                    .unwrap_err()
+                    .contains("empty package file")
+            );
+            std::fs::write(root.join(file), b"fixture").unwrap();
+        }
+        for extra in ["model.gguf", "mozc/hidden.GGUF"] {
+            std::fs::write(root.join(extra), b"fixture").unwrap();
+            assert!(check_package_layout(&root).is_err());
+            std::fs::remove_file(root.join(extra)).unwrap();
+        }
+        std::fs::create_dir(root.join("mozc/models")).unwrap();
+        assert!(check_package_layout(&root).is_err());
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    fn matches_embedded_notices(image: &[u8], notice: &[u8]) -> bool {
+        let start = b"TRIMASEL_NOTICE_BEGIN\0";
+        let end = b"\0TRIMASEL_NOTICE_END";
+        let mut found = false;
+        for (offset, bytes) in image.windows(start.len()).enumerate() {
+            if bytes == start {
+                let body = &image[offset + start.len()..];
+                if !body
+                    .strip_prefix(notice)
+                    .is_some_and(|tail| tail.starts_with(end))
+                {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_embedded_notice_must_match_the_packaged_copy() {
+        let valid = b"TRIMASEL_NOTICE_BEGIN\0terms\0TRIMASEL_NOTICE_END";
+        let stale = b"TRIMASEL_NOTICE_BEGIN\0terms extra\0TRIMASEL_NOTICE_END";
+        assert!(matches_embedded_notices(&valid.repeat(2), b"terms"));
+        assert!(!matches_embedded_notices(b"terms", b"terms"));
+        assert!(!matches_embedded_notices(
+            &[valid.as_slice(), stale].concat(),
+            b"terms"
+        ));
+        assert!(!matches_embedded_notices(
+            &valid[..valid.len() - 1],
+            b"terms"
+        ));
+    }
+
+    fn read_consent_pages(app: &AppServices, language: UiLanguage, accept: bool) {
+        use trimasel_conversion::AsciiFallbackEngine;
+        use trimasel_overlay::{EngineHost, KeyboardController, RecordingSink};
+        use trimasel_ui::{Layout, Target};
+
+        let layout = Layout::standard();
+        let mut keyboard = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        keyboard.set_services(Box::new(app.clone()));
+        keyboard.configure(language, &layout);
+        let mut press = |target| {
+            keyboard.activate(&layout, target, Instant::now());
+            keyboard.view().panel.unwrap()
+        };
+        let menu = press(Target::Menu);
+        let mut panel = press(Target::MenuItem(2));
+        let consent = app.model_consent(language);
+        let mut visible = String::new();
+        assert!(panel.buttons[4].enabled);
+        while panel.buttons[4].enabled {
+            assert!(!panel.buttons[0].enabled);
+            assert_eq!(press(Target::PanelButton(0)), panel);
+            visible.push_str(&panel.lines.concat());
+            let next = press(Target::PanelButton(4));
+            assert_ne!(next.note, panel.note);
+            panel = next;
+        }
+        visible.push_str(&panel.lines.concat());
+        // Wrapping can move spaces and line breaks, but must preserve every other character.
+        let compact = |s: &str| s.split_whitespace().collect::<String>();
+        assert_eq!(compact(&visible), compact(&consent.body));
+        assert!(panel.buttons[0].enabled);
+        if accept {
+            press(Target::PanelButton(0));
+        } else {
+            assert_eq!(press(Target::PanelButton(2)), menu);
+            assert!(!press(Target::MenuItem(2)).buttons[0].enabled);
+            assert_eq!(press(Target::PanelButton(2)), menu);
+        }
+    }
+
+    fn check_packaged_consent(
+        body: impl FnOnce() -> Vec<u8>,
+    ) -> (AppServices, StoragePaths, Arc<AtomicU32>) {
         use trimasel_models::{NOTICE_MD, ZENZ_V3_2_SMALL};
         let spec = &ZENZ_V3_2_SMALL;
-        let package = PathBuf::from(std::env::var_os("TRIMASEL_TEST_PACKAGE").unwrap());
-        let notice = std::fs::read_to_string(package.join("NOTICE.md")).unwrap();
-        assert_eq!(
-            notice.replace("\r\n", "\n"),
-            NOTICE_MD.replace("\r\n", "\n")
+        let package = PathBuf::from(
+            std::env::var_os("TRIMASEL_TEST_PACKAGE")
+                .filter(|p| !p.is_empty())
+                .expect("set TRIMASEL_TEST_PACKAGE to the extracted package folder"),
         );
+        check_package_layout(&package).unwrap();
+        let check_document = |name: &str, source: &str| {
+            let document = std::fs::read_to_string(package.join(name)).unwrap();
+            assert!(
+                document.replace("\r\n", "\n") == source.replace("\r\n", "\n"),
+                "{name} differs from the source checkout"
+            );
+            document
+        };
+        check_document("LICENSE", trimasel_models::TRIMASEL_LICENSE);
+        check_document("USER-GUIDE.md", include_str!("../../../docs/user-guide.md"));
+        let notice = check_document("NOTICE.md", NOTICE_MD);
         let exe = std::fs::read(package.join("trimasel.exe")).unwrap();
         assert!(
-            exe.windows(NOTICE_MD.len())
-                .any(|w| w == NOTICE_MD.as_bytes())
+            matches_embedded_notices(&exe, notice.as_bytes()),
+            "rebuild trimasel.exe with the packaged NOTICE.md"
         );
-        assert!(!package.join("mozc/models").exists());
-        let body = std::fs::read(std::env::var_os("TRIMASEL_TEST_GGUF").unwrap()).unwrap();
+        let body = body();
         let paths = StoragePaths::under(scratch("package"));
         let requests = Arc::new(AtomicU32::new(0));
         let app = AppServices::new(
@@ -644,9 +932,37 @@ mod tests {
                 assert!(consent.body.contains(required));
             }
             assert!(notice.replace("\r\n", "\n").contains(attribution));
+            read_consent_pages(&app, language, false);
+            app.wait_idle();
+            assert_eq!(requests.load(Ordering::SeqCst), 0);
         }
         assert_eq!(requests.load(Ordering::SeqCst), 0);
-        app.accept_model_download();
+        (app, paths, requests)
+    }
+
+    #[test]
+    #[ignore = "set TRIMASEL_TEST_PACKAGE to check the package without a model"]
+    fn packaged_consent_without_model() {
+        let (app, paths, requests) = check_packaged_consent(Vec::new);
+        app.wait_idle();
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
+        assert!(!paths.models.exists());
+        let _ = std::fs::remove_dir(paths.root.parent().unwrap());
+    }
+
+    /// Replay the pinned payload through the same worker as the menu. The
+    /// extracted package and the separately obtained model stay read-only.
+    #[test]
+    #[ignore = "set TRIMASEL_TEST_PACKAGE and TRIMASEL_TEST_GGUF for the offline package check"]
+    fn packaged_zenz_consent_and_attribution() {
+        let spec = &trimasel_models::ZENZ_V3_2_SMALL;
+        let (app, paths, requests) = check_packaged_consent(|| {
+            let file = std::env::var_os("TRIMASEL_TEST_GGUF")
+                .expect("set TRIMASEL_TEST_GGUF to the pinned model");
+            std::fs::read(file).expect("read TRIMASEL_TEST_GGUF")
+        });
+        let languages = [UiLanguage::English, UiLanguage::Japanese];
+        read_consent_pages(&app, UiLanguage::Japanese, true);
         app.wait_idle();
         assert_eq!(app.model_status(), ModelStatus::Ready { active: false });
         let model = app.check_at_startup().expect("verified at restart");
@@ -664,6 +980,83 @@ mod tests {
         assert_eq!(requests.load(Ordering::SeqCst), 1);
         app.remove_user_data().unwrap();
         assert!(!paths.root.exists());
+        std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn startup_reports_a_blocked_model_source_without_network_access() {
+        let s = setup("blocked-source", BODY, false, None);
+        std::fs::create_dir_all(s.paths.models.join(spec().upstream_file_name)).unwrap();
+        assert!(s.services.check_at_startup().is_none());
+        assert!(matches!(
+            s.services.model_status(),
+            ModelStatus::CheckFailed(_)
+        ));
+        s.services.check_model_file();
+        s.services.wait_idle();
+        assert!(matches!(
+            s.services.model_status(),
+            ModelStatus::CheckFailed(_)
+        ));
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn offline_trial_keeps_settings_and_learned_choices_separate() {
+        use trimasel_modeless::{Language, OverrideStore};
+        use trimasel_overlay::{Settings, SettingsFile};
+
+        let s = setup("offline-trial", BODY, false, None);
+        let paths = &s.paths;
+        let saved = paths.root.with_file_name("saved");
+        let trial = paths.root.with_file_name("trial");
+        let original = Settings {
+            language: UiLanguage::English,
+            ..Settings::default()
+        };
+        SettingsFile::new(&paths.config_file)
+            .save(&original)
+            .unwrap();
+        OverrideStore::open(&paths.overrides_file)
+            .unwrap()
+            .record("ame", Language::English)
+            .unwrap();
+        std::fs::rename(&paths.root, &saved).unwrap();
+
+        let mut settings = SettingsFile::new(&paths.config_file);
+        assert_eq!(settings.load().unwrap(), Settings::default());
+        assert!(
+            OverrideStore::open(&paths.overrides_file)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(s.services.check_at_startup().is_none());
+        assert_eq!(s.services.model_status(), ModelStatus::Missing);
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        settings.save(&Settings::default()).unwrap();
+        OverrideStore::open(&paths.overrides_file)
+            .unwrap()
+            .record("ame", Language::Japanese)
+            .unwrap();
+
+        std::fs::rename(&paths.root, &trial).unwrap();
+        std::fs::rename(&saved, &paths.root).unwrap();
+        assert_eq!(
+            SettingsFile::new(&paths.config_file).load().unwrap(),
+            original
+        );
+        let choice = |p: &StoragePaths| {
+            OverrideStore::open(&p.overrides_file)
+                .unwrap()
+                .get("ame")
+                .unwrap()
+                .prefer
+        };
+        assert_eq!(choice(paths), Language::English);
+        assert_eq!(choice(&StoragePaths::under(trial)), Language::Japanese);
+        drop(s.handle.lock().unwrap().take());
+        std::fs::remove_dir_all(paths.root.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -684,14 +1077,31 @@ mod tests {
     #[test]
     fn a_setup_without_mozkey_offers_no_model() {
         let paths = StoragePaths::under(scratch("unavailable"));
+        let requests = Arc::new(AtomicU32::new(0));
         let services = AppServices::new(
             spec(),
-            paths,
-            Box::new(UnsupportedDownloader),
+            paths.clone(),
+            Box::new(FakeDownloader {
+                body: BODY.to_vec(),
+                requests: requests.clone(),
+                cancel: None,
+                fail: None,
+            }),
             false,
             Box::new(|| Ok(())),
         );
         assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        assert!(services.check_at_startup().is_none());
+        assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        services.check_model_file();
+        services.wait_idle();
+        assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        services.accept_model_download();
+        services.wait_idle();
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
+        assert!(!paths.models.exists());
+        assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        std::fs::remove_dir_all(paths.root.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -754,6 +1164,49 @@ mod tests {
     }
 
     #[test]
+    fn startup_rechecks_an_installed_model_after_corruption_and_offline_repair() {
+        let s = setup("offline-repair", BODY, false, None);
+        let path = s.paths.models.join(spec().local_file_name);
+        std::fs::create_dir_all(&s.paths.models).unwrap();
+        std::fs::write(&path, BODY).unwrap();
+        assert!(s.services.check_at_startup().is_some());
+
+        // Keep the size unchanged so only a content check can detect the damage.
+        let mut damaged = BODY.to_vec();
+        damaged[0] ^= 1;
+        std::fs::write(&path, damaged).unwrap();
+        assert!(s.services.check_at_startup().is_none());
+        assert!(matches!(s.services.model_status(), ModelStatus::Invalid(_)));
+        assert!(
+            s.services
+                .licenses(UiLanguage::English)
+                .iter()
+                .all(|part| !part.title.contains("Test model"))
+        );
+
+        std::fs::write(&path, BODY).unwrap();
+        s.services.check_model_file();
+        s.services.wait_idle();
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Ready { active: false }
+        );
+        assert!(s.services.check_at_startup().is_some());
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Ready { active: true }
+        );
+        assert!(
+            s.services
+                .licenses(UiLanguage::English)
+                .iter()
+                .any(|part| part.title.contains("Test model"))
+        );
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
     fn a_file_that_does_not_match_is_deleted_and_reported() {
         let s = setup(
             "mismatch",
@@ -791,6 +1244,21 @@ mod tests {
         s.services.wait_idle();
         assert_eq!(s.services.model_status(), ModelStatus::Missing);
         assert!(!s.paths.models.join("test-model.gguf").exists());
+        assert!(!s.paths.models.join("test-model.gguf.part").exists());
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn stopping_a_download_reports_a_check_failure_when_the_folder_is_blocked() {
+        let s = setup("cancel-blocked", BODY, true, None);
+        s.services.check_at_startup();
+        std::fs::create_dir_all(s.paths.models.join(spec().upstream_file_name)).unwrap();
+        s.services.accept_model_download();
+        s.services.wait_idle();
+        assert!(matches!(
+            s.services.model_status(),
+            ModelStatus::CheckFailed(detail) if detail.starts_with("file error:")
+        ));
         assert!(!s.paths.models.join("test-model.gguf.part").exists());
         drop(s.handle.lock().unwrap().take());
     }
@@ -890,6 +1358,82 @@ mod tests {
     }
 
     #[test]
+    fn erasure_times_out_without_deleting_data_while_a_download_is_stalled() {
+        use std::sync::mpsc;
+
+        struct StalledDownload {
+            started: mpsc::Sender<()>,
+            resume: Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl Downloader for StalledDownload {
+            fn download(
+                &self,
+                _: &DownloadRequest<'_>,
+                sink: &mut dyn DownloadSink,
+            ) -> Result<(), DownloadError> {
+                assert!(sink.on_response(Some(BODY.len() as u64)).is_continue());
+                assert!(sink.on_data(&BODY[..1]).is_continue());
+                self.started.send(()).unwrap();
+                self.resume
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(15))
+                    .unwrap();
+                if sink.on_data(&BODY[1..]).is_break() {
+                    return Err(DownloadError::Stopped);
+                }
+                Ok(())
+            }
+        }
+
+        let paths = StoragePaths::under(scratch("erase-stalled"));
+        std::fs::create_dir_all(&paths.mozc_profile).unwrap();
+        std::fs::write(&paths.overrides_file, b"keep").unwrap();
+        let (started, ready) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let stops = Arc::new(AtomicU32::new(0));
+        let count = stops.clone();
+        let services = AppServices::new(
+            spec(),
+            paths.clone(),
+            Box::new(StalledDownload {
+                started,
+                resume: Mutex::new(paused),
+            }),
+            true,
+            Box::new(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+        );
+        assert!(services.check_at_startup().is_none());
+        services.accept_model_download();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        let partial = paths.models.join("test-model.gguf.part");
+        assert!(partial.is_file());
+
+        // Deletion must fail before stopping conversion or removing any files.
+        assert!(services.remove_user_data().is_err());
+        assert_eq!(stops.load(Ordering::SeqCst), 0);
+        assert_eq!(std::fs::read(&paths.overrides_file).unwrap(), b"keep");
+        assert!(partial.is_file());
+
+        // The worker sees the cancellation as soon as the next chunk arrives.
+        resume.send(()).unwrap();
+        services.wait_idle();
+        assert_eq!(services.model_status(), ModelStatus::Missing);
+        assert!(!partial.exists());
+        assert!(!paths.models.join(spec().local_file_name).exists());
+        assert_eq!(std::fs::read(&paths.overrides_file).unwrap(), b"keep");
+
+        services.remove_user_data().unwrap();
+        assert_eq!(stops.load(Ordering::SeqCst), 1);
+        assert!(!paths.root.exists());
+        std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn erasing_saved_data_stops_conversion_first_and_deletes_the_folders() {
         let s = setup("remove", BODY, false, None);
         std::fs::create_dir_all(&s.paths.mozc_profile).unwrap();
@@ -917,6 +1461,71 @@ mod tests {
             Err("conversion is still starting".into())
         );
         assert!(paths.models.is_dir());
+        let _ = std::fs::remove_dir_all(paths.root.parent().unwrap());
+    }
+
+    #[test]
+    fn panicking_worker_releases_busy_and_reports_failure() {
+        struct PanicOnceDownloader {
+            panicked: AtomicBool,
+            body: Vec<u8>,
+        }
+
+        impl Downloader for PanicOnceDownloader {
+            fn download(
+                &self,
+                _request: &DownloadRequest<'_>,
+                sink: &mut dyn DownloadSink,
+            ) -> Result<(), DownloadError> {
+                if !self.panicked.swap(true, Ordering::SeqCst) {
+                    panic!("simulated downloader panic");
+                }
+                let _ = sink.on_response(Some(self.body.len() as u64));
+                let _ = sink.on_data(&self.body);
+                Ok(())
+            }
+        }
+
+        let paths = StoragePaths::under(scratch("panic-worker"));
+        let services = AppServices::new(
+            spec(),
+            paths.clone(),
+            Box::new(PanicOnceDownloader {
+                panicked: AtomicBool::new(false),
+                body: BODY.to_vec(),
+            }),
+            true,
+            Box::new(|| Ok(())),
+        );
+        assert!(services.check_at_startup().is_none());
+        assert_eq!(services.model_status(), ModelStatus::Missing);
+
+        services.accept_model_download();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&services.inner) > 1 {
+            assert!(Instant::now() < deadline, "panicking worker did not exit");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        assert!(
+            !services.inner.busy.load(Ordering::SeqCst),
+            "busy flag must be cleared when a worker panics"
+        );
+        assert!(
+            matches!(services.model_status(), ModelStatus::Failed(_)),
+            "expected Failed after worker panic, got {:?}",
+            services.model_status()
+        );
+
+        // Retrying the download and erasing saved data both work afterwards.
+        services.accept_model_download();
+        services.wait_idle();
+        assert_eq!(
+            services.model_status(),
+            ModelStatus::Ready { active: false }
+        );
+        services.remove_user_data().unwrap();
+        assert!(!paths.root.exists());
         let _ = std::fs::remove_dir_all(paths.root.parent().unwrap());
     }
 }

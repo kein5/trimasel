@@ -6,7 +6,7 @@ This guide covers the Windows x64 portable beta. Windows and SteamVR operation i
 
 ## 1. Install and open the keyboard
 
-1. Extract the entire ZIP to a folder you can write to. Keep `mozc` beside `trimasel.exe`. You can use Japanese conversion offline without downloading a model or registering a Windows IME.
+1. Extract the entire ZIP to a dedicated folder you can write to, such as `%USERPROFILE%\TRIMASEL-app`. Keep it separate from the data folder `%LOCALAPPDATA%\trimasel\`. Neither folder should contain the other. Keep `mozc` beside `trimasel.exe`. You can use Japanese conversion offline without downloading a model or registering a Windows IME.
 2. Start SteamVR, turn on both controllers and run `trimasel.exe` as a regular user. Close the SteamVR dashboard and release both triggers. Wait for `日本語変換オン` before typing Japanese. While conversion starts or is unavailable, keys go through as typed.
 3. Point either laser at a key, squeeze the trigger and release it to type. Move well away before releasing to cancel. TRIMASEL reads trigger and grip directly. There is no separate SteamVR binding to install.
 4. Hold the grip over the top bar to move the keyboard. Choose `正面に戻す` to bring it back in front of you. In Generic mode, `閉じる ×` hides the keyboard and keeps your draft. Aim the opposite controller at the wrist button `あ` (left wrist by default) to reopen it.
@@ -15,6 +15,16 @@ This guide covers the Windows x64 portable beta. Windows and SteamVR operation i
 
 - **Generic (`汎用`)**. Click the destination text box in Windows first. Try a short word and check where it lands. Only committed text reaches the window. Composition stays on the keyboard. With no composition, editing keys such as Backspace and Enter go to the window. Enter may send a message.
 - **ASTAROT**. When a compatible app opens a field, the badge changes to `ASTAROT`. The app can supply surrounding text and receives commits directly over a local connection. Closing the field returns the keyboard to Generic mode. Check the badge before continuing.
+
+### Review text from ASTAROT 0.11.0
+
+Start TRIMASEL with `trimasel --astarot-review`. In ASTAROT, enable the TRIMASEL output and turn off direct chatbox output to avoid sending before review. Open the keyboard in Generic mode. Finish any composition and leave private typing before reviewing queued text.
+
+If the message contains a line break, a tab or another control character, the panel says **ASTAROT: review only**. You can read all pages and choose **Discard**. No part of the message goes to VRChat or any other window. This also applies to a trailing line break that is invisible in the preview.
+
+For other messages on Windows, focus the intended field and choose **Type in focused field** on the last page, or choose **Discard** to skip the message.
+
+Linux supports review and discard only. Quitting clears the queue.
 
 ## 3. Type Japanese and English together
 
@@ -37,13 +47,18 @@ Check the underlined side of `英 / あ` before committing. Press once to switch
 
 ## 6. If text is missing in Generic mode
 
+**Windows Notepad can corrupt emoji and other supplementary characters such as 𠮷.** Before saving important text, compare what appeared with the original, especially in long passages. If a character is wrong, correct it in Notepad. Typing the whole passage again can duplicate text that already arrived.
+
 Check focus before retrying. A change of focus can send text to another window. TRIMASEL cannot read the existing text or confirm what appeared. Administrator windows and Windows confirmation prompts are unsupported. Some games ignore Unicode input, drop fast input or mishandle emoji. If your Windows IME interferes, try direct input in the target window. There is no clipboard fallback.
 
 If a warning appears, check what arrived, focus the intended field and choose `もう一度送る` to retry the unsent text or `この文字を捨てる` to discard it. For a failed editing key, close the notice and press the key again if needed.
 
 ## 7. Update or remove TRIMASEL
 
-Quit TRIMASEL and replace the extracted folder to update, or delete it to uninstall. Both keep your data in `%LOCALAPPDATA%\trimasel\`. To permanently erase settings, learning, the user dictionary and models, choose `メニュー` → `保存データを消して終了` → `消して終了` **before** deleting the program folder. Wait for TRIMASEL to quit.
+If the program and data folders are the same or one is inside the other, quit TRIMASEL and leave the old folder intact. Extract a fresh copy to a separate folder as described in section 1. Deleting a shared folder can erase your settings and learning history.
+
+- **Keep your data.** Quit TRIMASEL. Replace only the separate program folder to update, or delete it to uninstall.
+- **Permanently erase settings, learning, the user dictionary and models.** Choose `メニュー` → `保存データを消して終了` → `消して終了` **before** deleting the program folder. Wait for TRIMASEL to quit.
 
 ---
 
@@ -53,7 +68,7 @@ Windows x64 向けポータブルベータの利用ガイドです。Linux 上�
 
 ## 1. 導入してキーボードを開く
 
-1. 書き込みできるフォルダーに ZIP を丸ごと展開します。`mozc` フォルダーは `trimasel.exe` と同じ階層に置きます。モデルの取得や Windows IME の登録をせずに、オフラインで日本語変換を使えます。
+1. 書き込みできる専用フォルダー（例：`%USERPROFILE%\TRIMASEL-app`）に ZIP を丸ごと展開します。保存先の `%LOCALAPPDATA%\trimasel\` とは別にし、本体用と保存用のフォルダーは入れ子にしないでください。`mozc` フォルダーは `trimasel.exe` と同じ階層に置きます。モデルの取得や Windows IME の登録をせずに、オフラインで日本語変換を使えます。
 2. SteamVR を起動して両方のコントローラーの電源を入れ、通常の権限で `trimasel.exe` を起動します。SteamVR ダッシュボードを閉じ、両手のトリガーを一度離します。日本語を打つときは `日本語変換オン` の表示を待ちます。変換の起動中や停止中は打ったキーがそのまま入力されます。
 3. 左右どちらかのレーザーをキーに合わせ、トリガーを引いて離すと入力できます。離す前にキーから大きく外すと取り消せます。トリガーとグリップを直接読み取るため、SteamVR に専用のバインディングを追加する必要はありません。
 4. 上部のバーをグリップでつかんで移動します。`正面に戻す` で目の前に戻せます。汎用モードでは `閉じる ×` で下書きを残してキーボードを隠せます。手首（初期設定は左手）の `あ` を反対の手で選ぶと再び開きます。
@@ -62,6 +77,16 @@ Windows x64 向けポータブルベータの利用ガイドです。Linux 上�
 
 - **`汎用`**。先に Windows の入力欄をクリックします。短い単語で入力先を確認してください。変換中の文字はキーボードにだけ表示され、確定すると入力先に届きます。変換中の文字がないときは Backspace や Enter なども入力先に届きます。Enter でメッセージが送信されることがあります。
 - **ASTAROT**。対応アプリが入力欄を開くと表示が `ASTAROT` に変わります。アプリは入力欄の前後の文章を渡すことができ、確定した文字をお使いの PC 内で直接受け取ります。入力欄を閉じると汎用モードに戻ります。続けて打つ前に表示を確認してください。
+
+### ASTAROT 0.11.0 から届く文を確認する
+
+`trimasel --astarot-review` で起動します。ASTAROT で TRIMASEL への出力を有効にしてください。確認前の送信を防ぐには、チャットボックスへの直接出力を切ります。汎用モードでキーボードを開きます。変換やプライベート入力を終えると、確認待ちの文が表示されます。
+
+改行やタブなどの制御文字を含む文には「ASTAROT：確認のみ」と表示されます。全ページを読んで「破棄」を選べます。VRChat やほかのウィンドウには一文字も入力されません。プレビューで見えない末尾の改行も対象です。
+
+Windows でそれ以外の文を入力するには、入力先の欄を選び、最後のページで「選択中の欄に入力」を押します。入力しないときは「破棄」を選びます。
+
+Linux では確認と破棄だけができます。終了すると確認待ちの文は消えます。
 
 ## 3. 日本語と英語を続けて打つ
 
@@ -84,10 +109,15 @@ Windows x64 向けポータブルベータの利用ガイドです。Linux 上�
 
 ## 6. 汎用モードで文字が届かないとき
 
+**Windows のメモ帳では、絵文字や「𠮷」などの補助平面の文字が化けることがあります。** 特に長文では、保存前に入力結果を原文と見比べてください。文字が化けた場合はメモ帳で修正してください。全文を打ち直すと届いた部分が重複することがあります。
+
 再送前に入力先を確かめます。フォーカスが移ると別のウィンドウに届くことがあります。TRIMASEL は入力欄の既存の文章や実際の入力結果を読み取れません。管理者権限のウィンドウと Windows の確認画面は対象外です。ゲームによっては Unicode 入力を無視したり、速い入力の一部が抜けたり、絵文字が崩れたりします。Windows IME が干渉するときは、入力先を直接入力にして試してください。クリップボードによる代替入力はありません。
 
 警告が出たら、届いた範囲を確認して入力欄を選び直します。`もう一度送る` で未送信分を再送し、`この文字を捨てる` で破棄できます。編集キーが届かなかったときは通知を閉じ、必要に応じて押し直します。
 
 ## 7. 更新・削除する
 
-TRIMASEL を終了し、展開したフォルダーを置き換えると更新、削除するとアンインストールできます。どちらも `%LOCALAPPDATA%\trimasel\` のデータは残ります。設定、学習、ユーザー辞書、モデルも完全に消す場合は、本体フォルダーを削除する**前に** `メニュー` → `保存データを消して終了` → `消して終了` を選び、終了を待ってください。
+本体と保存データが同じフォルダーにある場合や、一方がもう一方の中にある場合は、TRIMASEL を終了して元のフォルダーを残してください。削除すると設定や学習履歴も失うおそれがあります。第1節に従って別の場所に ZIP を展開し直してください。
+
+- **データを残す場合**は TRIMASEL を終了します。更新するには本体専用のフォルダーだけを置き換えます。アンインストールするにはそのフォルダーだけを削除します。
+- **設定・学習履歴・ユーザー辞書・モデルも完全に消す場合**は、本体フォルダーを削除する**前に** `メニュー` → `保存データを消して終了` → `消して終了` を選び、終了を待ってください。

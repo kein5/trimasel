@@ -121,7 +121,7 @@ impl OverrideStore {
         self.lock().record(token, prefer)
     }
 
-    /// Forgets `token`; saves when something was removed.
+    /// Forgets `token`, retrying any removal that has not yet reached disk.
     pub fn forget(&mut self, token: &str) -> io::Result<bool> {
         self.lock().forget(token)
     }
@@ -165,6 +165,7 @@ struct State {
     next_seq: u64,
     capacity: usize,
     writes: u64,
+    pending_removal: bool,
 }
 
 impl std::fmt::Debug for State {
@@ -188,6 +189,7 @@ impl State {
             next_seq: 1,
             capacity: DEFAULT_CAPACITY,
             writes: 0,
+            pending_removal: false,
         }
     }
 
@@ -202,7 +204,8 @@ impl State {
             Err(e) => return Err(e),
         };
         let invalid = |m: String| io::Error::new(io::ErrorKind::InvalidData, m);
-        let doc = json::parse(&text).map_err(|e| invalid(format!("{}: {e}", path.display())))?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let doc = json::parse(text).map_err(|e| invalid(format!("{}: {e}", path.display())))?;
         if doc.get("format").and_then(Value::as_str) != Some(FILE_FORMAT) {
             return Err(invalid(format!(
                 "{} is not an override file",
@@ -233,22 +236,33 @@ impl State {
             if !valid_token(token) {
                 continue;
             }
-            let count = e
-                .get("count")
-                .and_then(Value::as_u64)
-                .map_or(1, |c| u32::try_from(c).unwrap_or(u32::MAX));
-            let seq = e.get("seq").and_then(Value::as_u64).unwrap_or(0);
+            let number = |field: &str, default| match e.get(field) {
+                None => Ok(default),
+                Some(value) => value
+                    .as_u64()
+                    .ok_or_else(|| invalid(format!("{}: invalid {field}", path.display()))),
+            };
+            let count = u32::try_from(number("count", 1)?).unwrap_or(u32::MAX);
+            let seq = number("seq", 0)?;
+            if store.entries.get(token).is_some_and(|old| old.seq > seq) {
+                continue;
+            }
             store.next_seq = store.next_seq.max(seq.saturating_add(1));
             store
                 .entries
                 .insert(token.to_owned(), Entry { prefer, count, seq });
         }
+        store.evict();
         store.reindex();
         Ok(store)
     }
 
     fn set_capacity(&mut self, capacity: usize) {
         self.capacity = capacity.max(1);
+        if self.entries.len() > self.capacity {
+            self.evict();
+            self.reindex();
+        }
     }
 
     fn len(&self) -> usize {
@@ -271,6 +285,15 @@ impl State {
         if !valid_token(token) {
             return Ok(());
         }
+        if self.next_seq == u64::MAX {
+            let mut items: Vec<_> = self.entries.iter_mut().collect();
+            items.sort_by(|a, b| a.1.seq.cmp(&b.1.seq).then_with(|| a.0.cmp(b.0)));
+            self.next_seq = 1;
+            for (_, entry) in items {
+                entry.seq = self.next_seq;
+                self.next_seq += 1;
+            }
+        }
         let seq = self.next_seq;
         self.next_seq += 1;
         let entry = self.entries.entry(token.to_owned()).or_insert(Entry {
@@ -290,30 +313,37 @@ impl State {
     }
 
     fn forget(&mut self, token: &str) -> io::Result<bool> {
-        if self.entries.remove(token).is_some() {
+        let removed = self.entries.remove(token).is_some();
+        if removed {
             self.reindex();
-            self.save()?;
-            Ok(true)
-        } else {
-            Ok(false)
+            // A second choice of the default sees no entry in memory, even
+            // when the old override is still on disk after a failed save.
+            self.pending_removal = self.path.is_some();
         }
+        if self.pending_removal {
+            self.save()?;
+        }
+        Ok(removed)
     }
 
     fn clear(&mut self) -> io::Result<()> {
+        self.pending_removal = false;
         self.entries.clear();
         self.english_words.clear();
         self.next_seq = 1;
+        let mut result = Ok(());
         // The file of this store, or the one that could not be read.
         if let Some(path) = self.path.as_ref().or(self.unread.as_ref()) {
             for p in [path.clone(), temp_path(path)] {
-                match fs::remove_file(&p) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
+                if let Err(e) = fs::remove_file(&p)
+                    && e.kind() != io::ErrorKind::NotFound
+                    && result.is_ok()
+                {
+                    result = Err(e);
                 }
             }
         }
-        Ok(())
+        result
     }
 
     fn reindex(&mut self) {
@@ -328,19 +358,26 @@ impl State {
     }
 
     fn evict(&mut self) {
-        while self.entries.len() > self.capacity {
-            let oldest = self
-                .entries
-                .iter()
-                .min_by_key(|(_, e)| e.seq)
-                .map(|(k, _)| k.clone());
-            match oldest {
-                Some(k) => {
-                    self.entries.remove(&k);
-                }
-                None => break,
-            }
+        let excess = self.entries.len().saturating_sub(self.capacity);
+        if excess == 0 {
+            return;
         }
+        let ages = self
+            .entries
+            .iter()
+            .map(|(token, e)| (e.seq, token.as_str()));
+        if excess == 1 {
+            if let Some((_, token)) = ages.min() {
+                let oldest = token.to_owned();
+                self.entries.remove(&oldest);
+            }
+            return;
+        }
+        let mut ages: Vec<_> = ages.collect();
+        let (seq, token) = *ages.select_nth_unstable(excess).1;
+        let token = token.to_owned();
+        self.entries
+            .retain(|k, e| (e.seq, k.as_str()) >= (seq, token.as_str()));
     }
 
     fn to_json(&self) -> String {
@@ -384,12 +421,21 @@ impl State {
             fs::create_dir_all(dir)?;
         }
         let tmp = temp_path(path);
+        if let Err(e) = fs::remove_file(&tmp)
+            && e.kind() != io::ErrorKind::NotFound
         {
-            let mut f = fs::File::create(&tmp)?;
-            f.write_all(self.to_json().as_bytes())?;
-            f.sync_all()?;
+            return Err(e);
         }
-        fs::rename(&tmp, path)?;
+        let mut f = fs::File::create_new(&tmp)?;
+        let result = f
+            .write_all(self.to_json().as_bytes())
+            .and_then(|_| f.sync_all());
+        drop(f);
+        if let Err(e) = result.and_then(|_| fs::rename(&tmp, path)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        self.pending_removal = false;
         self.writes += 1;
         Ok(())
     }
@@ -471,6 +517,10 @@ mod tests {
         s.record("Kein", Language::English).unwrap();
         assert!(s.is_english_word("kein"));
         assert!(!s.is_english_word("kei"));
+        s.record("new", Language::English).unwrap();
+        s.set_capacity(1);
+        assert!(!s.is_english_word("kein"));
+        assert!(s.is_english_word("new"));
     }
 
     #[test]

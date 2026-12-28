@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::backend::{
     ControllerSample, FrameInput, Hand, HapticPulse, Hit, OverlayId, OverlaySpec, Texture,
-    VrBackend, VrError,
+    VrBackend, VrError, normalize_curvature,
 };
 use crate::geometry::OverlayGeometry;
 use crate::math::{Pose, Ray, Vec3};
@@ -139,9 +139,16 @@ impl VrBackend for MockVrBackend {
     }
 
     fn create_overlay(&mut self, spec: &OverlaySpec) -> Result<OverlayId, VrError> {
+        if spec.key.contains('\0') {
+            return Err(VrError::Overlay("overlay key contains NUL".into()));
+        }
+        if spec.name.contains('\0') {
+            return Err(VrError::Overlay("overlay name contains NUL".into()));
+        }
         if self.overlays.values().any(|o| o.spec.key == spec.key) {
             return Err(VrError::Overlay(format!("duplicate key {}", spec.key)));
         }
+        OverlaySpec::validate_width(spec.width_m)?;
         self.next_id += 1;
         self.overlays.insert(
             self.next_id,
@@ -164,13 +171,7 @@ impl VrBackend for MockVrBackend {
     }
 
     fn set_texture(&mut self, id: OverlayId, texture: &Texture<'_>) -> Result<(), VrError> {
-        let expected = texture.width as usize * texture.height as usize * 4;
-        if texture.rgba.len() != expected {
-            return Err(VrError::Overlay(format!(
-                "texture has {} bytes, expected {expected}",
-                texture.rgba.len()
-            )));
-        }
+        texture.validate()?;
         let o = self.get(id)?;
         o.texture_size = Some((texture.width, texture.height));
         o.texture.clear();
@@ -180,17 +181,24 @@ impl VrBackend for MockVrBackend {
     }
 
     fn set_width(&mut self, id: OverlayId, width_m: f32) -> Result<(), VrError> {
-        self.get(id)?.width_m = width_m;
+        let overlay = self.get(id)?;
+        OverlaySpec::validate_width(width_m)?;
+        overlay.width_m = width_m;
         Ok(())
     }
 
     fn set_curvature(&mut self, id: OverlayId, curvature: f32) -> Result<(), VrError> {
-        self.get(id)?.curvature = curvature;
+        let overlay = self.get(id)?;
+        overlay.curvature = normalize_curvature(curvature)?;
         Ok(())
     }
 
     fn set_transform(&mut self, id: OverlayId, pose: &Pose) -> Result<(), VrError> {
-        self.get(id)?.pose = Some(*pose);
+        let overlay = self.get(id)?;
+        if !pose.is_finite() {
+            return Err(VrError::Overlay("overlay pose must be finite".into()));
+        }
+        overlay.pose = Some(*pose);
         Ok(())
     }
 
@@ -272,6 +280,74 @@ mod tests {
     }
 
     #[test]
+    fn nonfinite_transform_preserves_the_previous_pose() {
+        let mut vr = MockVrBackend::new();
+        let id = vr.create_overlay(&spec()).unwrap();
+        let pose = Pose::translation(Vec3::new(0.0, 1.2, -0.7));
+        vr.set_transform(id, &pose).unwrap();
+
+        for (row, col, value) in [
+            (0, 1, f32::NAN),
+            (1, 3, f32::INFINITY),
+            (2, 3, f32::NEG_INFINITY),
+        ] {
+            let mut invalid = pose;
+            invalid.m[row][col] = value;
+            assert!(matches!(
+                vr.set_transform(id, &invalid),
+                Err(VrError::Overlay(_))
+            ));
+            assert_eq!(vr.overlay(id).pose, Some(pose));
+        }
+    }
+
+    #[test]
+    fn overlay_creation_rejects_nul_in_key_or_name() {
+        let mut vr = MockVrBackend::new();
+        for (key, name) in [("test\0key", "Test"), ("test", "Test\0name")] {
+            let invalid = OverlaySpec {
+                key: key.into(),
+                name: name.into(),
+                ..spec()
+            };
+            assert!(matches!(
+                vr.create_overlay(&invalid),
+                Err(VrError::Overlay(_))
+            ));
+            assert!(vr.overlay_by_key(key).is_none());
+        }
+        assert!(vr.create_overlay(&spec()).is_ok());
+    }
+
+    #[test]
+    fn invalid_width_does_not_reserve_an_overlay_key() {
+        let mut vr = MockVrBackend::new();
+        for width_m in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let invalid = OverlaySpec { width_m, ..spec() };
+            assert!(matches!(
+                vr.create_overlay(&invalid),
+                Err(VrError::Overlay(_))
+            ));
+            assert!(vr.overlay_by_key(&invalid.key).is_none());
+        }
+        assert!(vr.create_overlay(&spec()).is_ok());
+    }
+
+    #[test]
+    fn invalid_width_preserves_the_last_valid_size() {
+        let mut vr = MockVrBackend::new();
+        let id = vr.create_overlay(&spec()).unwrap();
+        vr.set_width(id, 0.75).unwrap();
+        for width_m in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(matches!(
+                vr.set_width(id, width_m),
+                Err(VrError::Overlay(_))
+            ));
+            assert_eq!(vr.overlay(id).width_m, 0.75);
+        }
+    }
+
+    #[test]
     fn reused_key_never_revives_a_destroyed_handle() {
         let mut vr = MockVrBackend::new();
         let old = vr.create_overlay(&spec()).unwrap();
@@ -281,6 +357,30 @@ mod tests {
         assert_ne!(old, new);
         assert!(vr.set_visible(old, true).is_err());
         assert!(!vr.overlay(new).visible);
+    }
+
+    #[test]
+    fn curvature_clamps_to_the_openvr_range() {
+        let mut vr = MockVrBackend::new();
+        let id = vr.create_overlay(&spec()).unwrap();
+        for (value, expected) in [(-0.5, 0.0), (0.25, 0.25), (1.5, 1.0)] {
+            vr.set_curvature(id, value).unwrap();
+            assert_eq!(vr.overlay(id).curvature, expected);
+        }
+    }
+
+    #[test]
+    fn nonfinite_curvature_preserves_the_previous_setting() {
+        let mut vr = MockVrBackend::new();
+        let id = vr.create_overlay(&spec()).unwrap();
+        vr.set_curvature(id, 0.25).unwrap();
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(matches!(
+                vr.set_curvature(id, value),
+                Err(VrError::Overlay(_))
+            ));
+            assert_eq!(vr.overlay(id).curvature, 0.25);
+        }
     }
 
     #[test]
@@ -294,6 +394,18 @@ mod tests {
         };
         vr.set_texture(id, &image).unwrap();
         let before = vr.overlay(id).clone();
+        for (width, height) in [(1 << 31, 1 << 31), (0, 1), (1, 0)] {
+            let invalid = Texture {
+                width,
+                height,
+                rgba: &[],
+            };
+            assert!(matches!(
+                vr.set_texture(id, &invalid),
+                Err(VrError::Overlay(_))
+            ));
+            assert_eq!(vr.overlay(id), &before);
+        }
         for rgba in [&[1; 7][..], &[1; 9][..]] {
             assert!(vr.set_texture(id, &Texture { rgba, ..image }).is_err());
             assert_eq!(vr.overlay(id), &before);

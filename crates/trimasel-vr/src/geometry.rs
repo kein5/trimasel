@@ -20,6 +20,7 @@ pub struct OverlayGeometry {
 }
 
 const MIN_CURVATURE: f32 = 1e-4;
+const UV_EDGE_TOLERANCE: f32 = 1e-6;
 
 impl OverlayGeometry {
     pub fn height_m(&self) -> f32 {
@@ -43,7 +44,8 @@ impl OverlayGeometry {
                 let (sin, cos) = theta.sin_cos();
                 // Center of the cylinder is at (0, y, r); the surface at
                 // theta = 0 is the overlay origin.
-                let p = Vec3::new(r * sin, y, r - r * cos);
+                let z = 2.0 * r * (0.5 * theta).sin().powi(2);
+                let p = Vec3::new(r * sin, y, z);
                 let n = Vec3::new(-sin, 0.0, cos);
                 (p, n)
             }
@@ -56,10 +58,18 @@ impl OverlayGeometry {
 
     /// Intersects `ray` with the front side of the surface.
     pub fn intersect(&self, ray: &Ray) -> Option<Hit> {
+        let height = self.height_m();
+        if !self.width_m.is_finite()
+            || self.width_m <= 0.0
+            || !height.is_finite()
+            || height <= 0.0
+            || !self.curvature.is_finite()
+        {
+            return None;
+        }
         let inv = self.pose.inverse();
         let o = inv.transform_point(ray.origin);
         let d = inv.transform_vector(ray.direction);
-        let half_h = self.height_m() / 2.0;
         let hit = match self.radius() {
             None => {
                 // Front side only: the ray must travel toward -Z.
@@ -76,30 +86,26 @@ impl OverlayGeometry {
             }
             Some(r) => {
                 // (x)^2 + (z - r)^2 = r^2 with the ray o + t d.
-                let oc = Vec3::new(o.x, 0.0, o.z - r);
-                let dd = Vec3::new(d.x, 0.0, d.z);
-                let a = dd.dot(dd);
+                let [ox, oz, dx, dz, radius] = [o.x, o.z, d.x, d.z, r].map(f64::from);
+                let a = dx * dx + dz * dz;
                 if a < 1e-9 {
                     return None;
                 }
-                let b = 2.0 * oc.dot(dd);
-                let c = oc.dot(oc) - r * r;
+                let b = 2.0 * (ox * dx + (oz - radius) * dz);
+                let c = ox * ox + oz * (oz - 2.0 * radius);
                 let disc = b * b - 4.0 * a * c;
                 if disc < 0.0 {
                     return None;
                 }
                 let sq = disc.sqrt();
-                let half_angle = self.width_m / (2.0 * r);
                 let mut best = None;
                 for t in [(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)] {
+                    let t = t as f32;
                     if t <= 0.0 {
                         continue;
                     }
                     let p = o + d * t;
                     let theta = p.x.atan2(r - p.z);
-                    if theta.abs() > half_angle || p.y.abs() > half_h {
-                        continue;
-                    }
                     let n = Vec3::new(-theta.sin(), 0.0, theta.cos());
                     // The viewer side faces the cylinder axis.
                     if d.dot(n) >= 0.0 {
@@ -112,12 +118,13 @@ impl OverlayGeometry {
             }
         };
         let (t, u, y, n) = hit;
-        let v = 0.5 - y / self.height_m();
-        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+        let v = 0.5 - y / height;
+        let bounds = -UV_EDGE_TOLERANCE..=1.0 + UV_EDGE_TOLERANCE;
+        if !bounds.contains(&u) || !bounds.contains(&v) {
             return None;
         }
         Some(Hit {
-            uv: [u, v],
+            uv: [u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)],
             point: ray.at(t),
             normal: self.pose.transform_vector(n),
             distance: t,
@@ -149,8 +156,38 @@ mod tests {
     }
 
     #[test]
+    fn invalid_dimensions_cannot_receive_center_hits() {
+        for curvature in [0.0, 0.15] {
+            let g = geometry(curvature);
+            let eye = g.pose.transform_point(Vec3::new(0.0, 0.0, 0.6));
+            let ray = g.ray_to_uv(eye, [0.5, 0.5]).unwrap();
+            assert!(g.intersect(&ray).is_some());
+
+            for curvature in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let invalid = OverlayGeometry { curvature, ..g };
+                assert!(invalid.intersect(&ray).is_none(), "{invalid:?}");
+            }
+
+            for (width_m, aspect) in [
+                (-1.0, 0.5),
+                (f32::INFINITY, 0.5),
+                (1.0, -0.5),
+                (1.0, f32::INFINITY),
+                (2.0, f32::MAX),
+            ] {
+                let invalid = OverlayGeometry {
+                    width_m,
+                    aspect,
+                    ..g
+                };
+                assert!(invalid.intersect(&ray).is_none(), "{invalid:?}");
+            }
+        }
+    }
+
+    #[test]
     fn uv_round_trips_flat_and_curved() {
-        for curvature in [0.0, 0.1, 0.25] {
+        for curvature in [0.0, 0.00011, 0.001, 0.005, 0.1, 0.25] {
             let g = geometry(curvature);
             let eye = g.pose.transform_point(Vec3::new(0.0, 0.1, 0.6));
             for uv in [[0.5, 0.5], [0.05, 0.1], [0.93, 0.88], [0.3, 0.7]] {
@@ -165,6 +202,28 @@ mod tests {
                     "{curvature} {uv:?} {hit:?}"
                 );
                 assert!(hit.normal.dot(ray.direction) < 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn rays_at_the_boundary_hit_but_rays_beyond_it_miss() {
+        for curvature in [0.0, 0.00011, 0.001, 0.005, 0.1, 0.25] {
+            let g = geometry(curvature);
+            let eye = g.pose.transform_point(Vec3::new(0.0, 0.1, 0.6));
+            for uv in [[0.0, 0.5], [1.0, 0.5], [0.5, 0.0], [0.5, 1.0]] {
+                let ray = g.ray_to_uv(eye, uv).unwrap();
+                let hit = g
+                    .intersect(&ray)
+                    .unwrap_or_else(|| panic!("{curvature} {uv:?}"));
+                for (actual, expected) in hit.uv.into_iter().zip(uv) {
+                    assert!((0.0..=1.0).contains(&actual));
+                    assert!((actual - expected).abs() < 1e-5);
+                }
+            }
+            for uv in [[-0.001, 0.5], [1.001, 0.5], [0.5, -0.001], [0.5, 1.001]] {
+                let ray = g.ray_to_uv(eye, uv).unwrap();
+                assert!(g.intersect(&ray).is_none(), "{curvature} {uv:?}");
             }
         }
     }

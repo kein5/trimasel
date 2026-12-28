@@ -20,7 +20,8 @@ pub trait ConversionEngine: Send {
     /// Starts the backend. Calling `start` on a running engine is a no-op.
     fn start(&mut self) -> EngineResult<()>;
 
-    /// Stops the backend and releases every session.
+    /// Stops the backend and releases its sessions. `SharedEngine` keeps
+    /// caller handles and reopens backend sessions on demand.
     fn stop(&mut self);
 
     /// Current health for the status indicator.
@@ -36,7 +37,7 @@ pub trait ConversionEngine: Send {
     fn delete_session(&mut self, session: SessionHandle) -> EngineResult<()>;
 
     /// Sets the text around the cursor of the target field. The engine sends
-    /// it with every later request of this session (Mozc
+    /// it with subsequent key and command requests in this session (Mozc
     /// `Input.context.preceding_text` / `following_text`), so Mozc's context
     /// converter and Zenz can use it. Pass empty strings to clear it.
     fn set_context(
@@ -51,6 +52,34 @@ pub trait ConversionEngine: Send {
     /// backend uses it: `ascii_preferred` keeps tokens English, and direct
     /// or private fields never reach conversion or learning.
     fn set_field_hint(&mut self, _session: SessionHandle, _hint: FieldHint) -> EngineResult<()> {
+        Ok(())
+    }
+
+    /// `true` while manual private typing is on. Conversion backends return
+    /// `false` (the default); the no-mode-switch layer above a backend
+    /// reports its private switch so the local protocol server never keeps
+    /// or replays secrets typed while it is on.
+    fn is_private(&self) -> bool {
+        false
+    }
+
+    /// Tells the engine that the target field received a key it had left
+    /// unused (`consumed == false`), such as `Backspace` with nothing
+    /// composed. Conversion backends ignore it (the default). The
+    /// no-mode-switch layer above a backend keeps its record of the text
+    /// before the cursor in step. A caller that reports the field's real
+    /// text with [`set_context`](Self::set_context) does not call it.
+    fn key_delivered(&mut self, _session: SessionHandle, _key: KeyStroke) -> EngineResult<()> {
+        Ok(())
+    }
+
+    /// Tells the engine that `text`, the end of what it committed, never
+    /// reached the target field and will not be sent again. Conversion
+    /// backends ignore it (the default). The no-mode-switch layer above a
+    /// backend takes the text out of its record of the text before the
+    /// cursor. As with [`key_delivered`](Self::key_delivered), a caller
+    /// that reports the field's real text does not call it.
+    fn text_discarded(&mut self, _session: SessionHandle, _text: &str) -> EngineResult<()> {
         Ok(())
     }
 
@@ -71,6 +100,7 @@ pub trait ConversionEngine: Send {
 
     /// Runs the pending asynchronous step if it is due. Returns the new state
     /// when the step changed something the UI shows, `None` otherwise.
+    /// A deleted handle returns [`EngineError::UnknownSession`].
     fn poll_async(&mut self, session: SessionHandle) -> EngineResult<Option<ConversionState>>;
 
     /// Optional Zenz capability. `None` for backends without Zenz.
@@ -123,11 +153,13 @@ pub trait ConversionEngine: Send {
         session: SessionHandle,
         limit: Duration,
     ) -> EngineResult<Option<ConversionState>> {
-        let deadline = std::time::Instant::now() + limit;
+        let start = std::time::Instant::now();
         let mut last = None;
         while let Some(delay) = self.next_async_delay(session) {
-            let now = std::time::Instant::now();
-            if now + delay > deadline {
+            if limit
+                .checked_sub(start.elapsed())
+                .is_none_or(|left| delay > left)
+            {
                 break;
             }
             std::thread::sleep(delay);
@@ -160,7 +192,7 @@ pub struct ZenzSettings {
     /// default by maintainer decision (Issue #5, 2026-12-01).
     pub feedback_learning: bool,
     /// Debounce after the last key before Zenz runs. `None` keeps the
-    /// server value (default 700 ms in Mozkey `v1.1.0`).
+    /// server value (default 700 ms in Mozkey `v1.4.0`).
     pub debounce: Option<Duration>,
 }
 

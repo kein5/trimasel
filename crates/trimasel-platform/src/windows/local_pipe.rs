@@ -19,7 +19,7 @@
 
 use std::io;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_CONNECTED,
@@ -37,7 +37,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile,
     SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
 };
-use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
@@ -49,6 +49,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::core::{BOOL, PWSTR};
 
 use super::handle::OwnedHandle;
+use super::pipe::cancel_and_drain;
 use super::{SingleInstanceLock, last_error, wide};
 use crate::ipc::{IpcListener, IpcStream, TransportError};
 
@@ -202,6 +203,89 @@ impl Drop for LocalSecurityDescriptor {
     }
 }
 
+/// Published only while the review pipe is reserved by this process.
+pub struct ReviewNonce {
+    path: std::path::PathBuf,
+    pub value: String,
+}
+
+impl std::fmt::Debug for ReviewNonce {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReviewNonce(..)")
+    }
+}
+
+impl ReviewNonce {
+    pub fn publish(root: &std::path::Path) -> io::Result<Self> {
+        use std::io::Write;
+        use std::os::windows::io::FromRawHandle;
+        use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Security::Cryptography::{
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL,
+        };
+
+        let mut bytes = [0u8; 16];
+        // SAFETY: the system RNG writes exactly the supplied buffer length.
+        if unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                bytes.as_mut_ptr(),
+                bytes.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        } != 0
+        {
+            return Err(io::Error::other("review nonce generation failed"));
+        }
+        let value = format!("{:032x}", u128::from_be_bytes(bytes));
+        let sid = current_user_sid()?;
+        let sd = LocalSecurityDescriptor::from_sddl(&format!("O:{sid}D:P(A;;GA;;;{sid})"))?;
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: 0,
+        };
+        std::fs::create_dir_all(root)?;
+        let path = root.join("astarot.nonce");
+        let tmp = root.join(format!("astarot.nonce.{}.tmp", std::process::id()));
+        let name = wide(&tmp);
+        // SAFETY: name and sa live through this call. CREATE_NEW never
+        // opens an existing file with inherited permissions.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_WRITE,
+                0,
+                &sa,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the new file takes sole ownership of the successful handle.
+        let mut file = unsafe { std::fs::File::from_raw_handle(handle) };
+        let written = file.write_all(value.as_bytes());
+        drop(file);
+        if let Err(e) = written.and_then(|_| std::fs::rename(&tmp, &path)) {
+            let _ = std::fs::remove_file(tmp);
+            return Err(e);
+        }
+        Ok(Self { path, value })
+    }
+}
+
+impl Drop for ReviewNonce {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// An unnamed manual-reset event, initially not signaled.
 fn new_event() -> io::Result<OwnedHandle> {
     // SAFETY: creating an unnamed event has no preconditions.
@@ -212,21 +296,6 @@ fn new_event() -> io::Result<OwnedHandle> {
 fn is_signaled(event: &OwnedHandle) -> bool {
     // SAFETY: `event` is a valid event handle.
     unsafe { WaitForSingleObject(event.raw(), 0) == WAIT_OBJECT_0 }
-}
-
-/// Cancels the pending operation on `ov` and waits until the kernel no
-/// longer uses `ov` or its buffer.
-///
-/// # Safety
-///
-/// `ov` must belong to an operation issued on `pipe`.
-unsafe fn cancel_and_drain(pipe: &OwnedHandle, ov: &OVERLAPPED) {
-    let mut n = 0u32;
-    // SAFETY: per the function contract.
-    unsafe {
-        CancelIoEx(pipe.raw(), ov);
-        GetOverlappedResult(pipe.raw(), ov, &mut n, 1);
-    }
 }
 
 /// Server side of the local-protocol pipe.
@@ -500,7 +569,7 @@ impl NamedPipeStream {
     /// `timeout` while every instance is busy. Refuses a pipe that is not
     /// owned by the current user ([`TransportError::UntrustedServer`]).
     pub fn connect(endpoint: &str, timeout: Duration) -> Result<Self, TransportError> {
-        let deadline = Instant::now() + timeout;
+        let deadline = super::pipe::Deadline::new(timeout);
         let name = wide(endpoint);
         let pipe = super::pipe::open(
             &name,
@@ -895,9 +964,11 @@ mod tests {
 
     #[test]
     fn missing_pipe_is_not_found() {
-        assert_eq!(
-            NamedPipeStream::connect(&unique("missing"), Duration::from_millis(200)).unwrap_err(),
-            TransportError::NotFound
-        );
+        for timeout in [Duration::ZERO, Duration::from_millis(200), Duration::MAX] {
+            assert_eq!(
+                NamedPipeStream::connect(&unique("missing"), timeout).unwrap_err(),
+                TransportError::NotFound
+            );
+        }
     }
 }

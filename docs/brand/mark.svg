@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>TRIMASEL</title>
+  <path fill="#06101c" stroke="#54a6f2" stroke-width="9" stroke-linejoin="round"
+        d="M75 101H437A57 57 0 0 1 494 158V318A57 57 0 0 1 437 375H101L52 409Q35 417 41 399L50 371Q18 356 18 318V158A57 57 0 0 1 75 101Z"/>
+  <g fill="#80f1b9">
+    <rect x="48" y="133.5" width="100.5" height="69" rx="16"/>
+    <rect x="157" y="133.5" width="84.5" height="69" rx="16"/>
+    <rect x="296.5" y="215" width="79" height="66" rx="15"/>
+  </g>
+  <g fill="#eff8ff">
+    <rect x="250" y="133.5" width="65" height="69" rx="15"/>
+    <rect x="324" y="133.5" width="65" height="69" rx="15"/>
+    <rect x="398" y="133.5" width="65" height="69" rx="15"/>
+    <rect x="49" y="215" width="74" height="66" rx="15"/>
+    <rect x="132" y="215" width="73.5" height="66" rx="15"/>
+    <rect x="214.5" y="215" width="73" height="66" rx="15"/>
+    <rect x="387.5" y="215" width="75" height="66" rx="15"/>
+  </g>
+  <rect fill="#89bcfe" x="46" y="294" width="418.5" height="52" rx="21"/>
+  <g fill="none" stroke="#06101c" stroke-linecap="round">
+    <path stroke-width="9.5" d="M79 151.5Q97 153 118 151M95 145.5Q91 169 95 185M109 164C103 181 88 192 78 188C68 183 78 164 103 164C128 164 130 186 105 191"/>
+    <path stroke-width="11" d="M180 186L195 152Q196 149 199 149.5Q202 149 203 152L218 186M186 175H212"/>
+  </g>
+  <path fill="#06101c" d="M327 257Q325 241 340 246L436 298Q449 307 434 316L415 324L437 356Q442 364 434 370L416 383Q409 388 403 380L380 348L369 363Q358 374 354 360Z"/>
+  <path fill="#fff" d="M341 260L427 307L398 319L427 361L410 373L380.5 331L363.5 352.5Z"/>
+</svg>

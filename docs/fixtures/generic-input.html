@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TRIMASEL Generic mode input check</title>
+<main>
+<h1>TRIMASEL Generic mode input check</h1>
+<p>Use synthetic text only. Open this file locally. Reloading may restore old values, so clear both fields first.</p>
+<ol>
+<li>Focus A. Commit <code>ac</code>, press Left, commit <code>b</code>, press Home and commit <code>かな漢字</code>. Expect <code>かな漢字abc</code>.</li>
+<li>Focus B. Commit <code>xy</code>, press Backspace and commit <code>z</code>. Expect <code>xz</code>. A must stay unchanged.</li>
+<li>Return to A and press End. If available, commit <code>😀𠮷</code>. Expect <code>かな漢字abc😀𠮷</code>. B must stay unchanged.</li>
+</ol>
+<p><label for="a">A — <span lang="ja">入力欄 A</span></label><br>
+<textarea id="a" rows="4" cols="32" autocomplete="off" spellcheck="false"></textarea></p>
+<p><label for="b">B — <span lang="ja">入力欄 B</span></label><br>
+<textarea id="b" rows="4" cols="32" autocomplete="off" spellcheck="false"></textarea></p>
+<section lang="ja">
+<h2>汎用モードの入力確認</h2>
+<p>このファイルはローカルで開き、試験用の文字だけを使います。再読み込みで前の内容が戻る場合があるため、先に両方の欄を空にします。</p>
+<ol>
+<li>A に <code>ac</code> を確定し、左矢印を押して <code>b</code> を確定します。Home を押して <code>かな漢字</code> を確定すると <code>かな漢字abc</code> になります。</li>
+<li>B に <code>xy</code> を確定し、Backspace を押して <code>z</code> を確定します。B が <code>xz</code> になり、A が変わらないことを確認します。</li>
+<li>A に戻り End を押します。入力できる場合は <code>😀𠮷</code> を確定します。A が <code>かな漢字abc😀𠮷</code> になり、B が変わらないことを確認します。</li>
+</ol>
+</section>
+</main>
+</html>

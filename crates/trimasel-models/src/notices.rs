@@ -125,6 +125,11 @@ mod tests {
             "Neither the name of Google Inc. nor the names of its",
             "Includes code from Mozkey (https://github.com/koyasi777/mozkey), \
              distributed under the same BSD-3-Clause terms as Mozc.",
+            "Copyright 2026 Mozkey contributors.",
+            "simplified_azik.LICENSE",
+            "shingetsu.LICENSE",
+            "seoto.LICENSE",
+            "seoto.BSD-LICENSE",
             // dictionary_oss: IPAdic (NAIST), ICOT, Okinawa.
             "Copyright 2000, 2001, 2002, 2003 Nara Institute of Science",
             "NO WARRANTY",

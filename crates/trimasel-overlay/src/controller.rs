@@ -21,16 +21,16 @@
 //! The menu and its screens ([`crate::menu`]) are also handled here.
 
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use trimasel_conversion::{
     AsciiFallbackEngine, CandidateList, ConversionEngine, ConversionState, EngineAction,
-    EngineHealth, EngineResult, Key, KeyStroke, SegmentStyle, SessionHandle,
+    EngineError, EngineHealth, EngineResult, Key, KeyStroke, SegmentStyle, SessionHandle,
 };
 use trimasel_modeless::{ModelessControl, TokenLanguage};
 use trimasel_protocol::message::FieldHint;
-use trimasel_protocol::{HostEvent, HostHandle, SessionInfo};
+use trimasel_protocol::{HostCommand, HostEvent, HostHandle, SessionInfo};
 use trimasel_ui::{
     CandidateView, DeliveryMode, EngineStatus, KeyKind, KeyboardView, Layer, Layout, PreviewView,
     SegmentLook, SegmentView, ShiftState, Target, WordSide,
@@ -39,13 +39,21 @@ use trimasel_ui::{
 use crate::menu::{DeliveryProblem, Menu, MenuRequest, MenuServices, delivery_panel};
 use crate::settings::UiLanguage;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RetryNotice {
+    Review((u64, usize)),
+    // A generic retry can only shorten the waiting suffix. Keep private text out of the snapshot.
+    Blocked(usize),
+    Refused(trimasel_protocol::server::RetryRevision),
+}
+
 /// Why committed text or a key did not reach the focused window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeliveryError {
     /// The window did not take the input (on Windows: an application that
     /// runs as administrator, a secure desktop, or blocked input).
-    /// `undelivered` is the part of the text that was not typed; it is
-    /// empty for a key.
+    /// `undelivered` holds the untyped suffix of committed text or a
+    /// forwarded printable character. It is empty for control keys.
     Blocked { undelivered: String },
 }
 
@@ -135,7 +143,11 @@ impl OutputSink for RecordingSink {
         let mode = *self.mode.lock().unwrap_or_else(|e| e.into_inner());
         if mode != SinkMode::Deliver {
             return Err(DeliveryError::Blocked {
-                undelivered: String::new(),
+                undelivered: match key.key {
+                    Key::Char(c) => c.to_string(),
+                    Key::Space => " ".to_owned(),
+                    _ => String::new(),
+                },
             });
         }
         self.record(SinkEvent::Key(key));
@@ -158,12 +170,50 @@ pub enum AppCommand {
     Exit,
 }
 
+enum PendingEngine {
+    Starting,
+    Ready(Box<dyn ConversionEngine>),
+    Cancelled,
+    Failed,
+}
+
+struct PendingStart {
+    slot: Arc<Mutex<PendingEngine>>,
+    delivered: bool,
+}
+
+impl PendingStart {
+    fn deliver(mut self, mut engine: Box<dyn ConversionEngine>) {
+        self.delivered = true;
+        {
+            let mut guard = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+            if matches!(*guard, PendingEngine::Starting) {
+                *guard = PendingEngine::Ready(engine);
+                return;
+            }
+        }
+        engine.stop();
+    }
+}
+
+impl Drop for PendingStart {
+    fn drop(&mut self) {
+        if self.delivered {
+            return;
+        }
+        let mut guard = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*guard, PendingEngine::Starting) {
+            *guard = PendingEngine::Failed;
+        }
+    }
+}
+
 /// The conversion engine, possibly still starting on a background thread
 /// (design Section 3.7: the keyboard opens immediately; keys typed during
 /// warm-up are committed directly instead of being dropped).
 pub struct EngineHost {
     engine: Box<dyn ConversionEngine>,
-    pending: Option<Receiver<Box<dyn ConversionEngine>>>,
+    pending: Option<Arc<Mutex<PendingEngine>>>,
 }
 
 impl std::fmt::Debug for EngineHost {
@@ -185,12 +235,17 @@ impl EngineHost {
     }
 
     /// Starts `make()` on a background thread and uses direct ASCII input
-    /// until it is ready.
+    /// until it is ready. If the host is dropped before the started engine is
+    /// swapped in, the started engine is stopped.
     pub fn start_in_background<F>(make: F) -> Self
     where
         F: FnOnce() -> Box<dyn ConversionEngine> + Send + 'static,
     {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let slot = Arc::new(Mutex::new(PendingEngine::Starting));
+        let start = PendingStart {
+            slot: Arc::clone(&slot),
+            delivered: false,
+        };
         std::thread::Builder::new()
             .name("trimasel-engine-start".into())
             .spawn(move || {
@@ -198,14 +253,14 @@ impl EngineHost {
                 // ResilientEngine::start never fails; other engines report
                 // their state through health().
                 let _ = engine.start();
-                let _ = tx.send(engine);
+                start.deliver(engine);
             })
             .expect("spawn engine start thread");
         let mut fallback = AsciiFallbackEngine::new();
         let _ = fallback.start();
         Self {
             engine: Box::new(fallback),
-            pending: Some(rx),
+            pending: Some(slot),
         }
     }
 
@@ -217,22 +272,25 @@ impl EngineHost {
     /// Swaps in the started engine when it is ready. Returns `true` when
     /// the engine changed.
     fn poll_start(&mut self) -> bool {
-        let Some(rx) = &self.pending else {
+        let Some(slot) = &self.pending else {
             return false;
         };
-        match rx.try_recv() {
-            Ok(engine) => {
+        let state = {
+            let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            if matches!(*guard, PendingEngine::Starting) {
+                return false;
+            }
+            std::mem::replace(&mut *guard, PendingEngine::Cancelled)
+        };
+        self.pending = None;
+        match state {
+            PendingEngine::Ready(engine) => {
                 self.engine.stop();
                 self.engine = engine;
-                self.pending = None;
                 true
             }
-            Err(TryRecvError::Empty) => false,
-            Err(TryRecvError::Disconnected) => {
-                // The start thread panicked; stay on direct input.
-                self.pending = None;
-                false
-            }
+            // The start thread panicked; stay on direct input.
+            PendingEngine::Failed | PendingEngine::Cancelled | PendingEngine::Starting => false,
         }
     }
 
@@ -252,10 +310,72 @@ impl EngineHost {
     }
 }
 
+impl Drop for EngineHost {
+    fn drop(&mut self) {
+        let Some(slot) = self.pending.take() else {
+            return;
+        };
+        let previous = {
+            let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *guard, PendingEngine::Cancelled)
+        };
+        if let PendingEngine::Ready(mut engine) = previous {
+            engine.stop();
+        }
+    }
+}
+
 /// Longest time candidates stay frozen under a hovering laser.
 pub const HOVER_LOCK_MAX: Duration = Duration::from_millis(1500);
 /// Window for a double press of Shift (caps lock).
 const SHIFT_DOUBLE_PRESS: Duration = Duration::from_millis(450);
+#[test]
+fn lost_session_clears_the_draft_and_allows_fresh_input() {
+    use trimasel_conversion::{Candidate, CandidateId, PreeditSegment};
+
+    for asynchronous in [false, true] {
+        let mut controller = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        let now = Instant::now();
+        controller.set_context("前");
+        let session = controller.session().unwrap();
+        controller.state.preedit.segments.push(PreeditSegment {
+            text: "雨".into(),
+            reading: None,
+            style: SegmentStyle::Highlight,
+        });
+        controller.state.candidates = Some(CandidateList {
+            candidates: vec![Candidate {
+                id: CandidateId(1),
+                text: "雨".into(),
+                annotation: None,
+            }],
+            focused: Some(0),
+            total: 1,
+        });
+        controller.on_close();
+        controller.on_open();
+        controller.activate(&Layout::standard(), Target::More, now);
+        assert!(controller.view().grid_open && controller.view().draft_kept);
+        controller.host.engine().delete_session(session).unwrap();
+        if asynchronous {
+            controller.async_due = Some(now);
+            controller.poll(now, true);
+        } else {
+            controller.send_key(Key::Space.into(), now);
+        }
+        assert!(controller.last_error().is_some());
+        let view = controller.view();
+        assert!(view.preview.segments.is_empty() && view.candidates.is_empty());
+        assert!(!view.grid_open && !view.draft_kept);
+        controller.send_key(Key::Char('a').into(), now);
+        assert_eq!(controller.view().preview.context, "前a");
+        assert!(controller.last_error().is_none());
+    }
+}
+
 /// Characters of text before the cursor kept as dimmed context.
 const CONTEXT_CHARS: usize = 24;
 /// A state report that arrives this soon after a key sent to the protocol
@@ -263,10 +383,29 @@ const CONTEXT_CHARS: usize = 24;
 /// reports (asynchronous rescoring) respect the hover-lock.
 const REMOTE_ANSWER: Duration = Duration::from_millis(1000);
 
-/// The last `CONTEXT_CHARS` characters of `text`.
+/// The last `CONTEXT_CHARS` characters of the last line of `text`.
 fn context_tail(text: &str) -> String {
-    let n = text.chars().count();
-    text.chars().skip(n.saturating_sub(CONTEXT_CHARS)).collect()
+    let line = text.rsplit(['\n', '\r']).next().unwrap_or(text);
+    let n = line.chars().count();
+    line.chars().skip(n.saturating_sub(CONTEXT_CHARS)).collect()
+}
+
+#[test]
+fn preview_keeps_only_the_last_delivered_line() {
+    let sink = RecordingSink::new();
+    let mode = sink.mode();
+    let mut controller = KeyboardController::new(
+        EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+        Box::new(sink),
+    );
+    controller.deliver("前");
+    controller.deliver("行\r\n次\n末尾");
+    assert_eq!(controller.view().preview.context, "末尾");
+
+    *mode.lock().unwrap() = SinkMode::BlockAfter(1);
+    controller.deliver("字\n未送信");
+    assert_eq!(controller.view().preview.context, "末尾字");
+    assert_eq!(controller.undelivered(), "\n未送信");
 }
 
 /// What the keyboard showed in Generic mode, set aside while an
@@ -285,8 +424,6 @@ struct LocalView {
 struct RemoteSession {
     info: SessionInfo,
     local: LocalView,
-    /// Texts the application refused, kept by the server for this field.
-    undelivered: Vec<String>,
     /// A key was sent; its answer is expected until this time.
     answer_due: Option<Instant>,
 }
@@ -302,6 +439,7 @@ struct Remote {
 /// Keyboard state and the bridge to the conversion engine.
 #[derive(Debug)]
 pub struct KeyboardController {
+    reviews: Option<crate::review::Reviews>,
     host: EngineHost,
     session: Option<SessionHandle>,
     sink: SinkBox,
@@ -320,6 +458,9 @@ pub struct KeyboardController {
     last_error: Option<String>,
     /// Committed text the focused window did not take (Generic mode).
     undelivered: String,
+    /// `true` when any part of [`Self::undelivered`] was typed in private mode,
+    /// so it stays hidden even if private mode is turned off before retrying.
+    undelivered_private: bool,
     /// The delivery notice on screen.
     problem: Option<DeliveryProblem>,
     pub(crate) menu: Menu,
@@ -330,6 +471,40 @@ pub struct KeyboardController {
     commands: Vec<AppCommand>,
 }
 
+#[test]
+fn empty_candidates_close_the_grid_after_hover_lock() {
+    use trimasel_conversion::{Candidate, CandidateId};
+
+    let mut controller = KeyboardController::new(
+        EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+        Box::new(RecordingSink::new()),
+    );
+    let layout = Layout::standard();
+    let now = Instant::now();
+    controller.state.candidates = Some(CandidateList {
+        candidates: vec![Candidate {
+            id: CandidateId(1),
+            text: "雨".into(),
+            annotation: None,
+        }],
+        focused: Some(0),
+        total: 1,
+    });
+    controller.poll(now, false);
+    controller.activate(&layout, Target::More, now);
+    assert!(controller.view().grid_open);
+
+    controller.state.candidates = Some(CandidateList::default());
+    controller.poll(now, true);
+    assert!(controller.view().grid_open);
+    let expired = now + HOVER_LOCK_MAX;
+    controller.poll(expired, true);
+    assert!(controller.view().candidates.is_empty());
+    assert!(!controller.view().grid_open);
+    controller.activate(&layout, Target::More, expired);
+    assert!(!controller.view().grid_open);
+}
+
 struct SinkBox(Box<dyn OutputSink>);
 
 impl std::fmt::Debug for SinkBox {
@@ -338,13 +513,26 @@ impl std::fmt::Debug for SinkBox {
     }
 }
 
-fn candidate_texts(list: &Option<CandidateList>) -> Vec<&str> {
-    list.as_ref()
-        .map(|l| l.candidates.iter().map(|c| c.text.as_str()).collect())
-        .unwrap_or_default()
-}
-
 impl KeyboardController {
+    /// Attach the optional one-way review queue. Only Windows has a typing adapter.
+    pub fn set_review_queue(&mut self, queue: Receiver<String>, can_insert: bool) {
+        self.reviews = Some(crate::review::Reviews::new(queue, can_insert));
+    }
+
+    fn review_allowed(&self) -> bool {
+        self.remote_field().is_none()
+            && !self.is_private()
+            && !self.has_draft()
+            && self.problem.is_none()
+            && !self.menu.is_open()
+    }
+
+    fn visible_review(&self) -> Option<&crate::review::Reviews> {
+        self.reviews
+            .as_ref()
+            .filter(|r| r.visible() && self.review_allowed())
+    }
+
     pub fn new(host: EngineHost, sink: Box<dyn OutputSink>) -> Self {
         Self {
             host,
@@ -363,7 +551,9 @@ impl KeyboardController {
             delivery: DeliveryMode::Generic,
             last_error: None,
             undelivered: String::new(),
+            undelivered_private: false,
             problem: None,
+            reviews: None,
             menu: Menu::new(UiLanguage::default(), Layout::standard().panel_body.h),
             control: None,
             remote: None,
@@ -414,7 +604,7 @@ impl KeyboardController {
 
     /// `true` while a menu screen or a notice covers the keys.
     pub fn panel_open(&self) -> bool {
-        self.problem.is_some() || self.menu.is_open()
+        self.problem.is_some() || self.menu.is_open() || self.visible_review().is_some()
     }
 
     /// `true` for panel buttons that repeat while the trigger is held.
@@ -434,6 +624,22 @@ impl KeyboardController {
     /// The field an application has open, if any.
     pub fn remote_field(&self) -> Option<&SessionInfo> {
         self.remote_session().map(|s| &s.info)
+    }
+
+    pub(crate) fn download_consent_ready(&self) -> bool {
+        self.menu.download_consent_ready()
+    }
+
+    pub(crate) fn retry_notice(&self) -> Option<RetryNotice> {
+        if let Some(review) = self.visible_review() {
+            return Some(RetryNotice::Review(review.identity()));
+        }
+        Some(match self.problem? {
+            DeliveryProblem::Blocked => RetryNotice::Blocked(self.undelivered.len()),
+            DeliveryProblem::Refused => {
+                RetryNotice::Refused(self.remote_field()?.retry_revision.clone())
+            }
+        })
     }
 
     /// The menu's "type a password or secret" switch.
@@ -466,9 +672,14 @@ impl KeyboardController {
         !self.state.preedit.segments.is_empty()
     }
 
-    /// Sets the dimmed context text before the cursor.
+    /// Shows up to the last 24 characters before the cursor as dimmed text.
+    /// In private mode, clears the context and ignores the supplied text.
     pub fn set_context(&mut self, text: &str) {
-        self.context = text.to_owned();
+        if self.is_private() {
+            self.context.clear();
+        } else {
+            self.context = context_tail(text);
+        }
     }
 
     fn session(&mut self) -> EngineResult<SessionHandle> {
@@ -485,9 +696,11 @@ impl KeyboardController {
     /// server keeps that field's draft.
     pub fn on_close(&mut self) {
         if let Some(remote) = &self.remote
-            && remote.session.is_some()
+            && let Some(session) = &remote.session
         {
-            remote.handle.dismiss();
+            remote
+                .handle
+                .send_for_field(&session.info.opening, HostCommand::Dismiss);
         }
         self.menu.close();
         self.draft_kept = self.has_draft();
@@ -501,14 +714,45 @@ impl KeyboardController {
         self.draft_kept = self.has_draft();
     }
 
-    /// `true` when digit keys pick candidates: a conversion with a focused
-    /// segment is showing candidates.
+    fn has_shown_candidates(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|list| !list.candidates.is_empty())
+    }
+
+    /// Compare the visible text, not the engine's pending order or transient IDs.
+    pub(crate) fn candidate_changed(
+        &self,
+        target: Target,
+        previous: Option<&KeyboardView>,
+    ) -> bool {
+        let (Target::Candidate(i) | Target::GridCell(i)) = target else {
+            return false;
+        };
+        let Some(view) = previous else {
+            return true;
+        };
+        let before = view.candidates.get(i);
+        let after = self.shown.as_ref().and_then(|list| list.candidates.get(i));
+        view.grid_open != self.grid_open
+            || !matches!((before, after), (Some(a), Some(b)) if a.text == b.text)
+    }
+
+    fn refresh_shown_candidates(&mut self) {
+        self.shown = self.state.candidates.clone();
+        self.frozen_since = None;
+        if !self.has_shown_candidates() {
+            self.grid_open = false;
+        }
+    }
+
+    /// `true` when digit keys pick candidates: the letter layer is unshifted
+    /// and a conversion with a focused segment is showing candidates.
     fn digits_select(&self) -> bool {
-        self.state.preedit.focused_segment().is_some()
-            && self
-                .shown
-                .as_ref()
-                .is_some_and(|l| !l.candidates.is_empty())
+        self.layer == Layer::Letters
+            && self.shift == ShiftState::Off
+            && self.state.preedit.focused_segment().is_some()
+            && self.has_shown_candidates()
     }
 
     fn apply(
@@ -529,24 +773,25 @@ impl KeyboardController {
                 }
                 self.state = state;
                 // A user action always shows the fresh candidates.
-                self.shown = self.state.candidates.clone();
-                self.frozen_since = None;
-                if self.shown.is_none() {
-                    self.grid_open = false;
-                }
+                self.refresh_shown_candidates();
                 if !self.has_draft() {
                     self.draft_kept = false;
                 }
                 self.last_error = None;
             }
-            Err(e) => {
-                // A stale session (for example after an engine swap) is
-                // recreated on the next key.
-                self.drop_session();
-                self.last_error = Some(e.to_string());
-            }
+            Err(e) => self.lose_active_session(e),
         }
         self.schedule_async(now);
+    }
+
+    fn lose_active_session(&mut self, error: EngineError) {
+        self.drop_session();
+        self.last_error = Some(error.to_string());
+        self.state = ConversionState::default();
+        self.shown = None;
+        self.frozen_since = None;
+        self.grid_open = false;
+        self.draft_kept = false;
     }
 
     /// Forgets the session after an error. The engine is told, so a layer
@@ -570,6 +815,10 @@ impl KeyboardController {
     /// Types committed text into the focused window. What the window does
     /// not take is kept, in order, and a notice is shown.
     fn deliver(&mut self, text: &str) {
+        self.deliver_text(text, self.is_private());
+    }
+
+    fn deliver_text(&mut self, text: &str, private: bool) {
         if text.is_empty() {
             return;
         }
@@ -577,15 +826,23 @@ impl KeyboardController {
             // Earlier text still waits; typing this first would swap the
             // order.
             self.undelivered.push_str(text);
+            self.undelivered_private |= private;
             self.problem = Some(DeliveryProblem::Blocked);
             return;
         }
         match self.sink.0.commit_text(text) {
-            Ok(()) => self.remember(text),
+            Ok(()) => {
+                if !private {
+                    self.remember(text);
+                }
+            }
             Err(DeliveryError::Blocked { undelivered }) => {
                 let sent = text.strip_suffix(undelivered.as_str()).unwrap_or("");
-                self.remember(sent);
+                if !private {
+                    self.remember(sent);
+                }
                 self.undelivered = undelivered;
+                self.undelivered_private = private && !self.undelivered.is_empty();
                 self.problem = Some(DeliveryProblem::Blocked);
             }
         }
@@ -593,14 +850,48 @@ impl KeyboardController {
 
     /// Presses a key the engine did not use in the focused window.
     fn forward(&mut self, key: KeyStroke) {
+        if !self.undelivered.is_empty() {
+            // Earlier text still waits; forwarding this key now would land
+            // ahead of it in the focused window.
+            match key.key {
+                _ if key.modifiers.ctrl || key.modifiers.alt => {
+                    self.problem = Some(DeliveryProblem::Blocked);
+                }
+                Key::Space => self.deliver(" "),
+                Key::Char(c) if !c.is_control() => {
+                    self.deliver(c.encode_utf8(&mut [0; 4]));
+                }
+                _ => self.problem = Some(DeliveryProblem::Blocked),
+            }
+            return;
+        }
         match self.sink.0.forward_key(key) {
             Ok(()) => {
-                if key.key == Key::Enter {
-                    // The field was submitted; its context is gone.
-                    self.context.clear();
+                match key.key {
+                    Key::Space => self.remember(" "),
+                    Key::Char(c) if !c.is_control() => self.remember(c.encode_utf8(&mut [0; 4])),
+                    Key::Backspace => {
+                        self.context.pop();
+                    }
+                    // Other text, or none, stands before the cursor now.
+                    Key::Enter | Key::Tab | Key::Left | Key::Right | Key::Home | Key::End => {
+                        self.context.clear();
+                    }
+                    Key::Char(_) | Key::Delete | Key::Escape | Key::Up | Key::Down => {}
+                }
+                // The key arrived either way; at worst the conversion
+                // context stays as it was.
+                if let Some(session) = self.session {
+                    let _ = self.host.engine().key_delivered(session, key);
                 }
             }
-            Err(DeliveryError::Blocked { .. }) => self.problem = Some(DeliveryProblem::Blocked),
+            Err(DeliveryError::Blocked { undelivered }) => {
+                if !undelivered.is_empty() {
+                    self.undelivered.push_str(&undelivered);
+                    self.undelivered_private |= self.is_private();
+                }
+                self.problem = Some(DeliveryProblem::Blocked);
+            }
         }
     }
 
@@ -614,27 +905,33 @@ impl KeyboardController {
             (DeliveryProblem::Blocked, 0) => {
                 self.problem = None;
                 let text = std::mem::take(&mut self.undelivered);
+                let was_private = std::mem::take(&mut self.undelivered_private);
                 // A second failure shows the notice again with what is left.
-                self.deliver(&text);
+                self.deliver_text(&text, was_private || self.is_private());
             }
             (DeliveryProblem::Blocked, 1) if !self.undelivered.is_empty() => {
-                self.undelivered.clear();
                 self.problem = None;
+                let text = std::mem::take(&mut self.undelivered);
+                let was_private = std::mem::take(&mut self.undelivered_private);
+                if !was_private && let Some(session) = self.session {
+                    let _ = self.host.engine().text_discarded(session, &text);
+                }
             }
             (DeliveryProblem::Refused, 0 | 1) => {
                 let Some(remote) = self.remote.as_mut() else {
                     return;
                 };
-                if let Some(session) = remote.session.as_mut() {
-                    session.undelivered.clear();
+                let Some(session) = &remote.session else {
+                    return;
+                };
+                // Hide immediately, but keep the entries until the server confirms.
+                // A queued list change needs the old entries to update the notice.
+                if remote.handle.send(HostCommand::AnswerNotice {
+                    revision: session.info.retry_revision.clone(),
+                    resend: button == 0,
+                }) {
+                    self.problem = None;
                 }
-                if button == 0 {
-                    // A second refusal comes back as a new event.
-                    remote.handle.resend_undelivered();
-                } else {
-                    remote.handle.discard_undelivered();
-                }
-                self.problem = None;
             }
             _ => {}
         }
@@ -645,7 +942,7 @@ impl KeyboardController {
         match self.problem {
             Some(DeliveryProblem::Refused) => self
                 .remote_session()
-                .map(|s| s.undelivered.concat())
+                .map(|s| s.info.undelivered.concat())
                 .unwrap_or_default(),
             _ => self.undelivered.clone(),
         }
@@ -653,23 +950,26 @@ impl KeyboardController {
 
     /// The handle of the protocol server while an application's field is
     /// open. Keys then go there instead of the local session.
-    fn remote_input(&mut self, now: Instant) -> Option<HostHandle> {
+    fn remote_input(
+        &mut self,
+        now: Instant,
+    ) -> Option<(&HostHandle, &trimasel_protocol::server::FieldOpening)> {
         let remote = self.remote.as_mut()?;
         let session = remote.session.as_mut()?;
         session.answer_due = Some(now + REMOTE_ANSWER);
-        Some(remote.handle.clone())
+        Some((&remote.handle, &session.info.opening))
     }
 
     fn schedule_async(&mut self, now: Instant) {
         self.async_due = self
             .session
             .and_then(|s| self.host.engine().next_async_delay(s))
-            .map(|d| now + d);
+            .and_then(|d| now.checked_add(d));
     }
 
     fn send_key(&mut self, key: KeyStroke, now: Instant) {
-        if let Some(handle) = self.remote_input(now) {
-            handle.key(key);
+        if let Some((handle, opening)) = self.remote_input(now) {
+            handle.send_for_field(opening, HostCommand::Key(key));
             return;
         }
         let result = self
@@ -679,8 +979,8 @@ impl KeyboardController {
     }
 
     fn send_action(&mut self, action: EngineAction, now: Instant) {
-        if let Some(handle) = self.remote_input(now) {
-            handle.action(action);
+        if let Some((handle, opening)) = self.remote_input(now) {
+            handle.send_for_field(opening, HostCommand::Action(action));
             return;
         }
         let result = self
@@ -720,6 +1020,9 @@ impl KeyboardController {
             None => {
                 self.shown = self.state.candidates.clone();
                 self.frozen_since = None;
+                if self.shown.as_ref().is_none_or(|l| l.candidates.is_empty()) {
+                    self.grid_open = false;
+                }
             }
         }
     }
@@ -764,6 +1067,9 @@ impl KeyboardController {
             // What was typed before stays in its window, but the keyboard
             // stops showing it next to a secret.
             self.context.clear();
+            if let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) {
+                session.local.context.clear();
+            }
         }
         if had_draft {
             // The layer applies the switch with its next call and drops a
@@ -772,6 +1078,15 @@ impl KeyboardController {
             // longer has.
             self.send_action(EngineAction::Revert, now);
             self.draft_kept = false;
+        }
+        if on
+            && let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut())
+            && !session.local.state.preedit.segments.is_empty()
+        {
+            session.local.state = ConversionState::default();
+            session.local.shown = None;
+            session.local.draft_kept = false;
+            self.drop_session();
         }
     }
 
@@ -805,6 +1120,15 @@ impl KeyboardController {
         target: Target,
         now: Instant,
     ) -> Option<AppCommand> {
+        if self.visible_review().is_some() {
+            if let Target::PanelButton(i) = target
+                && let Some(reviews) = &mut self.reviews
+                && let Some(text) = reviews.activate(i, self.menu.review_page_size())
+            {
+                self.deliver(&text);
+            }
+            return None;
+        }
         match target {
             Target::Menu => {
                 // A delivery notice waits for its own buttons.
@@ -836,8 +1160,7 @@ impl KeyboardController {
                 let kind = layout.keys.get(i)?.kind(self.layer);
                 match kind {
                     KeyKind::Char { base, shifted } => {
-                        if self.layer == Layer::Letters
-                            && self.digits_select()
+                        if self.digits_select()
                             && let Some(n) = base.to_digit(10)
                             && (1..=trimasel_ui::layout::STRIP_SLOTS as u32).contains(&n)
                             && self
@@ -872,12 +1195,12 @@ impl KeyboardController {
                         }
                     }
                     KeyKind::Clear => {
-                        if let Some(handle) = self.remote_input(now) {
+                        if let Some((handle, opening)) = self.remote_input(now) {
                             // Discards the composition and the texts the
                             // application refused; the field stays open.
-                            handle.clear();
+                            handle.send_for_field(opening, HostCommand::Clear);
                             if let Some(s) = self.remote.as_mut().and_then(|r| r.session.as_mut()) {
-                                s.undelivered.clear();
+                                s.info.undelivered.clear();
                             }
                         } else if self.has_draft() {
                             self.send_action(EngineAction::Revert, now);
@@ -892,7 +1215,7 @@ impl KeyboardController {
                 None
             }
             Target::More => {
-                self.grid_open = !self.grid_open && self.shown.is_some();
+                self.grid_open = !self.grid_open && self.has_shown_candidates();
                 None
             }
             Target::DragBar | Target::Menu | Target::MenuItem(_) | Target::PanelButton(_) => None,
@@ -942,7 +1265,6 @@ impl KeyboardController {
                     self.problem = Some(DeliveryProblem::Refused);
                 }
                 let session = RemoteSession {
-                    undelivered: info.undelivered.clone(),
                     info,
                     local,
                     answer_due: None,
@@ -968,11 +1290,7 @@ impl KeyboardController {
                 };
                 if answered {
                     // A user action always shows the fresh candidates.
-                    self.shown = self.state.candidates.clone();
-                    self.frozen_since = None;
-                    if self.shown.is_none() {
-                        self.grid_open = false;
-                    }
+                    self.refresh_shown_candidates();
                 }
                 if !self.has_draft() {
                     self.draft_kept = false;
@@ -992,12 +1310,47 @@ impl KeyboardController {
                     self.context = context_tail(&preceding_text);
                 }
             }
-            HostEvent::CommitRefused { text } => {
+            HostEvent::ContextUpdated { preceding_text } => {
+                if self.remote_session().is_none() {
+                    return;
+                }
+                if self.is_private() {
+                    self.context.clear();
+                } else {
+                    self.context = context_tail(&preceding_text);
+                }
+            }
+            HostEvent::CommitRefused {
+                index,
+                text,
+                revision,
+            } => {
                 let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) else {
                     return;
                 };
-                session.undelivered.push(text);
+                let texts = &mut session.info.undelivered;
+                session.info.retry_revision = revision;
+                texts.insert(index.min(texts.len()), text);
                 self.problem = Some(DeliveryProblem::Refused);
+            }
+            HostEvent::RestoredCommitAccepted { index, revision } => {
+                let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) else {
+                    return;
+                };
+                let texts = &mut session.info.undelivered;
+                session.info.retry_revision = revision;
+                if index < texts.len() {
+                    texts.remove(index);
+                }
+                self.problem = (!texts.is_empty()).then_some(DeliveryProblem::Refused);
+            }
+            HostEvent::RetryListCleared => {
+                if let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) {
+                    session.info.undelivered.clear();
+                }
+                if self.problem == Some(DeliveryProblem::Refused) {
+                    self.problem = None;
+                }
             }
             HostEvent::Closed { .. } => {
                 if self.remote_session().is_some() {
@@ -1038,6 +1391,11 @@ impl KeyboardController {
     pub fn poll(&mut self, now: Instant, candidates_hovered: bool) {
         self.menu.poll();
         self.poll_remote(now);
+        if self.review_allowed()
+            && let Some(reviews) = &mut self.reviews
+        {
+            reviews.poll();
+        }
         if self.host.poll_start() {
             // Direct input during warm-up never leaves a composition, so
             // nothing is lost by starting a fresh session.
@@ -1067,28 +1425,21 @@ impl KeyboardController {
                         self.deliver(text);
                     }
                     self.state = state;
+                    if !self.has_draft() {
+                        self.draft_kept = false;
+                    }
                 }
                 Ok(None) => {}
-                Err(e) => {
-                    self.drop_session();
-                    self.last_error = Some(e.to_string());
-                }
+                Err(e) => self.lose_active_session(e),
             }
             self.schedule_async(now);
         }
         // Hover-lock: keep the list under the laser still.
-        if candidate_texts(&self.shown) != candidate_texts(&self.state.candidates)
-            || self.shown.as_ref().map(|l| l.focused)
-                != self.state.candidates.as_ref().map(|l| l.focused)
-        {
+        if self.shown != self.state.candidates {
             let since = *self.frozen_since.get_or_insert(now);
             let expired = now.saturating_duration_since(since) >= HOVER_LOCK_MAX;
             if !candidates_hovered || expired {
-                self.shown = self.state.candidates.clone();
-                self.frozen_since = None;
-                if self.shown.is_none() {
-                    self.grid_open = false;
-                }
+                self.refresh_shown_candidates();
             }
         } else {
             self.frozen_since = None;
@@ -1149,9 +1500,12 @@ impl KeyboardController {
                 self.menu.text(),
                 problem,
                 &self.waiting_text(),
-                private,
+                private || (problem == DeliveryProblem::Blocked && self.undelivered_private),
             )),
-            None => self.menu.panel(self.switch_on(), self.control.is_some()),
+            None => self
+                .menu
+                .panel(self.switch_on(), self.control.is_some())
+                .or_else(|| self.visible_review().map(|r| r.panel(&self.menu))),
         };
         KeyboardView {
             layer: self.layer,
@@ -1173,4 +1527,945 @@ impl KeyboardController {
             ..KeyboardView::default()
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trimasel_conversion::{Candidate, CandidateId};
+
+    #[test]
+    fn same_text_candidates_refresh_ids_and_annotations() {
+        let mut controller = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        let now = Instant::now();
+        let mut list = CandidateList {
+            candidates: vec![Candidate {
+                id: CandidateId(1),
+                text: "かな".into(),
+                annotation: None,
+            }],
+            focused: Some(0),
+            total: 1,
+        };
+        controller.state.candidates = Some(list.clone());
+        controller.poll(now, false);
+
+        list.candidates[0].id = CandidateId(7);
+        controller.state.candidates = Some(list.clone());
+        controller.poll(now, false);
+        assert_eq!(controller.shown, controller.state.candidates);
+
+        list.candidates[0].annotation = Some("ひらがな".into());
+        controller.state.candidates = Some(list);
+        controller.poll(now, true);
+        assert!(controller.candidates_frozen());
+        assert_eq!(controller.view().candidates[0].annotation, None);
+        controller.poll(now, false);
+        assert_eq!(
+            controller.view().candidates[0].annotation.as_deref(),
+            Some("ひらがな")
+        );
+    }
+
+    #[test]
+    fn private_undelivered_text_never_enters_preview_on_partial_retry_or_discard() {
+        #[derive(Default)]
+        struct DiscardRecorder {
+            inner: AsciiFallbackEngine,
+            discarded: Arc<Mutex<Vec<String>>>,
+        }
+        impl ConversionEngine for DiscardRecorder {
+            fn flavor(&self) -> trimasel_conversion::EngineFlavor {
+                self.inner.flavor()
+            }
+            fn start(&mut self) -> EngineResult<()> {
+                self.inner.start()
+            }
+            fn stop(&mut self) {
+                self.inner.stop();
+            }
+            fn health(&self) -> EngineHealth {
+                self.inner.health()
+            }
+            fn capabilities(&self) -> trimasel_conversion::EngineCapabilities {
+                self.inner.capabilities()
+            }
+            fn create_session(&mut self) -> EngineResult<SessionHandle> {
+                self.inner.create_session()
+            }
+            fn delete_session(&mut self, s: SessionHandle) -> EngineResult<()> {
+                self.inner.delete_session(s)
+            }
+            fn set_context(&mut self, s: SessionHandle, p: &str, f: &str) -> EngineResult<()> {
+                self.inner.set_context(s, p, f)
+            }
+            fn text_discarded(&mut self, _s: SessionHandle, text: &str) -> EngineResult<()> {
+                self.discarded.lock().unwrap().push(text.to_owned());
+                Ok(())
+            }
+            fn send_key(
+                &mut self,
+                s: SessionHandle,
+                k: KeyStroke,
+            ) -> EngineResult<ConversionState> {
+                self.inner.send_key(s, k)
+            }
+            fn send_action(
+                &mut self,
+                s: SessionHandle,
+                a: EngineAction,
+            ) -> EngineResult<ConversionState> {
+                self.inner.send_action(s, a)
+            }
+            fn next_async_delay(
+                &self,
+                s: SessionHandle,
+            ) -> Option<trimasel_conversion::AsyncDelay> {
+                self.inner.next_async_delay(s)
+            }
+            fn poll_async(&mut self, s: SessionHandle) -> EngineResult<Option<ConversionState>> {
+                self.inner.poll_async(s)
+            }
+        }
+
+        let discarded = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = DiscardRecorder {
+            inner: AsciiFallbackEngine::new(),
+            discarded: discarded.clone(),
+        };
+        engine.start().unwrap();
+        let sink = RecordingSink::new();
+        let mode = sink.mode();
+        let mut controller =
+            KeyboardController::new(EngineHost::ready(Box::new(engine)), Box::new(sink));
+        let control = ModelessControl::new();
+        controller.set_modeless_control(control.clone());
+        let _ = controller.session().unwrap();
+
+        // Block a two-character private delivery, then turn private mode off
+        // before retrying partway: neither the sent half nor the remainder
+        // may be shown.
+        control.set_private(true);
+        *mode.lock().unwrap() = SinkMode::Block;
+        controller.deliver("a");
+        controller.deliver("b");
+        assert_eq!(controller.undelivered(), "ab");
+        control.set_private(false);
+
+        *mode.lock().unwrap() = SinkMode::BlockAfter(1);
+        controller.answer_notice(0);
+        assert_eq!(controller.view().preview.context, "");
+        let panel = controller.view().panel.unwrap();
+        assert_eq!(panel.lines.last().unwrap(), "まだ送れていない文字：1文字");
+        assert!(panel.lines.iter().all(|l| !l.contains('b')));
+
+        // Discarding the private remainder does not call text_discarded.
+        controller.answer_notice(1);
+        assert!(discarded.lock().unwrap().is_empty());
+
+        // A blocked forwarded printable key in private mode also stays hidden.
+        control.set_private(true);
+        *mode.lock().unwrap() = SinkMode::Block;
+        controller.forward(Key::Char('k').into());
+        control.set_private(false);
+        let panel = controller.view().panel.unwrap();
+        assert_eq!(panel.lines.last().unwrap(), "まだ送れていない文字：1文字");
+        assert!(panel.lines.iter().all(|l| !l.contains('k')));
+        controller.answer_notice(1);
+        assert!(discarded.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn preview_context_keeps_only_the_last_line_from_set_context_and_bare_cr() {
+        let mut controller = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        for (input, expected) in [
+            ("1行目\n2行目", "2行目"),
+            ("1行目\r\n2行目", "2行目"),
+            ("1行目\r2行目", "2行目"),
+            ("1行目\n", ""),
+            ("1行目\r\n", ""),
+            ("1行目\r", ""),
+        ] {
+            controller.set_context(input);
+            assert_eq!(controller.view().preview.context, expected, "{input:?}");
+        }
+        let long_line = "あ".repeat(30);
+        controller.set_context(&format!("1行目\n{long_line}"));
+        assert_eq!(controller.view().preview.context, "あ".repeat(24));
+
+        controller.set_context("前");
+        controller.deliver("行\r後");
+        assert_eq!(controller.view().preview.context, "後");
+        controller.deliver("字\r");
+        assert_eq!(controller.view().preview.context, "");
+    }
+
+    #[test]
+    fn context_updated_stays_hidden_in_private_mode() {
+        #[derive(Debug)]
+        struct ClosedListener;
+        impl trimasel_platform::IpcListener for ClosedListener {
+            type Stream = trimasel_protocol::local::LocalStream;
+            fn endpoint(&self) -> &str {
+                "closed"
+            }
+            fn accept(&self) -> Result<Self::Stream, trimasel_platform::TransportError> {
+                Err(trimasel_platform::TransportError::Closed)
+            }
+            fn close(&self) {}
+        }
+
+        let server = trimasel_protocol::ProtocolServer::new(
+            AsciiFallbackEngine::new(),
+            trimasel_protocol::ServerConfig::default(),
+            Instant::now(),
+        );
+        let (runtime, _server_events) =
+            trimasel_protocol::ServerRuntime::start(ClosedListener, server);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut controller = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        let control = ModelessControl::new();
+        controller.set_modeless_control(control.clone());
+        controller.attach_host(runtime.host(), rx);
+
+        let now = Instant::now();
+        // Without an open remote session, ContextUpdated does not overwrite Generic context.
+        controller.set_context("generic");
+        tx.send(HostEvent::ContextUpdated {
+            preceding_text: "remote".into(),
+        })
+        .unwrap();
+        controller.poll(now, false);
+        assert_eq!(controller.view().preview.context, "generic");
+
+        tx.send(HostEvent::Opened(SessionInfo {
+            session_id: "s1".into(),
+            field_id: "chat".into(),
+            client_name: "astarot".into(),
+            field_hint: FieldHint::Chat,
+            purpose: None,
+            max_length: None,
+            anchor_pose: None,
+            preceding_text: "hello".into(),
+            opening: Default::default(),
+            retry_revision: Default::default(),
+            undelivered: Vec::new(),
+        }))
+        .unwrap();
+        controller.poll(now, false);
+        assert_eq!(controller.view().preview.context, "hello");
+
+        // An in-flight ContextUpdated that arrives after private mode turns on
+        // clears the preview instead of showing the text.
+        control.set_private(true);
+        tx.send(HostEvent::ContextUpdated {
+            preceding_text: "secret".into(),
+        })
+        .unwrap();
+        controller.poll(now, false);
+        assert_eq!(controller.view().preview.context, "");
+        runtime.stop();
+    }
+
+    fn async_host(updates: impl IntoIterator<Item = ConversionState>) -> EngineHost {
+        use std::collections::VecDeque;
+        use trimasel_conversion::{AsyncDelay, EngineCapabilities, EngineFlavor, PreeditSegment};
+
+        #[derive(Default)]
+        struct AsyncQueueEngine {
+            queued: VecDeque<ConversionState>,
+            next: u64,
+        }
+
+        impl ConversionEngine for AsyncQueueEngine {
+            fn flavor(&self) -> EngineFlavor {
+                EngineFlavor::Mozkey
+            }
+            fn start(&mut self) -> EngineResult<()> {
+                Ok(())
+            }
+            fn stop(&mut self) {}
+            fn health(&self) -> EngineHealth {
+                EngineHealth::Ready
+            }
+            fn capabilities(&self) -> EngineCapabilities {
+                EngineCapabilities {
+                    kana_kanji: true,
+                    ..EngineCapabilities::default()
+                }
+            }
+            fn create_session(&mut self) -> EngineResult<SessionHandle> {
+                self.next += 1;
+                Ok(SessionHandle(self.next))
+            }
+            fn delete_session(&mut self, _: SessionHandle) -> EngineResult<()> {
+                Ok(())
+            }
+            fn set_context(&mut self, _: SessionHandle, _: &str, _: &str) -> EngineResult<()> {
+                Ok(())
+            }
+            fn send_key(
+                &mut self,
+                _: SessionHandle,
+                _: KeyStroke,
+            ) -> EngineResult<ConversionState> {
+                Ok(ConversionState {
+                    preedit: trimasel_conversion::Preedit {
+                        segments: vec![PreeditSegment {
+                            text: "きょう".into(),
+                            reading: None,
+                            style: SegmentStyle::Underline,
+                        }],
+                        cursor: 3,
+                    },
+                    consumed: true,
+                    async_pending: !self.queued.is_empty(),
+                    ..ConversionState::default()
+                })
+            }
+            fn send_action(
+                &mut self,
+                _: SessionHandle,
+                _: EngineAction,
+            ) -> EngineResult<ConversionState> {
+                Ok(ConversionState::default())
+            }
+            fn next_async_delay(&self, _: SessionHandle) -> Option<AsyncDelay> {
+                (!self.queued.is_empty()).then_some(Duration::ZERO)
+            }
+            fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
+                Ok(self.queued.pop_front().map(|mut state| {
+                    state.async_pending = !self.queued.is_empty();
+                    state
+                }))
+            }
+            fn clear_user_history(&mut self) -> EngineResult<()> {
+                Ok(())
+            }
+        }
+
+        EngineHost::ready(Box::new(AsyncQueueEngine {
+            queued: updates.into_iter().collect(),
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn async_commit_clears_draft_kept_badge() {
+        use trimasel_conversion::PreeditSegment;
+
+        let rescore = ConversionState {
+            preedit: trimasel_conversion::Preedit {
+                segments: vec![PreeditSegment {
+                    text: "今日".into(),
+                    reading: None,
+                    style: SegmentStyle::Highlight,
+                }],
+                cursor: 2,
+            },
+            consumed: true,
+            ..ConversionState::default()
+        };
+        let commit = ConversionState {
+            committed: Some("kyou".into()),
+            consumed: true,
+            ..ConversionState::default()
+        };
+
+        let sink = RecordingSink::new();
+        let events = sink.handle();
+        let mut controller = KeyboardController::new(async_host([rescore, commit]), Box::new(sink));
+        let now = Instant::now();
+        controller.send_key(Key::Char('k').into(), now);
+        controller.on_close();
+        controller.on_open();
+        assert!(controller.view().draft_kept);
+
+        // An async update that still has a draft preserves the badge.
+        controller.poll(now, false);
+        assert_eq!(controller.view().preview.segments[0].text, "今日");
+        assert!(controller.view().draft_kept);
+
+        // An async update that commits and clears the draft clears the badge.
+        controller.poll(now, false);
+        assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("kyou".into())]);
+        assert!(controller.view().preview.segments.is_empty());
+        assert!(!controller.view().draft_kept);
+    }
+
+    #[test]
+    fn async_commits_retry_only_the_unsent_suffix_in_order() {
+        let updates = ["今日は", "晴れ"].map(|text| ConversionState {
+            committed: Some(text.into()),
+            consumed: true,
+            ..ConversionState::default()
+        });
+        let sink = RecordingSink::new();
+        let events = sink.handle();
+        let mode = sink.mode();
+        *mode.lock().unwrap() = SinkMode::BlockAfter(1);
+        let mut controller = KeyboardController::new(async_host(updates), Box::new(sink));
+        let now = Instant::now();
+        controller.send_key(Key::Char('k').into(), now);
+        controller.poll(now, false);
+        assert_eq!(controller.undelivered(), "日は");
+        assert_eq!(controller.view().preview.context, "今");
+        assert!(controller.view().panel.is_some());
+
+        // The window accepts input again before the next async commit arrives.
+        *mode.lock().unwrap() = SinkMode::Deliver;
+        controller.poll(now, false);
+        assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("今".into())]);
+        assert_eq!(controller.undelivered(), "日は晴れ");
+
+        controller.activate(&Layout::standard(), Target::PanelButton(0), now);
+        controller.poll(now, false);
+        assert_eq!(
+            *events.lock().unwrap(),
+            [
+                SinkEvent::Text("今".into()),
+                SinkEvent::Text("日は晴れ".into())
+            ]
+        );
+        assert_eq!(controller.view().preview.context, "今日は晴れ");
+        assert!(controller.undelivered().is_empty());
+        assert!(controller.view().panel.is_none());
+    }
+
+    #[test]
+    fn forward_does_not_overtake_waiting_undelivered_text() {
+        use trimasel_conversion::{EngineCapabilities, EngineFlavor};
+
+        struct PartialTextSink {
+            events: Arc<Mutex<Vec<SinkEvent>>>,
+            block_text_after: Arc<Mutex<Option<usize>>>,
+        }
+
+        impl OutputSink for PartialTextSink {
+            fn commit_text(&mut self, text: &str) -> Result<(), DeliveryError> {
+                let limit = self.block_text_after.lock().unwrap().take();
+                let arrived = match limit {
+                    None => text.len(),
+                    Some(n) => text.char_indices().nth(n).map_or(text.len(), |(i, _)| i),
+                };
+                if arrived > 0 {
+                    self.events
+                        .lock()
+                        .unwrap()
+                        .push(SinkEvent::Text(text[..arrived].to_owned()));
+                }
+                if arrived < text.len() {
+                    return Err(DeliveryError::Blocked {
+                        undelivered: text[arrived..].to_owned(),
+                    });
+                }
+                Ok(())
+            }
+
+            fn forward_key(&mut self, key: KeyStroke) -> Result<(), DeliveryError> {
+                self.events.lock().unwrap().push(SinkEvent::Key(key));
+                Ok(())
+            }
+        }
+
+        struct TabAndUnconsumedEngine {
+            delivered_keys: Arc<Mutex<Vec<KeyStroke>>>,
+        }
+
+        impl ConversionEngine for TabAndUnconsumedEngine {
+            fn flavor(&self) -> EngineFlavor {
+                EngineFlavor::Mozkey
+            }
+            fn start(&mut self) -> EngineResult<()> {
+                Ok(())
+            }
+            fn stop(&mut self) {}
+            fn health(&self) -> EngineHealth {
+                EngineHealth::Ready
+            }
+            fn capabilities(&self) -> EngineCapabilities {
+                EngineCapabilities {
+                    kana_kanji: true,
+                    ..EngineCapabilities::default()
+                }
+            }
+            fn create_session(&mut self) -> EngineResult<SessionHandle> {
+                Ok(SessionHandle(1))
+            }
+            fn delete_session(&mut self, _: SessionHandle) -> EngineResult<()> {
+                Ok(())
+            }
+            fn set_context(&mut self, _: SessionHandle, _: &str, _: &str) -> EngineResult<()> {
+                Ok(())
+            }
+            fn key_delivered(&mut self, _: SessionHandle, key: KeyStroke) -> EngineResult<()> {
+                self.delivered_keys.lock().unwrap().push(key);
+                Ok(())
+            }
+            fn send_key(
+                &mut self,
+                _: SessionHandle,
+                key: KeyStroke,
+            ) -> EngineResult<ConversionState> {
+                match key.key {
+                    // Matches `ModelessComposer::key(Key::Tab)`: commits the
+                    // composition and leaves Tab unconsumed for the caller.
+                    Key::Tab => Ok(ConversionState {
+                        committed: Some("hello".into()),
+                        consumed: false,
+                        ..ConversionState::default()
+                    }),
+                    _ => Ok(ConversionState {
+                        consumed: false,
+                        ..ConversionState::default()
+                    }),
+                }
+            }
+            fn send_action(
+                &mut self,
+                _: SessionHandle,
+                _: EngineAction,
+            ) -> EngineResult<ConversionState> {
+                Ok(ConversionState::default())
+            }
+            fn next_async_delay(
+                &self,
+                _: SessionHandle,
+            ) -> Option<trimasel_conversion::AsyncDelay> {
+                None
+            }
+            fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
+                Ok(None)
+            }
+            fn clear_user_history(&mut self) -> EngineResult<()> {
+                Ok(())
+            }
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let block_text_after = Arc::new(Mutex::new(Some(2)));
+        let delivered_keys = Arc::new(Mutex::new(Vec::new()));
+        let control = ModelessControl::new();
+        let mut controller = KeyboardController::new(
+            EngineHost::ready(Box::new(TabAndUnconsumedEngine {
+                delivered_keys: Arc::clone(&delivered_keys),
+            })),
+            Box::new(PartialTextSink {
+                events: Arc::clone(&events),
+                block_text_after: Arc::clone(&block_text_after),
+            }),
+        );
+        controller.set_modeless_control(control.clone());
+        let now = Instant::now();
+
+        // 1. Tab commits "hello" (only "he" lands, "llo" waits) and leaves Tab
+        //    unconsumed. Tab must not be sent ahead of "llo".
+        controller.send_key(Key::Tab.into(), now);
+        assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("he".into())]);
+        assert_eq!(controller.undelivered(), "llo");
+        assert_eq!(controller.view().preview.context, "he");
+        assert!(delivered_keys.lock().unwrap().is_empty());
+        assert!(controller.view().panel.is_some());
+
+        // 2. Further control, navigation, and modified keys while text is
+        //    waiting must not overtake it, queue literal text, or clear context.
+        controller.send_key(Key::Backspace.into(), now);
+        controller.send_key(Key::Enter.into(), now);
+        controller.send_key(Key::Left.into(), now);
+        controller.send_key(Key::Char('\n').into(), now);
+        controller.send_key(
+            KeyStroke {
+                key: Key::Char('c'),
+                modifiers: trimasel_conversion::Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            },
+            now,
+        );
+        controller.send_key(
+            KeyStroke {
+                key: Key::Space,
+                modifiers: trimasel_conversion::Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+            },
+            now,
+        );
+        assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("he".into())]);
+        assert_eq!(controller.undelivered(), "llo");
+        assert_eq!(controller.view().preview.context, "he");
+        assert!(delivered_keys.lock().unwrap().is_empty());
+
+        // 3. Unconsumed printable keys while text is waiting queue in order
+        //    behind the waiting text instead of forwarding ahead of it.
+        controller.send_key(Key::Space.into(), now);
+        controller.send_key(Key::Char('!').into(), now);
+        assert_eq!(*events.lock().unwrap(), [SinkEvent::Text("he".into())]);
+        assert_eq!(controller.undelivered(), "llo !");
+        assert!(delivered_keys.lock().unwrap().is_empty());
+
+        // Retrying delivers the queued suffix in order and updates context.
+        let layout = Layout::standard();
+        controller.activate(&layout, Target::PanelButton(0), now);
+        assert_eq!(
+            *events.lock().unwrap(),
+            [
+                SinkEvent::Text("he".into()),
+                SinkEvent::Text("llo !".into())
+            ]
+        );
+        assert!(controller.undelivered().is_empty());
+        assert_eq!(controller.view().preview.context, "hello !");
+        assert!(controller.view().panel.is_none());
+
+        // 4. An unconsumed printable key queued during private mode keeps the
+        //    waiting buffer private so retry never leaks into the preview.
+        *block_text_after.lock().unwrap() = Some(0);
+        controller.send_key(Key::Tab.into(), now);
+        assert_eq!(controller.undelivered(), "hello");
+        control.set_private(true);
+        controller.send_key(Key::Char('?').into(), now);
+        assert_eq!(controller.undelivered(), "hello?");
+        control.set_private(false);
+        let notice = controller
+            .view()
+            .panel
+            .expect("waiting notice stays visible")
+            .lines
+            .join("\n");
+        assert!(!notice.contains("hello") && !notice.contains('?'));
+        controller.activate(&layout, Target::PanelButton(0), now);
+        assert!(controller.undelivered().is_empty());
+        assert_eq!(controller.view().preview.context, "hello !");
+    }
+
+    #[test]
+    fn engine_host_stops_unclaimed_background_engine_on_drop() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc::{self, Sender};
+
+        struct StopTrackingEngine {
+            inner: AsciiFallbackEngine,
+            started: Option<Sender<()>>,
+            stopped: Option<Sender<()>>,
+            stops: Arc<AtomicUsize>,
+        }
+
+        impl ConversionEngine for StopTrackingEngine {
+            fn flavor(&self) -> trimasel_conversion::EngineFlavor {
+                self.inner.flavor()
+            }
+            fn start(&mut self) -> EngineResult<()> {
+                let res = self.inner.start();
+                if let Some(tx) = self.started.take() {
+                    let _ = tx.send(());
+                }
+                res
+            }
+            fn stop(&mut self) {
+                self.inner.stop();
+                self.stops.fetch_add(1, Ordering::SeqCst);
+                if let Some(tx) = self.stopped.take() {
+                    let _ = tx.send(());
+                }
+            }
+            fn health(&self) -> EngineHealth {
+                self.inner.health()
+            }
+            fn capabilities(&self) -> trimasel_conversion::EngineCapabilities {
+                self.inner.capabilities()
+            }
+            fn create_session(&mut self) -> EngineResult<SessionHandle> {
+                self.inner.create_session()
+            }
+            fn delete_session(&mut self, session: SessionHandle) -> EngineResult<()> {
+                self.inner.delete_session(session)
+            }
+            fn send_key(
+                &mut self,
+                session: SessionHandle,
+                key: KeyStroke,
+            ) -> EngineResult<ConversionState> {
+                self.inner.send_key(session, key)
+            }
+            fn send_action(
+                &mut self,
+                session: SessionHandle,
+                action: EngineAction,
+            ) -> EngineResult<ConversionState> {
+                self.inner.send_action(session, action)
+            }
+            fn set_context(
+                &mut self,
+                session: SessionHandle,
+                preceding: &str,
+                following: &str,
+            ) -> EngineResult<()> {
+                self.inner.set_context(session, preceding, following)
+            }
+            fn next_async_delay(&self, session: SessionHandle) -> Option<Duration> {
+                self.inner.next_async_delay(session)
+            }
+            fn poll_async(
+                &mut self,
+                session: SessionHandle,
+            ) -> EngineResult<Option<ConversionState>> {
+                self.inner.poll_async(session)
+            }
+            fn clear_user_history(&mut self) -> EngineResult<()> {
+                self.inner.clear_user_history()
+            }
+        }
+
+        // 1. Dropping EngineHost while background startup is still running must
+        //    stop the started engine once startup completes.
+        let (release_tx, release_rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (stopped_tx, stopped_rx) = mpsc::channel();
+        let stops = Arc::new(AtomicUsize::new(0));
+        let stops_bg = Arc::clone(&stops);
+        let mut host = EngineHost::start_in_background(move || {
+            let _ = release_rx.recv();
+            Box::new(StopTrackingEngine {
+                inner: AsciiFallbackEngine::new(),
+                started: Some(started_tx),
+                stopped: Some(stopped_tx),
+                stops: stops_bg,
+            })
+        });
+        assert!(host.is_starting());
+        assert!(!host.poll_start());
+        drop(host);
+        release_tx.send(()).unwrap();
+        started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("background engine started");
+        stopped_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("unclaimed background engine must be stopped when host was dropped");
+        assert_eq!(stops.load(Ordering::SeqCst), 1);
+
+        // 2. Dropping EngineHost after startup finished and queued the engine,
+        //    but before poll_start swaps it in, must stop the queued engine
+        //    synchronously during Drop.
+        let stops = Arc::new(AtomicUsize::new(0));
+        let stops_bg = Arc::clone(&stops);
+        let host = EngineHost::start_in_background(move || {
+            Box::new(StopTrackingEngine {
+                inner: AsciiFallbackEngine::new(),
+                started: None,
+                stopped: None,
+                stops: stops_bg,
+            })
+        });
+        let slot = Arc::clone(host.pending.as_ref().expect("pending slot"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(
+            *slot.lock().unwrap_or_else(PoisonError::into_inner),
+            PendingEngine::Ready(_)
+        ) {
+            assert!(Instant::now() < deadline, "background engine did not queue");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(stops.load(Ordering::SeqCst), 0);
+        drop(host);
+        assert_eq!(stops.load(Ordering::SeqCst), 1);
+
+        // 3. Once poll_start claims the engine, dropping EngineHost leaves
+        //    its lifecycle to the caller (matching EngineHost::ready).
+        let stops = Arc::new(AtomicUsize::new(0));
+        let stops_bg = Arc::clone(&stops);
+        let mut host = EngineHost::start_in_background(move || {
+            Box::new(StopTrackingEngine {
+                inner: AsciiFallbackEngine::new(),
+                started: None,
+                stopped: None,
+                stops: stops_bg,
+            })
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !host.poll_start() {
+            assert!(
+                Instant::now() < deadline,
+                "background engine did not swap in"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!host.is_starting());
+        assert!(!host.poll_start());
+        drop(host);
+        assert_eq!(stops.load(Ordering::SeqCst), 0);
+
+        // 4. If the background thread panics, poll_start clears the starting
+        //    state and leaves the host on direct input.
+        let mut host = EngineHost::start_in_background(|| -> Box<dyn ConversionEngine> {
+            panic!("simulated startup failure");
+        });
+        let slot = Arc::clone(host.pending.as_ref().expect("pending slot"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(
+            *slot.lock().unwrap_or_else(PoisonError::into_inner),
+            PendingEngine::Failed
+        ) {
+            assert!(Instant::now() < deadline, "panic was not recorded");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!host.poll_start());
+        assert!(!host.is_starting());
+        assert_eq!(host.status(), EngineStatus::Direct);
+
+        // 5. If the background thread panics after EngineHost was dropped, the
+        //    Cancelled state is preserved without poisoning the slot.
+        let (panic_tx, panic_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let host = EngineHost::start_in_background(move || -> Box<dyn ConversionEngine> {
+            struct Notify(Sender<()>);
+            impl Drop for Notify {
+                fn drop(&mut self) {
+                    let _ = self.0.send(());
+                }
+            }
+            let _notify = Notify(done_tx);
+            let _ = panic_rx.recv();
+            panic!("simulated panic after drop");
+        });
+        let slot = Arc::clone(host.pending.as_ref().expect("pending slot"));
+        drop(host);
+        panic_tx.send(()).unwrap();
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("background thread unwound");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&slot) > 1 {
+            assert!(Instant::now() < deadline, "background thread did not exit");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(matches!(
+            *slot.lock().expect("slot must not be poisoned"),
+            PendingEngine::Cancelled
+        ));
+    }
+}
+
+#[test]
+fn review_waits_for_idle_and_requires_a_fresh_explicit_choice() {
+    let sink = RecordingSink::new();
+    let events = sink.handle();
+    let mut c = KeyboardController::new(
+        EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+        Box::new(sink),
+    );
+    let control = ModelessControl::new();
+    c.set_modeless_control(control.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    c.set_review_queue(rx, true);
+    let now = Instant::now();
+    let layout = Layout::standard();
+    let text = " 受信した文💬 ".repeat(100);
+    tx.send(text.clone()).unwrap();
+    tx.send("破棄する文".into()).unwrap();
+    control.set_private(true);
+    c.poll(now, false);
+    assert!(!c.panel_open());
+    control.set_private(false);
+    c.state
+        .preedit
+        .segments
+        .push(trimasel_conversion::PreeditSegment {
+            text: "雨".into(),
+            reading: None,
+            style: SegmentStyle::Highlight,
+        });
+    c.poll(now, false);
+    assert!(!c.panel_open());
+    c.state.preedit.segments.clear();
+    c.poll(now, false);
+    assert!(c.panel_open());
+    assert!(!format!("{c:?}").contains("受信した文"));
+    assert!(!c.view().panel.unwrap().buttons[0].enabled);
+    c.activate(&layout, Target::PanelButton(0), now);
+    assert!(events.lock().unwrap().is_empty());
+    control.set_private(true);
+    assert!(c.view().panel.is_none());
+    control.set_private(false);
+    for _ in 0..30 {
+        if c.view().panel.unwrap().buttons[0].enabled {
+            break;
+        }
+        let before = c.retry_notice();
+        c.activate(&layout, Target::PanelButton(3), now);
+        assert_ne!(before, c.retry_notice());
+    }
+    c.activate(&layout, Target::PanelButton(0), now);
+    assert!(!c.panel_open());
+    c.poll(now, false);
+    assert!(c.panel_open());
+    c.activate(&layout, Target::PanelButton(1), now);
+    assert!(!c.panel_open());
+    assert_eq!(*events.lock().unwrap(), [SinkEvent::Text(text)]);
+}
+
+#[test]
+fn review_controls_never_reach_the_sink_even_on_the_last_page() {
+    let sink = RecordingSink::new();
+    let events = sink.handle();
+    let mut c = KeyboardController::new(
+        EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+        Box::new(sink),
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    c.set_review_queue(rx, true);
+    let layout = Layout::standard();
+    let now = Instant::now();
+    for text in [
+        "投稿\n",
+        "前\t後",
+        "前\r\n後",
+        "\r先頭",
+        "末尾\0",
+        "前\u{1b}後",
+        "前\u{7f}後",
+        "前\u{85}後",
+        "前\u{2028}後",
+        "前\u{2029}後",
+        &format!("先頭\n{}", "長い文".repeat(200)),
+    ] {
+        tx.send(text.to_owned()).unwrap();
+        c.poll(now, false);
+        loop {
+            let panel = c.view().panel.unwrap();
+            assert!(!panel.buttons[0].enabled, "{text:?}");
+            assert_eq!(panel.title, "ASTAROT：確認のみ");
+            assert!(panel.buttons[1].enabled);
+            c.activate(&layout, Target::PanelButton(0), now);
+            assert_eq!(c.view().panel.as_ref(), Some(&panel));
+            assert!(events.lock().unwrap().is_empty());
+            if !panel.buttons[3].enabled {
+                break;
+            }
+            c.activate(&layout, Target::PanelButton(3), now);
+            assert_ne!(c.view().panel.unwrap().note, panel.note);
+        }
+        c.activate(&layout, Target::PanelButton(1), now);
+        assert!(!c.panel_open());
+    }
+    tx.send("送信可 👩‍💻".into()).unwrap();
+    c.poll(now, false);
+    assert!(c.view().panel.unwrap().buttons[0].enabled);
+    c.activate(&layout, Target::PanelButton(0), now);
+    assert_eq!(
+        *events.lock().unwrap(),
+        [SinkEvent::Text("送信可 👩‍💻".into())]
+    );
 }

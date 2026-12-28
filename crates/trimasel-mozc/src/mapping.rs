@@ -92,7 +92,8 @@ pub(crate) fn conversion_state(out: &Output) -> ConversionState {
                     style: style(s.annotation),
                 })
                 .collect(),
-            cursor: p.cursor as usize,
+            cursor: (p.cursor as usize)
+                .min(p.segment.iter().map(|s| s.value.chars().count()).sum()),
         })
         .unwrap_or_default();
 
@@ -103,30 +104,33 @@ pub(crate) fn conversion_state(out: &Output) -> ConversionState {
         preedit,
         candidates,
         consumed: out.consumed.unwrap_or(false),
-        async_pending: out.callback.is_some() || out.zenz_live_correction_pending(),
+        async_pending: out
+            .callback
+            .as_ref()
+            .is_some_and(|cb| cb.session_command.is_some())
+            || out.zenz_live_correction_pending(),
         zenz_applied: out.zenz_live_correction_applied(),
     }
 }
 
 fn candidate_list(window: &commands::CandidateWindow) -> CandidateList {
-    let candidates: Vec<Candidate> = window
-        .candidate
-        .iter()
-        .filter_map(|c| {
-            Some(Candidate {
-                id: CandidateId(c.id?),
-                text: c.value.clone(),
-                annotation: c
-                    .annotation
-                    .as_ref()
-                    .and_then(|a| a.description.clone())
-                    .filter(|d| !d.is_empty()),
-            })
-        })
-        .collect();
-    let focused = window
-        .focused_index
-        .and_then(|f| window.candidate.iter().position(|c| c.index == f));
+    let mut focused = None;
+    let mut candidates = Vec::with_capacity(window.candidate.len());
+    for c in &window.candidate {
+        let Some(id) = c.id else { continue };
+        if window.focused_index == Some(c.index) {
+            focused = Some(candidates.len());
+        }
+        candidates.push(Candidate {
+            id: CandidateId(id),
+            text: c.value.clone(),
+            annotation: c
+                .annotation
+                .as_ref()
+                .and_then(|a| a.description.clone())
+                .filter(|d| !d.is_empty()),
+        });
+    }
     CandidateList {
         candidates,
         focused,
@@ -165,6 +169,34 @@ mod tests {
             },
         });
         assert!(e.modifier_keys.is_empty());
+    }
+
+    #[test]
+    fn focus_tracks_only_candidates_with_ids() {
+        let mut window = CandidateWindow {
+            focused_index: Some(10),
+            size: 30,
+            candidate: vec![
+                candidate_window::Candidate {
+                    index: 9,
+                    ..Default::default()
+                },
+                candidate_window::Candidate {
+                    index: 10,
+                    id: Some(-3),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let page = candidate_list(&window);
+        assert_eq!(page.focused, Some(0));
+        assert_eq!(page.candidates.len(), 1);
+        assert_eq!(page.candidates[0].id, CandidateId(-3));
+        assert_eq!(page.total, 30);
+
+        window.focused_index = Some(9);
+        assert_eq!(candidate_list(&window).focused, None);
     }
 
     #[test]
@@ -227,5 +259,29 @@ mod tests {
         assert_eq!(c.candidates[1].id, CandidateId(-3));
         assert!(s.consumed);
         assert!(!s.async_pending);
+    }
+
+    #[test]
+    fn preedit_cursor_stays_within_the_displayed_text() {
+        let mut out = Output {
+            preedit: Some(MozcPreedit {
+                cursor: 1,
+                segment: ["🦀", "かな"]
+                    .into_iter()
+                    .map(|value| Segment {
+                        value: value.into(),
+                        value_length: value.chars().count() as u32,
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(conversion_state(&out).preedit.cursor, 1);
+        out.preedit.as_mut().unwrap().cursor = u32::MAX;
+        assert_eq!(conversion_state(&out).preedit.cursor, 3);
+        out.preedit.as_mut().unwrap().segment.clear();
+        assert_eq!(conversion_state(&out).preedit.cursor, 0);
     }
 }

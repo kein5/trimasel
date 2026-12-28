@@ -51,21 +51,26 @@ pub(crate) const fn virtual_key(key: ControlKey) -> VirtualKey {
     }
 }
 
-/// Keep the two downs of a surrogate pair adjacent. Release each unit
-/// in UTF-16 order before starting the next character.
+/// Key-down then key-up for every UTF-16 code unit of `text`. A character
+/// outside the Basic Multilingual Plane becomes its high surrogate pair
+/// followed by its low surrogate pair. Refuses control characters before
+/// building anything.
 pub(crate) fn text_inputs(text: &str) -> Result<Vec<KeyInput>, EmitError> {
     if let Some((byte_offset, ch)) = text.char_indices().find(|(_, c)| c.is_control()) {
         return Err(EmitError::ControlCharacter { ch, byte_offset });
     }
     let mut inputs = Vec::with_capacity(2 * text.len());
-    for ch in text.chars() {
-        let mut buffer = [0; 2];
-        let units = ch.encode_utf16(&mut buffer);
-        for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
-            for &scan in units.iter() {
-                inputs.push(KeyInput { vk: 0, scan, flags });
-            }
-        }
+    for unit in text.encode_utf16() {
+        let down = KeyInput {
+            vk: 0,
+            scan: unit,
+            flags: KEYEVENTF_UNICODE,
+        };
+        inputs.push(down);
+        inputs.push(KeyInput {
+            flags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+            ..down
+        });
     }
     Ok(inputs)
 }
@@ -97,13 +102,15 @@ pub(crate) struct Sent {
     pub os_code: i32,
 }
 
-/// Sends `inputs` with one call of `send` and turns a short count into
+/// Sends `inputs` and turns a short count after release recovery into
 /// [`EmitError::Blocked`]. `text` is the text the inputs came from (empty for
 /// a control key) and is used only to report how much of it arrived.
 ///
-/// Each character or control key has one or two downs followed by
-/// matching ups in the same order. On a short insert, try once to release
-/// outstanding keys without sending any further downs.
+/// `inputs` must be key-down/key-up pairs, as [`text_inputs`] and
+/// [`control_inputs`] build them. When the OS stops right after a key-down,
+/// the matching key-up is sent once more on its own so that no key stays
+/// pressed in the target application. Count an accepted release before
+/// computing the prefix so a retry does not repeat a completed character.
 pub(crate) fn deliver(
     inputs: &[KeyInput],
     text: &str,
@@ -113,28 +120,12 @@ pub(crate) fn deliver(
         return Ok(());
     }
     let sent = send(inputs);
-    let inserted = sent.inserted.min(inputs.len());
+    let mut inserted = sent.inserted.min(inputs.len());
+    if inserted % 2 == 1 && send(&inputs[inserted..=inserted]).inserted == 1 {
+        inserted += 1;
+    }
     if inserted == inputs.len() {
         return Ok(());
-    }
-    // A short insert can leave both surrogates pressed, even at an
-    // even event count. The first remaining ups match the pending downs.
-    let mut pending = 0;
-    for input in &inputs[..inserted] {
-        if input.flags & KEYEVENTF_KEYUP == 0 {
-            pending += 1;
-        } else {
-            pending -= 1;
-        }
-    }
-    if pending > 0 {
-        let releases: Vec<_> = inputs[inserted..]
-            .iter()
-            .filter(|input| input.flags & KEYEVENTF_KEYUP != 0)
-            .take(pending)
-            .copied()
-            .collect();
-        let _ = send(&releases);
     }
     Err(EmitError::Blocked {
         inserted,
@@ -231,72 +222,67 @@ mod tests {
     }
 
     #[test]
-    fn supplementary_downs_are_adjacent_and_released_in_utf16_order() {
-        let text = "TRIMASEL かな漢字 😀𠮷a";
-        let inputs = text_inputs(text).unwrap();
-        let mut expected = unicode(&"TRIMASEL かな漢字 ".encode_utf16().collect::<Vec<_>>());
-        for (scan, flags) in [
-            (0xD83D, DOWN),
-            (0xDE00, DOWN),
-            (0xD83D, UP),
-            (0xDE00, UP),
-            (0xD842, DOWN),
-            (0xDFB7, DOWN),
-            (0xD842, UP),
-            (0xDFB7, UP),
-        ] {
-            expected.push(KeyInput { vk: 0, scan, flags });
-        }
-        expected.extend(unicode(&[0x61]));
-        let mut fake = FakeSendInput::accepting(&[]);
-        assert_eq!(deliver(&inputs, text, |i| fake.send(i)), Ok(()));
-        assert_eq!(fake.calls, [expected]);
+    fn supplementary_characters_become_surrogate_pairs_in_order() {
+        // 😀 U+1F600 = D83D DE00; 𠮷 U+20BB7 = D842 DFB7
+        let inputs = text_inputs("a😀𠮷").unwrap();
+        assert_eq!(inputs, unicode(&[0x61, 0xD83D, 0xDE00, 0xD842, 0xDFB7]));
+        // High surrogate first, each code unit pressed and released before
+        // the next one.
+        let downs: Vec<u16> = inputs
+            .iter()
+            .filter(|i| i.flags == DOWN)
+            .map(|i| i.scan)
+            .collect();
+        assert_eq!(downs, [0x61, 0xD83D, 0xDE00, 0xD842, 0xDFB7]);
     }
 
     #[test]
-    fn combining_sequences_are_sent_without_normalization() {
-        let inputs = text_inputs("か\u{3099}🇯🇵").unwrap();
-        for flags in [DOWN, UP] {
-            let units: Vec<_> = inputs
-                .iter()
-                .filter(|i| i.flags == flags)
-                .map(|i| i.scan)
-                .collect();
-            assert_eq!(units, [0x304B, 0x3099, 0xD83C, 0xDDEF, 0xD83C, 0xDDF5]);
-        }
-    }
-
-    #[test]
-    fn short_surrogate_insert_releases_only_outstanding_units() {
-        let text = "あ😀b";
-        let inputs = text_inputs(text).unwrap();
-        let high = KeyInput {
-            vk: 0,
-            scan: 0xD83D,
-            flags: UP,
+    fn long_mixed_text_preserves_supplementary_characters_across_a_retry() {
+        // Check the event stream before Windows or the target editor processes it.
+        let sample = "かな漢字ABC123😀𠮷🍣𠮷東京";
+        let text = sample.repeat(64);
+        let inputs = text_inputs(&text).unwrap();
+        let prefix = format!("{}かな漢字ABC123😀", sample.repeat(32));
+        let accepted = prefix.encode_utf16().count() * 2;
+        let mut fake = FakeSendInput::accepting(&[accepted]);
+        let Err(EmitError::Blocked {
+            delivered_bytes, ..
+        }) = deliver(&inputs, &text, |batch| fake.send(batch))
+        else {
+            panic!("expected a partial delivery");
         };
-        let low = KeyInput {
-            vk: 0,
-            scan: 0xDE00,
-            flags: UP,
-        };
-        for (inserted, releases) in [(3, vec![high]), (4, vec![high, low]), (5, vec![low])] {
-            let mut fake = FakeSendInput::accepting(&[inserted, 0]);
-            assert_eq!(
-                deliver(&inputs, text, |i| fake.send(i)),
-                Err(EmitError::Blocked {
-                    inserted,
-                    total: 8,
-                    delivered_bytes: "あ".len(),
-                    os_code: 5,
-                })
-            );
-            assert_eq!(fake.calls, [inputs.clone(), releases]);
-        }
+        assert_eq!(&text[..delivered_bytes], prefix);
+        let remaining = &text[delivered_bytes..];
+        deliver(&text_inputs(remaining).unwrap(), remaining, |batch| {
+            fake.send(batch)
+        })
+        .unwrap();
+        let mut sent = fake.calls[0][..accepted].to_vec();
+        sent.extend_from_slice(&fake.calls[1]);
+        assert_eq!(sent, unicode(&text.encode_utf16().collect::<Vec<_>>()));
     }
 
     #[test]
-    fn control_keys_pair_a_down_with_the_matching_up() {
+    fn combining_sequences_are_sent_code_unit_by_code_unit() {
+        // が as か + combining voiced mark, and a flag (two regional
+        // indicators): no normalization, every code unit goes out as is.
+        assert_eq!(
+            text_inputs("か\u{3099}🇯🇵").unwrap(),
+            unicode(&[0x304B, 0x3099, 0xD83C, 0xDDEF, 0xD83C, 0xDDF5])
+        );
+    }
+
+    #[test]
+    fn every_event_pairs_a_down_with_the_matching_up() {
+        let inputs = text_inputs("aあ😀").unwrap();
+        assert_eq!(inputs.len() % 2, 0);
+        for pair in inputs.chunks(2) {
+            assert_eq!(pair[0].vk, 0);
+            assert_eq!(pair[0].flags, DOWN);
+            assert_eq!(pair[1].flags, UP);
+            assert_eq!(pair[0].scan, pair[1].scan);
+            assert_eq!(pair[0].vk, pair[1].vk);
+        }
         for key in ControlKey::ALL {
             let [down, up] = control_inputs(key);
             assert_eq!(down.flags & KEYEVENTF_KEYUP, 0);
@@ -411,11 +397,11 @@ mod tests {
         for (inserted, delivered) in [
             (2, 1), // "a"
             (4, 4), // "aあ"
-            (6, 4), // both downs inserted, both releases missing
+            (6, 4), // high surrogate only: 😀 not delivered
             (8, 8), // "aあ😀"
             (9, 8), // b pressed but not released
         ] {
-            let mut fake = FakeSendInput::accepting(&[inserted, 1]);
+            let mut fake = FakeSendInput::accepting(&[inserted, 0]);
             let err = deliver(&inputs, text, |i| fake.send(i)).unwrap_err();
             assert_eq!(
                 err,
@@ -433,12 +419,51 @@ mod tests {
     }
 
     #[test]
+    fn recovered_release_counts_only_complete_characters() {
+        let text = "a😀b";
+        let inputs = text_inputs(text).unwrap();
+        for (first, released, accepted, remaining) in [
+            (1, 1, 2, "😀b"),
+            (3, 1, 4, "😀b"), // only the high surrogate was completed
+            (5, 1, 6, "b"),
+            (5, 0, 5, "😀b"),
+        ] {
+            let mut fake = FakeSendInput::accepting(&[first, released]);
+            let error = deliver(&inputs, text, |batch| fake.send(batch)).unwrap_err();
+            assert_eq!(
+                error,
+                EmitError::Blocked {
+                    inserted: accepted,
+                    total: 8,
+                    delivered_bytes: text.len() - remaining.len(),
+                    os_code: 5,
+                }
+            );
+            assert_eq!(fake.calls[1], [inputs[first]]);
+        }
+    }
+
+    #[test]
+    fn recovered_last_release_leaves_nothing_to_retry() {
+        for text in ["あ", "😀"] {
+            let inputs = text_inputs(text).unwrap();
+            let mut fake = FakeSendInput::accepting(&[inputs.len() - 1, 1]);
+            deliver(&inputs, text, |batch| fake.send(batch)).unwrap();
+        }
+        for key in [ControlKey::Enter, ControlKey::Tab] {
+            let inputs = control_inputs(key);
+            let mut fake = FakeSendInput::accepting(&[1, 1]);
+            deliver(&inputs, "", |batch| fake.send(batch)).unwrap();
+            assert_eq!(fake.calls, [inputs.to_vec(), vec![inputs[1]]]);
+        }
+    }
+
+    #[test]
     fn a_key_left_pressed_is_released() {
         let text = "ab";
         let inputs = text_inputs(text).unwrap();
         let mut fake = FakeSendInput::accepting(&[3, 1]);
-        let err = deliver(&inputs, text, |i| fake.send(i)).unwrap_err();
-        assert!(matches!(err, EmitError::Blocked { inserted: 3, .. }));
+        deliver(&inputs, text, |i| fake.send(i)).unwrap();
         // Second call: only the key-up of "b".
         assert_eq!(fake.calls.len(), 2);
         assert_eq!(fake.calls[1], [inputs[3]]);

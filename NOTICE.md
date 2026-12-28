@@ -4,7 +4,7 @@
 
 TRIMASEL is distributed under the MIT License (see `LICENSE`). The Windows package also contains programs and data from other projects. Each keeps its own license; this file reproduces the notices their authors require. TRIMASEL's About / License screen shows the same text.
 
-Sections 3 and 4 were reviewed against the build inputs on 2026-12-14. The original texts were taken on 2026-12-01 from the upstream sources named in each section (Mozkey `v1.1.0` at `7f8af6b`, llama.cpp `v0.7.0` at `620d222`, and the crates.io packages listed in Section 2). This file records a reading of those texts; it is not legal advice.
+Sections 3 and 4 were checked on 2026-12-18 against Mozkey `v1.4.0` (`1e1e7e4`) and llama.cpp `v0.7.0` (`620d222`). This file records a reading of those texts; it is not legal advice.
 
 **Release gate.** Lines marked `[PENDING: …]` name facts that are not confirmed yet. `scripts/assemble-beta-package.ps1` refuses to build a release package while any marker remains in this file.
 
@@ -1296,7 +1296,7 @@ THE SOFTWARE.
 
 ## 3. Conversion server (`mozc\`)
 
-`mozc_server.exe`, `mozc_zenz_scorer.exe`, and `trimasel_mozc_launcher.exe` are built from source from branch `trimasel/v1.1.0` of https://github.com/kein5/mozkey. That branch starts at Mozkey `v1.1.0` (https://github.com/koyasi777/mozkey, commit `7f8af6b`), which is based on Mozc (https://github.com/google/mozc). TRIMASEL's changes on the branch (open-source dictionary only, separate pipe and profile names, and the launcher) are public there.
+`mozc_server.exe`, `mozc_zenz_scorer.exe`, and `trimasel_mozc_launcher.exe` are built from source from branch `trimasel/v1.4.0` of https://github.com/kein5/mozkey. That branch starts at Mozkey `v1.4.0` (https://github.com/koyasi777/mozkey, commit `1e1e7e4`), which is based on Mozc (https://github.com/google/mozc). TRIMASEL's changes on the branch (open-source dictionary only, separate pipe and profile names, and the launcher) are public there.
 
 Includes code from Mozkey (https://github.com/koyasi777/mozkey), distributed under the same BSD-3-Clause terms as Mozc.
 
@@ -1304,7 +1304,7 @@ The launcher's own files carry the notice "Copyright 2026 TRIMASEL contributors.
 
 ### 3.1 Mozc and the Mozc open-source dictionary
 
-The `LICENSE` file of Mozkey `v1.1.0`, identical to Mozc's. The dictionary notices (IPAdic by NAIST, ICOT, and the Okinawa dictionary) apply to the dictionary data compiled into `mozc_server.exe`.
+The `LICENSE` file of Mozkey `v1.4.0`, including the separate BSD-3-Clause notice for Mozkey contributions. The dictionary notices (IPAdic by NAIST, ICOT, and the Okinawa dictionary) apply to the dictionary data compiled into `mozc_server.exe`.
 
 ```text
 Copyright 2010-2018, Google Inc.
@@ -1329,6 +1329,45 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
 LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
 A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
 OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+---
+
+Mozkey contributions (BSD-3-Clause)
+
+Except where otherwise indicated, original code and modifications contributed
+to Mozkey are licensed under the BSD 3-Clause License below. This notice
+applies to the rights of the respective contributors; it does not replace
+upstream copyright notices or change the licenses of third-party materials,
+including software, dictionary data, models and other assets.
+
+Copyright 2026 Mozkey contributors.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above
+    copyright notice, this list of conditions and the following disclaimer
+    in the documentation and/or other materials provided with the
+    distribution.
+  * Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived from
+    this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
 SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
 LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
 DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
@@ -1422,9 +1461,9 @@ Public Domain Dataです。使用・変更・配布に関しては一切の制�
 
 ### 3.2 Conversion libraries and data
 
-The Windows link actions for fork `3177ca3` select Abseil for the launcher and server, and Protocol Buffers including `utf8_range` for the server. Both use WIL headers. The scorer uses Windows system libraries. Qt is excluded. The dictionary build includes Japanese Usage Dictionary data and accessibility descriptions. We retain the Tamachi notice from `src/data/installer/credits_en.html`.
+The Windows link actions for fork `5381ecda` select Abseil for the launcher and server, and Protocol Buffers including `utf8_range` for the server. Both use WIL headers. The scorer uses Windows system libraries. Qt is excluded. The dictionary build includes Japanese Usage Dictionary data and accessibility descriptions. We retain the Tamachi notice from `src/data/installer/credits_en.html`.
 
-[PENDING: compare the native Windows link actions and final binaries with this inventory. Analysis used substitute tool and SDK paths.]
+The Windows x64 build on 2026-12-18 confirmed these link inputs and executable imports. The configured dictionary target uses the ten Mozc OSS source files and postal-code data. It excludes the Mozkey `daily` profile.
 
 #### Japan Post postal-code data
 
@@ -1596,6 +1635,121 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+### 3.3 Romaji tables
+
+The server embeds Simplified-AZIK, Shingetsu, Seoto and Seoto Plus in `src/config/roman_table_presets.cc`. Both Seoto tables share the same notices. The original texts below come from `src/gui/config_dialog/roman_table_presets/` at the fork commit in Section 3.2.
+
+#### simplified_azik.LICENSE
+
+```text
+MIT License
+
+Copyright (c) 2022 tawara
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+#### shingetsu.LICENSE
+
+```text
+MIT License
+
+Copyright (c) 2026 nagamine-git
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+#### seoto.LICENSE
+
+```text
+MIT License
+
+Copyright (c) 2026 koyasi777
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+#### seoto.BSD-LICENSE
+
+```text
+Copyright 2010-2018, Google Inc.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above
+    copyright notice, this list of conditions and the following
+    disclaimer in the documentation and/or other materials provided
+    with the distribution.
+  * Neither the name of Google Inc. nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ## 4. Inference server (`mozc\llama-server.exe`)
@@ -1836,7 +1990,7 @@ These parts need no notice; they are listed for completeness.
 
 The Windows build selects the static Microsoft runtime. The package excludes separate Visual C++ runtime DLLs. Microsoft toolchain terms still apply.
 
-[PENDING: verify the static MSVC build, imports and conversion tests on Windows before release.]
+The Windows x64 conversion tests passed with static CRT builds of the launcher, server, scorer and inference server. None of these executables imports a Visual C++ runtime DLL.
 
 ## 6. Optional components downloaded on request
 
@@ -2158,7 +2312,7 @@ authorization of the copyright holder.
 
 TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布しています。Windows 向け配布物には、ほかのプロジェクトのプログラムとデータも入っています。それぞれのライセンスはそのまま適用され、このファイルには各作者が求める表記を載せています。TRIMASEL の「このアプリについて／ライセンス」画面にも同じ内容が表示されます。
 
-英語版を正本とします。ライセンス本文は原文の英語のまま英語版の各節に載せ、この日本語版では翻訳しません。3節と4節は 2026-12-14 にビルド入力と照合しました。当初のライセンス本文は 2026-12-01 に、各節に記した上流のソース（Mozkey `v1.1.0` の `7f8af6b`、llama.cpp `v0.7.0` の `620d222`、2節の crates.io のパッケージ）から取得しました。このファイルはライセンス本文の読み取りの記録であり、法的助言ではありません。
+英語版を正本とします。ライセンス本文は原文の英語のまま英語版の各節に載せ、この日本語版では翻訳しません。3節と4節は 2026-12-18 に Mozkey `v1.4.0`（`1e1e7e4`）と llama.cpp `v0.7.0`（`620d222`）に照らして確認しました。このファイルはライセンス本文の読み取りの記録であり、法的助言ではありません。
 
 **リリースの条件**: 英語版で `[PENDING: …]` と印を付けた行は、まだ確認できていない事項です。この印が1つでも残っている間、`scripts/assemble-beta-package.ps1` はリリース用の配布物を作りません。
 
@@ -2187,11 +2341,13 @@ TRIMASEL は MIT ライセンス（`LICENSE` を参照）で配布していま�
 
 ## 3. 変換サーバー（`mozc\`）
 
-`mozc_server.exe`、`mozc_zenz_scorer.exe`、`trimasel_mozc_launcher.exe` は、https://github.com/kein5/mozkey のブランチ `trimasel/v1.1.0` からソースでビルドします。このブランチは Mozkey `v1.1.0`（https://github.com/koyasi777/mozkey、コミット `7f8af6b`）から始まり、Mozkey は Mozc（https://github.com/google/mozc）を土台にしています。TRIMASEL の変更（オープンソース辞書のみ、パイプとプロファイルの名前の分離、起動補助プログラム）はこのブランチで公開しています。Mozkey 由来のコードは Mozc と同じ BSD-3-Clause の条件で配布されます。
+`mozc_server.exe`、`mozc_zenz_scorer.exe`、`trimasel_mozc_launcher.exe` は、https://github.com/kein5/mozkey のブランチ `trimasel/v1.4.0` からソースでビルドします。このブランチは Mozkey `v1.4.0`（https://github.com/koyasi777/mozkey、コミット `1e1e7e4`）から始まり、Mozkey は Mozc（https://github.com/google/mozc）を土台にしています。TRIMASEL の変更（オープンソース辞書のみ、パイプとプロファイルの名前の分離、起動補助プログラム）はこのブランチで公開しています。Mozkey 由来のコードは Mozc と同じ BSD-3-Clause の条件で配布されます。
 
-英語版3節に Mozc、IPAdic、ICOT、沖縄辞書の原文を載せています。フォーク `3177ca3` の Windows 向けリンク設定では、起動補助プログラムとサーバーは Abseil と WIL ヘッダー（libc++ 由来の部分を含む）を使います。サーバーは Protocol Buffers と utf8_range も使います。スコアラーは Windows のシステムライブラリを使い、Qt は対象外です。ツールと SDK のパスを代用した解析のため、Windows 実ビルドのリンク設定と完成した実行ファイルの照合が必要です。
+英語版3節に Mozc、Mozkey 貢献者、IPAdic、ICOT、沖縄辞書の原文を載せています。フォーク `5381ecda` の Windows 向けリンク設定では、起動補助プログラムとサーバーは Abseil と WIL ヘッダー（libc++ 由来の部分を含む）を使います。サーバーは Protocol Buffers と utf8_range も使います。スコアラーは Windows のシステムライブラリを使い、Qt は対象外です。2026-12-18 に Windows x64 でリンク入力と実行ファイルのインポートを照合しました。辞書には Mozc OSS の10ファイルと郵便番号データを使い、Mozkey の `daily` は含めません。
 
 辞書には Japanese Usage Dictionary と読み上げ用説明が含まれます。Mozc の Tamachi Phonetic Kanji Alphabet の表記も残しています。日本郵便の郵便番号と大口事業所個別番号（2026-04-03、`621d059f`）の2種類から `zip_code.tsv` を生成します。日本郵便は両データの著作権を主張せず、自由な再配布を認めています。原文へのリンクは英語版3.2節にあります。
+
+サーバーには簡略化AZIK、新月配列、せおと配列、せおと配列 Plus のローマ字テーブルが組み込まれます。せおとの2配列には同じ条件が適用されます。英語版3.3節に各表記を収録しています。
 
 ## 4. 推論サーバー（`mozc\llama-server.exe`）
 
@@ -2199,7 +2355,7 @@ llama.cpp `v0.7.0`（https://github.com/ggml-org/llama.cpp、コミット `620d2
 
 ## 5. Microsoft Visual C++ ランタイム
 
-Windows 版は Microsoft ランタイムを静的リンクする設定です。Visual C++ ランタイム DLL は同梱しません。Microsoft のツールチェーンの条件は引き続き適用されます。公開前に Windows で MSVC の静的リンク、インポート、変換試験の確認が必要です。
+Windows 版は Microsoft ランタイムを静的リンクする設定です。Visual C++ ランタイム DLL は同梱しません。Microsoft のツールチェーンの条件は引き続き適用されます。Windows x64 で起動補助、変換サーバー、スコアラー、推論サーバーを静的 CRT でビルドし、変換試験に合格しました。いずれも Visual C++ ランタイム DLL をインポートしません。
 
 ## 6. 必要なときにダウンロードする任意の部品
 

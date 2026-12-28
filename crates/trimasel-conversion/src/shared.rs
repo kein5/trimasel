@@ -36,19 +36,25 @@ struct Inner {
     engine: Box<dyn ConversionEngine>,
     /// Counts engine swaps and stops; older sessions are opened again.
     generation: u64,
-    /// The real engine is still starting on a background thread.
+    /// The background thread may still install its engine.
     starting: bool,
     sessions: HashMap<u64, Outer>,
     next_session: u64,
 }
 
 impl Inner {
+    fn replace_engine(&mut self, engine: Box<dyn ConversionEngine>) -> Box<dyn ConversionEngine> {
+        self.generation += 1;
+        self.starting = false;
+        std::mem::replace(&mut self.engine, engine)
+    }
+
     /// The current engine's session for `session`, opened when missing.
     fn resolve(&mut self, session: SessionHandle) -> EngineResult<SessionHandle> {
         let generation = self.generation;
         let outer = self
             .sessions
-            .get(&session.0)
+            .get_mut(&session.0)
             .ok_or(EngineError::UnknownSession(session))?;
         if let Some((g, h)) = outer.inner
             && g == generation
@@ -56,21 +62,21 @@ impl Inner {
             return Ok(h);
         }
         let h = self.engine.create_session()?;
-        let outer = self
-            .sessions
-            .get_mut(&session.0)
-            .ok_or(EngineError::UnknownSession(session))?;
+        let setup = (|| {
+            if outer.hint != FieldHint::default() {
+                self.engine.set_field_hint(h, outer.hint)?;
+            }
+            if !outer.preceding.is_empty() || !outer.following.is_empty() {
+                self.engine
+                    .set_context(h, &outer.preceding, &outer.following)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = setup {
+            let _ = self.engine.delete_session(h);
+            return Err(error);
+        }
         outer.inner = Some((generation, h));
-        // The new session knows nothing yet; give it the field's kind and
-        // context again. A failure here shows up on the call that follows.
-        let (preceding, following, hint) =
-            (outer.preceding.clone(), outer.following.clone(), outer.hint);
-        if hint != FieldHint::default() {
-            let _ = self.engine.set_field_hint(h, hint);
-        }
-        if !preceding.is_empty() || !following.is_empty() {
-            let _ = self.engine.set_context(h, &preceding, &following);
-        }
         Ok(h)
     }
 
@@ -117,10 +123,12 @@ impl SharedEngine {
         }
     }
 
-    /// Runs `make()` and the engine's `start` on a background thread. Until
-    /// that finishes, keys are typed directly and [`ConversionEngine::health`]
+    /// Runs `make()` and the engine's `start` on a background thread. During
+    /// warm-up, keys are typed directly and [`ConversionEngine::health`]
     /// reports `Starting`, so the keyboard opens at once and no key is
     /// dropped (design Section 3.7).
+    /// If [`ConversionEngine::stop`] or [`Self::install`] cancels warm-up,
+    /// the thread stops its engine when startup finishes without installing it.
     pub fn start_in_background<F>(make: F) -> Self
     where
         F: FnOnce() -> Box<dyn ConversionEngine> + Send + 'static,
@@ -136,7 +144,15 @@ impl SharedEngine {
                 // ResilientEngine::start never fails; other engines report
                 // their state through health().
                 let _ = engine.start();
-                handle.install(engine);
+                let mut unused = {
+                    let mut inner = handle.lock();
+                    if inner.starting {
+                        inner.replace_engine(engine)
+                    } else {
+                        engine
+                    }
+                };
+                unused.stop();
             });
         if spawned.is_err() {
             // No thread could be created: stay on direct input.
@@ -149,15 +165,11 @@ impl SharedEngine {
     /// the new engine on its next use. Call this only while no composition
     /// is open (direct input during warm-up never keeps one).
     pub fn install(&self, engine: Box<dyn ConversionEngine>) {
-        let mut inner = self.lock();
-        let mut old = std::mem::replace(&mut inner.engine, engine);
-        inner.generation += 1;
-        inner.starting = false;
-        drop(inner);
+        let mut old = self.lock().replace_engine(engine);
         old.stop();
     }
 
-    /// `true` while the engine started in the background is not ready yet.
+    /// `true` until warm-up finishes or is cancelled.
     pub fn is_starting(&self) -> bool {
         self.lock().starting
     }
@@ -187,6 +199,7 @@ impl ConversionEngine for SharedEngine {
 
     fn stop(&mut self) {
         let mut inner = self.lock();
+        inner.starting = false;
         inner.engine.stop();
         // The engine released its sessions; open them again on demand.
         inner.generation += 1;
@@ -259,6 +272,32 @@ impl ConversionEngine for SharedEngine {
         }
     }
 
+    fn is_private(&self) -> bool {
+        self.lock().engine.is_private()
+    }
+
+    fn key_delivered(&mut self, session: SessionHandle, key: KeyStroke) -> EngineResult<()> {
+        let mut inner = self.lock();
+        if !inner.sessions.contains_key(&session.0) {
+            return Err(EngineError::UnknownSession(session));
+        }
+        match inner.current(session) {
+            Some(h) => inner.engine.key_delivered(h, key),
+            None => Ok(()),
+        }
+    }
+
+    fn text_discarded(&mut self, session: SessionHandle, text: &str) -> EngineResult<()> {
+        let mut inner = self.lock();
+        if !inner.sessions.contains_key(&session.0) {
+            return Err(EngineError::UnknownSession(session));
+        }
+        match inner.current(session) {
+            Some(h) => inner.engine.text_discarded(h, text),
+            None => Ok(()),
+        }
+    }
+
     fn send_key(
         &mut self,
         session: SessionHandle,
@@ -275,6 +314,14 @@ impl ConversionEngine for SharedEngine {
         action: EngineAction,
     ) -> EngineResult<ConversionState> {
         let mut inner = self.lock();
+        if matches!(action, EngineAction::ResetContext) {
+            let outer = inner
+                .sessions
+                .get_mut(&session.0)
+                .ok_or(EngineError::UnknownSession(session))?;
+            outer.preceding.clear();
+            outer.following.clear();
+        }
         let h = inner.resolve(session)?;
         inner.engine.send_action(h, action)
     }
@@ -289,7 +336,8 @@ impl ConversionEngine for SharedEngine {
         let mut inner = self.lock();
         match inner.current(session) {
             Some(h) => inner.engine.poll_async(h),
-            None => Ok(None),
+            None if inner.sessions.contains_key(&session.0) => Ok(None),
+            None => Err(EngineError::UnknownSession(session)),
         }
     }
 
@@ -355,6 +403,10 @@ mod tests {
         log: Arc<Mutex<Vec<String>>>,
         next: u64,
         buffers: HashMap<u64, String>,
+        delay: Option<AsyncDelay>,
+        hint_error: Option<EngineError>,
+        context_error: Option<EngineError>,
+        private: Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl Recorder {
@@ -405,10 +457,21 @@ mod tests {
         }
         fn set_context(&mut self, session: SessionHandle, p: &str, f: &str) -> EngineResult<()> {
             self.note(format!("context {} {p:?} {f:?}", session.0));
-            Ok(())
+            self.context_error.take().map_or(Ok(()), Err)
         }
         fn set_field_hint(&mut self, session: SessionHandle, hint: FieldHint) -> EngineResult<()> {
             self.note(format!("hint {} {}", session.0, hint.wire_name()));
+            self.hint_error.take().map_or(Ok(()), Err)
+        }
+        fn is_private(&self) -> bool {
+            self.private.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn key_delivered(&mut self, session: SessionHandle, key: KeyStroke) -> EngineResult<()> {
+            self.note(format!("delivered {} {:?}", session.0, key.key));
+            Ok(())
+        }
+        fn text_discarded(&mut self, session: SessionHandle, text: &str) -> EngineResult<()> {
+            self.note(format!("discarded {} {text:?}", session.0));
             Ok(())
         }
         fn send_key(
@@ -445,16 +508,35 @@ mod tests {
             Ok(ConversionState::default())
         }
         fn next_async_delay(&self, _: SessionHandle) -> Option<AsyncDelay> {
-            None
+            self.delay
         }
         fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
-            Ok(None)
+            Ok(self.delay.take().map(|_| ConversionState::default()))
         }
     }
 
     fn shared() -> (SharedEngine, Arc<Mutex<Vec<String>>>) {
         let log = Arc::new(Mutex::new(Vec::new()));
         (SharedEngine::new(Box::new(Recorder::new(&log))), log)
+    }
+
+    #[test]
+    fn settling_an_idle_session_accepts_the_maximum_limit() {
+        let mut engine = Recorder::default();
+        let session = engine.create_session().unwrap();
+        assert_eq!(engine.settle_async(session, Duration::MAX), Ok(None));
+    }
+
+    #[test]
+    fn settling_skips_a_delay_that_exceeds_the_remaining_time() {
+        let mut engine = Recorder {
+            delay: Some(Duration::MAX),
+            ..Recorder::default()
+        };
+        let session = engine.create_session().unwrap();
+        let limit = Duration::from_millis(100);
+        assert_eq!(engine.settle_async(session, limit), Ok(None));
+        assert_eq!(engine.next_async_delay(session), Some(Duration::MAX));
     }
 
     #[test]
@@ -477,6 +559,40 @@ mod tests {
     }
 
     #[test]
+    fn failed_session_setup_is_reported_and_retried_before_input() {
+        for fail_hint in [true, false] {
+            let mut backend = Recorder::default();
+            let log = backend.log.clone();
+            let error = EngineError::Unavailable("setup failed".into());
+            if fail_hint {
+                backend.hint_error = Some(error.clone());
+            } else {
+                backend.context_error = Some(error.clone());
+            }
+            let mut engine = SharedEngine::new(Box::new(backend));
+            let s = engine.create_session().unwrap();
+            engine.set_field_hint(s, FieldHint::AsciiPreferred).unwrap();
+            engine.set_context(s, "before", "after").unwrap();
+
+            assert_eq!(engine.send_key(s, 'a'.into()), Err(error));
+            let mut expected = vec!["create 1", "hint 1 ascii_preferred"];
+            if !fail_hint {
+                expected.push("context 1 \"before\" \"after\"");
+            }
+            expected.push("delete 1");
+            assert_eq!(*log.lock().unwrap(), expected);
+
+            assert_eq!(engine.send_key(s, 'b'.into()).unwrap().preedit.text(), "b");
+            expected.extend([
+                "create 2",
+                "hint 2 ascii_preferred",
+                "context 2 \"before\" \"after\"",
+            ]);
+            assert_eq!(*log.lock().unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn a_session_survives_an_engine_swap_with_its_context_and_hint() {
         let (mut a, _) = shared();
         let s = a.create_session().unwrap();
@@ -488,6 +604,7 @@ mod tests {
         a.install(Box::new(Recorder::new(&log)));
         // The context is stored even before the new session exists.
         a.set_context(s, "前の文と次", "").unwrap();
+        assert_eq!(a.poll_async(s), Ok(None));
         assert!(log.lock().unwrap().is_empty());
         let state = a.send_key(s, 'b'.into()).unwrap();
         assert_eq!(state.preedit.text(), "b", "the new engine starts empty");
@@ -501,11 +618,29 @@ mod tests {
         );
         a.delete_session(s).unwrap();
         assert_eq!(log.lock().unwrap().last().unwrap(), "delete 1");
+        assert_eq!(a.poll_async(s), Err(EngineError::UnknownSession(s)));
         assert_eq!(
             a.delete_session(s),
             Err(EngineError::UnknownSession(s)),
             "a deleted session is gone"
         );
+    }
+
+    #[test]
+    fn reset_context_is_not_replayed_after_engine_swap() {
+        let (mut engine, initial) = shared();
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "before", "after").unwrap();
+        engine.send_action(s, EngineAction::ResetContext).unwrap();
+        assert_eq!(
+            *initial.lock().unwrap(),
+            ["create 1", "action 1 ResetContext"]
+        );
+
+        let log = Arc::new(Mutex::new(Vec::new()));
+        engine.install(Box::new(Recorder::new(&log)));
+        engine.send_key(s, 'a'.into()).unwrap();
+        assert_eq!(*log.lock().unwrap(), ["create 1"]);
     }
 
     #[test]
@@ -517,6 +652,39 @@ mod tests {
         let state = a.send_key(s, 'b'.into()).unwrap();
         assert_eq!(state.preedit.text(), "b");
         assert_eq!(*log.lock().unwrap(), ["create 1", "stop", "create 2"]);
+    }
+
+    #[test]
+    fn late_warm_up_cannot_undo_a_stop_or_replacement() {
+        for replace in [false, true] {
+            let (release, wait) = mpsc::channel::<()>();
+            let late = Arc::new(Mutex::new(Vec::new()));
+            let worker_log = late.clone();
+            let mut engine = SharedEngine::start_in_background(move || {
+                wait.recv().unwrap();
+                Box::new(Recorder::new(&worker_log))
+            });
+            assert!(engine.is_starting());
+            let replacement = Arc::new(Mutex::new(Vec::new()));
+            if replace {
+                engine.install(Box::new(Recorder::new(&replacement)));
+            } else {
+                engine.stop();
+            }
+            assert!(!engine.is_starting());
+            release.send(()).unwrap();
+            for _ in 0..500 {
+                if Arc::strong_count(&engine.inner) == 1 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(Arc::strong_count(&engine.inner), 1);
+            assert!(!engine.is_starting());
+            assert_eq!(*late.lock().unwrap(), ["stop"]);
+            assert!(replacement.lock().unwrap().is_empty());
+            assert_eq!(engine.capabilities().kana_kanji, replace);
+        }
     }
 
     #[test]
@@ -573,6 +741,65 @@ mod tests {
         assert_eq!(
             a.with_engine(|e| e.clear_user_history()),
             Err(EngineError::Unsupported("clear_user_history"))
+        );
+    }
+
+    #[test]
+    fn is_private_forwards_to_the_wrapped_engine() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let rec = Recorder::new(&log);
+        let flag = rec.private.clone();
+        let shared = SharedEngine::new(Box::new(rec));
+        assert!(!shared.is_private());
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(shared.is_private());
+    }
+
+    #[test]
+    fn key_delivered_and_text_discarded_forward_to_active_engine_session() {
+        let (mut engine, log) = shared();
+        let unknown = SessionHandle(99);
+        assert_eq!(
+            engine.key_delivered(unknown, Key::Backspace.into()),
+            Err(EngineError::UnknownSession(unknown))
+        );
+        assert_eq!(
+            engine.text_discarded(unknown, "abc"),
+            Err(EngineError::UnknownSession(unknown))
+        );
+
+        // Before an inner session exists, hooks succeed without opening one.
+        let unused = engine.create_session().unwrap();
+        let s = engine.create_session().unwrap();
+        engine.key_delivered(unused, Key::Backspace.into()).unwrap();
+        engine.key_delivered(s, Key::Backspace.into()).unwrap();
+        engine.text_discarded(s, "abc").unwrap();
+        assert!(log.lock().unwrap().is_empty());
+
+        // Once opened on the current engine, hooks forward with the inner
+        // handle (outer SessionHandle(2) maps to inner SessionHandle(1)).
+        engine.send_key(s, 'a'.into()).unwrap();
+        engine.key_delivered(s, Key::Backspace.into()).unwrap();
+        engine.text_discarded(s, "hi").unwrap();
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["create 1", "delivered 1 Backspace", "discarded 1 \"hi\""]
+        );
+
+        // After an engine swap, hooks wait until the session opens on the new
+        // engine and then forward there.
+        let log2 = Arc::new(Mutex::new(Vec::new()));
+        engine.install(Box::new(Recorder::new(&log2)));
+        engine.key_delivered(s, Key::Left.into()).unwrap();
+        engine.text_discarded(s, "old").unwrap();
+        assert!(log2.lock().unwrap().is_empty());
+
+        engine.send_key(s, 'b'.into()).unwrap();
+        engine.key_delivered(s, Key::Left.into()).unwrap();
+        engine.text_discarded(s, "new").unwrap();
+        assert_eq!(
+            *log2.lock().unwrap(),
+            ["create 1", "delivered 1 Left", "discarded 1 \"new\""]
         );
     }
 }

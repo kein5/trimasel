@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use trimasel_platform::IpcStream;
 
-use crate::frame::FrameReader;
+use crate::frame::{FrameError, FrameReader, MAX_FRAME_BYTES, frame_bytes};
 use crate::message::{ClientMessage, ServerMessage, WireMessage};
 
 /// What the client received.
@@ -65,10 +65,13 @@ impl<S: IpcStream> Shared<S> {
     }
 
     fn write_frame(&self, frame: &str) -> io::Result<()> {
-        let mut bytes = Vec::with_capacity(frame.len() + 1);
-        bytes.extend_from_slice(frame.as_bytes());
-        bytes.push(b'\n');
-        self.write(&bytes)
+        if frame.strip_suffix('\r').unwrap_or(frame).len() > MAX_FRAME_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                FrameError::TooLarge,
+            ));
+        }
+        self.write(&frame_bytes(frame)?)
     }
 
     fn close(&self) {
@@ -137,7 +140,9 @@ impl<S: IpcStream> ProtocolClient<S> {
         self.send_frame(&message.encode())
     }
 
-    /// Sends one frame as given (for malformed-frame tests).
+    /// Sends one frame without validating JSON. Returns `InvalidInput` before writing
+    /// if the frame is empty, contains only ASCII whitespace, contains a raw LF,
+    /// or exceeds [`MAX_FRAME_BYTES`] excluding one optional trailing CR.
     pub fn send_frame(&self, frame: &str) -> io::Result<()> {
         self.shared.write_frame(frame)
     }
@@ -169,9 +174,9 @@ impl<S: IpcStream> ProtocolClient<S> {
     /// Next message that is not a `ping` (pings are answered automatically
     /// when `auto_pong` is set).
     pub fn recv_skipping_pings(&self, timeout: Duration) -> Result<ServerMessage, RecvError> {
-        let deadline = std::time::Instant::now() + timeout;
+        let start = std::time::Instant::now();
         loop {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let left = timeout.saturating_sub(start.elapsed());
             match self.recv(left)? {
                 ServerMessage::Ping(_) => {}
                 m => return Ok(m),
@@ -201,7 +206,9 @@ impl<S: IpcStream> Clone for ClientSender<S> {
 }
 
 impl<S: IpcStream> ClientSender<S> {
-    /// Sends one frame as given.
+    /// Sends one frame without validating JSON. Returns `InvalidInput` before writing
+    /// if the frame is empty, contains only ASCII whitespace, contains a raw LF,
+    /// or exceeds [`MAX_FRAME_BYTES`] excluding one optional trailing CR.
     pub fn send_frame(&self, frame: &str) -> io::Result<()> {
         self.shared.write_frame(frame)
     }

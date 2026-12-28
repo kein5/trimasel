@@ -23,7 +23,8 @@
 //!   client and `field_id`, and come back when that field opens again.
 //!   Password fields never keep a draft.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use trimasel_conversion::{
@@ -31,7 +32,7 @@ use trimasel_conversion::{
 };
 
 use crate::field::FieldText;
-use crate::frame::FrameError;
+use crate::frame::{FrameError, MAX_FRAME_BYTES};
 use crate::message::{
     AnchorPose, ClientMessage, CloseKeyboard, CloseReason, Commit, CommitAck, CompositionUpdate,
     DecodeErrorKind, EditMode, EngineStatus, ErrorCode, ErrorMessage, FieldHint, Hello,
@@ -76,9 +77,31 @@ impl Default for ServerConfig {
     }
 }
 
+/// Identity of one retry list in one open field. Clones refer to the same
+/// list even when another field or a later refusal has identical text.
+#[derive(Clone, Debug, Default, Eq)]
+pub struct RetryRevision(Arc<()>);
+
+impl PartialEq for RetryRevision {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// One opening of a field, independent of client-supplied IDs and retry changes.
+#[derive(Clone, Debug, Default, Eq)]
+pub struct FieldOpening(Arc<()>);
+
+impl PartialEq for FieldOpening {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// What the keyboard overlay needs to show for the open field.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionInfo {
+    pub opening: FieldOpening,
     pub session_id: String,
     pub field_id: String,
     pub client_name: String,
@@ -87,11 +110,12 @@ pub struct SessionInfo {
     pub max_length: Option<u32>,
     pub anchor_pose: Option<AnchorPose>,
     /// Field text before the cursor, for the muted preview (design Section
-    /// 3.4). Empty for password fields.
+    /// 3.4). Empty for private or stale fields.
     pub preceding_text: String,
     /// Commit texts the client refused or never acknowledged, kept for this
     /// field (D6). [`ProtocolServer::resend_undelivered`] sends them again.
     pub undelivered: Vec<String>,
+    pub retry_revision: RetryRevision,
 }
 
 /// What the overlay reacts to.
@@ -106,11 +130,25 @@ pub enum HostEvent {
         text: String,
         submit_field: bool,
         /// Field text before the cursor after this commit, for the muted
-        /// preview. Empty for password fields.
+        /// preview. Empty for private or stale fields.
         preceding_text: String,
     },
-    /// The client refused a commit; its text is kept as undelivered.
-    CommitRefused { text: String },
+    /// A `commit_ack` changed the visible preview context. Empty when the
+    /// field is private or its contents are no longer known.
+    ContextUpdated { preceding_text: String },
+    /// Insert the refused text at this index in the retry list.
+    CommitRefused {
+        index: usize,
+        text: String,
+        revision: RetryRevision,
+    },
+    /// Remove the accepted entry at this index in the restored retry list.
+    RestoredCommitAccepted {
+        index: usize,
+        revision: RetryRevision,
+    },
+    /// The runtime processed a retry, discard or clear for this list.
+    RetryListCleared,
     /// Hide the keyboard.
     Closed {
         session_id: String,
@@ -148,16 +186,27 @@ impl Output {
         request_id: Option<String>,
         recoverable: bool,
     ) {
-        self.send(
-            conn,
-            ServerMessage::Error(ErrorMessage {
-                code,
-                message: message.into(),
-                session_id,
-                request_id,
-                recoverable,
-            }),
-        );
+        let mut reply = ServerMessage::Error(ErrorMessage {
+            code,
+            message: message.into(),
+            session_id,
+            request_id,
+            recoverable,
+        });
+        if reply.encode().len() > MAX_FRAME_BYTES
+            && let ServerMessage::Error(error) = &mut reply
+        {
+            error.message = "Request rejected".into();
+            for id in [&mut error.session_id, &mut error.request_id] {
+                if id
+                    .as_ref()
+                    .is_some_and(|s| s.chars().count() > MAX_ID_CHARS)
+                {
+                    *id = None;
+                }
+            }
+        }
+        self.send(conn, reply);
     }
 }
 
@@ -171,6 +220,9 @@ struct Conn {
     client_name: Option<String>,
     last_seen: Instant,
     ping_sent: bool,
+    /// Each successful open owns a distinct allocation. Drafts retain that
+    /// identity even if a later connection reuses both ConnId and session_id.
+    used_session_ids: HashSet<Arc<str>>,
     recently_closed: VecDeque<String>,
 }
 
@@ -188,28 +240,57 @@ struct Pending {
     commit_id: u64,
     text: String,
     mode: EditMode,
+    /// Sent while password or manual private mode was active; never kept as
+    /// undelivered text or parked in a draft.
+    private: bool,
 }
 
 #[derive(Clone, Debug)]
 struct Undelivered {
-    session_id: String,
+    origin: Arc<str>,
     commit_id: u64,
     text: String,
+    restored: bool,
     /// `true` once the client refused it; otherwise it was not acknowledged
     /// before the session ended and a late acceptance removes it.
     refused: bool,
 }
 
+fn resolve_late_ack(
+    undelivered: &mut Vec<Undelivered>,
+    origin: &Arc<str>,
+    ack: &CommitAck,
+) -> Option<usize> {
+    let index = undelivered.iter().position(|u| {
+        Arc::ptr_eq(&u.origin, origin) && u.commit_id == ack.commit_id && !u.refused
+    })?;
+    if ack.accepted {
+        undelivered.remove(index);
+    } else {
+        undelivered[index].refused = true;
+    }
+    Some(index)
+}
+
 #[derive(Debug)]
 struct Active {
     conn: ConnId,
+    origin: Arc<str>,
     info: SessionInfo,
     field: FieldText,
-    /// The field model may differ from the client's field (a refusal without
-    /// `updated_text`); deletions outside a composition are not sent then.
+    /// An acknowledgement left the field contents uncertain. Hide the
+    /// preview context and block whole-field edits until a usable snapshot.
     field_stale: bool,
+    last_field_ack: u64,
+    /// An accepted edit leaves `pending` and cannot be replayed over an older snapshot.
+    last_textless_edit: u64,
     /// `None` for password fields.
     engine: Option<SessionHandle>,
+    /// `true` once this session was opened or committed in manual private
+    /// mode (or is a password field). Suppresses `preceding_text` and
+    /// `set_context` for the rest of the session so secrets never leak if
+    /// private mode is turned off later.
+    private_used: bool,
     state: ConversionState,
     sent: CompositionUpdate,
     next_commit: u64,
@@ -222,12 +303,34 @@ impl Active {
         self.info.field_hint == FieldHint::Password
     }
 
+    fn suppresses_context(&self, private_now: bool) -> bool {
+        self.is_password() || self.private_used || private_now
+    }
+
     /// Keys are typed as they are and nothing reaches the engine.
     fn is_direct(&self) -> bool {
         self.engine.is_none()
     }
 
+    fn sync_preceding_text(&mut self, n: usize, private_now: bool) {
+        if self.field_stale || self.suppresses_context(private_now) {
+            self.info.preceding_text.clear();
+        } else {
+            self.info.preceding_text = self.field.preceding(n);
+        }
+    }
+
+    /// Hiding an uncertain preview does not change the conversion context.
+    fn engine_preceding(&self, n: usize) -> std::borrow::Cow<'_, str> {
+        if self.field_stale {
+            self.field.preceding(n).into()
+        } else {
+            self.info.preceding_text.as_str().into()
+        }
+    }
+
     fn sync_undelivered(&mut self) {
+        self.info.retry_revision = RetryRevision::default();
         self.info.undelivered = self.undelivered.iter().map(|u| u.text.clone()).collect();
     }
 }
@@ -333,6 +436,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 client_name: None,
                 last_seen: now,
                 ping_sent: false,
+                used_session_ids: HashSet::new(),
                 recently_closed: VecDeque::new(),
             },
         );
@@ -441,28 +545,34 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         out
     }
 
-    /// When [`Self::poll`] should run next, if anything is scheduled.
+    /// Returns the earliest deadline for [`Self::poll`], skipping peer and
+    /// engine deadlines beyond the range of [`Instant`]. Returns `None` if
+    /// no representable deadline remains.
     pub fn next_wakeup(&self, now: Instant) -> Option<Instant> {
-        let conns = self.conns.values().map(|c| {
-            if c.ping_sent {
-                c.last_seen + self.config.peer_timeout
+        let conns = self.conns.values().filter_map(|c| {
+            let delay = if c.ping_sent {
+                self.config.peer_timeout
             } else {
-                c.last_seen + self.config.ping_interval
-            }
+                self.config.ping_interval.min(self.config.peer_timeout)
+            };
+            c.last_seen.checked_add(delay)
         });
         let engine = self
             .active
             .as_ref()
             .and_then(|a| a.engine)
             .and_then(|h| self.engine.next_async_delay(h))
-            .map(|d| now + d);
+            .and_then(|d| now.checked_add(d));
         conns.chain(engine).min()
     }
 
-    /// Ends the session and forgets every connection (TRIMASEL is quitting).
+    /// Releases the active session and all drafts, then disconnects every client.
     pub fn shutdown(&mut self) -> Output {
         let mut out = Output::default();
-        self.end_session(CloseReason::UserDismissed, true, &mut out);
+        self.finish_session(CloseReason::UserDismissed, true, false, &mut out);
+        for draft in std::mem::take(&mut self.drafts).into_values() {
+            self.discard_engine_session(draft.engine);
+        }
         let mut ids: Vec<ConnId> = self.conns.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {
@@ -493,18 +603,19 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             ClientMessage::Pong(_) | ClientMessage::Error(_) => {}
             ClientMessage::Hello(h) => self.on_hello(conn, h, out),
             other if !handshaken => {
-                let session_id = match &other {
-                    ClientMessage::OpenKeyboard(o) => Some(o.session_id.clone()),
-                    ClientMessage::CommitAck(a) => Some(a.session_id.clone()),
-                    ClientMessage::CloseKeyboard(c) => Some(c.session_id.clone()),
-                    _ => None,
+                let message_type = other.type_name();
+                let (session_id, request_id) = match other {
+                    ClientMessage::OpenKeyboard(o) => (Some(o.session_id), o.request_id),
+                    ClientMessage::CommitAck(a) => (Some(a.session_id), None),
+                    ClientMessage::CloseKeyboard(c) => (Some(c.session_id), None),
+                    _ => (None, None),
                 };
                 out.error(
                     conn,
                     ErrorCode::HandshakeRequired,
-                    format!("send hello before {}", other.type_name()),
+                    format!("send hello before {message_type}"),
                     session_id,
-                    None,
+                    request_id,
                     true,
                 );
             }
@@ -598,7 +709,8 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         if open.anchor_pose.is_some_and(|p| !p.is_valid()) {
             return reject(
                 out,
-                "anchor_pose has a non-finite number or a zero quaternion".into(),
+                "anchor_pose requires finite components and a quaternion squared norm above 1e-12"
+                    .into(),
             );
         }
         let field = match FieldText::new(&open.initial_text, open.cursor_pos, open.selection_end) {
@@ -609,9 +721,16 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             return;
         };
 
+        if self.conns[&conn]
+            .used_session_ids
+            .contains(open.session_id.as_str())
+        {
+            return reject(out, "session_id already used on this connection".into());
+        }
         self.end_session(CloseReason::Superseded, true, out);
 
         let password = open.field_hint == FieldHint::Password;
+        let private = password || self.engine.is_private();
         let direct = is_direct(open.field_hint);
         let key = (client_name.clone(), open.field_id.clone());
         let draft = if password {
@@ -619,6 +738,18 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             // before the field became a password field.
             if let Some(d) = self.drafts.remove(&key) {
                 self.discard_engine_session(d.engine);
+            }
+            None
+        } else if private {
+            // Manual private mode never restores a composition or shows
+            // waiting text. Drop any composition; keep earlier non-private
+            // undelivered text parked until the field opens non-privately.
+            if let Some(mut d) = self.drafts.remove(&key) {
+                self.discard_engine_session(d.engine.take());
+                d.state = ConversionState::default();
+                if !d.is_empty() {
+                    self.park(key.clone(), d);
+                }
             }
             None
         } else if direct {
@@ -668,16 +799,24 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             }
         };
         let n = self.config.context_chars;
+        let preceding_text = if private {
+            String::new()
+        } else {
+            field.preceding(n)
+        };
         if let Some(h) = engine {
             // Only fields with conversion (never password, ascii_only, or
             // url) reach this point. The field kind goes to the layer above
             // the conversion backend (`ascii_preferred` prefers English).
             let _ = self.engine.set_field_hint(h, open.field_hint.into());
-            let _ = self
-                .engine
-                .set_context(h, &field.preceding(n), &field.following(n));
+            if !private {
+                let _ = self
+                    .engine
+                    .set_context(h, &preceding_text, &field.following(n));
+            }
         }
         let info = SessionInfo {
+            opening: FieldOpening::default(),
             session_id: open.session_id.clone(),
             field_id: open.field_id,
             client_name,
@@ -685,20 +824,27 @@ impl<E: ConversionEngine> ProtocolServer<E> {
             purpose: open.purpose,
             max_length: open.max_length,
             anchor_pose: open.anchor_pose,
-            preceding_text: if password {
-                String::new()
-            } else {
-                field.preceding(n)
-            },
+            preceding_text,
+            retry_revision: RetryRevision::default(),
             undelivered: undelivered.iter().map(|u| u.text.clone()).collect(),
         };
         let restored = !state.is_idle();
+        let origin: Arc<str> = Arc::from(open.session_id.as_str());
+        self.conns
+            .get_mut(&conn)
+            .expect("connected client")
+            .used_session_ids
+            .insert(origin.clone());
         self.active = Some(Active {
             conn,
+            origin,
             info: info.clone(),
             field,
             field_stale: false,
+            last_field_ack: 0,
+            last_textless_edit: 0,
             engine,
+            private_used: private,
             state: state.clone(),
             sent: empty_composition(&open.session_id),
             next_commit: 1,
@@ -721,6 +867,7 @@ impl<E: ConversionEngine> ProtocolServer<E> {
 
     fn on_ack(&mut self, conn: ConnId, ack: CommitAck, out: &mut Output) {
         let n = self.config.context_chars;
+        let private_now = self.engine.is_private();
         if let Some(a) = self.active.as_mut()
             && a.conn == conn
             && a.info.session_id == ack.session_id
@@ -740,47 +887,109 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 return;
             };
             let p = a.pending.remove(pos);
-            if let Some(text) = &ack.updated_text {
-                a.field.replace(text, ack.updated_cursor_pos);
-                a.field_stale = false;
-            } else if !ack.accepted {
-                a.field_stale = true;
+            let before = a.info.preceding_text.clone();
+            if private_now {
+                a.info.preceding_text.clear();
+            }
+            // Submitting a field sends an empty insertion. An empty replacement
+            // still edits the field (for example deleting its last character).
+            if ack.accepted
+                && ack.updated_text.is_none()
+                && (p.mode != EditMode::InsertAtCursor || !p.text.is_empty())
+            {
+                a.last_textless_edit = a.last_textless_edit.max(ack.commit_id);
+            }
+            if ack.commit_id > a.last_field_ack && (ack.updated_text.is_some() || !ack.accepted) {
+                a.last_field_ack = ack.commit_id;
+                let later_commits = &a.pending[pos..];
+                let snapshot = ack
+                    .updated_text
+                    .as_ref()
+                    .filter(|_| ack.commit_id > a.last_textless_edit);
+                match snapshot {
+                    None => {
+                        a.field_stale = true;
+                        a.info.preceding_text.clear();
+                    }
+                    Some(text)
+                        if later_commits
+                            .iter()
+                            .all(|later| later.mode == EditMode::InsertAtCursor) =>
+                    {
+                        a.field.replace(text, ack.updated_cursor_pos);
+                        for later in later_commits {
+                            a.field.insert(&later.text);
+                        }
+                        a.field_stale = false;
+                        a.sync_preceding_text(n, private_now);
+                    }
+                    // A pending replacement supersedes this snapshot.
+                    Some(_) => {}
+                }
+            }
+            if a.info.preceding_text != before {
+                out.events.push(HostEvent::ContextUpdated {
+                    preceding_text: a.info.preceding_text.clone(),
+                });
             }
             if !ack.accepted
                 && !a.is_password()
+                && !p.private
                 && p.mode != EditMode::ReplaceAll
                 && !p.text.is_empty()
             {
-                a.undelivered.push(Undelivered {
-                    session_id: ack.session_id,
-                    commit_id: p.commit_id,
-                    text: p.text.clone(),
-                    refused: true,
-                });
+                // Restored entries belong to earlier sessions. Commit IDs restart at one.
+                let index = a
+                    .undelivered
+                    .partition_point(|u| u.restored || u.commit_id < p.commit_id);
+                a.undelivered.insert(
+                    index,
+                    Undelivered {
+                        origin: a.origin.clone(),
+                        commit_id: p.commit_id,
+                        text: p.text.clone(),
+                        restored: false,
+                        refused: true,
+                    },
+                );
                 a.sync_undelivered();
-                out.events.push(HostEvent::CommitRefused { text: p.text });
+                out.events.push(HostEvent::CommitRefused {
+                    revision: a.info.retry_revision.clone(),
+                    index,
+                    text: p.text,
+                });
             }
-            if let Some(h) = a.engine {
+            if !a.suppresses_context(private_now)
+                && let Some(h) = a.engine
+            {
                 let _ = self
                     .engine
-                    .set_context(h, &a.field.preceding(n), &a.field.following(n));
+                    .set_context(h, &a.engine_preceding(n), &a.field.following(n));
             }
             return;
         }
 
         // A commit of a session that already ended, kept in a draft.
-        let client = self.conns.get(&conn).and_then(|c| c.client_name.clone());
-        if let Some(client) = client {
+        if let Some(connection) = self.conns.get(&conn)
+            && let Some(client) = &connection.client_name
+            && let Some(origin) = connection.used_session_ids.get(ack.session_id.as_str())
+        {
+            if let Some(a) = self.active.as_mut()
+                && &a.info.client_name == client
+                && let Some(index) = resolve_late_ack(&mut a.undelivered, origin, &ack)
+            {
+                if ack.accepted {
+                    a.sync_undelivered();
+                    out.events.push(HostEvent::RestoredCommitAccepted {
+                        index,
+                        revision: a.info.retry_revision.clone(),
+                    });
+                }
+                return;
+            }
             let mut found: Option<DraftKey> = None;
-            for (key, draft) in self.drafts.iter_mut().filter(|(k, _)| k.0 == client) {
-                if let Some(pos) = draft.undelivered.iter().position(|u| {
-                    u.session_id == ack.session_id && u.commit_id == ack.commit_id && !u.refused
-                }) {
-                    if ack.accepted {
-                        draft.undelivered.remove(pos);
-                    } else {
-                        draft.undelivered[pos].refused = true;
-                    }
+            for (key, draft) in self.drafts.iter_mut().filter(|(k, _)| &k.0 == client) {
+                if resolve_late_ack(&mut draft.undelivered, origin, &ack).is_some() {
                     found = Some(key.clone());
                     break;
                 }
@@ -871,8 +1080,8 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         out
     }
 
-    /// The overlay's send key: commits the composition, if any, then sends
-    /// `commit` with `submit_field: true`.
+    /// The overlay's send key submits the field only after any pending
+    /// composition has been fully committed.
     pub fn submit(&mut self) -> Output {
         let mut out = Output::default();
         let Some(a) = self.active.as_ref() else {
@@ -880,9 +1089,18 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         };
         if let Some(h) = a.engine
             && !a.state.is_idle()
-            && let Ok(state) = self.engine.send_action(h, EngineAction::Submit)
         {
+            let Ok(state) = self.engine.send_action(h, EngineAction::Submit) else {
+                return out;
+            };
+            if state.committed.as_ref().is_none_or(String::is_empty) {
+                return out;
+            }
+            let complete = state.is_idle();
             self.apply_state(state, &mut out);
+            if !complete {
+                return out;
+            }
         }
         self.submit_field(&mut out);
         out
@@ -1060,15 +1278,21 @@ impl<E: ConversionEngine> ProtocolServer<E> {
         out: &mut Output,
     ) {
         let n = self.config.context_chars;
+        let private_now = self.engine.is_private();
         let Some(a) = self.active.as_mut() else {
             return;
         };
+        let private = a.is_password() || private_now;
+        if private {
+            a.private_used = true;
+        }
         let commit_id = a.next_commit;
         a.next_commit += 1;
         a.pending.push(Pending {
             commit_id,
             text: text.clone(),
             mode,
+            private,
         });
         out.send(
             a.conn,
@@ -1081,20 +1305,18 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 cursor_pos,
             }),
         );
-        let preceding_text = if a.is_password() {
-            String::new()
-        } else {
-            a.field.preceding(n)
-        };
+        a.sync_preceding_text(n, private_now);
         out.events.push(HostEvent::Committed {
             text,
             submit_field,
-            preceding_text,
+            preceding_text: a.info.preceding_text.clone(),
         });
-        if let Some(h) = a.engine {
+        if !a.suppresses_context(private_now)
+            && let Some(h) = a.engine
+        {
             let _ = self
                 .engine
-                .set_context(h, &a.field.preceding(n), &a.field.following(n));
+                .set_context(h, &a.engine_preceding(n), &a.field.following(n));
         }
     }
 
@@ -1117,10 +1339,21 @@ impl<E: ConversionEngine> ProtocolServer<E> {
     /// Ends the open session, if any. `notify` sends `keyboard_closed` to
     /// its client (not done when the client is gone).
     fn end_session(&mut self, reason: CloseReason, notify: bool, out: &mut Output) {
+        self.finish_session(reason, notify, self.config.max_drafts > 0, out);
+    }
+
+    fn finish_session(
+        &mut self,
+        reason: CloseReason,
+        notify: bool,
+        allow_draft: bool,
+        out: &mut Output,
+    ) {
         let Some(mut a) = self.active.take() else {
             return;
         };
         let key = (a.info.client_name.clone(), a.info.field_id.clone());
+        let private_now = self.engine.is_private();
         let has_draft = if a.is_password() || reason == CloseReason::Cancelled {
             if let Some(h) = a.engine {
                 let _ = self.engine.revert(h);
@@ -1130,34 +1363,44 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                 self.discard_engine_session(d.engine);
             }
             false
+        } else if !allow_draft {
+            self.discard_engine_session(a.engine);
+            false
         } else {
             for p in a.pending.drain(..) {
-                if p.mode != EditMode::ReplaceAll && !p.text.is_empty() {
+                if !p.private && p.mode != EditMode::ReplaceAll && !p.text.is_empty() {
                     a.undelivered.push(Undelivered {
-                        session_id: a.info.session_id.clone(),
+                        origin: a.origin.clone(),
                         commit_id: p.commit_id,
                         text: p.text,
+                        restored: false,
                         refused: false,
                     });
                 }
             }
-            let engine = if a.state.is_idle() {
+            let first_new = a.undelivered.partition_point(|u| u.restored);
+            let new_entries = &mut a.undelivered[first_new..];
+            new_entries.sort_unstable_by_key(|u| u.commit_id);
+            for entry in new_entries {
+                entry.restored = true;
+            }
+            let (engine, state) = if a.state.is_idle() || private_now {
                 self.discard_engine_session(a.engine);
-                None
+                (None, ConversionState::default())
             } else {
-                a.engine
+                (a.engine, a.state)
             };
             let draft = Draft {
                 engine,
-                state: a.state,
+                state,
                 undelivered: a.undelivered,
                 last_used: 0,
             };
             let keep = !draft.is_empty();
             if keep {
-                self.park(key, draft);
+                self.park(key.clone(), draft);
             }
-            keep
+            keep || self.drafts.contains_key(&key)
         };
         if notify && self.conns.contains_key(&a.conn) {
             out.send(
@@ -1182,9 +1425,14 @@ impl<E: ConversionEngine> ProtocolServer<E> {
     fn park(&mut self, key: DraftKey, mut draft: Draft) {
         self.draft_clock += 1;
         draft.last_used = self.draft_clock;
-        if let Some(old) = self.drafts.insert(key, draft) {
+        if let Some(mut old) = self.drafts.remove(&key) {
             self.discard_engine_session(old.engine);
+            if !old.undelivered.is_empty() {
+                old.undelivered.extend(draft.undelivered);
+                draft.undelivered = old.undelivered;
+            }
         }
+        self.drafts.insert(key, draft);
         while self.drafts.len() > self.config.max_drafts {
             let oldest = self
                 .drafts

@@ -46,7 +46,11 @@ struct Session {
 pub struct FakeEngine {
     pub log: Arc<Mutex<Log>>,
     pub up: Arc<AtomicBool>,
+    pub async_delay: Option<AsyncDelay>,
+    pub async_result: Option<ConversionState>,
     pub allow_start: Arc<AtomicBool>,
+    pub refuse_delete: Arc<AtomicBool>,
+    pub refuse_revert: Arc<AtomicBool>,
     sessions: Arc<Mutex<HashMap<u64, Session>>>,
     next: Arc<Mutex<u64>>,
 }
@@ -54,9 +58,13 @@ pub struct FakeEngine {
 impl Default for FakeEngine {
     fn default() -> Self {
         Self {
+            async_delay: None,
+            async_result: None,
             log: Arc::default(),
             up: Arc::new(AtomicBool::new(true)),
             allow_start: Arc::new(AtomicBool::new(true)),
+            refuse_delete: Arc::default(),
+            refuse_revert: Arc::default(),
             sessions: Arc::default(),
             next: Arc::default(),
         }
@@ -105,6 +113,7 @@ pub fn kana(keys: &str) -> String {
             ',' => Some('、'),
             '!' => Some('！'),
             '?' => Some('？'),
+            '~' => Some('～'),
             _ => None,
         };
         match p {
@@ -120,6 +129,10 @@ pub fn kana(keys: &str) -> String {
 }
 
 impl FakeEngine {
+    pub fn open_sessions(&self) -> usize {
+        self.sessions.lock().unwrap().len()
+    }
+
     fn check(&self) -> EngineResult<()> {
         if self.up.load(Ordering::SeqCst) {
             Ok(())
@@ -246,6 +259,9 @@ impl ConversionEngine for FakeEngine {
     }
     fn delete_session(&mut self, h: SessionHandle) -> EngineResult<()> {
         self.check()?;
+        if self.refuse_delete.load(Ordering::SeqCst) {
+            return Err(EngineError::Rejected("cannot delete".into()));
+        }
         self.sessions.lock().unwrap().remove(&h.0);
         Ok(())
     }
@@ -314,6 +330,9 @@ impl ConversionEngine for FakeEngine {
                 consumed: true,
                 ..ConversionState::default()
             }),
+            EngineAction::Revert if self.refuse_revert.load(Ordering::SeqCst) => {
+                Err(EngineError::Rejected("cannot revert".into()))
+            }
             EngineAction::Revert | EngineAction::ResetContext => self.with_session(h, |_, s| {
                 *s = Session::default();
                 ConversionState::default()
@@ -332,10 +351,11 @@ impl ConversionEngine for FakeEngine {
         }
     }
     fn next_async_delay(&self, _: SessionHandle) -> Option<AsyncDelay> {
-        None
+        self.async_delay
     }
     fn poll_async(&mut self, _: SessionHandle) -> EngineResult<Option<ConversionState>> {
-        Ok(None)
+        self.check()?;
+        Ok(self.async_result.take())
     }
     fn clear_user_history(&mut self) -> EngineResult<()> {
         self.check()?;

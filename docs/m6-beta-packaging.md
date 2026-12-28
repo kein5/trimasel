@@ -45,7 +45,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 The script writes the folder, `<name>.zip`, and `<name>.zip.sha256`. It refuses to build when:
 
 - the conversion bundle holds a model (`*.gguf` or a `models` folder; D2), a Qt library (LGPL-3.0; V1), a missing executable, any runtime DLL, or any other file;
-- an executable lacks an x64 PE header or imports a VC runtime DLL, including delayed imports;
+- a file intended to run as an executable lacks an x64 PE32+ header or the executable flag, has the DLL flag, or imports a VC runtime DLL (including delayed imports).
 - `NOTICE.md` has a pending marker. `-AllowPendingNotices` builds a test package named `…-not-for-release` instead, and `MANIFEST.txt` says so;
 - the output already exists.
 
@@ -59,15 +59,19 @@ Install, upgrade, and uninstall follow from the layout:
 
 ### 3.1 Flow
 
-1. At startup with the Mozkey scorer present, the app calls `ModelStore::check(&ZENZ_V3_2_SMALL)` on `StoragePaths::models`. It reads local files only. `Missing` or `Invalid` keeps Zenz off; Japanese input works without it. `check` also deletes a leftover `.part` file, renames a file you placed under its source name (`ggml-model-Q5_K_M.gguf`), and restores a missing attribution file.
+1. At startup with the Mozkey scorer present, the app calls `ModelStore::check(&ZENZ_V3_2_SMALL)` on `StoragePaths::models`. It reads local files only. `Missing` or `Invalid` keeps Zenz off; Japanese input works without it. `check` also deletes a leftover `.part` file, renames a file you placed under its source name (`ggml-model-Q5_K_M.gguf`), and restores a missing attribution file. If a directory occupies the model file path, `check` reports a file error, `download` stops before contacting the server, and `install_from_file` stops before reading the source file.
 2. When you open the Zenz setting, the app shows `ModelStore::consent_request(spec).dialog(lang)`: model name, author, exact size (`73,871,936` bytes), SHA-256, source URL pinned to revision `ef3e66e`, license with link, destination folder, and the full attribution text.
-3. Only the dialog's accept button calls `ConsentRequest::accept`, which returns the `Consent` that `ModelStore::download` requires. No other code path can start a download.
-4. `download` writes to `zenz-v3.2-small-Q5_K_M.gguf.part`, stops early when the server announces another size or sends more bytes than pinned, and checks size and SHA-256 before renaming the file into place. A mismatch, an error, or a cancel deletes the partial file; a model that was installed before stays in place.
+3. Only the dialog's accept button calls `ConsentRequest::accept`, which returns the `Consent` that `ModelStore::download` requires. The consent covers the model and destination folder shown in the dialog. If the folder path differs, the store rejects the request before creating a folder or contacting the server.
+4. `download` writes to `zenz-v3.2-small-Q5_K_M.gguf.part`, stops early when the server announces another size or sends more bytes than pinned, and checks size and SHA-256 before renaming the file into place. If verification fails, the transfer fails or you cancel before the rename, TRIMASEL tries to delete its own partial file and leaves the previous model in place.
 5. The attribution file `zenz-v3.2-small-gguf.ATTRIBUTION.txt` (English and Japanese) is written next to the model.
+
+If a folder occupies the attribution file path, TRIMASEL stops before contacting the download server, replacing an existing model or renaming a manually placed file. If writing the attribution fails after the model has been renamed into place, the new model remains on disk.
 
 ### 3.2 Without network access
 
 `ModelStore::install_from_file` takes a file you copied yourself (for example downloaded on another device from the pinned URL), checks size and SHA-256, and copies it into the model folder. A file already in the model folder is renamed instead of copied. Placing `ggml-model-Q5_K_M.gguf` in the model folder by hand also works; `check` picks it up.
+
+The installed model takes precedence. If it is absent and the source name refers to a directory or cannot be checked, startup reports a file error and leaves Zenz off. A missing source file still means no model is installed.
 
 ### 3.3 Files
 
@@ -75,11 +79,14 @@ Install, upgrade, and uninstall follow from the layout:
 |---|---|
 | `zenz-v3.2-small-Q5_K_M.gguf` | `download` or `install_from_file` after verification. The name is the one Mozkey's scorer expects. |
 | `zenz-v3.2-small-gguf.ATTRIBUTION.txt` | Every successful install and every `check` that finds a verified model. |
-| `zenz-v3.2-small-Q5_K_M.gguf.part` | During a download only. |
+| `zenz-v3.2-small-gguf.ATTRIBUTION.txt.tmp` | `ModelStore` writes the attribution here before renaming it. Removing the model also deletes this file if a write was interrupted. |
+| `zenz-v3.2-small-Q5_K_M.gguf.part` | `download` and `install_from_file` create this file exclusively. If it exists, a new download or copy stops before overwriting it. After an interruption, run `check` when no transfer is active to remove the leftover file before retrying. |
+
+When restoring the attribution, TRIMASEL removes any leftover attribution temporary file and creates a new one exclusively. This keeps a hard link at the temporary path from redirecting the write to the verified model.
 
 ### 3.4 Where the conversion server finds the model
 
-Before building the scorer, run `pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src` once in a clean build checkout of `trimasel/v1.1.0` at `3177ca3`. This checks the source hash and changes model selection in `zenz_scorer/main.cc`. The release scorer reads only `TRIMASEL_MOZC_ZENZ_MODEL`. TRIMASEL removes inherited values, then sets the path after checking the file in `%LOCALAPPDATA%\trimasel\models`. Replacing the program folder preserves that file. The ZIP builder rejects scorers missing the variable name and apps missing the exact packaged notice. These checks detect stale builds. Confirm actual correction with the Windows conversion test.
+Before building the scorer, run `pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src` once in a clean build checkout of `trimasel/v1.4.0` at `5381ecda`. This checks the source hash and changes model selection in `zenz_scorer/main.cc`. The release scorer reads only `TRIMASEL_MOZC_ZENZ_MODEL`. TRIMASEL removes inherited values, then sets the path after checking the file in `%LOCALAPPDATA%\trimasel\models`. Replacing the program folder preserves that file. The ZIP builder rejects scorers missing the variable name and apps missing the exact packaged notice. These checks detect stale builds. Confirm actual correction with the Windows conversion test.
 
 ### 3.5 Wiring in `trimasel.exe`
 
@@ -88,7 +95,7 @@ Connected on 2026-12-09 in `crates/trimasel-app` (design Section 4.1):
 - `make_engine` in `src/main.rs` runs on the thread that starts the conversion server. For a Mozkey bundle it calls `AppServices::check_at_startup`, which calls `ModelStore::check(&ZENZ_V3_2_SMALL)`, and sets `config.zenz.enabled` and `config.zenz_model` from the verified model. Other bundles and a missing model leave Zenz off.
 - `AppServices` in `src/services.rs` implements the menu's `MenuServices`: the model state, the consent text from `ConsentRequest::dialog`, the download on a worker thread, the file check, the license sections, and erasing saved data. `ConsentRequest::accept` is called in one place, the handler of the consent screen's `ダウンロード` button.
 - On restart the app passes the verified path to Mozkey. The menu reports file verification only.
-- `ファイルから追加…` calls `ModelStore::check`, which finds a file you copied into the model folder (Section 3.2). `ModelStore::install_from_file` is not reachable from the keyboard, because the overlay has no file picker.
+- `ファイルから追加…` calls `ModelStore::check`, which finds a file you copied into the model folder (Section 3.2). `ModelStore::install_from_file` is not reachable from the keyboard, because the overlay has no file picker. You can return to the keyboard during the local check. Only downloads have a Stop button.
 - `保存データを消して終了` stops the conversion server before `StoragePaths::remove_user_data` and tries the deletion again for up to 2 s, because Windows releases the files of a stopped process a moment after it ends. How long Windows needs is not verified (a Windows PC was not available). The menu has no action that removes only the model.
 
 Stop the conversion server before `ModelStore::remove` or before replacing a model it has open; Windows cannot delete an open file.
@@ -106,26 +113,29 @@ All four use the text in `crates/trimasel-models/src/catalog.rs`. Unit tests che
 
 ## 5. Tests
 
+The Rust workflow runs the assembly checks on Windows and Linux with stand-in files in a new scratch folder. It passes the extracted test package to the model-free consent check. These checks cannot verify a first launch from a real ZIP. Each run prints the new subfolder it creates under `-WorkDir`. You can remove that subfolder after inspecting the files.
+
 ```bat
 cargo test --workspace
-pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <empty scratch folder>
+pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
 ```
 
 - `trimasel-models` unit tests: SHA-256 vectors; catalog and attribution consistency; dialog contents; `NOTICE.md` contains the required upstream notices and every crate in `Cargo.lock`; the license screen shows the model attribution only while installed.
 - `trimasel-models/tests/store.rs`: download with consent, checksum mismatch, oversize and truncated bodies, wrong announced length, cancel, network failure keeping the previous model, the pinned HTTPS URL, damaged files, adoption of a placed file, attribution restore, manual install (copy and rename), and removal. A fake downloader is used; no network.
 - `trimasel-platform`: URL parsing (HTTPS only), `remove_user_data` (deletes only the `trimasel` folder, keeps a neighbouring `Mozc` folder, refuses unexpected roots).
 - `trimasel-mozc`: the model path reaches the Mozkey server environment only.
-- For an offline check, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe` and `TRIMASEL_TEST_GGUF` to a separately obtained pinned model. Run `cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored`. It replays the file through the download worker and checks all four attributions.
-- Windows only, never by default: `trimasel-models/tests/network.rs` downloads the real model through WinHTTP and verifies it. Run it with `set TRIMASEL_TEST_ALLOW_NETWORK=1` and `cargo test -p trimasel-models --test network -- --ignored`.
+- Before obtaining a model, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe`. Run `cargo test -p trimasel-app packaged_consent_without_model -- --ignored`. Both offline tests compare each extracted file except `MANIFEST.txt` against the paths, sizes and SHA-256 values in that manifest. Check the ZIP checksum separately. The model-free test checks notices and consent text in both languages with a simulated downloader. It expects zero requests and no model folder. First launch on a disconnected Windows PC still needs a separate check.
+- For an offline check, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe` and `TRIMASEL_TEST_GGUF` to a separately obtained pinned model. Run `cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored`. It first checks that the extracted folder contains exactly the files and folders in Section 2. It then replays the file through the download worker and checks all four attributions.
+- Windows only, never by default: `trimasel-models/tests/network.rs` downloads the real model through WinHTTP and verifies it. Run it with `set TRIMASEL_TEST_ALLOW_NETWORK=1` and `cargo test -p trimasel-models --test network -- --ignored`. Without permission the explicit test fails before downloading. It uses a fresh folder under Cargo’s test directory and refuses to replace existing files.
 
 ## 6. Open items and decisions
 
 The ZIP check compares the complete delimited NOTICE in the app and checks required attributions even for test packages. Each remaining pending marker blocks release.
 
 1. Crates added by M2–M5 (resolved by M2 on 2026-12-01: every crate of M1 to M5 is listed with its notice; M3 added no third-party crate).
-2. Compare native Windows link actions with the [license ledger](design.md) and NOTICE §3. The Windows GNU build confirmed zero UI assets and no TLS library in llama-server (item 3).
-3. Build options of `llama-server.exe`: embedded web UI assets and a TLS library.
-4. Verify the [static runtime build](m1-conversion-core.md) on Windows before release.
+2. Windows x64 link inputs and imports matched the [license ledger](design.md) and NOTICE §3 on 2026-12-18.
+3. The MSVC build of `llama-server.exe` embedded zero UI assets and linked no TLS library.
+4. The [static runtime build](m1-conversion-core.md) passed Windows conversion tests. Check all five executables on each packaging run.
 5. `openvr_api.dll`, if M2 bundles it (resolved by M2 on 2026-12-01: it is loaded from the SteamVR installation and not bundled; the OpenVR SDK notice is in `NOTICE.md` Section 7.1 as a precaution).
 6. The English word list of M3 (resolved by M3 on 2026-12-01: the list was written for TRIMASEL under its MIT License and needs no separate notice).
 
@@ -185,7 +195,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 スクリプトはフォルダー、`<名前>.zip`、`<名前>.zip.sha256` を書き出します。次の場合は作りません。
 
 - 変換バンドルにモデル（`*.gguf` または `models` フォルダー。D2）、Qt ライブラリ（LGPL-3.0。V1）が含まれる場合、実行ファイルが欠けている場合、ランタイム DLL がある場合、それ以外のファイルがある場合。
-- 実行ファイルに x64 PE ヘッダーがない場合、または遅延読み込みを含めて VC ランタイム DLL をインポートする場合。
+- 実行ファイルに x64 PE32+ ヘッダーまたは実行可能フラグがない場合。DLL フラグがある場合や、遅延読み込みを含めて VC ランタイム DLL をインポートする場合も拒否します。
 - `NOTICE.md` に確認待ちの印が残っている場合。`-AllowPendingNotices` を付けると、代わりに `…-not-for-release` という名前の試験用配布物を作り、`MANIFEST.txt` にもその旨を書きます。
 - 出力先がすでにある場合。
 
@@ -199,15 +209,19 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 ### 3.1 流れ
 
-1. Mozkey のスコアラーがある場合、起動時にアプリは `StoragePaths::models` に対して `ModelStore::check(&ZENZ_V3_2_SMALL)` を呼びます。読むのはローカルのファイルだけです。`Missing` または `Invalid` のときは Zenz を無効のままにし、日本語入力は Zenz なしで動きます。`check` は、残っていた `.part` ファイルの削除、入手元の名前（`ggml-model-Q5_K_M.gguf`）で置かれたファイルの名前の変更、欠けた帰属表示ファイルの書き直しも行います。
+1. Mozkey のスコアラーがある場合、起動時にアプリは `StoragePaths::models` に対して `ModelStore::check(&ZENZ_V3_2_SMALL)` を呼びます。読むのはローカルのファイルだけです。`Missing` または `Invalid` のときは Zenz を無効のままにし、日本語入力は Zenz なしで動きます。`check` は、残っていた `.part` ファイルの削除、入手元の名前（`ggml-model-Q5_K_M.gguf`）で置かれたファイルの名前の変更、欠けた帰属表示ファイルの書き直しも行います。保存先にモデルファイルと同名のフォルダーがあると、`check` はファイルエラーを返し、`download` はサーバーに接続する前に、`install_from_file` は元ファイルを読み込む前に処理を中止します。
 2. Zenz の設定を開くと、アプリは `ModelStore::consent_request(spec).dialog(lang)` を表示します。モデル名、作者、正確なサイズ（`73,871,936`バイト）、SHA-256、リビジョン `ef3e66e` に固定した入手元 URL、ライセンスとそのリンク、保存先、帰属表示の全文です。
-3. `ModelStore::download` に必要な `Consent` を返す `ConsentRequest::accept` は、ダイアログの承諾ボタンだけが呼びます。ほかの経路からダウンロードを始めることはできません。
-4. `download` は `zenz-v3.2-small-Q5_K_M.gguf.part` に書き込みます。サーバーが別のサイズを告げたときや、固定したサイズより多く送ってきたときは途中で止めます。サイズと SHA-256 を確かめてから正式な名前に変えます。一致しないとき、失敗したとき、取り消したときは途中のファイルを削除し、それまで導入していたモデルはそのまま残します。
+3. `ModelStore::download` に必要な `Consent` を返す `ConsentRequest::accept` は、ダイアログの承諾ボタンだけが呼びます。同意の対象は画面に表示したモデルと保存先です。保存先のパスが異なる場合は、フォルダーを作成したりサーバーに接続したりする前に処理を中止します。
+4. `download` は `zenz-v3.2-small-Q5_K_M.gguf.part` に書き込みます。サーバーが別のサイズを告げたときや、固定したサイズより多く送ってきたときは途中で止めます。サイズと SHA-256 を確かめてから正式な名前に変えます。名前を変える前に照合や転送に失敗した場合や取り消した場合、TRIMASEL はその転送で作った一時ファイルの削除を試み、それまで導入していたモデルはそのまま残します。
 5. モデルの隣に帰属表示ファイル `zenz-v3.2-small-gguf.ATTRIBUTION.txt`（英語と日本語）を書きます。
+
+帰属表示ファイルと同じ場所に同名のフォルダーがある場合、TRIMASEL はダウンロード先への接続、既存モデルの置き換え、手動で置いたファイルの名前変更を行う前に処理を中止します。モデルの配置後に帰属表示の書き込みが失敗した場合は、新しいモデルがディスクに残ります。
 
 ### 3.2 ネットワークにつながらない場合
 
 `ModelStore::install_from_file` は、利用者が自分で用意したファイル（たとえば別の端末で固定 URL からダウンロードしたもの）を受け取り、サイズと SHA-256 を確かめてからモデルフォルダーにコピーします。すでにモデルフォルダーにあるファイルは、コピーせずに名前を変えます。`ggml-model-Q5_K_M.gguf` を手でモデルフォルダーに置いた場合も、`check` が取り込みます。
+
+導入済みのモデルを優先します。導入済みモデルがなく、取り込み元の名前がフォルダーを指す場合や取り込み元を確認できない場合は、起動時にファイルエラーを報告し、Zenz を無効のままにします。取り込み元も存在しない場合は、従来どおり未導入として扱います。
 
 ### 3.3 ファイル
 
@@ -215,11 +229,14 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 |---|---|
 | `zenz-v3.2-small-Q5_K_M.gguf` | 照合のあとに `download` または `install_from_file` が書きます。Mozkey のスコアラーが探す名前です。 |
 | `zenz-v3.2-small-gguf.ATTRIBUTION.txt` | 導入に成功したとき、および照合済みのモデルを見つけた `check` が書きます。 |
-| `zenz-v3.2-small-Q5_K_M.gguf.part` | ダウンロード中だけ存在します。 |
+| `zenz-v3.2-small-gguf.ATTRIBUTION.txt.tmp` | `ModelStore` は出典表記をこのファイルに書いてから名前を変更します。書き込みの中断で残った場合は、モデルの削除時にこのファイルも削除します。 |
+| `zenz-v3.2-small-Q5_K_M.gguf.part` | `download` と `install_from_file` はこの一時ファイルを排他的に作成します。既にある場合、新しいダウンロードやコピーは上書きせずに停止します。中断後は転送が行われていないことを確認し、`check` で残ったファイルを削除してから再試行します。 |
+
+帰属表示を復元するときは、前回残った帰属表示用の一時ファイルを削除し、同じ名前で新しいファイルを排他的に作成します。これにより、一時ファイルが検証済みモデルへのハードリンクでも、モデル本体に帰属表示を書き込まずに済みます。
 
 ### 3.4 変換サーバーがモデルを見つける場所
 
-スコアラーのビルド前に、`trimasel/v1.1.0` の `3177ca3` を取り出した未変更のビルド用作業ツリーで `pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src` を1回実行します。ソースのハッシュを照合し、`zenz_scorer/main.cc` のモデル選択を変更します。リリース版は `TRIMASEL_MOZC_ZENZ_MODEL` だけを読みます。TRIMASEL は引き継いだ値を消し、`%LOCALAPPDATA%\trimasel\models` で照合したファイルの場所を設定します。プログラムのフォルダーを置き換えてもモデルは残ります。古いビルドの混入を防ぐため、変数名を含まないスコアラーと、同梱する表記の全文を含まないアプリは ZIP 作成時に拒否します。実際の文脈補正は Windows の変換試験で確認します。
+スコアラーのビルド前に、`trimasel/v1.4.0` の `5381ecda` を取り出した未変更のビルド用作業ツリーで `pwsh scripts/prepare-zenz-scorer.ps1 -ForkSource <fork>\src` を1回実行します。ソースのハッシュを照合し、`zenz_scorer/main.cc` のモデル選択を変更します。リリース版は `TRIMASEL_MOZC_ZENZ_MODEL` だけを読みます。TRIMASEL は引き継いだ値を消し、`%LOCALAPPDATA%\trimasel\models` で照合したファイルの場所を設定します。プログラムのフォルダーを置き換えてもモデルは残ります。古いビルドの混入を防ぐため、変数名を含まないスコアラーと、同梱する表記の全文を含まないアプリは ZIP 作成時に拒否します。実際の文脈補正は Windows の変換試験で確認します。
 
 ### 3.5 `trimasel.exe` での組み込み方
 
@@ -228,7 +245,7 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 - `src/main.rs` の `make_engine` は、変換サーバーを起動するスレッドで動きます。Mozkey のバンドルでは `AppServices::check_at_startup` を呼び、その中で `ModelStore::check(&ZENZ_V3_2_SMALL)` を実行して、照合済みのモデルから `config.zenz.enabled` と `config.zenz_model` を設定します。ほかのバンドルのときと、モデルがないときは、Zenz を無効のままにします。
 - `src/services.rs` の `AppServices` は、メニューが使う `MenuServices` を実装します。モデルの状態、`ConsentRequest::dialog` から作る同意文、別スレッドでのダウンロード、ファイルの確認、ライセンスの項目、保存データの削除です。`ConsentRequest::accept` を呼ぶのは、同意画面の `ダウンロード` ボタンの処理の1か所だけです。
 - 再起動時に照合したファイルの場所を Mozkey に渡します。メニューはファイルの照合結果だけを示します。
-- `ファイルから追加…` は `ModelStore::check` を呼び、利用者がモデルフォルダーにコピーしたファイルを見つけます（3.2節）。オーバーレイにはファイルを選ぶ画面がないため、キーボードから `ModelStore::install_from_file` を呼ぶ経路はありません。
+- `ファイルから追加…` は `ModelStore::check` を呼び、利用者がモデルフォルダーにコピーしたファイルを見つけます（3.2節）。オーバーレイにはファイルを選ぶ画面がないため、キーボードから `ModelStore::install_from_file` を呼ぶ経路はありません。ファイルの確認中もキーボードに戻れます。「中止する」ボタンはダウンロード中だけ表示されます。
 - `保存データを消して終了` は、`StoragePaths::remove_user_data` の前に変換サーバーを止め、削除を最大2秒間やり直します。Windows は、止めたプロセスのファイルを終了の少し後に解放するためです。Windows で実際にかかる時間は未検証です（Windows の PC を使えなかったため）。メニューには、モデルだけを削除する操作はありません。
 
 `ModelStore::remove` を呼ぶ前や、変換サーバーが開いているモデルを置き換える前には、変換サーバーを止めてください。Windows は開いているファイルを削除できません。
@@ -246,26 +263,29 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 ## 5. 試験
 
+Rust の CI は Windows と Linux で毎回新しい作業フォルダーに模擬ファイルを用意し、配布物の組み立てを検査します。展開した模擬配布物でモデル入手前の同意文も検査します。実際の ZIP からの初回起動は別に確認します。実行するたびに `-WorkDir` の下に新しいフォルダーを作り、その場所を表示します。ファイルを確認したら、そのフォルダーを削除できます。
+
 ```bat
 cargo test --workspace
-pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダー>
+pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <作業フォルダー>
 ```
 
 - `trimasel-models` の単体試験: SHA-256 の例示値、モデル一覧と帰属表示の整合、ダイアログの内容、`NOTICE.md` が必要な上流の表記と `Cargo.lock` の全クレートを含むこと、ライセンス画面がモデル導入中だけ帰属表示を出すこと。
 - `trimasel-models/tests/store.rs`: 同意付きのダウンロード、チェックサムの不一致、長すぎる本文と途中で切れた本文、告げられたサイズの違い、取り消し、通信失敗時に前のモデルが残ること、固定した HTTPS の URL、壊れたファイル、置かれたファイルの取り込み、帰属表示の書き直し、手動導入（コピーと名前の変更）、削除。偽のダウンローダーを使い、ネットワークは使いません。
 - `trimasel-platform`: URL の解析（HTTPS のみ）、`remove_user_data`（`trimasel` フォルダーだけを削除し、隣の `Mozc` フォルダーを残し、想定外の場所を拒否する）。
 - `trimasel-mozc`: モデルの場所が Mozkey のサーバーの環境にだけ渡ること。
-- オフライン試験では、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE`、別途入手した固定版モデルのファイルを `TRIMASEL_TEST_GGUF` に指定します。`cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored` で、ダウンロード処理にファイルを渡して帰属表示4か所を確認します。
-- Windows だけで、既定では実行しない試験: `trimasel-models/tests/network.rs` は WinHTTP で本物のモデルをダウンロードして照合します。`set TRIMASEL_TEST_ALLOW_NETWORK=1` のうえで `cargo test -p trimasel-models --test network -- --ignored` を実行します。
+- モデルの入手前に、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE` に指定します。`cargo test -p trimasel-app packaged_consent_without_model -- --ignored` で権利表記と日英の同意文を確認します。どちらのオフライン試験でも、展開した各ファイル（`MANIFEST.txt` 自身を除く）のパスとサイズ、SHA-256 を同ファイルの一覧と照合します。ZIP 自体のチェックサムは別に確認します。模擬ダウンローダーへの要求が0件で、モデルフォルダーがないことも確かめます。回線を切った Windows での初回起動は別に確認します。
+- オフライン試験では、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE`、別途入手した固定版モデルのファイルを `TRIMASEL_TEST_GGUF` に指定します。`cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored` で、展開先のファイルとフォルダーが2節の一覧と一致するか確認します。次にダウンロード処理にファイルを渡して帰属表示4か所を確認します。
+- Windows だけで、既定では実行しない試験: `trimasel-models/tests/network.rs` は WinHTTP で本物のモデルをダウンロードして照合します。`set TRIMASEL_TEST_ALLOW_NETWORK=1` のうえで `cargo test -p trimasel-models --test network -- --ignored` を実行します。明示実行時に許可がなければ取得前に失敗します。Cargo の試験用フォルダーの下に新しい保存先を作り、既存のフォルダーは上書きしません。
 
 ## 6. 残件と判断事項
 
 ZIP 作成時にはアプリ内で開始と終了を明示した NOTICE の全文を照合し、試験用でも必須の帰属表示を確認します。確認待ちの印が1つでも残ると公開できません。
 
 1. M2〜M5 で追加されるクレート（2026-12-01 に M2 で解消。M1〜M5 のクレートはすべて表記とともに載せ済みで、M3 はサードパーティのクレートを追加していない）。
-2. Windows 実機のリンク入力を[台帳](design.md)と NOTICE 3節に照合する。次の3番は Windows GNU 版で UI 資産0件、TLS ライブラリなしを確認済み。
-3. `llama-server.exe` のビルド設定: Web UI の資産と TLS ライブラリの有無。
-4. 公開前に Windows で[静的リンク構成](m1-conversion-core.md)を検証する。
+2. 2026-12-18 に Windows x64 のリンク入力とインポートを[台帳](design.md)と NOTICE 3節に照合しました。
+3. MSVC 版の `llama-server.exe` は UI 資産0件で、TLS ライブラリをリンクしていません。
+4. [静的リンク構成](m1-conversion-core.md)で Windows の変換試験に合格しました。配布物の作成ごとに実行ファイル5本を確認します。
 5. M2 が同梱する場合の `openvr_api.dll`（2026-12-01 に M2 で解消。SteamVR のインストール先から読み込み、同梱しない。念のため OpenVR SDK の表記を `NOTICE.md` 7.1節に載せている）。
 6. M3 の英単語リスト（2026-12-01 に M3 で解消。TRIMASEL のために作成した MIT ライセンスのリストで、個別の表記は不要）。
 

@@ -120,6 +120,25 @@ fn first_start_without_a_model_needs_no_network_and_creates_nothing() {
 }
 
 #[test]
+fn consent_for_another_folder_is_rejected_before_download() {
+    let root = scratch("consent-folder");
+    let shown = ModelStore::new(root.join("shown"));
+    let other = ModelStore::new(root.join("other"));
+    let server = FakeServer::serving(CONTENT);
+    let consent = shown.consent_request(&TEST_SPEC).accept();
+
+    let result = other.download(consent, &server, &mut no_cancel());
+
+    assert!(server.urls.borrow().is_empty());
+    assert!(!other.folder().exists());
+    assert!(!shown.folder().exists());
+    assert!(matches!(
+        result,
+        Err(InstallError::Io(e)) if e.kind() == std::io::ErrorKind::InvalidInput
+    ));
+}
+
+#[test]
 fn download_with_consent_installs_the_model_and_its_attribution() {
     let dir = scratch("download-ok");
     let store = ModelStore::new(&dir);
@@ -247,6 +266,56 @@ fn a_wrong_announced_length_stops_before_the_body() {
 }
 
 #[test]
+fn overlapping_download_cannot_take_over_the_partial_file() {
+    let store = ModelStore::new(scratch("overlapping"));
+    let second = FakeServer::serving(CONTENT);
+    let mut attempted = false;
+    let mut progress = |_: Progress| {
+        if !attempted {
+            attempted = true;
+            let result = store.download(
+                store.consent_request(&TEST_SPEC).accept(),
+                &second,
+                &mut no_cancel(),
+            );
+            assert!(
+                matches!(result, Err(InstallError::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists)
+            );
+        }
+        ControlFlow::Continue(())
+    };
+    let model = store
+        .download(
+            store.consent_request(&TEST_SPEC).accept(),
+            &FakeServer::serving(CONTENT),
+            &mut progress,
+        )
+        .unwrap();
+    assert!(attempted);
+    assert!(second.urls.borrow().is_empty());
+    assert_eq!(fs::read(model.path()).unwrap(), CONTENT);
+}
+
+#[test]
+fn manual_copy_preserves_an_existing_partial_until_check() {
+    let base = scratch("manual-partial");
+    let source = base.join("source.gguf");
+    fs::write(&source, CONTENT).unwrap();
+    let store = ModelStore::new(base.join("models"));
+    fs::create_dir_all(store.folder()).unwrap();
+    let part = store.folder().join("test-model.gguf.part");
+    fs::write(&part, b"unfinished").unwrap();
+    let result = store.install_from_file(&TEST_SPEC, &source);
+    assert!(
+        matches!(result, Err(InstallError::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(fs::read(&part).unwrap(), b"unfinished");
+    assert_eq!(store.check(&TEST_SPEC).unwrap(), ModelState::Missing);
+    assert!(!part.exists());
+    store.install_from_file(&TEST_SPEC, &source).unwrap();
+}
+
+#[test]
 fn cancel_deletes_the_partial_file() {
     let dir = scratch("download-cancel");
     let store = ModelStore::new(&dir);
@@ -266,6 +335,54 @@ fn cancel_deletes_the_partial_file() {
         .unwrap_err();
     assert!(matches!(err, InstallError::Cancelled), "{err}");
     assert_eq!(files_in(&dir), Vec::<String>::new());
+}
+
+#[test]
+fn corrupt_replacements_leave_the_verified_model_ready_offline() {
+    let dir = scratch("corrupt-replacement");
+    let store = ModelStore::new(&dir);
+    let download = |server: &FakeServer| {
+        store.download(
+            store.consent_request(&TEST_SPEC).accept(),
+            server,
+            &mut no_cancel(),
+        )
+    };
+    let installed = download(&FakeServer::serving(CONTENT)).unwrap();
+    let mut damaged = CONTENT.to_vec();
+    damaged[0] ^= 1;
+    for body in [damaged.as_slice(), &CONTENT[..30]] {
+        let mut server = FakeServer::serving(body);
+        server.content_length = None;
+        let error = download(&server).unwrap_err();
+        if body.len() == CONTENT.len() {
+            assert!(matches!(
+                error,
+                InstallError::Mismatch(Mismatch::Sha256 { .. })
+            ));
+        } else {
+            assert!(matches!(
+                error,
+                InstallError::Mismatch(Mismatch::Size { .. })
+            ));
+        }
+
+        // Inspect before check() can remove partials or repair attribution.
+        assert_eq!(
+            files_in(&dir),
+            vec!["test-model.ATTRIBUTION.txt", "test-model.gguf"]
+        );
+        assert_eq!(fs::read(installed.path()).unwrap(), CONTENT);
+        assert_eq!(
+            fs::read_to_string(installed.attribution_path()).unwrap(),
+            TEST_SPEC.attribution_file_text()
+        );
+        let reopened = ModelStore::new(&dir);
+        assert_eq!(
+            reopened.check(&TEST_SPEC).unwrap(),
+            ModelState::Ready(installed.clone())
+        );
+    }
 }
 
 #[test]
@@ -328,6 +445,116 @@ fn the_pinned_model_is_requested_only_from_its_pinned_https_url() {
 }
 
 #[test]
+fn a_directory_at_the_model_path_blocks_download_before_network_use() {
+    let dir = scratch("blocked-destination");
+    let store = ModelStore::new(&dir);
+    let path = store.model_path(&TEST_SPEC);
+    fs::create_dir(&path).unwrap();
+    let server = FakeServer::serving(CONTENT);
+
+    let result = store.download(
+        store.consent_request(&TEST_SPEC).accept(),
+        &server,
+        &mut no_cancel(),
+    );
+
+    assert!(matches!(
+        result,
+        Err(InstallError::Io(e)) if e.kind() == std::io::ErrorKind::InvalidInput
+    ));
+    assert!(server.urls.borrow().is_empty());
+    assert_eq!(
+        store.check(&TEST_SPEC).unwrap_err().kind(),
+        std::io::ErrorKind::InvalidInput
+    );
+    assert!(path.is_dir());
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+}
+
+#[test]
+fn a_blocked_model_destination_is_reported_before_checking_manual_sources() {
+    let base = scratch("blocked-manual-destination");
+    let store = ModelStore::new(base.join("models"));
+    let dest = store.model_path(&TEST_SPEC);
+    fs::create_dir_all(&dest).unwrap();
+
+    for source in [
+        base.join("external.gguf"),
+        store.folder().join("local.gguf"),
+    ] {
+        for bytes in [CONTENT, b"short"] {
+            fs::write(&source, bytes).unwrap();
+            let err = store.install_from_file(&TEST_SPEC, &source).unwrap_err();
+            assert!(
+                matches!(&err, InstallError::Io(e) if e.kind() == std::io::ErrorKind::InvalidInput),
+                "{err:?}"
+            );
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+        }
+    }
+    assert!(dest.is_dir());
+    assert!(!store.folder().join("test-model.gguf.part").exists());
+}
+
+#[test]
+fn a_blocked_attribution_path_prevents_download_and_manual_replacement() {
+    assert_blocked_attribution("blocked-attribution", "test-model.ATTRIBUTION.txt");
+    assert_blocked_attribution("blocked-attribution-temp", "test-model.ATTRIBUTION.txt.tmp");
+}
+
+fn assert_blocked_attribution(case: &str, blocked: &str) {
+    let dir = scratch(case);
+    let store = ModelStore::new(&dir);
+    let attribution = dir.join(blocked);
+    fs::create_dir(&attribution).unwrap();
+    let server = FakeServer::serving(CONTENT);
+    let dest = store.model_path(&TEST_SPEC);
+    fs::write(&dest, b"previous").unwrap();
+
+    let result = store.download(
+        store.consent_request(&TEST_SPEC).accept(),
+        &server,
+        &mut no_cancel(),
+    );
+    assert_eq!(fs::read(&dest).unwrap(), b"previous");
+    assert!(server.urls.borrow().is_empty());
+    assert!(matches!(result, Err(InstallError::Io(_))));
+
+    let source = dir.join(TEST_SPEC.upstream_file_name);
+    fs::write(&source, CONTENT).unwrap();
+    assert!(matches!(
+        store.install_from_file(&TEST_SPEC, &source),
+        Err(InstallError::Io(_))
+    ));
+    assert_eq!(fs::read(&dest).unwrap(), b"previous");
+    fs::remove_file(&dest).unwrap();
+    assert!(store.check(&TEST_SPEC).is_err());
+    assert_eq!(fs::read(source).unwrap(), CONTENT);
+    assert!(!dest.exists());
+    assert!(attribution.is_dir());
+}
+
+#[test]
+fn blocked_temp_only_matters_when_attribution_needs_updating() {
+    let dir = scratch("attribution-up-to-date");
+    let store = ModelStore::new(&dir);
+    let source = dir.join(TEST_SPEC.upstream_file_name);
+    let attribution = store.attribution_path(&TEST_SPEC);
+    fs::create_dir(dir.join("test-model.ATTRIBUTION.txt.tmp")).unwrap();
+    fs::write(&source, CONTENT).unwrap();
+    fs::write(&attribution, "outdated").unwrap();
+    assert!(store.check(&TEST_SPEC).is_err());
+    assert!(source.exists());
+
+    fs::write(&attribution, TEST_SPEC.attribution_file_text()).unwrap();
+    assert!(matches!(
+        store.check(&TEST_SPEC).unwrap(),
+        ModelState::Ready(_)
+    ));
+    assert_eq!(fs::read(store.model_path(&TEST_SPEC)).unwrap(), CONTENT);
+}
+
+#[test]
 fn check_reports_a_damaged_model_and_leaves_it_in_place() {
     let dir = scratch("check-damaged");
     let store = ModelStore::new(&dir);
@@ -355,6 +582,29 @@ fn check_reports_a_damaged_model_and_leaves_it_in_place() {
     ));
     assert!(path.is_file());
     assert!(!store.attribution_path(&TEST_SPEC).exists());
+}
+
+#[test]
+fn check_distinguishes_a_blocked_source_path_from_a_missing_model() {
+    let dir = scratch("blocked-source-name");
+    let store = ModelStore::new(&dir);
+    let source = dir.join(TEST_SPEC.upstream_file_name);
+    fs::create_dir(&source).unwrap();
+
+    assert_eq!(
+        store.check(&TEST_SPEC).unwrap_err().kind(),
+        std::io::ErrorKind::InvalidInput
+    );
+    assert!(source.is_dir());
+    assert!(!store.model_path(&TEST_SPEC).exists());
+    assert!(!store.attribution_path(&TEST_SPEC).exists());
+
+    fs::write(store.model_path(&TEST_SPEC), CONTENT).unwrap();
+    assert!(matches!(
+        store.check(&TEST_SPEC).unwrap(),
+        ModelState::Ready(_)
+    ));
+    assert!(source.is_dir());
 }
 
 #[test]
@@ -390,6 +640,27 @@ fn check_restores_a_missing_attribution_file_and_removes_stale_partials() {
         files_in(&dir),
         vec!["test-model.ATTRIBUTION.txt", "test-model.gguf"]
     );
+}
+
+#[test]
+fn restoring_attribution_does_not_overwrite_a_linked_model() {
+    let dir = scratch("linked-attribution-temp");
+    let store = ModelStore::new(&dir);
+    let model = store.model_path(&TEST_SPEC);
+    let temp = dir.join("test-model.ATTRIBUTION.txt.tmp");
+    fs::write(&model, CONTENT).unwrap();
+    fs::hard_link(&model, &temp).unwrap();
+
+    assert!(matches!(
+        store.check(&TEST_SPEC).unwrap(),
+        ModelState::Ready(_)
+    ));
+    assert_eq!(fs::read(&model).unwrap(), CONTENT);
+    assert_eq!(
+        fs::read_to_string(store.attribution_path(&TEST_SPEC)).unwrap(),
+        TEST_SPEC.attribution_file_text()
+    );
+    assert!(!temp.exists());
 }
 
 #[test]
@@ -429,6 +700,32 @@ fn install_from_a_file_in_the_model_folder_renames_it() {
 }
 
 #[test]
+fn bare_filename_in_the_model_folder_is_renamed() {
+    const CHILD: &str = "TRIMASEL_TEST_BARE_FILENAME";
+    if std::env::var_os(CHILD).is_some() {
+        ModelStore::new(".")
+            .install_from_file(&TEST_SPEC, Path::new("local.gguf"))
+            .unwrap();
+        return;
+    }
+
+    let dir = scratch("bare-filename");
+    fs::write(dir.join("local.gguf"), CONTENT).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .current_dir(&dir)
+        .env(CHILD, "1")
+        .args(["--exact", "bare_filename_in_the_model_folder_is_renamed"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        fs::read(dir.join(TEST_SPEC.local_file_name)).unwrap(),
+        CONTENT
+    );
+    assert!(!dir.join("local.gguf").exists());
+}
+
+#[test]
 fn install_from_a_wrong_file_installs_nothing() {
     let base = scratch("manual-wrong");
     let source = base.join("other.gguf");
@@ -443,6 +740,32 @@ fn install_from_a_wrong_file_installs_nothing() {
 }
 
 #[test]
+fn a_bad_manual_replacement_keeps_the_verified_model() {
+    let base = scratch("manual-bad-replacement");
+    let source = base.join("replacement.gguf");
+    let store = ModelStore::new(base.join("models"));
+    fs::write(&source, CONTENT).unwrap();
+    let model = store.install_from_file(&TEST_SPEC, &source).unwrap();
+    let attribution = fs::read(model.attribution_path()).unwrap();
+
+    let mut tampered = CONTENT.to_vec();
+    tampered[0] ^= 1;
+    fs::write(&source, &tampered).unwrap();
+    let err = store.install_from_file(&TEST_SPEC, &source).unwrap_err();
+    assert!(
+        matches!(err, InstallError::Mismatch(Mismatch::Sha256 { .. })),
+        "{err}"
+    );
+    assert_eq!(fs::read(model.path()).unwrap(), CONTENT);
+    assert_eq!(fs::read(model.attribution_path()).unwrap(), attribution);
+    assert_eq!(fs::read(&source).unwrap(), tampered);
+    assert_eq!(
+        files_in(store.folder()),
+        vec!["test-model.ATTRIBUTION.txt", "test-model.gguf"]
+    );
+}
+
+#[test]
 fn remove_deletes_model_attribution_and_partials() {
     let dir = scratch("remove");
     let store = ModelStore::new(&dir);
@@ -454,10 +777,40 @@ fn remove_deletes_model_attribution_and_partials() {
         )
         .unwrap();
     fs::write(dir.join("test-model.gguf.part"), b"x").unwrap();
+    fs::write(dir.join("test-model.ATTRIBUTION.txt.tmp"), b"partial").unwrap();
     fs::write(dir.join("unrelated.txt"), b"x").unwrap();
     store.remove(&TEST_SPEC).unwrap();
     assert_eq!(files_in(&dir), vec!["unrelated.txt"]);
     assert_eq!(store.check(&TEST_SPEC).unwrap(), ModelState::Missing);
     // Removing twice is fine.
     store.remove(&TEST_SPEC).unwrap();
+}
+
+#[test]
+fn remove_cleans_partials_even_when_attribution_removal_fails() {
+    let dir = scratch("remove-blocked");
+    let store = ModelStore::new(&dir);
+    let attribution = dir.join("test-model.ATTRIBUTION.txt");
+    fs::create_dir(&attribution).unwrap();
+    fs::write(dir.join("test-model.gguf"), CONTENT).unwrap();
+    fs::write(dir.join("test-model.gguf.part"), b"x").unwrap();
+    fs::write(dir.join("test-model.ATTRIBUTION.txt.tmp"), b"partial").unwrap();
+
+    store.remove(&TEST_SPEC).unwrap_err();
+    assert!(attribution.is_dir());
+    fs::remove_dir(attribution).unwrap();
+    assert!(files_in(&dir).is_empty());
+    store.remove(&TEST_SPEC).unwrap();
+}
+
+#[test]
+fn remove_keeps_attribution_when_model_removal_fails() {
+    let dir = scratch("remove-blocked-model");
+    let store = ModelStore::new(&dir);
+    fs::create_dir(dir.join("test-model.gguf")).unwrap();
+    let attribution = dir.join("test-model.ATTRIBUTION.txt");
+    fs::write(&attribution, b"credit").unwrap();
+
+    store.remove(&TEST_SPEC).unwrap_err();
+    assert_eq!(fs::read(attribution).unwrap(), b"credit");
 }

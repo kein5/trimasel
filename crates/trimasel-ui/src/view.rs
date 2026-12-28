@@ -238,8 +238,10 @@ fn enabled_mask(buttons: &[PanelButton], limit: usize) -> u8 {
 }
 
 /// Display width of `c` in half-width columns.
-fn columns_of(c: char) -> usize {
+pub(crate) fn columns_of(c: char) -> usize {
     match c {
+        // Combining kana marks and variation selectors stay with the preceding character.
+        '\u{3099}' | '\u{309a}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}' => 0,
         '\u{0}'..='\u{7f}' | '\u{ff61}'..='\u{ff9f}' => 1,
         _ => 2,
     }
@@ -262,13 +264,20 @@ impl Wrapper {
     /// Adds a run that should stay on one line when it fits.
     fn word(&mut self, word: &str) {
         let width: usize = word.chars().map(columns_of).sum();
-        if self.width + width > self.columns && !self.line.trim().is_empty() {
-            self.end_line();
+        if self.width + width > self.columns {
+            if self.line.bytes().all(|b| b == b' ') {
+                self.width = self.columns.saturating_sub(width);
+                self.line.truncate(self.width);
+            } else {
+                self.end_line();
+            }
         }
-        // A word longer than a line is cut.
-        for c in word.chars() {
+        let mut chars = word.chars().peekable();
+        while let Some(c) = chars.next() {
             let w = columns_of(c);
-            if self.width + w > self.columns {
+            let has_mark = matches!(c, '\u{ff66}'..='\u{ff9d}')
+                && matches!(chars.peek(), Some('\u{ff9e}' | '\u{ff9f}'));
+            if self.width + w + usize::from(has_mark) > self.columns {
                 self.end_line();
             }
             self.line.push(c);
@@ -304,13 +313,12 @@ pub fn wrap_text(text: &str, columns: usize) -> Vec<String> {
         let paragraph = paragraph.trim_end().replace('\t', "    ");
         let mut word = String::new();
         for c in paragraph.chars() {
-            if c == ' ' || columns_of(c) == 2 {
+            if c == ' ' || columns_of(c) != 1 {
                 wrapper.word(&word);
                 word.clear();
                 if c == ' ' {
                     wrapper.space();
                 } else {
-                    // A full-width character is a word of its own.
                     wrapper.word(c.encode_utf8(&mut [0; 4]));
                 }
             } else {
@@ -336,7 +344,8 @@ pub struct KeyboardView {
     pub preview: PreviewView,
     /// Candidates of the current page.
     pub candidates: Vec<CandidateView>,
-    /// `true` while digit keys pick candidates (conversion is active).
+    /// `true` while unshifted digit keys on the letter layer pick candidates
+    /// (conversion is active).
     pub digits_select: bool,
     /// The draft was kept when the keyboard was closed (D6).
     pub draft_kept: bool,
@@ -396,8 +405,29 @@ mod tests {
         );
         // Full-width characters take two columns each.
         assert_eq!(wrap_text("日本語の文章です", 8), ["日本語の", "文章です"]);
+        assert_eq!(wrap_text("か\u{3099}A", 2), ["か\u{3099}", "A"]);
+        assert_eq!(wrap_text("は\u{309a}ん", 2), ["は\u{309a}", "ん"]);
+        assert_eq!(text_columns("か\u{3099}は\u{309a}"), text_columns("がぱ"));
+        assert_eq!(wrap_text("葛\u{e0100}城", 2), ["葛\u{e0100}", "城"]);
+        assert_eq!(wrap_text("❤\u{fe0f}A", 2), ["❤\u{fe0f}", "A"]);
+        assert_eq!(text_columns("゛゜ﾞﾟ"), 6);
+        assert_eq!(wrap_text("ｱｶﾞｲ", 2), ["ｱ", "ｶﾞ", "ｲ"]);
+        assert_eq!(wrap_text("ｱｲﾊﾟﾝ", 3), ["ｱｲ", "ﾊﾟﾝ"]);
+        assert_eq!(wrap_text("ｶﾞﾊﾟ", 2), ["ｶﾞ", "ﾊﾟ"]);
+        assert_eq!(text_columns("ｶﾞﾊﾟ"), 4);
+        for columns in [PanelText::Large.columns(), PanelText::Small.columns()] {
+            let prefix = "ｱ".repeat(columns - 1);
+            assert_eq!(
+                wrap_text(&format!("{prefix}ｶﾞ"), columns),
+                [prefix, "ｶﾞ".into()]
+            );
+        }
         // Line breaks and empty lines are kept; tabs become spaces.
         assert_eq!(wrap_text("a\n\n\tb", 10), ["a", "", "    b"]);
+        assert_eq!(wrap_text("\tmodel", 6), [" model"]);
+        assert_eq!(wrap_text("    license", 7), ["license"]);
+        assert_eq!(wrap_text("\t日本", 4), ["  日", "本"]);
+        assert_eq!(wrap_text("\tabcdef", 4), ["abcd", "ef"]);
         // A word longer than a line is cut, never dropped.
         assert_eq!(wrap_text("abcdefghij", 4), ["abcd", "efgh", "ij"]);
         assert_eq!(wrap_text("SHA-256 を確認", 9), ["SHA-256", "を確認"]);

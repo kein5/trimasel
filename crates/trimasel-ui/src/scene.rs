@@ -13,7 +13,7 @@ use crate::layout::{
 use crate::theme::{Strings, Theme};
 use crate::view::{
     ButtonLook, DeliveryMode, EngineStatus, KeyboardView, PanelButton, PanelView, PlacementView,
-    SegmentLook, ShiftState, WordSide, text_columns,
+    SegmentLook, ShiftState, WordSide, columns_of, text_columns,
 };
 
 /// Horizontal text alignment inside its box (text is centered vertically).
@@ -458,13 +458,19 @@ impl Builder<'_> {
                 background,
             });
         }
-        let context_chars = p.context.chars().count();
+        let caret = p.caret.map(|c| {
+            let segment_chars = p.segments.iter().map(|seg| seg.text.chars().count()).sum();
+            (
+                p.context.chars().count() + c.min(segment_chars),
+                theme.caret,
+            )
+        });
         self.items.push(Item::Spans {
             rect: text_rect,
             spans,
             size: theme.preview_size,
             weight: theme.legend_weight,
-            caret: p.caret.map(|c| (context_chars + c, theme.caret)),
+            caret,
         });
     }
 
@@ -581,9 +587,16 @@ impl Builder<'_> {
         }
         let height = strip.h / rows as f32;
         let size = self.theme.candidate_size.min(height * 0.75);
-        let mut chars = candidate.text.chars();
+        let mut chars = candidate.text.chars().peekable();
         for row in 0..rows {
-            let line: String = chars.by_ref().take(count.div_ceil(rows)).collect();
+            let mut line: String = chars.by_ref().take(count.div_ceil(rows)).collect();
+            while let Some(mark) = chars.next_if(|&c| {
+                columns_of(c) == 0
+                    || (matches!(c, '\u{ff9e}' | '\u{ff9f}')
+                        && matches!(line.chars().next_back(), Some('\u{ff66}'..='\u{ff9d}')))
+            }) {
+                line.push(mark);
+            }
             self.text(
                 Rect::new(x, strip.y + row as f32 * height, width, height),
                 &line,
@@ -656,6 +669,7 @@ impl Builder<'_> {
             if let KeyKind::Char { base: c, .. } = kind
                 && view.digits_select
                 && view.layer == Layer::Letters
+                && view.shift == ShiftState::Off
                 && let Some(n) = c.to_digit(10)
                 && (1..=STRIP_SLOTS as u32).contains(&n)
                 && (n as usize) <= view.candidates.len()

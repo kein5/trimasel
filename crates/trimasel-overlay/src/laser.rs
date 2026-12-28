@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 use trimasel_ui::{HitContext, Layout, Point, Target};
 
 /// Tuning of one laser.
+///
+/// If a repeat deadline exceeds the range of [`Instant`], repeats stop for
+/// that press. Releasing inside the key fires it only if no repeat fired.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LaserConfig {
     pub press_threshold: f32,
@@ -181,9 +184,13 @@ impl LaserPointer {
         repeats: impl Fn(Target) -> bool,
     ) -> Vec<LaserEvent> {
         let mut events = Vec::new();
+        if !trigger.is_finite() {
+            events.extend(self.suspend());
+            return events;
+        }
         let (rising, falling) = self.update_trigger(trigger);
         if !self.armed {
-            if !self.trigger_down {
+            if trigger <= self.config.release_threshold {
                 self.armed = true;
             }
             events.extend(self.update_hover(point, layout, ctx));
@@ -198,8 +205,11 @@ impl LaserPointer {
                         Some(target) => {
                             self.state = State::Locked {
                                 target,
-                                next_repeat: repeats(target)
-                                    .then(|| now + self.config.repeat_delay),
+                                next_repeat: if repeats(target) {
+                                    now.checked_add(self.config.repeat_delay)
+                                } else {
+                                    None
+                                },
                                 repeated: false,
                             };
                             events.push(LaserEvent::Pressed(target));
@@ -213,7 +223,7 @@ impl LaserPointer {
             }
             State::Locked {
                 target,
-                next_repeat,
+                mut next_repeat,
                 repeated,
             } => {
                 let rect = layout.target_rect(target);
@@ -222,7 +232,7 @@ impl LaserPointer {
                     rect.h * self.config.cancel_margin,
                 );
                 let inside = point.is_some_and(|p| zone.contains(p));
-                if !inside {
+                if !inside || layout.hit(rect.center(), ctx) != Some(target) {
                     events.push(LaserEvent::Cancelled(target));
                     self.state = if self.trigger_down {
                         State::Cancelled
@@ -237,20 +247,21 @@ impl LaserPointer {
                     }
                     self.state = State::Idle;
                     events.extend(self.update_hover(point, layout, ctx));
-                } else if let Some(mut due) = next_repeat {
+                } else {
                     let mut fired = 0;
-                    while now >= due && fired < MAX_REPEATS_PER_UPDATE {
+                    while let Some(due) = next_repeat.filter(|&due| now >= due) {
+                        if fired == MAX_REPEATS_PER_UPDATE {
+                            // Drop the backlog instead of bursting later.
+                            next_repeat = now.checked_add(self.config.repeat_interval);
+                            break;
+                        }
                         events.push(LaserEvent::Activate(target));
-                        due += self.config.repeat_interval;
+                        next_repeat = due.checked_add(self.config.repeat_interval);
                         fired += 1;
-                    }
-                    if now >= due {
-                        // Drop the backlog instead of bursting later.
-                        due = now + self.config.repeat_interval;
                     }
                     self.state = State::Locked {
                         target,
-                        next_repeat: Some(due),
+                        next_repeat,
                         repeated: repeated || fired > 0,
                     };
                 }
@@ -319,6 +330,22 @@ mod tests {
         assert_eq!(r.step(10, Some(p), 0.9), vec![LaserEvent::Pressed(g)]);
         assert_eq!(r.step(20, Some(p), 0.5), vec![], "hysteresis keeps it held");
         assert_eq!(r.step(30, Some(p), 0.1), vec![LaserEvent::Activate(g)]);
+    }
+
+    #[test]
+    fn nonfinite_trigger_cancels_without_typing_until_release() {
+        for invalid in [f32::NAN, f32::NEG_INFINITY, f32::INFINITY] {
+            let mut r = Rig::new();
+            let g = r.key('g');
+            let p = Some(r.center(g));
+            r.step(0, p, 0.0);
+            assert_eq!(r.step(10, p, 1.0), vec![LaserEvent::Pressed(g)]);
+            assert_eq!(r.step(20, p, invalid), vec![LaserEvent::Cancelled(g)]);
+            assert_eq!(r.step(30, p, 1.0), vec![LaserEvent::HoverEnter(g)]);
+            assert!(r.step(40, p, 0.0).is_empty());
+            assert_eq!(r.step(50, p, 1.0), vec![LaserEvent::Pressed(g)]);
+            assert_eq!(r.step(60, p, 0.0), vec![LaserEvent::Activate(g)]);
+        }
     }
 
     #[test]
@@ -414,6 +441,39 @@ mod tests {
     }
 
     #[test]
+    fn unrepresentable_repeat_delay_preserves_the_release_click() {
+        let mut r = Rig::new();
+        r.laser.config.repeat_delay = Duration::MAX;
+        let bs = Target::Key(
+            r.layout
+                .find_key(Layer::Letters, KeyKind::Backspace)
+                .unwrap(),
+        );
+        let p = Some(r.center(bs));
+        r.step(0, p, 0.0);
+        assert_eq!(r.step(10, p, 1.0), vec![LaserEvent::Pressed(bs)]);
+        assert!(r.step(1000, p, 1.0).is_empty());
+        assert_eq!(r.step(1010, p, 0.0), vec![LaserEvent::Activate(bs)]);
+    }
+
+    #[test]
+    fn unrepresentable_repeat_interval_keeps_only_the_first_repeat() {
+        let mut r = Rig::new();
+        r.laser.config.repeat_interval = Duration::MAX;
+        let bs = Target::Key(
+            r.layout
+                .find_key(Layer::Letters, KeyKind::Backspace)
+                .unwrap(),
+        );
+        let p = Some(r.center(bs));
+        r.step(0, p, 0.0);
+        r.step(10, p, 1.0);
+        assert_eq!(r.step(410, p, 1.0), vec![LaserEvent::Activate(bs)]);
+        assert!(r.step(1000, p, 1.0).is_empty());
+        assert!(r.step(1010, p, 0.0).is_empty());
+    }
+
+    #[test]
     fn short_backspace_press_fires_once_on_release() {
         let mut r = Rig::new();
         let bs = Target::Key(
@@ -425,6 +485,19 @@ mod tests {
         r.step(0, Some(p), 0.0);
         r.step(0, Some(p), 1.0);
         assert_eq!(r.step(150, Some(p), 0.0), vec![LaserEvent::Activate(bs)]);
+    }
+
+    #[test]
+    fn resuming_from_idle_requires_reaching_the_release_threshold() {
+        let mut r = Rig::new();
+        let g = r.key('g');
+        let p = Some(r.center(g));
+        assert_eq!(r.laser.suspend(), None);
+        assert_eq!(r.step(0, p, 0.55), vec![LaserEvent::HoverEnter(g)]);
+        assert!(r.step(10, p, 1.0).is_empty());
+        assert!(r.step(20, p, 0.40).is_empty());
+        assert_eq!(r.step(30, p, 1.0), vec![LaserEvent::Pressed(g)]);
+        assert_eq!(r.step(40, p, 0.0), vec![LaserEvent::Activate(g)]);
     }
 
     #[test]
@@ -445,6 +518,33 @@ mod tests {
             "release after suspend does not click"
         );
         assert_eq!(r.step(50, Some(p), 1.0), vec![LaserEvent::Pressed(g)]);
+    }
+
+    #[test]
+    fn disappearing_candidate_cancels_a_held_press_until_release() {
+        let mut r = Rig::new();
+        let target = Target::Candidate(0);
+        let point = Some(r.center(target));
+        let mut step = |ms, trigger, strip_candidates| {
+            r.laser.update(
+                r.t0 + Duration::from_millis(ms),
+                point,
+                trigger,
+                &r.layout,
+                &HitContext {
+                    strip_candidates,
+                    ..HitContext::default()
+                },
+                |_| false,
+            )
+        };
+        assert_eq!(step(0, 0.0, 1), vec![LaserEvent::HoverEnter(target)]);
+        assert_eq!(step(10, 0.9, 1), vec![LaserEvent::Pressed(target)]);
+        assert_eq!(step(20, 0.9, 0), vec![LaserEvent::Cancelled(target)]);
+        assert_eq!(step(30, 0.9, 1), vec![LaserEvent::HoverEnter(target)]);
+        assert!(step(40, 0.0, 1).is_empty());
+        assert_eq!(step(50, 0.9, 1), vec![LaserEvent::Pressed(target)]);
+        assert_eq!(step(60, 0.0, 1), vec![LaserEvent::Activate(target)]);
     }
 
     #[test]

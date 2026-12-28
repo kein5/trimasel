@@ -9,7 +9,7 @@
 //! - `TRIMASEL_TEST_UPSTREAM_MOZC_DIR`: upstream `google/mozc` bundle with
 //!   the isolation patch (D14 switch test).
 //!
-//! When a variable is not set, the test prints `SKIPPED` and returns.
+//! Run the bundle tests with `--ignored`. Missing fixtures fail the selected test.
 //! Only one TRIMASEL conversion server can run per Windows user, so every
 //! test takes [`serial`] first.
 
@@ -28,56 +28,55 @@ pub fn serial() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn bundle(var: &str) -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var_os(var)?);
+fn bundle(var: &str) -> PathBuf {
+    let path = std::env::var_os(var)
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| panic!("set {var} to the bundle folder"));
+    let dir = PathBuf::from(path);
     assert!(
         dir.join("mozc_server.exe").is_file(),
         "{var}={} has no mozc_server.exe",
         dir.display()
     );
-    Some(dir)
+    dir
 }
 
-pub fn mozkey_bundle() -> Option<PathBuf> {
-    let b = bundle("TRIMASEL_TEST_MOZKEY_DIR");
-    if b.is_none() {
-        eprintln!("SKIPPED: TRIMASEL_TEST_MOZKEY_DIR is not set");
-    }
-    b
+pub fn mozkey_bundle() -> PathBuf {
+    bundle("TRIMASEL_TEST_MOZKEY_DIR")
 }
 
-pub fn upstream_bundle() -> Option<PathBuf> {
-    let b = bundle("TRIMASEL_TEST_UPSTREAM_MOZC_DIR");
-    if b.is_none() {
-        eprintln!("SKIPPED: TRIMASEL_TEST_UPSTREAM_MOZC_DIR is not set");
-    }
-    b
+pub fn upstream_bundle() -> PathBuf {
+    bundle("TRIMASEL_TEST_UPSTREAM_MOZC_DIR")
 }
 
-/// A fresh profile folder under `%LOCALAPPDATA%\trimasel-test\<name>`,
-/// deleted when dropped.
-pub struct TestProfile(pub PathBuf);
+mod profile;
+pub use profile::TestProfile;
 
 impl TestProfile {
     pub fn new(name: &str) -> Self {
-        let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
-            .join("trimasel-test")
-            .join(format!("{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        Self(base.join("profile").join("mozc"))
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"));
+        assert!(local.is_absolute());
+        Self::reserve(&local.join("trimasel-test"), name)
     }
 }
 
-impl Drop for TestProfile {
-    fn drop(&mut self) {
-        if let Some(root) = self.0.parent().and_then(|p| p.parent()) {
-            let _ = std::fs::remove_dir_all(root);
-        }
-    }
+pub fn config_without_model(
+    flavor: EngineFlavor,
+    dir: PathBuf,
+    profile: &TestProfile,
+) -> MozcBackendConfig {
+    let mut c = MozcBackendConfig::new(flavor, dir, profile.0.clone());
+    // Deterministic results: no learning between test cases.
+    c.zenz = ZenzSettings {
+        history: trimasel_conversion::HistoryMode::Off,
+        ..Default::default()
+    };
+    c.request_timeout = Duration::from_secs(5);
+    c
 }
 
 pub fn config(flavor: EngineFlavor, dir: PathBuf, profile: &TestProfile) -> MozcBackendConfig {
-    let mut c = MozcBackendConfig::new(flavor, dir, profile.0.clone());
+    let mut c = config_without_model(flavor, dir, profile);
     if flavor == EngineFlavor::Mozkey {
         use trimasel_models::{ModelStore, ZENZ_V3_2_SMALL};
         let supplied = std::env::var_os("TRIMASEL_TEST_GGUF").map(PathBuf::from);
@@ -93,12 +92,6 @@ pub fn config(flavor: EngineFlavor, dir: PathBuf, profile: &TestProfile) -> Mozc
             c.zenz_model = Some(model.path().to_owned());
         }
     }
-    // Deterministic results: no learning between test cases.
-    c.zenz = ZenzSettings {
-        history: trimasel_conversion::HistoryMode::Off,
-        ..Default::default()
-    };
-    c.request_timeout = Duration::from_secs(5);
     c
 }
 
@@ -106,23 +99,35 @@ pub fn backend(flavor: EngineFlavor, dir: PathBuf, profile: &TestProfile) -> Win
     WindowsMozcBackend::windows(config(flavor, dir, profile))
 }
 
-/// Names of running processes by PID (Toolhelp snapshot through `tasklist`
-/// would be locale dependent, so this uses the process image path).
+/// A failed query cannot prove that the process has exited.
 pub fn alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-    use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
-    // SAFETY: plain Win32 calls; the handle is closed before returning.
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    assert_ne!(pid, 0, "invalid process ID");
+    // SAFETY: the process handle has synchronize access and is closed after the poll.
     unsafe {
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
         if h.is_null() {
+            let error = GetLastError();
+            assert_eq!(
+                error, ERROR_INVALID_PARAMETER,
+                "cannot open PID {pid}: {error}"
+            );
             return false;
         }
-        let mut code = 0u32;
-        let ok = GetExitCodeProcess(h, &mut code);
+        // Exit code 259 is also STILL_ACTIVE. Check the process signal instead.
+        let status = WaitForSingleObject(h, 0);
+        let error = GetLastError();
         CloseHandle(h);
-        ok != 0 && code == STILL_ACTIVE as u32
+        match status {
+            WAIT_TIMEOUT => true,
+            WAIT_OBJECT_0 => false,
+            _ => panic!("cannot poll PID {pid}: status {status}, error {error}"),
+        }
     }
 }
 
@@ -138,40 +143,41 @@ pub fn wait_gone(pids: &[u32], limit: Duration) -> Vec<u32> {
     }
 }
 
-/// Full image path of a running process.
-pub fn image_path(pid: u32) -> Option<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::Foundation::CloseHandle;
+pub fn open_test_server(pid: u32) -> std::os::windows::io::OwnedHandle {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
-    let mut buf = vec![0u16; 32768];
-    let mut len = buf.len() as u32;
-    // SAFETY: plain Win32 calls; `buf` and `len` are valid; the handle is
-    // closed before returning.
-    let ok = unsafe {
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if h.is_null() {
-            return None;
-        }
-        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
-        CloseHandle(h);
-        ok
-    };
-    (ok != 0).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..len as usize])))
+    // SAFETY: the supervisor still holds the process open. Transfer ownership
+    // of the new handle exactly once after checking for failure.
+    unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
+        assert!(
+            !h.is_null(),
+            "open test server: {}",
+            std::io::Error::last_os_error()
+        );
+        OwnedHandle::from_raw_handle(h)
+    }
 }
 
-pub fn terminate(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
-    // SAFETY: plain Win32 calls; the handle is closed before returning.
+pub fn crash_test_server(server: std::os::windows::io::OwnedHandle) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
+    // SAFETY: the owned handle has terminate and synchronize access throughout.
     unsafe {
-        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
-        if h.is_null() {
-            return false;
-        }
-        let ok = TerminateProcess(h, 0xDEAD);
-        CloseHandle(h);
-        ok != 0
+        let h = server.as_raw_handle();
+        assert_ne!(
+            TerminateProcess(h, 0xDEAD),
+            0,
+            "terminate test server: {}",
+            std::io::Error::last_os_error()
+        );
+        assert_eq!(
+            WaitForSingleObject(h, 5_000),
+            WAIT_OBJECT_0,
+            "test server did not exit"
+        );
     }
 }

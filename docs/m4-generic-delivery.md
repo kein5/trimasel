@@ -23,7 +23,7 @@ This package does not contain:
 `TextEmitter::emit_text(text)`:
 
 1. Refuses the text if it contains a control character (`char::is_control`: U+0000–U+001F, U+007F–U+009F). Nothing is sent.
-2. Encodes each character as UTF-16 without normalization. Each unit uses `wVk = 0`, `wScan = code unit` and `KEYEVENTF_UNICODE`. A key-up adds `KEYEVENTF_KEYUP`. A BMP character has one down followed by one up. For a supplementary character such as 😀 (U+1F600), the order is high down, low down, high up, low up. This keeps the two downs together even if a receiver treats a key-up as a text boundary.
+2. Encodes the text as UTF-16. For every code unit it builds a key-down (`wVk = 0`, `wScan = code unit`, `KEYEVENTF_UNICODE`) followed by a key-up (the same plus `KEYEVENTF_KEYUP`). A character outside the Basic Multilingual Plane, such as 😀 (U+1F600), becomes high surrogate down, high surrogate up, low surrogate down, low surrogate up. The text is not normalized: combining marks and emoji sequences go out code unit by code unit.
 3. Sends all records in one `SendInput` call. `time` and `dwExtraInfo` are 0.
 
 `TextEmitter::emit_control(key)` sends a key-down and a key-up of a standard virtual key in one `SendInput` call:
@@ -40,20 +40,21 @@ This package does not contain:
 | `Delete` | `VK_DELETE` (0x2E) | 0x53 | yes |
 
 - The scan code and the extended-key flag let applications that read scan codes tell the navigation keys from the numeric-keypad keys that share the same scan codes. Microsoft Learn ("About Keyboard Input", extended-key flag) lists the arrow, Home, End, and Delete keys of the navigation cluster as extended keys.
-- Each nonempty, valid commit goes to `SendInput` in one batch. Microsoft Learn states that `SendInput` inserts the events serially and does not mix in other keyboard or mouse input.
+- One `SendInput` call per `emit_*` call keeps one commit together: Microsoft Learn states that `SendInput` inserts the events serially and does not mix in other keyboard or mouse input.
 - Control characters are refused because a line break inside text would reach the application as a Unicode character, not as an Enter key press, so an application that acts on the Enter key (for example to send a chat message) would not react. The keyboard sends `ControlKey::Enter` or `ControlKey::Tab` instead.
 
 ## 3. When delivery fails
 
-- If `SendInput` inserts fewer events than it was given, `emit_*` returns `EmitError::Blocked { inserted, total, delivered_bytes, os_code }`. `inserted == 0` (`EmitError::nothing_delivered`) means the focused window received nothing.
+- If events remain unsent after any key-up retry, `emit_*` returns `EmitError::Blocked { inserted, total, delivered_bytes, os_code }`. `inserted == 0` (`EmitError::nothing_delivered`) means the focused window received nothing.
 - `delivered_bytes` is the length of the start of the text whose events were all inserted (0 for a control key), so the keyboard can keep the rest instead of losing it.
-- If any keys remain pressed, the emitter makes one best-effort call containing only their matching key-ups. The error reports the original call.
+- If insertion stops after a key-down, the emitter retries just its key-up once. An accepted release counts toward `inserted`. If it completes the input, delivery succeeds. Otherwise only complete characters count toward `delivered_bytes`, including both UTF-16 units of a supplementary character.
 - `os_code` is `GetLastError` after the short count. Microsoft Learn states that `SendInput` fails when UIPI blocks it, but that neither the return value nor `GetLastError` identifies UIPI as the cause. How Windows reports a window that runs as administrator is not verified yet; the compatibility matrix records it (Section 6).
 - The overlay shows a notice for a `Blocked` result since 2026-12-09 (design Section 3.9). `EmitterSink` keeps the text after `delivered_bytes`, and the notice offers to send it again or to drop it. A blocked control key is not kept: the notice says the key was not sent, and the user presses it again. Not verified on Windows: the notice has run only against a scripted `TextEmitter`, because a Windows PC with SteamVR was not available.
+- If one hand resends part of the text while the other holds a notice button, the keyboard cancels the held action. Review the remaining text and press again.
 
 ## 4. What the emitter never does
 
-- **No clipboard (D7)**: the crate calls no clipboard API. The live test checks that the clipboard sequence number does not change while it types.
+- **No clipboard (D7)**: the crate calls no clipboard API. The live test compares the clipboard sequence number before and after typing. A zero reading fails the test. If the first reading is zero, the test sends no input.
 - **No target restriction and no OSC (D13)**: input goes to whichever window has keyboard focus, without a SteamVR scene-process check, and TRIMASEL has no VRChat OSC output.
 - **No focus change**: the emitter creates no window and calls only `SendInput`. The live test checks that the foreground window is the same before and after typing. Whether the SteamVR overlay itself keeps focus away from TRIMASEL (`WS_EX_NOACTIVATE`, Section 4.6) is checked with the M2 overlay.
 
@@ -69,18 +70,20 @@ These tests cover UTF-16 encoding (ASCII, kana, kanji, full-width characters), s
 
 On Windows, `cargo test --workspace` also runs unit tests that compare the flag and virtual-key values with `windows-sys`, compare the scan codes with `MapVirtualKeyW` for your keyboard layout, and check the `INPUT` records. On Linux, `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` type-checks the Windows code and tests without linking or running them.
 
-The live test injects real keyboard input, so it runs only when you ask for it. Run it in a desktop session and leave the keyboard and mouse alone for a few seconds:
+The live test injects real keyboard input. Cargo reports it as ignored by default. It requires both the flag and the environment variable below. Run it in a desktop session and leave the keyboard and mouse alone for a few seconds:
 
 ```bat
 set TRIMASEL_TEST_SENDINPUT=1
-cargo test -p trimasel-platform --test send_input_live -- --nocapture
+cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 ```
 
-It creates a multi-line edit window without a Windows IME context, types ASCII, kana, kanji, 😀, and 𠮷, presses every `ControlKey`, and compares the window text after each step. If Windows does not bring the window to the foreground, it prints `SKIPPED` without typing anything.
+It creates a multi-line edit window without a Windows IME context, types ASCII, kana, kanji, 😀, and 𠮷, presses every `ControlKey`, and checks the text and caret position after each step. The selection must be empty at the expected UTF-16 offset, even when an arrow key leaves the text unchanged. The test checks that the edit window is in the foreground and has keyboard focus before each action and while waiting for its result. If it detects a loss of either, it stops before the next action. Before each action it also stops if Windows returns an IME context for the edit window. Leave the keyboard and mouse alone because focus can change between a check and delivery.
 
 ## 6. Compatibility matrix
 
 Fill in on a Windows PC with SteamVR. Record the Windows build, SteamVR version, keyboard layout, Windows IME state of the target window, and the exact version of each application.
+
+For the two browser rows, open the same [local input check](fixtures/generic-input.html) from disk in each browser. Use Generic mode and follow steps 1–3 without pasting. Record both field values after each focus change and any unexpected focus movement. Mark unavailable characters as untested. Record a missing glyph separately from a changed character. The page has no scripts or submit action. The automated Win32 edit test alone cannot establish browser compatibility.
 
 | Target | Version | ASCII, kana, kanji | 😀, 𠮷 | Editing keys | Limits found | Status |
 |---|---|---|---|---|---|---|
@@ -91,7 +94,21 @@ Fill in on a Windows PC with SteamVR. Record the Windows build, SteamVR version,
 | VRChat (chatbox and in-world text fields, in VR) | | | | | | Not verified |
 | A window running as administrator (UIPI) | | | | | | Not verified |
 
-Every row is not verified: this package was written and tested on Linux, which can type-check the Windows code but cannot run `SendInput`. If a major target, such as VRChat, drops `KEYEVENTF_UNICODE` input, record it here so D7 (no clipboard fallback) can be revisited.
+The full SteamVR matrix remains unverified. If a major target, such as VRChat, drops `KEYEVENTF_UNICODE` input, record it here so D7 (no clipboard fallback) can be revisited.
+
+### Notepad delivery probe (2026-12-28)
+
+A separate desktop probe used Windows 11 build 26320.9877 and classic Notepad 10.0.26100.6 (the Win32 EDIT control). It ran outside SteamVR. The probe checked the foreground window and focused control, sent each sample to an empty test document, then compared the UTF-16 units read through `WM_GETTEXT`. The keyboard layout and IME state were not recorded.
+
+`SendInput` delivered `abcかな漢字` and `😀𠮷` intact. Backspace removed the final kanji. For the long sample, repeat `a😀𠮷日本語` 64 times and send it in one call. An early read returned a matching prefix. A later run matched all 512 UTF-16 units. Wait for the complete text before clearing the document or starting another sample. A successful send alone does not establish delivery.
+
+A follow-up read timed out after the full match. The next probe confirmed that the complete sample was still present. In a separate `EM_REPLACESEL` experiment all three samples matched and the clipboard sequence number stayed unchanged. This experiment does not change the shipping input method or resolve the known limitation on other Notepad versions.
+
+### Packaged Notepad (2026-12-28)
+
+On the same Windows build, the desktop probe also reached the packaged Notepad 11.2609.11.0. It used a separate empty document and checked the focused editor before each sample. For each of the three samples above, it tried `EM_REPLACESEL` first, cleared the document, then used TRIMASEL's `SendInput` emitter.
+
+Both methods returned the expected UTF-16 text for all three samples. Backspace removed the final kanji after each short mixed-script sample. The long text matched on the first poll after replacement and the 33rd poll after keyboard input. The clipboard sequence number stayed unchanged. These are observations from one run outside SteamVR. Keep the known limitation until the VR delivery path has been checked.
 
 ## 7. Dependencies
 
@@ -124,7 +141,7 @@ No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinn
 `TextEmitter::emit_text(text)`:
 
 1. 制御文字（`char::is_control`。U+0000〜U+001F、U+007F〜U+009F）を含む文字列は受け付けず、何も送りません。
-2. 文字を正規化せずに UTF-16 に変換します。各コード単位に `wVk = 0`、`wScan = コード単位`、`KEYEVENTF_UNICODE` を設定し、解放時は `KEYEVENTF_KEYUP` を加えます。基本多言語面（BMP）の文字は押下、解放の順です。😀（U+1F600）のような補助平面の文字は、上位の押下、下位の押下、上位の解放、下位の解放の順です。受け手が解放を文字列の区切りとして扱っても、2つの押下が分かれません。
+2. 文字列を UTF-16 に変換し、コード単位ごとに押下（`wVk = 0`、`wScan = コード単位`、`KEYEVENTF_UNICODE`）と、それに続く解放（同じ値に `KEYEVENTF_KEYUP` を加えたもの）を作ります。😀（U+1F600）のような基本多言語面の外の文字は、上位サロゲートの押下、上位サロゲートの解放、下位サロゲートの押下、下位サロゲートの解放の順になります。正規化はしません。結合文字や絵文字の連なりも、コード単位ごとにそのまま送ります。
 3. すべてのレコードを1回の `SendInput` で送ります。`time` と `dwExtraInfo` は 0 です。
 
 `TextEmitter::emit_control(key)` は、標準の仮想キーの押下と解放を1回の `SendInput` で送ります。
@@ -141,20 +158,21 @@ No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinn
 | `Delete` | `VK_DELETE`（0x2E） | 0x53 | あり |
 
 - スキャンコードを読むアプリは、スキャンコードと拡張キーのフラグを見て、同じスキャンコードを持つテンキーのキーとナビゲーションキーを区別します。Microsoft Learn の「About Keyboard Input」（拡張キーのフラグ）は、ナビゲーションキー群の矢印、Home、End、Delete を拡張キーとしています。
-- 空でなく制御文字を含まない確定文字列は、1回の `SendInput` にまとめて渡します。Microsoft Learn によると、`SendInput` はイベントを順に挿入し、ほかのキーボードやマウスの入力を間に挟みません。
+- `emit_*` の1回の呼び出しを1回の `SendInput` にまとめるため、1回の確定は途中で分かれません。Microsoft Learn によると、`SendInput` はイベントを順に挿入し、ほかのキーボードやマウスの入力を間に挟みません。
 - 文字列の中の改行はアプリに Enter キーの押下ではなく Unicode の文字として届くため、Enter キーで動くアプリ（チャットの送信など）は反応しません。そのため制御文字は受け付けず、キーボード側が `ControlKey::Enter` や `ControlKey::Tab` を送ります。
 
 ## 3. 送出に失敗したとき
 
-- `SendInput` が渡した数より少ないイベントしか挿入しなかった場合、`emit_*` は `EmitError::Blocked { inserted, total, delivered_bytes, os_code }` を返します。`inserted == 0`（`EmitError::nothing_delivered`）は、フォーカス中のウィンドウに何も届かなかったことを表します。
+- 必要な再試行の後も未送出のイベントが残る場合、`emit_*` は `EmitError::Blocked { inserted, total, delivered_bytes, os_code }` を返します。`inserted == 0`（`EmitError::nothing_delivered`）は、フォーカス中のウィンドウに何も届かなかったことを表します。
 - `delivered_bytes` は、イベントがすべて挿入された先頭部分の長さ（バイト数。制御キーでは 0）です。キーボードは残りを捨てずに保持できます。
-- 押されたままのキーがあれば、対応する解放だけをまとめて1回送ります。解放の成否にかかわらず、最初の呼び出しのエラーを返します。
+- 押下直後に送出が止まると、対応する解放だけを一度再送します。受理された解放は `inserted` に加えます。これで全件がそろえば送出成功です。未送出分がある場合は、全イベントがそろった文字だけを `delivered_bytes` に含めます。補助平面の文字は UTF-16 の2単位がそろう必要があります。
 - `os_code` は件数が足りなかった直後の `GetLastError` です。Microsoft Learn には、UIPI に遮断されると `SendInput` は失敗するが、戻り値でも `GetLastError` でも原因が UIPI だとは分からない、とあります。管理者として動くウィンドウに対して Windows が実際にどう報告するかは未検証で、互換性検証表（6節）で記録します。
 - 2026-12-09 以降、オーバーレイは `Blocked` のときに通知を表示します（設計書 3.9節）。`EmitterSink` が `delivered_bytes` より後ろの文字を保持し、通知で送り直すか捨てるかを選べます。遮断された制御キーは保持しません。通知はキーを送れなかったことを伝え、利用者がもう一度押します。Windows では未検証です。SteamVR が動く Windows の PC がなかったため、通知は台本どおりに動く `TextEmitter` でしか動かしていません。
+- 片手で通知のボタンを押している間に、もう一方の手で再送して一部の文字が届くと、押していた操作は取り消されます。残りの文字を確認してから押し直してください。
 
 ## 4. 送出部が行わないこと
 
-- **クリップボードを使わない（D7）**: このクレートはクリップボードの API を一切呼びません。実機試験では、入力の前後でクリップボードのシーケンス番号が変わらないことを確かめます。
+- **クリップボードを使わない（D7）**: このクレートはクリップボードの API を一切呼びません。実機試験では入力前後のクリップボードのシーケンス番号を比較します。どちらかが0なら試験は失敗です。最初の値が0なら入力を送りません。
 - **送り先を制限せず、OSC も持たない（D13）**: 入力は、SteamVR のシーンのプロセスかどうかを確かめずに、キーボードフォーカスを持つウィンドウへ送ります。TRIMASEL に VRChat の OSC 送信はありません。
 - **フォーカスを動かさない**: 送出部はウィンドウを作らず、`SendInput` だけを呼びます。実機試験では、入力の前後でフォアグラウンドのウィンドウが同じであることを確かめます。SteamVR オーバーレイそのものが TRIMASEL にフォーカスを移さないこと（`WS_EX_NOACTIVATE`、4.6節）は、M2 のオーバーレイで確認します。
 
@@ -170,18 +188,22 @@ cargo test -p trimasel-platform
 
 Windows では `cargo test --workspace` で次の単体試験も動きます。フラグと仮想キーの値を `windows-sys` と比べる試験、スキャンコードをお使いのキーボード配列での `MapVirtualKeyW` の結果と比べる試験、`INPUT` レコードの中身を確かめる試験です。Linux では、`cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings` で Windows 向けのコードと試験の型検査ができます（リンクと実行はしません）。
 
-実機試験は本物のキーボード入力を送るため、明示的に指定したときだけ動きます。デスクトップのセッションで実行し、数秒の間キーボードとマウスに触れないでください。
+実機試験は本物のキーボード入力を送ります。既定では Cargo が `ignored` と表示します。実行には次の環境変数とフラグの両方が必要です。デスクトップのセッションで実行し、数秒の間キーボードとマウスに触れないでください。
 
 ```bat
 set TRIMASEL_TEST_SENDINPUT=1
-cargo test -p trimasel-platform --test send_input_live -- --nocapture
+cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 ```
 
-試験は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとにウィンドウの文字列を比べます。Windows がウィンドウをフォアグラウンドにしなかった場合は、何も入力せずに `SKIPPED` と表示します。
+試験は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとに文字列とカーソル位置を確かめます。矢印キーで文字列が変わらないときも、UTF-16 で数えた位置が期待どおりで選択範囲が空かを確認します。各操作の直前と結果を待つ間に、試験用の入力欄が前面にあり、キーボードフォーカスを持つことを確認します。どちらかが外れたことを検出すると、次の操作に進まず試験を中止します。また、各操作の直前に試験用の入力欄から IME コンテキストを取得できた場合も中止します。確認から入力が届くまでの間にもフォーカスは変わり得るため、試験中はキーボードやマウスを操作しないでください。
 
 ## 6. 互換性検証表
 
 SteamVR が動く Windows の PC で記入します。Windows のビルド、SteamVR の版、キーボード配列、送り先ウィンドウでの Windows IME の状態、各アプリの正確な版を記録します。
+
+ブラウザーの2行は、同じ[入力確認用ページ](fixtures/generic-input.html)を各ブラウザーでローカルから開きます。汎用モードで貼り付けを使わず、手順1〜3を進めます。フォーカスを切り替えるたびに両方の欄の内容と意図しないフォーカス移動を記録します。
+
+入力できない文字は未検証とします。字形が表示されない場合と別の文字に変わった場合は分けて記録します。このページにはスクリプトも送信操作もありません。Win32 の入力欄での自動試験だけではブラウザーでの動作は確認できません。
 
 | 送り先 | 版 | ASCII、かな、漢字 | 😀、𠮷 | 編集キー | 見つかった制約 | 状態 |
 |---|---|---|---|---|---|---|
@@ -192,7 +214,21 @@ SteamVR が動く Windows の PC で記入します。Windows のビルド、Ste
 | VRChat（VR でのチャットボックスとワールド内の入力欄） | | | | | | 未検証 |
 | 管理者として動くウィンドウ（UIPI） | | | | | | 未検証 |
 
-すべての行が未検証です。この作業単位は Linux で書いて試験しました。Linux では Windows 向けのコードの型検査はできますが、`SendInput` は実行できません。VRChat などの主要な送り先が `KEYEVENTF_UNICODE` の入力を受け付けない場合は、D7（クリップボードを使う代替手段を持たない）を見直す材料として、この表に記録します。
+SteamVR を通した表の検証は全行とも未完了です。VRChat などの主要な送り先が `KEYEVENTF_UNICODE` の入力を受け付けない場合は、D7（クリップボードを使う代替手段を持たない）を見直す材料として、この表に記録します。
+
+### メモ帳への送出試験（2026-12-28）
+
+Windows 11 ビルド 26320.9877 の従来版メモ帳 10.0.26100.6 で、Win32 の EDIT 入力欄を使いました。SteamVR は起動していません。前面のウィンドウとフォーカス先を確認し、試験用の空の文書に各例を送りました。`WM_GETTEXT` で読み戻した値を UTF-16 単位で照合しました。キーボード配列と IME の状態は記録していません。
+
+`SendInput` で送った `abcかな漢字` と `😀𠮷` は一致しました。Backspace で末尾の漢字を削除できました。長文の試験では `a😀𠮷日本語` を64回繰り返し、一度に送ります。早い段階で読み戻すと先頭の一部だけが届いていました。再試験では全512単位の一致を確認しました。送出成功だけでは到達を判定できません。全文が届いてから文書を空にし、次の例を試します。
+
+全文が一致した後の再読み取りは時間切れになりました。次の試験の開始時に全文が残っていることを確認しました。別途 `EM_REPLACESEL` を試すと3例とも一致し、クリップボードのシーケンス番号も変わりませんでした。製品の送出方式は変更していません。別の版のメモ帳での既知の制約は残ります。
+
+### パッケージ版のメモ帳（2026-12-28）
+
+同じ Windows ビルドで、パッケージ版のメモ帳 11.2609.11.0 もデスクトップから試しました。別の空の文書を開き、各例を送る前に入力欄のフォーカスを確認しました。上の3例について、先に `EM_REPLACESEL` を試しました。文書を空にしてから TRIMASEL の `SendInput` で送りました。
+
+両方式とも3例すべてで UTF-16 の値が一致しました。英字とかなと漢字を含む短文では、どちらも Backspace で末尾の漢字を削除できました。長文は選択範囲の置換では初回、キー入力では33回目の読み取りで全文が一致しました。クリップボードのシーケンス番号は変わりませんでした。SteamVR を使わずに1回試した結果です。VR 経由の送出を確認するまで既知の制約は残します。
 
 ## 7. 依存
 

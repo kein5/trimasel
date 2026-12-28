@@ -8,12 +8,12 @@
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString, c_void};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use libloading::Library;
 use trimasel_vr::{
     ControllerSample, FrameInput, Hand, HapticPulse, Hit, OverlayId, OverlaySpec, Pose, Ray,
-    Texture, Vec3, VrBackend, VrError,
+    Texture, Vec3, VrBackend, VrError, normalize_curvature,
 };
 
 use crate::ffi::{self, overlay as ov, system as sys};
@@ -79,12 +79,39 @@ impl std::fmt::Debug for OpenVrBackend {
     }
 }
 
+fn prediction_seconds(frame_seconds: f32, since_vsync: f32, vsync_to_photons: f32) -> f32 {
+    if !since_vsync.is_finite() || since_vsync < 0.0 {
+        return 0.0;
+    }
+    (frame_seconds - since_vsync + vsync_to_photons).clamp(0.0, 0.1)
+}
+
 fn mat_to_pose(m: &ffi::HmdMatrix34) -> Pose {
     Pose { m: m.m }
 }
 
 fn pose_to_mat(p: &Pose) -> ffi::HmdMatrix34 {
     ffi::HmdMatrix34 { m: p.m }
+}
+
+fn intersection_hit(results: &ffi::IntersectionResults, flip_v: bool) -> Option<Hit> {
+    let [u, v] = results.uvs.v;
+    let v = if flip_v { 1.0 - v } else { v };
+    if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+        return None;
+    }
+    let point = vec3(&results.point);
+    let normal = vec3(&results.normal);
+    let distance = results.distance;
+    if !point.is_finite() || !normal.is_finite() || !distance.is_finite() || distance < 0.0 {
+        return None;
+    }
+    Some(Hit {
+        uv: [u, v],
+        point,
+        normal,
+        distance,
+    })
 }
 
 fn vec3(v: &ffi::HmdVector3) -> Vec3 {
@@ -139,7 +166,13 @@ impl OpenVrBackend {
     }
 
     /// Loads the library at `path` and starts an overlay application.
+    /// The library path must be absolute.
     pub fn connect_with(path: &Path) -> Result<Self, VrError> {
+        if !path.is_absolute() {
+            return Err(VrError::RuntimeUnavailable(
+                "The OpenVR library path must be absolute.".to_owned(),
+            ));
+        }
         // SAFETY: loading OpenVR's client library runs its initializers,
         // which have no preconditions; the path is absolute.
         let library = unsafe { Library::new(path) }.map_err(|e| {
@@ -360,7 +393,7 @@ impl OpenVrBackend {
         if !ok {
             return 0.0;
         }
-        (self.frame_seconds - since + self.vsync_to_photons).clamp(0.0, 0.1)
+        prediction_seconds(self.frame_seconds, since, self.vsync_to_photons)
     }
 
     fn overlay_error(&self, code: i32, what: &str) -> VrError {
@@ -416,32 +449,52 @@ impl OpenVrBackend {
                 size_of::<ffi::ControllerState>() as u32,
             )
         };
-        let (pressed, axis) = if ok {
-            // Copy out of a possibly packed struct before use.
-            let pressed = state.button_pressed;
-            let axis = state.axis;
-            (pressed, axis)
-        } else {
-            (0, [ffi::ControllerAxis::default(); 5])
+        Self::controller_sample(pose, ok.then_some(state))
+    }
+
+    fn controller_sample(
+        pose: ffi::TrackedDevicePose,
+        state: Option<ffi::ControllerState>,
+    ) -> ControllerSample {
+        let Some(state) = state else {
+            return ControllerSample::default();
         };
+        // Copy out of a possibly packed struct before use.
+        let pressed = state.button_pressed;
+        let axis = state.axis;
         let bit = |b: u32| pressed & (1u64 << b) != 0;
         let analog = axis[ffi::TRIGGER_AXIS].x;
-        let trigger = if bit(ffi::BUTTON_TRIGGER) {
-            analog.max(1.0)
-        } else if analog.is_finite() {
-            analog.clamp(0.0, 1.0)
-        } else {
-            0.0
+        let Some(trigger) = trigger_pull(analog, bit(ffi::BUTTON_TRIGGER)) else {
+            return ControllerSample::default();
         };
         ControllerSample {
             connected: pose.device_is_connected,
             aim: (pose.pose_is_valid && pose.device_is_connected)
                 .then(|| mat_to_pose(&pose.device_to_absolute_tracking))
                 .filter(Pose::is_finite),
-            trigger: trigger.min(1.0),
+            trigger,
             grip: bit(ffi::BUTTON_GRIP),
         }
     }
+}
+
+fn trigger_pull(analog: f32, pressed: bool) -> Option<f32> {
+    if pressed {
+        Some(1.0)
+    } else {
+        analog.is_finite().then(|| analog.clamp(0.0, 1.0))
+    }
+}
+
+#[test]
+fn invalid_trigger_axis_does_not_report_a_release() {
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(trigger_pull(invalid, false), None);
+        assert_eq!(trigger_pull(invalid, true), Some(1.0));
+    }
+    assert_eq!(trigger_pull(0.0, false), Some(0.0));
+    assert_eq!(trigger_pull(0.5, false), Some(0.5));
+    assert_eq!(trigger_pull(1.2, false), Some(1.0));
 }
 
 impl VrBackend for OpenVrBackend {
@@ -450,6 +503,7 @@ impl VrBackend for OpenVrBackend {
     }
 
     fn create_overlay(&mut self, spec: &OverlaySpec) -> Result<OverlayId, VrError> {
+        OverlaySpec::validate_width(spec.width_m)?;
         let key = CString::new(spec.key.as_str())
             .map_err(|_| VrError::Overlay("overlay key contains NUL".into()))?;
         let name = CString::new(spec.name.as_str())
@@ -476,13 +530,7 @@ impl VrBackend for OpenVrBackend {
 
     fn set_texture(&mut self, id: OverlayId, texture: &Texture<'_>) -> Result<(), VrError> {
         let h = self.handle(id)?;
-        let expected = texture.width as usize * texture.height as usize * 4;
-        if texture.rgba.len() != expected {
-            return Err(VrError::Overlay(format!(
-                "texture has {} bytes, expected {expected}",
-                texture.rgba.len()
-            )));
-        }
+        texture.validate()?;
         // SAFETY: the buffer holds width * height * 4 bytes and OpenVR
         // copies it before returning; it does not write through the
         // pointer despite the non-const parameter.
@@ -500,6 +548,7 @@ impl VrBackend for OpenVrBackend {
 
     fn set_width(&mut self, id: OverlayId, width_m: f32) -> Result<(), VrError> {
         let h = self.handle(id)?;
+        OverlaySpec::validate_width(width_m)?;
         // SAFETY: valid handle.
         let code = unsafe { (self.overlay.set_width)(h, width_m) };
         self.check(code, "SetOverlayWidthInMeters")
@@ -507,13 +556,17 @@ impl VrBackend for OpenVrBackend {
 
     fn set_curvature(&mut self, id: OverlayId, curvature: f32) -> Result<(), VrError> {
         let h = self.handle(id)?;
+        let curvature = normalize_curvature(curvature)?;
         // SAFETY: valid handle.
-        let code = unsafe { (self.overlay.set_curvature)(h, curvature.clamp(0.0, 1.0)) };
+        let code = unsafe { (self.overlay.set_curvature)(h, curvature) };
         self.check(code, "SetOverlayCurvature")
     }
 
     fn set_transform(&mut self, id: OverlayId, pose: &Pose) -> Result<(), VrError> {
         let h = self.handle(id)?;
+        if !pose.is_finite() {
+            return Err(VrError::Overlay("overlay pose must be finite".into()));
+        }
         let m = pose_to_mat(pose);
         // SAFETY: valid handle and matrix pointer.
         let code = unsafe {
@@ -599,17 +652,7 @@ impl VrBackend for OpenVrBackend {
         if !hit {
             return None;
         }
-        let [u, v] = results.uvs.v;
-        let v = if self.flip_v { 1.0 - v } else { v };
-        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
-            return None;
-        }
-        Some(Hit {
-            uv: [u, v],
-            point: vec3(&results.point),
-            normal: vec3(&results.normal),
-            distance: results.distance,
-        })
+        intersection_hit(&results, self.flip_v)
     }
 
     fn haptic(&mut self, hand: Hand, pulse: HapticPulse) {
@@ -626,13 +669,32 @@ impl VrBackend for OpenVrBackend {
     }
 
     fn wait_frame(&mut self, timeout: Duration) {
-        let ms = timeout.as_millis().clamp(1, 1000) as u32;
+        let start = Instant::now();
+        let ms = frame_wait_ms(timeout);
+        if ms == 0 {
+            return;
+        }
         // SAFETY: plain value call.
         let code = unsafe { (self.overlay.wait_frame_sync)(ms) };
         if code != ffi::OVERLAY_ERROR_NONE {
-            std::thread::sleep(Duration::from_secs_f32(self.frame_seconds));
+            let delay = fallback_delay(
+                Duration::from_secs_f32(self.frame_seconds),
+                timeout,
+                start.elapsed(),
+            );
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
         }
     }
+}
+
+fn frame_wait_ms(timeout: Duration) -> u32 {
+    timeout.as_millis().min(1000) as u32
+}
+
+fn fallback_delay(frame: Duration, timeout: Duration, elapsed: Duration) -> Duration {
+    frame.min(timeout).saturating_sub(elapsed)
 }
 
 impl Drop for OpenVrBackend {
@@ -646,9 +708,75 @@ impl Drop for OpenVrBackend {
     }
 }
 
+#[test]
+fn invalid_intersection_geometry_is_a_miss_even_with_valid_uvs() {
+    let valid = ffi::IntersectionResults {
+        point: ffi::HmdVector3 {
+            v: [0.0, 0.0, -1.0],
+        },
+        normal: ffi::HmdVector3 { v: [0.0, 0.0, 1.0] },
+        uvs: ffi::HmdVector2 { v: [0.25, 0.75] },
+        distance: 1.0,
+    };
+    assert_eq!(intersection_hit(&valid, true).unwrap().uv, [0.25, 0.25]);
+    assert_eq!(intersection_hit(&valid, false).unwrap().uv, [0.25, 0.75]);
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut invalid = valid;
+        invalid.point.v[1] = bad;
+        assert!(intersection_hit(&invalid, false).is_none());
+        let mut invalid = valid;
+        invalid.normal.v[2] = bad;
+        assert!(intersection_hit(&invalid, false).is_none());
+        let mut invalid = valid;
+        invalid.distance = bad;
+        assert!(intersection_hit(&invalid, false).is_none());
+    }
+    let mut behind = valid;
+    behind.distance = -1.0;
+    assert!(intersection_hit(&behind, false).is_none());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_vsync_elapsed_time_disables_pose_prediction() {
+        for since in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.01] {
+            assert_eq!(prediction_seconds(0.01, since, 0.002), 0.0);
+        }
+        assert!((prediction_seconds(0.01, 0.004, 0.002) - 0.008).abs() < 1e-6);
+        assert_eq!(prediction_seconds(0.01, 0.02, 0.002), 0.0);
+        assert_eq!(prediction_seconds(0.01, 0.0, 0.1), 0.1);
+    }
+
+    #[test]
+    fn relative_library_path_is_rejected_before_loading() {
+        let err = OpenVrBackend::connect_with(Path::new("missing-test-dir/openvr_api.dll"))
+            .expect_err("relative library path");
+        assert!(
+            matches!(err, VrError::RuntimeUnavailable(ref msg) if msg.contains("absolute")),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn frame_wait_never_rounds_timeout_up() {
+        assert_eq!(frame_wait_ms(Duration::ZERO), 0);
+        assert_eq!(frame_wait_ms(Duration::from_micros(999)), 0);
+        assert_eq!(frame_wait_ms(Duration::from_millis(50)), 50);
+        assert_eq!(frame_wait_ms(Duration::MAX), 1000);
+    }
+
+    #[test]
+    fn frame_wait_fallback_accounts_for_time_already_spent() {
+        let ms = Duration::from_millis;
+        assert_eq!(fallback_delay(ms(11), ms(50), ms(50)), Duration::ZERO);
+        assert_eq!(fallback_delay(ms(11), ms(5), ms(6)), Duration::ZERO);
+        assert_eq!(fallback_delay(ms(11), ms(5), ms(3)), ms(2));
+        assert_eq!(fallback_delay(ms(11), ms(50), ms(3)), ms(8));
+        assert_eq!(fallback_delay(ms(11), ms(50), Duration::ZERO), ms(11));
+    }
 
     #[test]
     fn tracking_matrix_keeps_translation_and_forward_axis() {
@@ -663,5 +791,56 @@ mod tests {
         assert_eq!(pose.position(), Vec3::new(0.5, 1.6, -2.0));
         assert_eq!(pose.forward(), Vec3::new(-1.0, 0.0, 0.0));
         assert_eq!(pose_to_mat(&pose).m, matrix.m);
+    }
+
+    #[test]
+    fn tracking_loss_removes_aim_without_releasing_held_buttons() {
+        let state = ffi::ControllerState {
+            button_pressed: (1 << ffi::BUTTON_TRIGGER) | (1 << ffi::BUTTON_GRIP),
+            ..Default::default()
+        };
+        let mut pose = ffi::TrackedDevicePose {
+            device_is_connected: true,
+            device_to_absolute_tracking: pose_to_mat(&Pose::IDENTITY),
+            ..Default::default()
+        };
+        let held = ControllerSample {
+            connected: true,
+            aim: None,
+            trigger: 1.0,
+            grip: true,
+        };
+        assert_eq!(OpenVrBackend::controller_sample(pose, Some(state)), held);
+        pose.pose_is_valid = true;
+        pose.device_to_absolute_tracking.m[0][3] = f32::NAN;
+        assert_eq!(OpenVrBackend::controller_sample(pose, Some(state)), held);
+
+        pose.device_to_absolute_tracking = pose_to_mat(&Pose::IDENTITY);
+        assert_eq!(
+            OpenVrBackend::controller_sample(pose, Some(state)),
+            ControllerSample {
+                aim: Some(Pose::IDENTITY),
+                ..held
+            }
+        );
+    }
+
+    #[test]
+    fn failed_controller_read_is_not_a_trigger_release() {
+        let pose = ffi::TrackedDevicePose {
+            device_is_connected: true,
+            pose_is_valid: true,
+            device_to_absolute_tracking: pose_to_mat(&Pose::IDENTITY),
+            ..Default::default()
+        };
+        let released =
+            OpenVrBackend::controller_sample(pose, Some(ffi::ControllerState::default()));
+        assert!(released.connected);
+        assert_eq!(released.aim, Some(Pose::IDENTITY));
+        assert_eq!(released.trigger, 0.0);
+        assert_eq!(
+            OpenVrBackend::controller_sample(pose, None),
+            ControllerSample::default()
+        );
     }
 }

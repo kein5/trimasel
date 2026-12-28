@@ -22,9 +22,14 @@ pub struct ConsentRequest<'a> {
 #[derive(Debug)]
 pub struct Consent<'a> {
     spec: &'a ModelSpec,
+    folder: PathBuf,
 }
 
 impl<'a> Consent<'a> {
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// The model this consent covers.
     pub fn spec(&self) -> &'a ModelSpec {
         self.spec
@@ -59,7 +64,7 @@ pub struct ConsentDialog {
 
 /// Decimal megabytes with one decimal place (`73.9 MB`).
 fn megabytes(bytes: u64) -> String {
-    let tenths = (bytes + 50_000) / 100_000;
+    let tenths = (u128::from(bytes) + 50_000) / 100_000;
     format!("{}.{} MB", tenths / 10, tenths % 10)
 }
 
@@ -186,7 +191,10 @@ impl<'a> ConsentRequest<'a> {
     /// Records your choice of the dialog's accept button. Call this only
     /// from that button's handler.
     pub fn accept(self) -> Consent<'a> {
-        Consent { spec: self.spec }
+        Consent {
+            spec: self.spec,
+            folder: self.folder,
+        }
     }
 }
 
@@ -225,6 +233,7 @@ mod tests {
 
     #[test]
     fn megabytes_rounds_to_one_decimal() {
+        assert_eq!(megabytes(u64::MAX), "18446744073709.6 MB");
         assert_eq!(megabytes(73_871_936), "73.9 MB");
         assert_eq!(megabytes(49_999), "0.0 MB");
         assert_eq!(megabytes(50_000), "0.1 MB");

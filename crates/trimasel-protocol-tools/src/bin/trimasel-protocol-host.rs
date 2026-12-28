@@ -127,7 +127,14 @@ fn run() -> Result<(), String> {
             } => {
                 println!("commit {text:?} submit={submit_field}");
             }
-            HostEvent::CommitRefused { text } => println!("refused {text:?} (kept as draft)"),
+            HostEvent::ContextUpdated { preceding_text } => {
+                println!("context preceding={preceding_text:?}");
+            }
+            HostEvent::CommitRefused { text, .. } => println!("refused {text:?} (kept as draft)"),
+            HostEvent::RestoredCommitAccepted { index, .. } => {
+                println!("late acceptance removed retry at index {index}");
+            }
+            HostEvent::RetryListCleared => {}
             HostEvent::KeyUnhandled(k) => println!("unhandled key {:?}", k.key),
             HostEvent::Closed {
                 session_id,
@@ -172,6 +179,9 @@ fn console(host: HostHandle) {
 
 fn build_engine(args: &Args) -> Result<ResilientEngine, String> {
     let primary: Box<dyn ConversionEngine> = match args.value("engine").unwrap_or("echo") {
+        "echo" | "ascii" if args.flag("zenz") => {
+            return Err("--zenz requires --engine mozkey".into());
+        }
         "echo" => Box::new(EchoEngine::new()),
         "ascii" => Box::new(AsciiFallbackEngine::new()),
         name @ ("mozkey" | "upstream") => mozc_engine(name, args)?,
@@ -257,4 +267,24 @@ fn instance_lock(
 #[cfg(not(windows))]
 fn instance_lock(_args: &Args) -> Result<Option<()>, String> {
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zenz_requires_mozkey_even_with_the_default_engine() {
+        for options in [
+            &["--zenz"][..],
+            &["--zenz", "--engine", "echo"],
+            &["--zenz", "--engine", "ascii"],
+        ] {
+            let args = Args::parse(options.iter().map(|s| s.to_string()), &["zenz"]).unwrap();
+            assert_eq!(
+                build_engine(&args).err().as_deref(),
+                Some("--zenz requires --engine mozkey")
+            );
+        }
+    }
 }

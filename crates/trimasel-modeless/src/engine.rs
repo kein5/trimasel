@@ -17,8 +17,8 @@
 //!   language of the word being typed.
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use trimasel_conversion::{
     AsyncDelay, Candidate, CandidateId, CandidateList, ConversionEngine, ConversionState,
@@ -60,15 +60,10 @@ fn view_id(id: CandidateId) -> ViewCandidateId {
     }
 }
 
-const WORD_NONE: u8 = 0;
-const WORD_JAPANESE: u8 = 1;
-const WORD_ENGLISH: u8 = 2;
-const WORD_MIXED: u8 = 3;
-
 #[derive(Debug, Default)]
 struct ControlState {
     private: AtomicBool,
-    word: AtomicU8,
+    word: Mutex<Option<(Weak<()>, TokenLanguage)>>,
 }
 
 /// Switches and status shared between the keyboard and a
@@ -99,25 +94,36 @@ impl ModelessControl {
     }
 
     /// Language of the word being typed in the session used last, for the
-    /// `英 / あ` key. `None` when nothing is being typed.
+    /// `英 / あ` key. `None` when nothing is being typed or manual private
+    /// mode is on.
     pub fn word_language(&self) -> Option<TokenLanguage> {
-        match self.state.word.load(Ordering::SeqCst) {
-            WORD_JAPANESE => Some(TokenLanguage::Japanese),
-            WORD_ENGLISH => Some(TokenLanguage::English),
-            WORD_MIXED => Some(TokenLanguage::Mixed),
-            _ => None,
+        if self.is_private() {
+            return None;
         }
+        let word = self.state.word.lock().unwrap_or_else(|e| e.into_inner());
+        let (session, language) = word.as_ref()?;
+        (session.strong_count() > 0).then_some(*language)
     }
 
-    fn set_word(&self, language: Option<TokenLanguage>) {
-        let value = match language {
-            None => WORD_NONE,
-            Some(TokenLanguage::Japanese) => WORD_JAPANESE,
-            Some(TokenLanguage::English) => WORD_ENGLISH,
-            Some(TokenLanguage::Mixed) => WORD_MIXED,
-        };
-        self.state.word.store(value, Ordering::SeqCst);
+    fn set_word(&self, session: &Arc<()>, language: Option<TokenLanguage>) {
+        let mut word = self.state.word.lock().unwrap_or_else(|e| e.into_inner());
+        *word = language.map(|language| (Arc::downgrade(session), language));
     }
+
+    fn update_word_if(&self, session: &Arc<()>, language: Option<TokenLanguage>) {
+        let mut word = self.state.word.lock().unwrap_or_else(|e| e.into_inner());
+        if word
+            .as_ref()
+            .is_some_and(|(owner, _)| owner.ptr_eq(&Arc::downgrade(session)))
+        {
+            *word = language.map(|language| (Arc::downgrade(session), language));
+        }
+    }
+}
+
+struct Session<E: ConversionEngine + Clone> {
+    composer: ModelessComposer<E>,
+    lifetime: Arc<()>,
 }
 
 /// The no-mode-switch layer over a shared conversion engine.
@@ -130,7 +136,7 @@ pub struct ModelessEngine<E: ConversionEngine + Clone> {
     store: OverrideStore,
     control: ModelessControl,
     config: ComposerConfig,
-    sessions: HashMap<u64, ModelessComposer<E>>,
+    sessions: HashMap<u64, Session<E>>,
     next_session: u64,
 }
 
@@ -181,22 +187,58 @@ impl<E: ConversionEngine + Clone> ModelessEngine<E> {
         }
     }
 
-    /// The composer of `session`, with the private switch applied.
-    fn composer(&mut self, session: SessionHandle) -> EngineResult<&mut ModelessComposer<E>> {
+    /// Applies the private switch to `session`'s composer. Returns the
+    /// composer and, when enabling private mode discards a visible
+    /// composition or candidate list, the resulting idle view.
+    fn sync_private(
+        &mut self,
+        session: SessionHandle,
+    ) -> EngineResult<(&mut ModelessComposer<E>, Option<ComposerState>)> {
         let private = self.control.is_private();
-        let composer = self
+        let entry = self
             .sessions
             .get_mut(&session.0)
             .ok_or(EngineError::UnknownSession(session))?;
-        if composer.private_toggle() != private {
-            composer.set_private(private)?;
+        let composer = &mut entry.composer;
+        if composer.private_toggle() == private {
+            return Ok((composer, None));
         }
-        Ok(composer)
+        let before = composer.state();
+        let had_ui = !before.is_idle() || !before.candidates.is_empty();
+        let result = composer.set_private(private);
+        if private {
+            self.control.update_word_if(&entry.lifetime, None);
+        }
+        let state = result?;
+        let discarded = (private && had_ui).then_some(state);
+        Ok((composer, discarded))
     }
 
-    fn finish(&self, state: ComposerState) -> ConversionState {
-        self.control.set_word(state.language);
+    /// The composer of `session`, with the private switch applied.
+    fn composer(&mut self, session: SessionHandle) -> EngineResult<&mut ModelessComposer<E>> {
+        Ok(self.sync_private(session)?.0)
+    }
+
+    fn finish(&self, session: SessionHandle, state: ComposerState) -> ConversionState {
+        self.control
+            .set_word(&self.sessions[&session.0].lifetime, state.language);
         conversion_state(state)
+    }
+
+    fn finish_result(
+        &self,
+        session: SessionHandle,
+        result: EngineResult<ComposerState>,
+    ) -> EngineResult<ConversionState> {
+        match result {
+            Ok(state) => Ok(self.finish(session, state)),
+            Err(error) => {
+                let entry = &self.sessions[&session.0];
+                self.control
+                    .update_word_if(&entry.lifetime, entry.composer.state().language);
+                Err(error)
+            }
+        }
     }
 }
 
@@ -235,7 +277,7 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
     }
 
     fn stop(&mut self) {
-        for composer in self.sessions.values_mut() {
+        for (_, Session { mut composer, .. }) in self.sessions.drain() {
             let _ = composer.close();
         }
         self.engine.stop();
@@ -259,12 +301,18 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
             composer.set_private(true)?;
         }
         self.next_session += 1;
-        self.sessions.insert(self.next_session, composer);
+        self.sessions.insert(
+            self.next_session,
+            Session {
+                composer,
+                lifetime: Arc::new(()),
+            },
+        );
         Ok(SessionHandle(self.next_session))
     }
 
     fn delete_session(&mut self, session: SessionHandle) -> EngineResult<()> {
-        let mut composer = self
+        let Session { mut composer, .. } = self
             .sessions
             .remove(&session.0)
             .ok_or(EngineError::UnknownSession(session))?;
@@ -284,8 +332,25 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
     }
 
     fn set_field_hint(&mut self, session: SessionHandle, hint: FieldHint) -> EngineResult<()> {
-        let state = self.composer(session)?.set_field_hint(hint)?;
-        self.control.set_word(state.language);
+        let result = self.composer(session)?.set_field_hint(hint);
+        let entry = &self.sessions[&session.0];
+        self.control
+            .update_word_if(&entry.lifetime, entry.composer.state().language);
+        result?;
+        Ok(())
+    }
+
+    fn is_private(&self) -> bool {
+        self.control.is_private() || self.engine.is_private()
+    }
+
+    fn key_delivered(&mut self, session: SessionHandle, key: KeyStroke) -> EngineResult<()> {
+        self.composer(session)?.key_delivered(key.key);
+        Ok(())
+    }
+
+    fn text_discarded(&mut self, session: SessionHandle, text: &str) -> EngineResult<()> {
+        self.composer(session)?.text_discarded(text);
         Ok(())
     }
 
@@ -294,8 +359,8 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
         session: SessionHandle,
         key: KeyStroke,
     ) -> EngineResult<ConversionState> {
-        let state = self.composer(session)?.key(key)?;
-        Ok(self.finish(state))
+        let result = self.composer(session)?.key(key);
+        self.finish_result(session, result)
     }
 
     fn send_action(
@@ -304,48 +369,58 @@ impl<E: ConversionEngine + Clone> ConversionEngine for ModelessEngine<E> {
         action: EngineAction,
     ) -> EngineResult<ConversionState> {
         let composer = self.composer(session)?;
-        let state = match action {
-            EngineAction::Convert => composer.key(KeyStroke::plain(Key::Space))?,
-            EngineAction::Submit => {
+        let result = match action {
+            EngineAction::Convert => composer.key(KeyStroke::plain(Key::Space)),
+            EngineAction::Submit => composer.key(KeyStroke::plain(Key::Enter)).map(|mut state| {
                 // `Enter` with nothing composed belongs to the target field;
                 // as an action it is simply done.
-                let mut state = composer.key(KeyStroke::plain(Key::Enter))?;
                 state.consumed = true;
                 state
-            }
-            EngineAction::Revert => composer.revert()?,
-            EngineAction::SelectCandidate(id) => composer.select(view_id(id))?,
+            }),
+            EngineAction::Revert => composer.revert(),
+            EngineAction::SelectCandidate(id) => composer.select(view_id(id)),
             EngineAction::HighlightCandidate(id) => match view_id(id) {
-                ViewCandidateId::Engine(c) => composer.highlight(c)?,
+                ViewCandidateId::Engine(c) => composer.highlight(c),
                 // The other entries have no focus of their own to move.
-                _ => composer.state(),
+                _ => Ok(composer.state()),
             },
-            EngineAction::MoveSegment(direction) => composer.move_segment(direction)?,
-            EngineAction::ResizeSegment(delta) => composer.resize_segment(delta)?,
+            EngineAction::MoveSegment(direction) => composer.move_segment(direction),
+            EngineAction::ResizeSegment(delta) => composer.resize_segment(delta),
             // The `英 / あ` key: the two-way override instead of a one-way
             // transliteration.
-            EngineAction::TransliterateHalfAscii => composer.toggle_language()?,
+            EngineAction::TransliterateHalfAscii => composer.toggle_language(),
             // The romaji keyboard has no katakana key; the engine's
             // candidates already offer katakana.
-            EngineAction::TransliterateKatakana => composer.state(),
+            EngineAction::TransliterateKatakana => Ok(composer.state()),
             EngineAction::ResetContext => {
-                composer.revert()?;
                 // Ending the engine session forgets its conversion history.
-                composer.close()?;
-                composer.set_context("", "");
-                composer.state()
+                composer.revert().and_then(|_| composer.close()).map(|()| {
+                    composer.set_context("", "");
+                    composer.state()
+                })
             }
         };
-        Ok(self.finish(state))
+        self.finish_result(session, result)
     }
 
     fn next_async_delay(&self, session: SessionHandle) -> Option<AsyncDelay> {
-        self.sessions.get(&session.0)?.next_async_delay()
+        if self.control.is_private() {
+            return None;
+        }
+        self.sessions.get(&session.0)?.composer.next_async_delay()
     }
 
     fn poll_async(&mut self, session: SessionHandle) -> EngineResult<Option<ConversionState>> {
-        let state = self.composer(session)?.poll_async()?;
-        Ok(state.map(|s| self.finish(s)))
+        let (composer, discarded) = self.sync_private(session)?;
+        if let Some(discarded) = discarded {
+            return Ok(Some(conversion_state(discarded)));
+        }
+        let Some(state) = composer.poll_async()? else {
+            return Ok(None);
+        };
+        self.control
+            .update_word_if(&self.sessions[&session.0].lifetime, state.language);
+        Ok(Some(conversion_state(state)))
     }
 
     fn zenz(&mut self) -> Option<&mut dyn ZenzExtension> {

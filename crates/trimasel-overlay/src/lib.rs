@@ -14,7 +14,8 @@
 //! - [`Menu`] and [`MenuServices`]: the menu and its screens (private
 //!   typing, erasing learning, the optional model's consent, licenses, and
 //!   erasing saved data).
-//! - [`Settings`]: `config.json` with atomic writes.
+//! - [`Settings`] and [`SettingsFile`]: `config.json` with atomic writes that
+//!   keep a copy of a file that could not be read in full.
 //! - [`OverlayApp`]: the per-frame loop over any `VrBackend`.
 
 mod app;
@@ -24,6 +25,7 @@ mod laser;
 mod menu;
 mod one_euro;
 mod placement;
+mod review;
 mod settings;
 
 pub use app::{KEYBOARD_KEY, OverlayApp, TickOutcome};
@@ -40,5 +42,5 @@ pub use one_euro::{OneEuroParams, PointFilter};
 pub use placement::{Placement, default_hand_offset, default_head_offset, level_head};
 pub use settings::{
     ConversionPreferences, HandSetting, HapticSettings, LaserSettings, PlacementMode,
-    PlacementSettings, RepeatSettings, Settings, SettingsError, UiLanguage,
+    PlacementSettings, RepeatSettings, Settings, SettingsError, SettingsFile, UiLanguage,
 };

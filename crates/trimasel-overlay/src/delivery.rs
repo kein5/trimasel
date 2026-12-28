@@ -27,8 +27,6 @@ impl<E: TextEmitter> EmitterSink<E> {
     }
 }
 
-/// The key that types control character `c`, if any. A carriage return is
-/// dropped: `"\r\n"` is one line break.
 fn control_key(c: char) -> Option<ControlKey> {
     match c {
         '\n' => Some(ControlKey::Enter),
@@ -67,6 +65,9 @@ impl<E: TextEmitter> OutputSink for EmitterSink<E> {
                 }
             }
             let mut chars = tail.chars();
+            if tail.starts_with("\r\n") {
+                chars.next();
+            }
             let Some(c) = chars.next() else {
                 break;
             };
@@ -179,7 +180,7 @@ mod tests {
     fn text_is_typed_and_line_breaks_and_tabs_become_keys() {
         let mut sink = EmitterSink::new(Fake::default());
         sink.commit_text("こんにちは").unwrap();
-        sink.commit_text("a\tb\r\nc\n").unwrap();
+        sink.commit_text("a\tb\r\nc\n\r").unwrap();
         sink.commit_text("").unwrap();
         assert_eq!(
             sink.emitter().sent,
@@ -224,18 +225,56 @@ mod tests {
         );
         assert_eq!(sink.emitter().sent, [text("日本")]);
 
-        // The text went through but the line break did not.
-        let mut sink = EmitterSink::new(Fake {
-            keys_blocked: true,
-            ..Fake::default()
-        });
+        for suffix in ["\ncd", "\r\ncd"] {
+            let mut sink = EmitterSink::new(Fake {
+                keys_blocked: true,
+                ..Fake::default()
+            });
+            let DeliveryError::Blocked { undelivered } =
+                sink.commit_text(&format!("ab{suffix}")).unwrap_err();
+            assert_eq!(undelivered, suffix);
+            assert_eq!(sink.emitter().sent, [text("ab")]);
+
+            sink.emitter.keys_blocked = false;
+            sink.commit_text(&undelivered).unwrap();
+            assert_eq!(
+                sink.emitter().sent,
+                [text("ab"), Sent::Key(ControlKey::Enter), text("cd")]
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_partial_retries_never_replay_text_or_editing_keys() {
+        let mut sink = EmitterSink::new(Fake::default());
+        let mut pending = String::from("日😀本\r\n語\t末尾");
+        for (budget, block_keys, expected) in [
+            (2, false, "本\r\n語\t末尾"),
+            (1, true, "\r\n語\t末尾"),
+            (1, false, "末尾"),
+            (1, false, "尾"),
+        ] {
+            sink.emitter.text_budget = Some(budget);
+            sink.emitter.keys_blocked = block_keys;
+            let DeliveryError::Blocked { undelivered } = sink.commit_text(&pending).unwrap_err();
+            assert_eq!(undelivered, expected);
+            pending = undelivered;
+        }
+
+        sink.emitter.text_budget = None;
+        sink.commit_text(&pending).unwrap();
         assert_eq!(
-            sink.commit_text("ab\ncd"),
-            Err(DeliveryError::Blocked {
-                undelivered: "\ncd".into()
-            })
+            sink.emitter().sent,
+            [
+                text("日😀"),
+                text("本"),
+                Sent::Key(ControlKey::Enter),
+                text("語"),
+                Sent::Key(ControlKey::Tab),
+                text("末"),
+                text("尾"),
+            ]
         );
-        assert_eq!(sink.emitter().sent, [text("ab")]);
     }
 
     #[test]
@@ -261,9 +300,19 @@ mod tests {
         assert_eq!(sink.emitter().sent, expected);
 
         let mut sink = EmitterSink::new(Fake {
+            text_budget: Some(0),
             keys_blocked: true,
             ..Fake::default()
         });
+        let mut recording = crate::RecordingSink::new();
+        *recording.mode().lock().unwrap() = crate::SinkMode::Block;
+        for key in [Key::Enter, Key::Char('字'), Key::Space] {
+            assert_eq!(
+                recording.forward_key(key.into()),
+                sink.forward_key(key.into())
+            );
+        }
+        assert!(recording.events.lock().unwrap().is_empty());
         assert_eq!(
             sink.forward_key(Key::Enter.into()),
             Err(DeliveryError::Blocked {

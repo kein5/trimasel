@@ -55,6 +55,65 @@ fn start_host(endpoint: &str, script: &str) -> (std::process::Child, mpsc::Recei
 }
 
 #[test]
+fn client_shows_help_without_arguments_or_with_help_flag() {
+    for args in [&[][..], &["--help"][..]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("Usage:"));
+    }
+}
+
+#[test]
+fn invalid_client_commands_report_usage_errors_without_a_host() {
+    let endpoint = endpoint("no-host");
+    for (args, expected) in [
+        (&[][..], "missing command"),
+        (&["--bogus", "value"][..], "unknown option --bogus"),
+        (&["pign"][..], "unknown command pign"),
+        (&["ping", "demo"][..], "unexpected argument demo"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+            .args(args)
+            .args(["--endpoint", &endpoint])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn demo_reports_a_rejected_open_without_prompting_for_input() {
+    let endpoint = endpoint("rejected-open");
+    let (mut host, _lines) = start_host(&endpoint, "x");
+    let result = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+        .args([
+            "demo",
+            "--endpoint",
+            &endpoint,
+            "--field",
+            &"x".repeat(257),
+            "--timeout",
+            "2",
+        ])
+        .output();
+    let _ = host.kill();
+    host.wait().unwrap();
+
+    let client = result.unwrap();
+    let error = String::from_utf8_lossy(&client.stderr);
+    let out = String::from_utf8_lossy(&client.stdout);
+    assert!(!client.status.success());
+    assert!(error.contains("InvalidField"), "{error}");
+    assert!(error.contains("field_id"), "{error}");
+    assert!(!out.contains("type on TRIMASEL"), "{out}");
+}
+
+#[test]
 fn test_client_runs_a_full_session_against_the_headless_host() {
     let endpoint = endpoint("full");
     let (mut host, host_lines) = start_host(&endpoint, "hello{space}{enter}");
@@ -85,6 +144,7 @@ fn test_client_runs_a_full_session_against_the_headless_host() {
         r#"<- {"v":1,"type":"welcome","protocol_version":1"#,
         r#"-> {"v":1,"type":"open_keyboard""#,
         r#"<- {"v":1,"type":"keyboard_opened""#,
+        "type on TRIMASEL",
         r#"<- {"v":1,"type":"composition_update""#,
         r#"<- {"v":1,"type":"commit""#,
         r#"-> {"v":1,"type":"commit_ack""#,
@@ -188,6 +248,38 @@ fn refusing_a_commit_keeps_the_field_unchanged_and_preserves_a_draft() {
     assert!(out.contains(r#""accepted":false"#), "{out}");
     assert!(out.contains(r#"has_draft=true; field: "前🦀後""#), "{out}");
     assert!(lines.iter().any(|line| line.contains(r#"refused "HELLO""#)));
+}
+
+#[test]
+fn refused_submit_does_not_report_the_field_as_submitted() {
+    let endpoint = endpoint("refuse-submit");
+    let (mut host, _lines) = start_host(&endpoint, "{submit}");
+    let client = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+        .args([
+            "demo",
+            "--endpoint",
+            &endpoint,
+            "--text",
+            "draft",
+            "--refuse",
+            "--timeout",
+            "10",
+        ])
+        .output()
+        .unwrap();
+    if !client.status.success() {
+        let _ = host.kill();
+    }
+    let status = host.wait().unwrap();
+    let out = String::from_utf8_lossy(&client.stdout);
+    assert!(client.status.success() && status.success(), "{out}");
+    assert!(out.contains(r#""submit_field":true"#), "{out}");
+    assert!(out.contains(r#""accepted":false"#), "{out}");
+    assert!(out.contains("reason=Submitted"), "{out}");
+    assert!(
+        !out.lines().any(|line| line.starts_with("submitted:")),
+        "{out}"
+    );
 }
 
 #[test]

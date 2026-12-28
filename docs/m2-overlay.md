@@ -17,7 +17,7 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 ## 2. One frame
 
 1. `VrBackend::poll` returns the headset pose, both controllers (aim pose, trigger pull, grip), dashboard visibility, headset activity, and a quit request.
-2. While the SteamVR dashboard is open or the headset is in standby, every press is cancelled without firing and the trigger is ignored until it has been released once.
+2. While the SteamVR dashboard is open or the headset is in standby, every press is cancelled without firing and the trigger is ignored until it has been released once. If OpenVR cannot read the button state of a controller, that hand counts as disconnected for the frame. If a controller disconnects while the keyboard is open, only the press or grip drag from that hand is cancelled. After reconnecting, release the trigger before pressing another key and release the grip before starting another drag. If tracking of the dragging hand is lost, the drag stops. Release the grip and squeeze it again over the drag bar to resume.
 3. The placement mode computes the keyboard pose (Section 3.4).
 4. For each hand: a ray along the controller's `-Z` axis (tilted by `ray_pitch_deg`) is intersected with the keyboard (`ComputeOverlayIntersection` on OpenVR). The hit's texture coordinates become a canvas point, which the One Euro Filter smooths and the layout hit-tests. The laser state machine turns hover changes, trigger pulls, and releases into events.
 5. Activated keys go to `KeyboardController`, which sends `KeyStroke`s or `EngineAction`s across the `ConversionEngine` boundary. Committed text and keys the engine did not use go to an `OutputSink`. Since 2026-12-09 `trimasel.exe` gives the controller an `EmitterSink` over the M4 `TextEmitter` for Generic mode; in ASTAROT mode the keys go to the M5 server and the sink is not used (Section 8).
@@ -28,28 +28,28 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 
 ### 3.1 Laser input (design Section 3.3)
 
-- A trigger pull of 0.70 or more presses; the press is released below 0.40 (hysteresis).
-- Pressing locks the hovered element; releasing fires it. While the trigger is held, the laser may move up to 40 % of the element's width or height outside it. Moving farther, or off the keyboard, cancels the press; the neighboring key never fires.
+- By default, a trigger pull of 0.70 or more presses a key. A reading of 0.40 or less releases it. If the axis reading is nonfinite and the digital trigger is not pressed, OpenVR cancels the press without typing.
+- Pressing locks the hovered element; releasing fires it. While the trigger is held, the laser may move up to 40 % of the element's width or height outside it. Moving farther, or off the keyboard, cancels the press; the neighboring key never fires. If the pressed element disappears or becomes unavailable, the press is cancelled even if the laser stays still. Release the trigger before pressing again.
 - Hover is sticky for 12 px around the hovered element, so the highlight does not flicker on a boundary.
 - `Backspace`, `←`, and `→` repeat after 400 ms, then every 70 ms (at most two repeats per frame, so a stalled frame cannot delete a burst). A short press fires once on release. Letter keys never repeat.
-- Haptics: 300 µs on hover enter, 1500 µs on press. The OpenVR legacy pulse has no amplitude control; the amplitude setting is kept for backends that have one.
-- Pulling the trigger while pointing away from the keyboard does nothing unless `dismiss_on_outside_click` is on (off by default).
+- Haptics default to 300 µs when you point at a key and 1500 µs when you press it. Set `haptics.hover_amplitude` or `haptics.press_amplitude` to zero to mute that pulse. OpenVR uses only the duration for positive amplitudes.
+- Enable `dismiss_on_outside_click` (off by default) to close the keyboard by pointing outside it and pulling the trigger. If tracking is lost when you pull, the keyboard stays open. Release and pull again after tracking returns.
 
 ### 3.2 Keyboard and composition (design Sections 3.4 and 3.5)
 
 - Layout: permanent number row (`1`–`0`, `-`, `BackSpace`), `q`–`p` with `[` `]`, `a`–`l` with `確定 / Enter`, `Shift` with `z`–`m` `,` `.` `?` `!`, and `記号`, `英 / あ`, `Space / 変換`, `←`, `→`, `取消`. The `記号` layer replaces the letter rows with all 32 ASCII symbols and keeps the number row (D5). Symbols are sent as ASCII keys; the engine decides their Japanese form (for example `[` becomes `「` in Mozc).
 - `Shift` is one-shot; two presses within 450 ms lock it until the next press.
-- While a conversion with a focused segment shows candidates, digit keys `1`–`7` pick the candidate in that strip slot (marked with a dot on the key). Otherwise digits type.
+- While a conversion with a focused segment shows candidates on the unshifted letter layer, digit keys `1`–`7` pick the candidate in that strip slot (marked with a dot on the key). With `Shift` on or on the `記号` layer, the top row types its shown character instead. Otherwise digits type.
 - The candidate strip shows up to 7 candidates of the engine's current page. `▼ 他の候補` opens a 3 x 5 grid over the keys with up to 15 candidates of the page.
-- Hover-lock: when the candidate list changes without your action (for example after Zenz rescoring) while a laser points at the strip, the grid, or `More`, the list on screen stays still for up to 1.5 s or until the laser leaves. Clicking a held candidate selects the candidate with the same text in the new list; if it is gone, the click only refreshes the list.
+- Hover-lock: when the candidate list changes without your action (for example after Zenz rescoring) while a laser points at the strip, the grid, or `More`, the list on screen stays still for up to 1.5 s or until the laser leaves. If you release the trigger while the list is still frozen, the keyboard selects the candidate with the same text in the new list; if it is gone, the click only refreshes the list. If the text at the pressed position in the strip or grid changes before you release the trigger, the press is cancelled. Press the candidate you want again.
 - `英 / あ` sends `TransliterateHalfAscii` while composing. The two-way override with local learning belongs to M3's decision layer. Since 2026-12-09 the engine behind the keyboard is M3's `ModelessEngine`, which answers this action by switching the word between English and Japanese and learning the choice (Section 8).
 - `取消` sends `Revert` and discards the draft.
-- Committed text is shown dimmed before the composition (last 24 characters) until `Enter` is sent with no composition.
+- The preview dims the last 24 characters before the composition. In Generic mode this includes spaces and printable characters sent directly to the focused window. While nothing is being composed in Generic mode, `Backspace` removes the last character of this text, and `Enter` or an arrow key clears it.
 
 ### 3.3 Opening and closing (D6)
 
 - `閉じる ×` hides the keyboard and keeps the composition in the engine; nothing is committed or reverted.
-- While the keyboard is closed, a small `あ` button rides on the anchor controller (left by default). Pointing the other laser at it and pulling the trigger reopens the keyboard; the trigger still held from that click does not press a key.
+- While the keyboard is closed, a small `あ` button rides on the anchor controller (left by default). After closing the SteamVR dashboard or waking the headset, release the trigger before using this button. Point the other laser at the button and pull the trigger to reopen the keyboard. Holding the trigger after that click does not press a key.
 - In play-space mode each opening spawns in front of you. A `下書きを保持中` chip shows that a kept draft is waiting.
 
 ### 3.4 Placement (design Sections 3.2 and 3.8)
@@ -60,7 +60,7 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 | View (`視線`) | Follows your heading and position smoothly (time constant 0.25 s), ignoring head pitch and roll. | Same as above |
 | Hand (`手元`) | Rides above the anchor controller, tilted toward you. | Width 0.36 m, flat |
 
-The `配置` button cycles the modes and saves the choice. Gripping while pointing at the drag bar moves and rotates the keyboard with the controller; in view and hand modes the new offset is kept. `正面に戻す` puts the keyboard back at the default spot in front of you.
+The `配置` button cycles the modes and saves the choice. Gripping while pointing at the drag bar moves and rotates the keyboard with the controller; in view and hand modes the new offset is kept. Opening the dashboard or entering standby cancels the drag. After returning, release the grip and squeeze it again to start a new drag. `正面に戻す` puts the keyboard back at the default spot in front of you.
 
 ### 3.5 Conversion warm-up (design Section 3.7)
 
@@ -68,12 +68,15 @@ The conversion engine starts on a background thread. Until it is ready, keys go 
 
 ### 3.6 Settings file
 
-`config.json` in TRIMASEL's data folder (`%LOCALAPPDATA%\trimasel\config.json` on Windows). Fields: `placement` (`mode`, `distance_m`, `below_eye_deg`, `width_m`, `curvature`, `follow_time_s`, `anchor_hand`, `anchored_width_m`), `laser` (thresholds, `cancel_margin`, `hover_margin_px`, smoothing parameters, `ray_pitch_deg`, `dismiss_on_outside_click`), `key_repeat`, `haptics`, `language` (`japanese` or `english`), `font_family`, and `conversion` (`live_conversion`, `zenz`, `feedback_learning`, `delay_ms`, `history`).
+`config.json` in TRIMASEL's data folder (`%LOCALAPPDATA%\trimasel\config.json` on Windows). Fields: `version` (the file format, now 1), `placement` (`mode`, `distance_m`, `below_eye_deg`, `width_m`, `curvature`, `follow_time_s`, `anchor_hand`, `anchored_width_m`), `laser` (thresholds, `cancel_margin`, `hover_margin_px`, smoothing parameters, `ray_pitch_deg`, `dismiss_on_outside_click`), `key_repeat`, `haptics`, `language` (`japanese` or `english`), `font_family`, and `conversion` (`live_conversion`, `zenz`, `feedback_learning`, `delay_ms`, `history`).
 
-- Missing fields take defaults and unknown fields are ignored, so older and newer files load.
-- Values are clamped to usable ranges, so a hand-edited file cannot put the keyboard out of reach.
-- Writes go to a temporary file in the same folder, which is flushed to disk and then renamed over `config.json`.
-- A file that is not valid JSON is not overwritten at startup; defaults are used until you change a setting on the keyboard.
+- TRIMASEL reads UTF-8 files with or without a byte order mark (BOM) and saves them without a BOM.
+- Older and newer files both load. Missing fields take defaults. Fields this version does not know, such as a misspelled name or a setting added in a newer version, are ignored, and a message at startup names them.
+- Values are clamped to usable ranges on load and before saving, so a hand-edited file cannot put the keyboard out of reach.
+- Each save creates a new temporary file in the same folder. If the name is taken, the save tries another name. It flushes the file to disk and then renames it over `config.json`.
+- If the file cannot be read, for example because of a JSON mistake or a non-UTF-8 encoding, defaults are used. If only some values cannot be used, such as a misspelled `mode`, defaults replace those values and the others stay in effect. Either way, the file stays as it is until you change a setting on the keyboard.
+- `conversion.history` is `learn` by default (remember and use), but a value that cannot be read counts as `off`, because you may have turned the history off. The same goes when `history` or `conversion` is there twice, and when `conversion` or the whole file cannot be read. A missing `history` still gives the default, and a misspelled name counts as missing. The message at startup says which of the three settings is in effect. The next setting you change on the keyboard saves the `off` as well. To use the history again, choose it in `変換の設定` or correct the file.
+- A save writes only the fields this version knows. If the file could not be read in full, has unknown fields, or has a newer `version`, a copy is saved next to it before the change replaces it. The copy is named `config.backup.json` (or `config.backup.1.json` and so on if the name is taken). If the copy cannot be saved, `config.json` is left alone and the change lasts only until you quit. Erasing saved data from the menu deletes the copies too.
 
 ## 4. Decisions taken in M2
 
@@ -85,7 +88,7 @@ Issue #7 asked four questions to settle during M2. The table also records two ch
 | SteamVR Input action sets vs controller-state polling | Controller-state polling (`IVRSystem::GetControllerState` and device poses) for M2. Two-tier action sets are left for a maintainer decision (Section 7). | Polling needs no action manifest or per-controller binding files, and it reads input without binding the movement sticks, so locomotion keeps working. |
 | Windows font folders | Both `%WINDIR%\Fonts` and the per-user folder `%LOCALAPPDATA%\Microsoft\Windows\Fonts`. `font_family` in the settings puts your preferred family first. | Fonts installed "for this user only" live in the per-user folder. |
 | Desktop preview | Development only: `trimasel --render-preview <folder>` writes PNG files. No window. | A window could take keyboard focus from the target app in Generic mode and would add a windowing dependency. |
-| Texture upload | `SetOverlayRaw` with the CPU buffer. | Keeps the renderer free of Direct3D and works on Linux SteamVR; the cost is checked in the real-headset test. |
+| Texture upload | OpenVR uploads the CPU buffer with `SetOverlayRaw`. Both the mock and OpenVR backends require nonzero dimensions and an RGBA buffer of exactly four bytes per pixel. They reject byte counts that overflow. | Keeps the renderer free of Direct3D and works on Linux SteamVR; the cost is checked in the real-headset test. |
 | `openvr_api` source | Loaded from your SteamVR installation (or `TRIMASEL_OPENVR_API`, or next to `trimasel.exe`); not bundled. | No OpenVR binary is redistributed; SteamVR updates the library. |
 
 ## 5. Build and test
@@ -96,14 +99,16 @@ cargo test --workspace
 
 | Tests | What they check |
 |---|---|
-| `trimasel-vr` (8) | Pose math, flat and curved intersection round trips, front-side-only hits, the mock backend. |
-| `trimasel-ui` unit (11) | Layout: permanent number row, no overlapping keys, every required key, all 32 ASCII symbols on the `記号` layer, hit priority, an open panel taking every hit below the top bar, UV mapping; disabled panel buttons; text wrapping; font folders; PNG checksums. |
-| `trimasel-ui` snapshots (4) | Scene snapshots of fourteen states (idle, hover by both hands, press-locked, multi-segment preedit with the candidate strip, expanded grid, symbol layer, caps lock, kept draft with direct input, warm-up with context, a word on the English side, private typing, the menu, a text panel, a notice) against `tests/snapshots/*.scene.txt`; bit-exact raster fingerprints without fonts (produced on x86_64; debug and release builds give the same values); key-state pixels; identical output when rendering twice with the system fonts, and legend ink. |
-| `trimasel-overlay` unit (32) | Laser state machine, One Euro Filter, placement modes and grip drag, settings load, clamp, and atomic save, the menu screens, and delivery through a `TextEmitter`. |
-| `trimasel-overlay` headless (20) | The full loop over `MockVrBackend` with a scripted engine: dual-hand typing and haptics, cancel on drift, repeat, placement cycling and saved settings, grip drag and recenter, close and reopen with the draft kept, outside clicks, dashboard and standby release, hover-lock, digit selection, the grid, Shift, Enter pass-through, render-on-change, quit, and warm-up. |
-| `trimasel-overlay` integration (18) | The loop over `MockVrBackend` with the real `ModelessEngine`, `SharedEngine`, and `ServerRuntime` (Section 8): word-by-word language choice and `英 / あ` with learning, delivery failures with send-again and drop, private typing, clearing learning, licenses, erasing saved data, and typing into an application's field over the local protocol. |
-| `trimasel-app` (11) | The Zenz model services with a fake downloader, the license sections, erasing saved data, and the preview images of every menu screen. |
-| `trimasel-openvr` (5) | Function-table positions, null entries, and the search order for `openvr_api`. |
+| `trimasel-vr` (22) | You can run `cargo test --locked -p trimasel-vr` without a headset. The tests cover direction normalization, poses including inverse transforms halfway through a half turn, and UV round trips on flat and curved surfaces, including edges at shallow curvature. Rays must miss from behind and when overlay dimensions are invalid. Mock backend tests check controller aim and confirm that destroyed handles stay invalid and rejected uploads leave the previous texture intact. |
+| `trimasel-ui` unit (14) | Layout: permanent number row, no overlapping keys, every required key, all 32 ASCII symbols on the `記号` layer, hit priority, an open panel taking every hit below the top bar, UV mapping; disabled panel buttons; wrapping indented text; font folders; PNG checksums; pixel coordinate bounds. |
+| `trimasel-ui` snapshots (11) | One test compares 14 scene snapshots (idle, hover by both hands, press-locked, multi-segment preedit with the candidate strip, expanded grid, symbol layer, caps lock, kept draft with direct input, warm-up with context, a word on the English side, private typing, the menu, a text panel, a notice) against `tests/snapshots/*.scene.txt`. The fontless raster test compares pixel fingerprints against reference values generated on x86_64. Debug and release builds give the same values. Other tests check key states, candidate text, caret position, word underlines, and repeatable rendering. With system fonts, the suite also checks that the space key label is visible. The laser test checks that opacity scales the gradient and edge alpha without changing RGB. |
+| `trimasel-overlay` unit (58) | Laser state machine, repeat deadlines beyond the clock range, One Euro Filter, placement modes and grip drag, settings load, clamp, atomic save, and the copy of a file with unreadable parts or unknown fields, the menu screens, and delivery through a `TextEmitter`. |
+| `trimasel-overlay` headless (39) | The full loop over `MockVrBackend` with a scripted engine: dual-hand typing and haptics, cancel on drift, repeat after a stalled frame, placement cycling and saved settings, the copy of an unreadable settings file, grip drag and recenter, close and reopen with the draft kept, outside clicks, dashboard and standby release, a partial trigger pull on resume, held triggers on reconnect, hover-lock, cancelled presses after reordering or opening the grid, candidate selection when an asynchronous delay exceeds the clock range, digit selection, the grid, Shift, Enter pass-through, render-on-change, quit, and warm-up. |
+| `trimasel-overlay` integration (30) | The loop over `MockVrBackend` with the real `ModelessEngine`, `SharedEngine`, and `ServerRuntime` (Section 8): word-by-word language choice and `英 / あ` with learning, the preview text and the conversion context after editing keys, delivery failures with send-again and drop, late acceptance after reopening a field, private typing, clearing learning, licenses, erasing saved data, and typing into an application's field over the local protocol. |
+| `trimasel-app` (18; 14 unit plus 1 ignored, 4 CLI) | The Zenz model services with a fake downloader, the license sections, erasing saved data, startup font checks, CLI option handling, and the preview images of every menu screen. |
+| `trimasel-openvr` (15 on Windows, 16 on Linux) | Function-table positions, null entries, the search order for `openvr_api`, tracking matrix conversion, and failed controller reads. |
+
+To run just the UI snapshot tests, use `cargo test --locked -p trimasel-ui --test snapshots`.
 
 Useful variables:
 
@@ -248,7 +253,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 ## 2. 1フレームの流れ
 
 1. `VrBackend::poll` が、ヘッドセットの姿勢、両手のコントローラー（照準の姿勢、トリガーの引き量、グリップ）、ダッシュボードの表示状態、ヘッドセットの活動状態、終了要求を返します。
-2. SteamVR ダッシュボードの表示中やヘッドセットのスタンバイ中は、押下中のキーを発火させずに取り消し、トリガーを一度離すまで入力を受け付けません。
+2. SteamVR ダッシュボードの表示中やヘッドセットのスタンバイ中は、押下中のキーを発火させずに取り消し、トリガーを一度離すまで入力を受け付けません。OpenVR がボタン状態を取得できない場合、そのフレームでは該当する手のコントローラーを未接続として扱います。キーボードの表示中にコントローラーの接続が切れると、その手のキー押下やグリップによる移動だけを取り消します。再接続後は次のキーを押す前にトリガーを、再び移動する前にグリップを一度離してください。移動中の手の追跡が途切れると、ドラッグを取り消します。再び移動するには、グリップを一度離し、移動バーを指して握り直してください。
 3. 配置モードがキーボードの姿勢を決めます（3.4節）。
 4. 手ごとに、コントローラーの `-Z` 軸方向（`ray_pitch_deg` で傾けられます）のレイとキーボードの交点を求めます（OpenVR では `ComputeOverlayIntersection`）。交点のテクスチャ座標をキャンバス上の点に直し、One Euro Filter で平滑化してから当たり判定にかけます。レーザーの状態機械が、ホバーの変化、トリガーの引き、離しをイベントに変えます。
 5. 発火したキーは `KeyboardController` へ渡り、`ConversionEngine` 境界越しに `KeyStroke` か `EngineAction` として送られます。確定した文字と、エンジンが使わなかったキーは `OutputSink` へ渡ります。2026-12-09 以降、`trimasel.exe` は汎用モード用に、M4 の `TextEmitter` へ送る `EmitterSink` をコントローラーに渡します。ASTAROT モードではキーを M5 のサーバーへ送り、`OutputSink` は使いません（8節）。
@@ -259,28 +264,28 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 
 ### 3.1 レーザー入力（設計書 3.3節）
 
-- トリガーを 0.70 以上引くと押下、0.40 未満に戻すと解除です（ヒステリシス）。
-- 押下するとホバー中の要素に固定し、離すと発火します。トリガーを引いている間は、要素の幅または高さの 40 % まで外へずれても固定が続きます。それ以上ずれるか、キーボードから外れると押下を取り消し、隣のキーは発火しません。
+- 既定ではトリガーを 0.70 以上引くとキーを押し、0.40 以下に戻すと離します。軸の値が非有限でデジタルボタンの押下も確認できない場合、OpenVR では入力せずに押下を取り消します。
+- 押下するとホバー中の要素に固定し、離すと発火します。トリガーを引いている間は、要素の幅または高さの 40 % まで外へずれても固定が続きます。それ以上ずれるか、キーボードから外れると押下を取り消し、隣のキーは発火しません。押している要素が消えたり操作できなくなったりすると、レーザーを動かさなくても押下を取り消します。トリガーをいったん離してから押し直してください。
 - ホバーは要素の周囲 12 px まで維持するので、境界で強調表示がちらつきません。
 - `Backspace`、`←`、`→` は 400 ms 後から 70 ms ごとにリピートします（1フレームに最大2回。フレームが詰まっても一気に削除しません）。短い押下は離したときに1回だけ発火します。文字キーはリピートしません。
-- 触覚振動はホバー時 300 µs、押下時 1500 µs です。OpenVR の従来方式の振動は強さを指定できないため、強さの設定は対応するバックエンド向けに残しています。
-- キーボード以外を指してトリガーを引いても、`dismiss_on_outside_click` を有効にしない限り何も起きません（既定は無効）。
+- 振動の既定値はキーを指したときが 300 µs、押したときが 1500 µs です。`haptics.hover_amplitude` または `haptics.press_amplitude` を 0 にすると、該当する振動をオフにできます。OpenVR では正の値を指定しても振動時間だけが反映されます。
+- `dismiss_on_outside_click`（既定は無効）を有効にすると、キーボードの外を指してトリガーを引くだけで閉じられます。追跡が途切れた状態で引いても閉じません。追跡が戻ってからトリガーを引き直してください。
 
 ### 3.2 キーボードと変換中文字列（設計書 3.4節、3.5節）
 
 - 配列: 常設の数字行（`1`〜`0`、`-`、`BackSpace`）、`q`〜`p` と `[` `]`、`a`〜`l` と `確定 / Enter`、`Shift` と `z`〜`m` `,` `.` `?` `!`、そして `記号`、`英 / あ`、`Space / 変換`、`←`、`→`、`取消`。`記号` レイヤーは文字の行を ASCII 記号32種に置き換え、数字行は残します（D5）。記号は ASCII のキーとして送り、日本語での形はエンジンが決めます（例: Mozc では `[` が `「` になります）。
 - `Shift` は1回だけ有効です。450 ms 以内に2回押すと、次に押すまで固定されます。
-- 文節に焦点がある変換で候補が出ている間は、数字キー `1`〜`7` が候補バーの同じ番号の候補を選びます（キーに点で印が付きます）。それ以外では数字を入力します。
+- 文節に焦点がある変換で候補が出ていて、文字レイヤーで `Shift` がオフの間は、数字キー `1`〜`7` が候補バーの同じ番号の候補を選びます（キーに点で印が付きます）。`Shift` がオンのときや `記号` レイヤーでは、最上段のキーは表示どおりの文字を入力します。それ以外でも数字を入力します。
 - 候補バーにはエンジンの現在のページから最大7件を表示します。`▼ 他の候補` でキーの上に 3 x 5 のグリッドを開き、そのページの最大15件を表示します。
-- ホバーロック: レーザーが候補バー、グリッド、`他の候補` を指している間に、操作なしで候補が変わった場合（Zenz の再評価など）、画面上の候補を最大 1.5 秒、またはレーザーが離れるまで動かしません。固定中の候補を押すと、新しい候補一覧から同じ文字列の候補を選びます。見つからない場合は一覧を更新するだけです。
+- ホバーロック: レーザーが候補バー、グリッド、`他の候補` を指している間に、操作なしで候補が変わった場合（Zenz の再評価など）、画面上の候補を最大 1.5 秒、またはレーザーが離れるまで動かしません。表示が固定されている間にトリガーを離すと、新しい候補一覧から同じ文字列の候補を選びます。見つからない場合は一覧を更新するだけです。候補欄や一覧で候補を押している間に、その位置の文字が変わると操作は取り消されます。最新の表示を確認して、入力したい候補を押し直してください。
 - `英 / あ` は変換中に `TransliterateHalfAscii` を送ります。学習付きの双方向の切り替えは M3 の判定層の担当です。2026-12-09 以降、キーボードの後ろにあるエンジンは M3 の `ModelessEngine` で、この操作を受けると語を英語と日本語の間で切り替え、選択を学習します（8節）。
 - `取消` は `Revert` を送り、下書きを捨てます。
-- 確定した文字は、変換中文字列の前に薄く表示します（最大24文字）。変換中文字列がない状態で `Enter` を送ると消えます。
+- プレビューでは変換中文字列の前に直近の最大24文字を薄く表示します。汎用モードでは、入力先に直接送った空白や文字も含みます。汎用モードで変換中文字列がないときは、`Backspace` を送ると末尾の1文字が消え、`Enter` か矢印キーを送ると全部消えます。
 
 ### 3.3 開く・閉じる（D6）
 
 - `閉じる ×` はキーボードを隠し、変換中文字列をエンジン内に残します。確定も取り消しもしません。
-- 閉じている間は、基準のコントローラー（既定は左手）に小さな `あ` ボタンが付きます。もう片方のレーザーで指してトリガーを引くとキーボードが再び開きます。そのときに引いたままのトリガーでキーが押されることはありません。
+- 閉じている間は、基準のコントローラー（既定は左手）に小さな `あ` ボタンが付きます。SteamVR ダッシュボードを閉じた後やヘッドセットのスタンバイから復帰した後は、トリガーを一度離してください。もう片方のレーザーでボタンを指してトリガーを引くとキーボードが再び開きます。そのときに引いたままのトリガーでキーが押されることはありません。
 - 空間固定モードでは、開くたびに正面に現れます。保持した下書きがあるときは `下書きを保持中` の表示が出ます。
 
 ### 3.4 配置（設計書 3.2節、3.8節）
@@ -291,7 +296,7 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 | 視線（`視線`） | 頭の向きと位置に滑らかに追従します（時定数 0.25 秒）。頭の上下の傾きと左右の傾きは無視します。 | 上と同じ |
 | 手元（`手元`） | 基準のコントローラーの上に、こちらへ傾けて付きます。 | 幅 0.36 m、平面 |
 
-`配置` ボタンでモードを順に切り替え、選んだモードを保存します。移動バーを指してグリップを握ると、コントローラーと一緒にキーボードを移動・回転できます。視線モードと手元モードでは新しい位置関係を保ちます。`正面に戻す` はキーボードを正面の既定位置へ戻します。
+`配置` ボタンでモードを順に切り替え、選んだモードを保存します。移動バーを指してグリップを握ると、コントローラーと一緒にキーボードを移動・回転できます。視線モードと手元モードでは新しい位置関係を保ちます。ダッシュボードを開いたときやスタンバイに入ったときは移動を中断します。復帰後に移動を再開するには、グリップをいったん離して握り直してください。`正面に戻す` はキーボードを正面の既定位置へ戻します。
 
 ### 3.5 変換の起動待ち（設計書 3.7節）
 
@@ -299,12 +304,15 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 
 ### 3.6 設定ファイル
 
-TRIMASEL のデータフォルダーの `config.json`（Windows では `%LOCALAPPDATA%\trimasel\config.json`）です。項目: `placement`（`mode`、`distance_m`、`below_eye_deg`、`width_m`、`curvature`、`follow_time_s`、`anchor_hand`、`anchored_width_m`）、`laser`（しきい値、`cancel_margin`、`hover_margin_px`、平滑化の係数、`ray_pitch_deg`、`dismiss_on_outside_click`）、`key_repeat`、`haptics`、`language`（`japanese` または `english`）、`font_family`、`conversion`（`live_conversion`、`zenz`、`feedback_learning`、`delay_ms`、`history`）。
+TRIMASEL のデータフォルダーの `config.json`（Windows では `%LOCALAPPDATA%\trimasel\config.json`）です。項目: `version`（ファイル形式の番号で、いまは1）、`placement`（`mode`、`distance_m`、`below_eye_deg`、`width_m`、`curvature`、`follow_time_s`、`anchor_hand`、`anchored_width_m`）、`laser`（しきい値、`cancel_margin`、`hover_margin_px`、平滑化の係数、`ray_pitch_deg`、`dismiss_on_outside_click`）、`key_repeat`、`haptics`、`language`（`japanese` または `english`）、`font_family`、`conversion`（`live_conversion`、`zenz`、`feedback_learning`、`delay_ms`、`history`）。
 
-- 欠けている項目は既定値になり、未知の項目は無視します。古いファイルも新しいファイルも読めます。
-- 値は使える範囲に丸めます。手で編集したファイルでも、キーボードが手の届かない位置に行くことはありません。
-- 書き込みは同じフォルダーの一時ファイルに書いてディスクへ確実に保存し、`config.json` へ名前を変えて置き換えます。
-- JSON として読めないファイルは起動時に上書きしません。キーボード上で設定を変えるまで既定値を使います。
+- UTF-8 のファイルは先頭のバイト順マーク（BOM）の有無にかかわらず読み込めます。保存時は BOM を付けません。
+- 古い版のファイルも新しい版のファイルも読めます。欠けている項目は既定値になります。名前の綴り間違いや新しい版で増えた設定のように、お使いの版が知らない項目は無視し、起動時のメッセージに名前を出します。
+- 読み込み時と保存前に設定値を使える範囲に補正します。手で編集したファイルでも、キーボードが手の届かない位置に行くことはありません。
+- 保存のたびに同じフォルダーに一時ファイルを作ります。同名のファイルがあれば別の名前を試します。ディスクに書き込んでから、名前を変えて `config.json` を置き換えます。
+- JSON の書き間違いや UTF-8 以外の文字コードなどで読めないファイルがあるときは、既定値を使います。`mode` の綴り間違いのように一部の値だけが使えないときは、その値だけを既定値にし、ほかの値はそのまま使います。どちらの場合も、キーボード上で設定を変えるまでファイルはそのまま残ります。
+- `conversion.history` の既定値は `learn`（覚えて使う）ですが、値が読めないときは `off` とみなします。履歴を使わない設定にしていたかもしれないためです。`history` か `conversion` が2つあるときと、`conversion` かファイル全体が読めないときも同じです。`history` がないだけなら既定値になります。名前の綴りを間違えたときも、ないものとして扱います。3つの設定のどれで動いているかは起動時のメッセージに出ます。次にキーボード上で設定を変えると、`off` も一緒に保存されます。もう一度履歴を使うには、`変換の設定` で選び直すかファイルを直します。
+- 保存で書き込むのは、お使いの版が知っている項目だけです。読めない部分や知らない項目があるファイルと、`version` が新しいファイルは、置き換える前に同じフォルダーへ `config.backup.json` という名前でコピーを残します。同名のファイルがあれば `config.backup.1.json` のように番号を付けます。コピーを保存できないときは `config.json` を書き換えず、変更は終了するまでの間だけ有効です。メニューから保存データを消すと、コピーも消えます。
 
 ## 4. M2 で決めたこと
 
@@ -316,7 +324,7 @@ Issue #7 で M2 中に確認するとされた4項目と、実装に必要だっ
 | SteamVR Input のアクションセットかコントローラー状態の取得か | M2 はコントローラー状態の取得（`IVRSystem::GetControllerState` とデバイス姿勢）。2段階のアクションセットは保守担当者の判断待ちです（7節）。 | アクションマニフェストやコントローラーごとの割り当てファイルが要りません。移動用スティックを割り当てずに入力を読めるので、VR 内の移動も妨げません。 |
 | Windows のフォントの探索先 | `%WINDIR%\Fonts` と利用者別の `%LOCALAPPDATA%\Microsoft\Windows\Fonts` の両方。設定の `font_family` で好みのフォントを最優先にできます。 | 「このユーザーのみ」にインストールしたフォントは利用者別のフォルダーに入ります。 |
 | デスクトッププレビュー | 開発用のみ。`trimasel --render-preview <フォルダー>` で PNG を書き出します。ウィンドウは作りません。 | ウィンドウがあると汎用モードで入力先アプリのキーボードフォーカスを奪うおそれがあり、ウィンドウ用の依存も増えます。 |
-| テクスチャの送り方 | CPU のバッファを `SetOverlayRaw` で送ります。 | 描画側に Direct3D を持ち込まずに済み、Linux の SteamVR でも動きます。負荷は実機確認で調べます。 |
+| テクスチャの送り方 | OpenVR は CPU のバッファを `SetOverlayRaw` で送ります。模擬環境と OpenVR の両方で幅と高さが正で、RGBA バッファが1画素あたり正確に4バイトあることを確認し、バイト数が桁あふれする場合は拒否します。 | 描画側に Direct3D を持ち込まずに済み、Linux の SteamVR でも動きます。負荷は実機確認で調べます。 |
 | `openvr_api` の入手元 | お使いの SteamVR から読み込みます（`TRIMASEL_OPENVR_API` か `trimasel.exe` と同じフォルダーにあればそれを使います）。同梱しません。 | OpenVR のバイナリを再配布せずに済み、ライブラリは SteamVR の更新で新しくなります。 |
 
 ## 5. ビルドと試験
@@ -327,14 +335,16 @@ cargo test --workspace
 
 | 試験 | 確かめること |
 |---|---|
-| `trimasel-vr`（8件） | 姿勢の計算、平面と湾曲面の交差判定の往復、表側だけの当たり、モックバックエンド。 |
-| `trimasel-ui` 単体（11件） | 配列（常設の数字行、キーの重なりなし、必須キーの存在、`記号` レイヤーに ASCII 記号32種、当たり判定の優先順位、開いたパネルが上部バーより下の当たりをすべて受けること、UV 変換）、押せないパネルのボタン、文章の折り返し、フォントの探索先、PNG のチェックサム。 |
-| `trimasel-ui` スナップショット（4件） | 14状態（待機、両手のホバー、押下ロック、複数文節の変換中文字列と候補バー、展開グリッド、記号レイヤー、Shift 固定、直接入力中の保持した下書き、文脈付きの起動待ち、英語側の語、プライベート入力、メニュー、文章のパネル、通知）の表示リストを `tests/snapshots/*.scene.txt` と比較。フォントなしのラスタの指紋がビット単位で一致すること（x86_64 で作成。debug と release のビルドで同じ値になります）。キーの状態が画素に出ること。お使いの PC のフォントで2回描いても同じ結果になり、凡例の文字が描かれること。 |
-| `trimasel-overlay` 単体（32件） | レーザーの状態機械、One Euro Filter、配置モードとグリップ移動、設定の読み込み・丸め・原子的な保存、メニューの各画面、`TextEmitter` への送出。 |
-| `trimasel-overlay` ヘッドレス（20件） | `MockVrBackend` と台本どおりに動くエンジンで、全体の流れを確かめます。両手の入力と触覚振動、ずれによる取り消し、リピート、配置モードの切り替えと設定の保存、グリップ移動と正面復帰、下書きを残した閉じる・再表示、領域外の押下、ダッシュボードとスタンバイでの解除、ホバーロック、数字キーでの候補選択、グリッド、Shift、Enter の素通し、変化時だけの再描画、終了、起動待ち。 |
-| `trimasel-overlay` 結合（18件） | `MockVrBackend` の上で、実際の `ModelessEngine`、`SharedEngine`、`ServerRuntime` を使って全体の流れを確かめます（8節）。語ごとの言語の判定と学習付きの `英 / あ`、送出の失敗と送り直し・破棄、プライベート入力、学習の消去、ライセンス、保存データの削除、ローカルプロトコル経由でのアプリの入力欄への入力。 |
-| `trimasel-app`（11件） | 模擬のダウンローダーを使った Zenz モデルの機能、ライセンスの項目、保存データの削除、メニューの全画面のプレビュー画像。 |
-| `trimasel-openvr`（5件） | 関数テーブルの位置、空の項目、`openvr_api` の探索順。 |
+| `trimasel-vr`（22件） | `cargo test --locked -p trimasel-vr` はヘッドセットなしで実行できます。方向ベクトルの正規化、姿勢の計算（180度回転の中間点での逆変換を含む）、平面と湾曲面での UV 座標の往復を検証します。曲率が小さい場合の端も対象です。裏側からのレーザーや寸法が不正なオーバーレイでは、交点が返らないことを確認します。モックバックエンドではコントローラーの照準、破棄したハンドルが無効なままであること、アップロードを拒否しても前のテクスチャが残ることを検証します。 |
+| `trimasel-ui` 単体（14件） | 配列（常設の数字行、キーの重なりなし、必須キーの存在、`記号` レイヤーに ASCII 記号32種、当たり判定の優先順位、開いたパネルが上部バーより下の当たりをすべて受けること、UV 変換）、押せないパネルのボタン、字下げした文章の折り返し、フォントの探索先、PNG のチェックサム、画素座標の範囲チェック。 |
+| `trimasel-ui` スナップショット（11件） | 1件のテストで14状態（待機、両手のホバー、押下ロック、複数文節の変換中文字列と候補バー、展開グリッド、記号レイヤー、Shift 固定、直接入力中の保持した下書き、文脈付きの起動待ち、英語側の語、プライベート入力、メニュー、文章のパネル、通知）の表示リストを `tests/snapshots/*.scene.txt` と比較します。フォントなしの描画結果の指紋を x86_64 で作成した基準値と照合します。debug と release のビルドで同じ値になります。キーの状態、候補の文字、カーソル位置、語の下線も確認します。繰り返し描画した結果が一致することを確認します。システムフォントがある場合は、スペースキーの文字が描かれることも確認します。レーザーのテストでは、不透明度に応じてグラデーションと両端のアルファ値が変わり、RGB 値が変わらないことを確認します。 |
+| `trimasel-overlay` 単体（58件） | レーザーの状態機械、時計で表せる範囲を超えるリピート時刻、One Euro Filter、配置モードとグリップ移動、設定の読み込み・丸め・原子的な保存、読めない部分や知らない項目がある設定ファイルのコピー、メニューの各画面、`TextEmitter` への送出。 |
+| `trimasel-overlay` ヘッドレス（39件） | `MockVrBackend` と台本どおりに動くエンジンで、全体の流れを確かめます。両手の入力と触覚振動、ずれによる取り消し、フレーム停止後のリピート、配置モードの切り替えと設定の保存、読めない設定ファイルのコピー、グリップ移動と正面復帰、下書きを残した閉じる・再表示、領域外の押下、ダッシュボードとスタンバイでの解除、復帰時のトリガーの半押し、トリガーを引いたままの再接続、ホバーロック、並べ替えや一覧への切り替えに伴う押下の取り消し、非同期更新の時刻が時計の範囲を超えた場合の候補選択、数字キーでの候補選択、グリッド、Shift、Enter の素通し、変化時だけの再描画、終了、起動待ち。 |
+| `trimasel-overlay` 結合（30件） | `MockVrBackend` の上で、実際の `ModelessEngine`、`SharedEngine`、`ServerRuntime` を使って全体の流れを確かめます（8節）。語ごとの言語の判定と学習付きの `英 / あ`、編集キーを送った後のプレビューの文字と変換の文脈、送出の失敗と送り直し・破棄、入力欄の再表示後に届く承認、プライベート入力、学習の消去、ライセンス、保存データの削除、ローカルプロトコル経由でのアプリの入力欄への入力。 |
+| `trimasel-app`（18件：単体14件＋無視1件、CLI 4件） | 模擬のダウンローダーを使った Zenz モデルの機能、ライセンスの項目、保存データの削除、起動時のフォント確認、CLI オプションの処理、メニュー全画面のプレビュー画像。 |
+| `trimasel-openvr`（Windows で15件、Linux で16件） | 関数テーブルの位置、空の項目、`openvr_api` の探索順、追跡行列の変換、コントローラー状態の取得失敗。 |
+
+UI のスナップショットテストだけを実行するには、`cargo test --locked -p trimasel-ui --test snapshots` を使います。
 
 便利な環境変数:
 

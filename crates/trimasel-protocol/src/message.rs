@@ -138,7 +138,8 @@ pub struct AnchorPose {
 }
 
 impl AnchorPose {
-    /// `true` when every number is finite and the quaternion is not zero.
+    /// `true` when all components are finite and the quaternion's squared
+    /// norm exceeds `1e-12`. Clients should send a unit quaternion.
     pub fn is_valid(&self) -> bool {
         let finite = self
             .position
@@ -153,7 +154,7 @@ impl AnchorPose {
 /// `open_keyboard`: show the keyboard for one text field.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OpenKeyboard {
-    /// Chosen by the client; names this keyboard session in later messages.
+    /// Choose a fresh ID for every successful open on this connection.
     pub session_id: String,
     /// Optional correlation id echoed in `keyboard_opened` or `error`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -7,8 +7,8 @@
 //!   PCs without network access.
 //!
 //! A file becomes active only after its size and SHA-256 match the pinned
-//! values. Downloads are written to `<name>.part` first; a mismatch, an
-//! error, or a cancel deletes that file. Every installed model gets its
+//! values. Downloads create `<name>.part` exclusively and try to remove
+//! it on failure or cancellation. Every installed model gets its
 //! attribution file next to it (design Section 6.2, place 3).
 
 use std::fmt;
@@ -88,8 +88,8 @@ pub struct Progress {
     pub total: u64,
 }
 
-/// Why a download or install did not complete. In every case the partly
-/// written file has been deleted.
+/// Why a download or install did not complete. The store tries to remove
+/// any partial file it created for this attempt.
 #[derive(Debug)]
 pub enum InstallError {
     /// You cancelled.
@@ -134,9 +134,9 @@ pub struct ModelStore {
     folder: PathBuf,
 }
 
-/// Partly written model file; deleted on drop unless committed.
 struct PartFile {
     path: PathBuf,
+    committed: bool,
     writer: Option<BufWriter<File>>,
     hasher: Sha256,
     written: u64,
@@ -145,9 +145,10 @@ struct PartFile {
 
 impl PartFile {
     fn create(path: PathBuf, limit: u64) -> io::Result<Self> {
-        let file = File::create(&path)?;
+        let file = File::create_new(&path)?;
         Ok(Self {
             path,
+            committed: false,
             writer: Some(BufWriter::with_capacity(CHUNK, file)),
             hasher: Sha256::new(),
             written: 0,
@@ -198,12 +199,16 @@ impl PartFile {
         file.sync_all()?;
         drop(file);
         fs::rename(&self.path, dest)?;
+        self.committed = true;
         Ok(())
     }
 }
 
 impl Drop for PartFile {
     fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
         // Close before deleting (Windows cannot delete an open file).
         drop(self.writer.take());
         let _ = fs::remove_file(&self.path);
@@ -278,6 +283,18 @@ fn verify_file(spec: &ModelSpec, path: &Path) -> io::Result<Result<(), Mismatch>
     Ok(Ok(()))
 }
 
+fn model_file_exists(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(true),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the destination is not a regular file",
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn same_folder(a: &Path, b: &Path) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
@@ -310,9 +327,29 @@ impl ModelStore {
         self.folder.join(format!("{}.part", spec.local_file_name))
     }
 
+    fn attribution_temp_path(&self, spec: &ModelSpec) -> PathBuf {
+        self.folder
+            .join(format!("{}.tmp", spec.attribution_file_name))
+    }
+
     /// The consent dialog for downloading `spec` into this folder.
     pub fn consent_request<'a>(&self, spec: &'a ModelSpec) -> ConsentRequest<'a> {
         ConsentRequest::new(spec, &self.folder)
+    }
+
+    fn preflight_attribution(&self, spec: &ModelSpec) -> io::Result<()> {
+        let path = self.attribution_path(spec);
+        let exists = model_file_exists(&path)?;
+        let Err(error) = model_file_exists(&self.attribution_temp_path(spec)) else {
+            return Ok(());
+        };
+        if exists
+            && fs::read_to_string(&path)
+                .is_ok_and(|current| current == spec.attribution_file_text())
+        {
+            return Ok(());
+        }
+        Err(error)
     }
 
     fn write_attribution(&self, spec: &ModelSpec) -> io::Result<PathBuf> {
@@ -321,11 +358,15 @@ impl ModelStore {
         if fs::read_to_string(&path).is_ok_and(|current| current == text) {
             return Ok(path);
         }
-        let tmp = self
-            .folder
-            .join(format!("{}.tmp", spec.attribution_file_name));
-        fs::write(&tmp, text)?;
-        if let Err(e) = fs::rename(&tmp, &path) {
+        let tmp = self.attribution_temp_path(spec);
+        match fs::remove_file(&tmp) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut file = File::create_new(&tmp)?;
+        let written = file.write_all(text.as_bytes());
+        drop(file);
+        if let Err(e) = written.and_then(|()| fs::rename(&tmp, &path)) {
             let _ = fs::remove_file(&tmp);
             return Err(e);
         }
@@ -352,16 +393,17 @@ impl ModelStore {
             _ => {}
         }
         let path = self.model_path(spec);
-        if path.is_file() {
+        if model_file_exists(&path)? {
             return Ok(match verify_file(spec, &path)? {
                 Ok(()) => ModelState::Ready(self.ready(spec)?),
                 Err(mismatch) => ModelState::Invalid { path, mismatch },
             });
         }
         let placed = self.folder.join(spec.upstream_file_name);
-        if placed.is_file() {
+        if model_file_exists(&placed)? {
             return Ok(match verify_file(spec, &placed)? {
                 Ok(()) => {
+                    self.preflight_attribution(spec)?;
                     fs::rename(&placed, &path)?;
                     ModelState::Ready(self.ready(spec)?)
                 }
@@ -384,8 +426,18 @@ impl ModelStore {
         downloader: &dyn Downloader,
         on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<VerifiedModel, InstallError> {
+        if consent.folder() != self.folder() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "download consent covers a different model folder",
+            )
+            .into());
+        }
         let spec = consent.spec();
         fs::create_dir_all(&self.folder)?;
+        let dest = self.model_path(spec);
+        model_file_exists(&dest)?;
+        self.preflight_attribution(spec)?;
         let mut receiver = Receiver {
             part: PartFile::create(self.partial_path(spec), spec.size)?,
             expected: spec.size,
@@ -401,7 +453,7 @@ impl ModelStore {
             return Err(e);
         }
         result.map_err(InstallError::Download)?;
-        receiver.part.commit(spec, &self.model_path(spec))?;
+        receiver.part.commit(spec, &dest)?;
         Ok(self.ready(spec)?)
     }
 
@@ -414,10 +466,17 @@ impl ModelStore {
         source: &Path,
     ) -> Result<VerifiedModel, InstallError> {
         let dest = self.model_path(spec);
+        self.preflight_attribution(spec)?;
         fs::create_dir_all(&self.folder)?;
-        let in_folder = source
-            .parent()
-            .is_some_and(|parent| same_folder(parent, &self.folder));
+        model_file_exists(&dest)?;
+        let in_folder = source.parent().is_some_and(|parent| {
+            let parent = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            same_folder(parent, &self.folder)
+        });
         if in_folder {
             verify_file(spec, source)?.map_err(InstallError::Mismatch)?;
             if !same_folder(source, &dest) {
@@ -439,19 +498,19 @@ impl ModelStore {
         Ok(self.ready(spec)?)
     }
 
-    /// Deletes the model, its attribution file, and any partial download.
+    /// Deletes the model, its attribution file, and their temporary files.
     /// Stop the conversion server first.
     pub fn remove(&self, spec: &ModelSpec) -> io::Result<()> {
-        for path in [
-            self.model_path(spec),
-            self.attribution_path(spec),
-            self.partial_path(spec),
-        ] {
-            match fs::remove_file(&path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
+        fn remove_if_present(path: PathBuf) -> io::Result<()> {
+            match fs::remove_file(path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
             }
         }
-        Ok(())
+
+        remove_if_present(self.model_path(spec))?;
+        remove_if_present(self.attribution_path(spec))
+            .and(remove_if_present(self.attribution_temp_path(spec)))
+            .and(remove_if_present(self.partial_path(spec)))
     }
 }

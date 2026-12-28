@@ -1,0 +1,88 @@
+name: Rust
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+# A pull request keeps only its newest run. A branch keeps the run in progress and the newest
+# one waiting, so merges cannot queue a run for every commit they land.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # include_str! preserves CRLF while Rust multiline literals use LF.
+      - name: Preserve repository line endings for attribution tests
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: 2026.11.14
+          install_args: rust
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Check conversion bundle assembly with stand-in files
+        shell: pwsh
+        run: ./scripts/test-assemble-mozc-bundle.ps1 -WorkDir $env:RUNNER_TEMP
+      - name: Check portable ZIP assembly with stand-in files
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $marker = Join-Path $work 'trimasel.exe'
+          Set-Content -LiteralPath $marker -Value 'keep' -NoNewline
+          $package = ./scripts/test-assemble-beta-package.ps1 -WorkDir $work -PassThru
+          if ($package -isnot [string] -or !(Test-Path -LiteralPath $package -PathType Container)) {
+            throw 'Expected one extracted test package.'
+          }
+          if ((Get-Content -LiteralPath $marker -Raw) -cne 'keep') {
+            throw 'The assembly tests changed a pre-existing file.'
+          }
+          $env:TRIMASEL_TEST_PACKAGE = $package
+          $result = cargo test --locked -p trimasel-app --bin trimasel -- --ignored --exact services::tests::packaged_consent_without_model
+          $result
+          if ($LASTEXITCODE -ne 0 -or !($result -match '^test result: ok[.] 1 passed;')) {
+            throw 'Expected one passing model-free package test.'
+          }
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: Check ASCII fallback with an unavailable model
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:TRIMASEL_TEST_GGUF = Join-Path $env:RUNNER_TEMP 'absent-model.gguf'
+          $result = cargo test --locked -p trimasel-mozc --test lifecycle -- --exact startup_failure_degrades_to_ascii
+          $result
+          if ($LASTEXITCODE -ne 0 -or !($result -match '^test result: ok[.] 1 passed;')) {
+            throw 'Expected one passing ASCII fallback test.'
+          }
+      - run: cargo fmt --manifest-path tools/protogen/Cargo.toml --all --check
+      - run: cargo clippy --manifest-path tools/protogen/Cargo.toml --locked --all-targets -- -D warnings
+
+  cargo-deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: 2026.11.14
+          install_args: rust cargo-deny
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+      - run: cargo deny --locked check
+      - run: cargo deny --locked --manifest-path tools/protogen/Cargo.toml check

@@ -55,7 +55,8 @@ Set-StrictMode -Version Latest
 $required = @('mozc_server.exe', 'mozc_zenz_scorer.exe', 'trimasel_mozc_launcher.exe', 'llama-server.exe')
 
 
-if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') {
+# The ASCII checksum line must name the ZIP exactly, without a line break.
+if ($Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.]*)?\z') {
     throw "Version '$Version' is not of the form 1.2.3 or 1.2.3-beta.1."
 }
 
@@ -63,8 +64,18 @@ if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') {
 $license = Join-Path $RepoRoot 'LICENSE'
 $notice = Join-Path $RepoRoot 'NOTICE.md'
 $guide = Join-Path $RepoRoot 'docs/user-guide.md'
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
 foreach ($f in $license, $notice, $guide) {
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing $f." }
+    $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $f).Path)
+    try {
+        $text = $utf8.GetString($bytes)
+    } catch [Text.DecoderFallbackException] {
+        throw "Invalid UTF-8 in $f."
+    }
+    if ([string]::IsNullOrWhiteSpace($text.TrimStart([char]0xFEFF))) {
+        throw "Empty document: $f."
+    }
 }
 # Same rule as trimasel_models::pending_notice_lines.
 $pending = @(Get-Content -LiteralPath $notice -Encoding utf8 |
@@ -81,6 +92,8 @@ if (-not (Test-Path -LiteralPath $ConversionBundle -PathType Container)) {
 }
 $bundleRoot = (Resolve-Path -LiteralPath $ConversionBundle).Path
 $entries = @(Get-ChildItem -LiteralPath $bundleRoot -Recurse -Force)
+# PowerShell's -contains can ignore characters such as soft hyphens in file names.
+$allowedNames = [Collections.Generic.HashSet[string]]::new([string[]]$required, [StringComparer]::OrdinalIgnoreCase)
 $problems = @()
 foreach ($e in $entries) {
     $rel = $e.FullName.Substring($bundleRoot.Length).TrimStart('\', '/')
@@ -94,7 +107,7 @@ foreach ($e in $entries) {
         $problems += "${rel}: model files are never bundled (D2)."
     } elseif ($e.Name -like 'Qt*.dll') {
         $problems += "${rel}: Qt (LGPL-3.0) is excluded from TRIMASEL's package."
-    } elseif ($rel -ne $e.Name -or $required -notcontains $e.Name) {
+    } elseif (!$rel.Equals($e.Name, [StringComparison]::Ordinal) -or !$allowedNames.Contains($e.Name)) {
         $problems += "${rel}: not part of the conversion bundle."
     }
 }
@@ -113,8 +126,11 @@ function Assert-PortableExecutable([string]$Path) {
     try {
         $pe = [Reflection.PortableExecutable.PEReader]::new($stream)
         $header = $pe.PEHeaders.PEHeader
-        if (!$header -or $pe.PEHeaders.CoffHeader.Machine -ne 'Amd64') {
-            throw 'Expected an x64 image.'
+        $coff = $pe.PEHeaders.CoffHeader
+        if (!$header -or $coff.Machine -ne 'Amd64' -or $header.Magic -ne 'PE32Plus' -or
+            !$coff.Characteristics.HasFlag([Reflection.PortableExecutable.Characteristics]::ExecutableImage) -or
+            $coff.Characteristics.HasFlag([Reflection.PortableExecutable.Characteristics]::Dll)) {
+            throw 'Expected an x64 executable (PE32+, not a DLL).'
         }
         # Normal imports use 20-byte descriptors, delay imports use 32.
         foreach ($delay in $false, $true) {
@@ -170,6 +186,8 @@ if (!$noticeBytes.Length -or !$image.Contains($framed) -or
 $english = [Text.Encoding]::UTF8.GetString($noticeBytes).Split("# 日本語", 2, [StringSplitOptions]::None)[0]
 foreach ($entry in @(
     'Copyright 2010-2018, Google Inc.', 'Includes code from Mozkey',
+    'Copyright 2026 Mozkey contributors.', 'seoto.BSD-LICENSE',
+    'Copyright (c) 2022 tawara', 'Copyright (c) 2026 nagamine-git', 'Copyright (c) 2026 koyasi777',
     'Nara Institute of Science', 'NO WARRANTY', 'Public Domain Dataです。',
     '#### Abseil', 'Version 2.0, January 2004', 'END OF TERMS AND CONDITIONS',
     '#### Protocol Buffers', 'Copyright 2008 Google Inc.', '#### utf8_range',
@@ -235,7 +253,10 @@ if (-not $releasable) {
     Set-Content -LiteralPath (Join-Path $pkg 'MANIFEST.txt') -Encoding utf8NoBOM -NoNewline
 
 if (-not $NoZip) {
-    Compress-Archive -LiteralPath $pkg -DestinationPath $zip
+    # Compress-Archive expands wildcards in the destination directory.
+    # Use the resolved filesystem path so brackets stay literal.
+    [IO.Compression.ZipFile]::CreateFromDirectory(
+        $pkgRoot, "$pkgRoot.zip", [IO.Compression.CompressionLevel]::Optimal, $true)
     $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
     "$zipHash  $name.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
 }

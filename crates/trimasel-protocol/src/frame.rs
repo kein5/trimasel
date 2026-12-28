@@ -99,6 +99,9 @@ impl<R: Read> FrameReader<R> {
                     self.discarding = false;
                     return Ok(None);
                 }
+                if rest.len() > self.max {
+                    return Ok(Some(Err(FrameError::TooLarge)));
+                }
                 return Ok(self.finish(&rest));
             }
             let mut chunk = [0u8; READ_CHUNK];
@@ -114,23 +117,39 @@ impl<R: Read> FrameReader<R> {
     /// Turns one line (without `\n`) into a frame; `None` for blank lines.
     fn finish(&self, line: &[u8]) -> Option<Result<String, FrameError>> {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.iter().all(u8::is_ascii_whitespace) {
-            return None;
-        }
         if line.len() > self.max {
             return Some(Err(FrameError::TooLarge));
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
+            return None;
         }
         Some(String::from_utf8(line.to_vec()).map_err(|_| FrameError::InvalidUtf8))
     }
 }
 
-/// Writes one frame (`frame` must not contain a newline) in a single write.
-pub fn write_frame<W: Write>(out: &mut W, frame: &str) -> io::Result<()> {
-    debug_assert!(!frame.contains('\n'));
+pub(crate) fn frame_bytes(frame: &str) -> io::Result<Vec<u8>> {
+    if frame.contains('\n') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a frame cannot contain a raw newline",
+        ));
+    }
+    if frame.as_bytes().iter().all(u8::is_ascii_whitespace) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a frame cannot be empty or contain only ASCII whitespace",
+        ));
+    }
     let mut bytes = Vec::with_capacity(frame.len() + 1);
     bytes.extend_from_slice(frame.as_bytes());
     bytes.push(b'\n');
-    out.write_all(&bytes)?;
+    Ok(bytes)
+}
+
+/// Writes and flushes one frame. Returns `InvalidInput` before writing if the
+/// frame is empty, contains only ASCII whitespace, or contains a raw LF.
+pub fn write_frame<W: Write>(out: &mut W, frame: &str) -> io::Result<()> {
+    out.write_all(&frame_bytes(frame)?)?;
     out.flush()
 }
 
@@ -196,6 +215,41 @@ mod tests {
     }
 
     #[test]
+    fn final_cr_without_lf_counts_toward_the_frame_limit() {
+        for piece in 1..=4 {
+            for input in [b"{}\r", b"  \r"] {
+                let mut reader = FrameReader::with_limit(Trickle(input, piece), 2);
+                assert!(
+                    matches!(
+                        reader.next_frame().unwrap(),
+                        Some(Err(FrameError::TooLarge))
+                    ),
+                    "piece {piece}"
+                );
+                assert!(reader.next_frame().unwrap().is_none());
+            }
+            assert_eq!(frames(b"{}\r", 3, piece), [Ok("{}".into())]);
+        }
+    }
+
+    #[test]
+    fn whitespace_lines_obey_the_same_limit_across_reads() {
+        let input = b"  \r\n   \r\n{}\n";
+        for piece in 1..=input.len() {
+            let mut reader = FrameReader::with_limit(Trickle(input, piece), 2);
+            assert!(
+                matches!(
+                    reader.next_frame().unwrap(),
+                    Some(Err(FrameError::TooLarge))
+                ),
+                "piece {piece}"
+            );
+            assert!(matches!(reader.next_frame().unwrap(), Some(Ok(line)) if line == "{}"));
+            assert!(reader.next_frame().unwrap().is_none());
+        }
+    }
+
+    #[test]
     fn oversized_frame_is_reported_once_and_skipped() {
         let mut input = vec![b'x'; 100];
         input.extend_from_slice(b"\n{\"ok\":1}\n");
@@ -213,6 +267,30 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert!(got[0].is_err());
         assert_eq!(got[1], Ok("{}".to_owned()));
+    }
+
+    #[test]
+    fn write_frame_rejects_raw_newlines_before_writing() {
+        let mut out = Vec::new();
+        for frame in ["{}\n{}", "{}\r\n", "\n{}"] {
+            let err = write_frame(&mut out, frame).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert!(out.is_empty());
+        }
+        write_frame(&mut out, r#"{"text":"a\nb"}"#).unwrap();
+        assert_eq!(out, b"{\"text\":\"a\\nb\"}\n");
+    }
+
+    #[test]
+    fn write_frame_rejects_lines_the_reader_would_skip() {
+        let mut out = Vec::new();
+        for frame in ["", " ", "\t\r", " \x0c "] {
+            let err = write_frame(&mut out, frame).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert!(out.is_empty());
+        }
+        write_frame(&mut out, " \t{} \r").unwrap();
+        assert_eq!(out, b" \t{} \r\n");
     }
 
     #[test]

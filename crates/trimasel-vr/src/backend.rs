@@ -47,11 +47,23 @@ pub struct OverlaySpec {
     pub key: String,
     /// Human-readable name.
     pub name: String,
-    /// Physical width in meters. The height follows the texture aspect
-    /// ratio (square texels).
+    /// Finite, positive width in meters. The height follows the texture
+    /// aspect ratio (square texels).
     pub width_m: f32,
     /// Draw order among TRIMASEL's overlays; higher draws on top.
     pub sort_order: u32,
+}
+
+impl OverlaySpec {
+    /// Check the physical width before creating or resizing an overlay.
+    pub fn validate_width(width_m: f32) -> Result<(), VrError> {
+        if !width_m.is_finite() || width_m <= 0.0 {
+            return Err(VrError::Overlay(
+                "overlay width must be finite and positive".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// An image to show on an overlay: 8-bit RGBA with straight
@@ -61,6 +73,28 @@ pub struct Texture<'a> {
     pub width: u32,
     pub height: u32,
     pub rgba: &'a [u8],
+}
+
+impl Texture<'_> {
+    /// Checks that both dimensions are nonzero and the RGBA buffer fits them exactly.
+    pub fn validate(&self) -> Result<(), VrError> {
+        if self.width == 0 || self.height == 0 {
+            return Err(VrError::Overlay(
+                "texture dimensions must be nonzero".into(),
+            ));
+        }
+        let expected = (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(|| VrError::Overlay("texture byte count overflow".into()))?;
+        if self.rgba.len() != expected {
+            return Err(VrError::Overlay(format!(
+                "texture has {} bytes, expected {expected}",
+                self.rgba.len()
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// State of one tracked controller in one frame.
@@ -148,6 +182,14 @@ impl fmt::Display for VrError {
 
 impl std::error::Error for VrError {}
 
+/// Clamps finite curvature to `[0.0, 1.0]` and rejects NaN and infinities.
+pub fn normalize_curvature(curvature: f32) -> Result<f32, VrError> {
+    if !curvature.is_finite() {
+        return Err(VrError::Overlay("curvature must be finite".into()));
+    }
+    Ok(curvature.clamp(0.0, 1.0))
+}
+
 /// TRIMASEL's VR runtime boundary (D16).
 ///
 /// Coordinates are in the runtime's standing tracking space (see
@@ -175,15 +217,18 @@ pub trait VrBackend {
     /// Replaces the overlay image.
     fn set_texture(&mut self, id: OverlayId, texture: &Texture<'_>) -> Result<(), VrError>;
 
-    /// Physical width in meters.
+    /// Set a finite, positive width in meters.
     fn set_width(&mut self, id: OverlayId, width_m: f32) -> Result<(), VrError>;
 
     /// Horizontal curvature as a fraction of a full cylinder: `0.0` is flat,
     /// `1.0` closes the overlay into a cylinder. The radius is
     /// `width / (2 * PI * curvature)`.
+    /// Backends clamp finite values to `[0.0, 1.0]` and return
+    /// [`VrError::Overlay`] for NaN or infinity without changing the overlay.
     fn set_curvature(&mut self, id: OverlayId, curvature: f32) -> Result<(), VrError>;
 
-    /// Absolute pose in tracking space.
+    /// Sets the absolute pose in tracking space. A non-finite pose returns
+    /// [`VrError::Overlay`] and leaves the previous transform unchanged.
     fn set_transform(&mut self, id: OverlayId, pose: &Pose) -> Result<(), VrError>;
 
     fn set_visible(&mut self, id: OverlayId, visible: bool) -> Result<(), VrError>;
