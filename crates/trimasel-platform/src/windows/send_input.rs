@@ -8,10 +8,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::{
     Foundation::HWND,
     UI::{
-        Controls::EM_REPLACESEL,
+        Controls::{EM_GETSEL, EM_REPLACESEL},
         WindowsAndMessaging::{
             ES_READONLY, GUITHREADINFO, GWL_STYLE, GetClassNameW, GetGUIThreadInfo, GetWindowLongW,
-            IsWindowUnicode, SMTO_ABORTIFHUNG, SMTO_BLOCK, SMTO_ERRORONEXIT, SendMessageTimeoutW,
+            GetWindowThreadProcessId, IsWindowUnicode, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+            SMTO_ERRORONEXIT, SendMessageTimeoutW,
         },
     },
 };
@@ -20,14 +21,130 @@ use super::last_error;
 use crate::key_events::{self, KeyInput, Sent};
 use crate::text::{ControlKey, EmitError, TextEmitter};
 
-/// [`TextEmitter`] that types into the window that has keyboard focus.
-///
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Win32SendInputEmitter;
+/// Types into the focused window, keeping queued edits ahead of direct text.
+#[derive(Debug, Default)]
+pub struct Win32SendInputEmitter {
+    pending: Option<PendingEdit>,
+}
+
+#[derive(Debug)]
+struct PendingEdit {
+    window: usize,
+    thread: u32,
+    key: ControlKey,
+    before: (u32, u32),
+}
+
+fn blocked(os_code: i32) -> EmitError {
+    EmitError::Blocked {
+        inserted: 0,
+        total: 1,
+        delivered_bytes: 0,
+        os_code,
+    }
+}
+
+fn selection(hwnd: HWND, timeout_ms: u32) -> Result<(u32, u32), EmitError> {
+    let (mut start, mut end) = (u32::MAX, u32::MAX);
+    let mut process = 0;
+    // SAFETY: process points to a writable DWORD for this call.
+    if unsafe { GetWindowThreadProcessId(hwnd, &mut process) } == 0 {
+        return Err(blocked(0));
+    }
+    // A timed-out receiver in this process could outlive stack buffers.
+    let local = process == std::process::id();
+    let mut packed = 0;
+    // SAFETY: EM_GETSEL is a system message. Windows marshals both output
+    // DWORDs across processes. Local receivers get no pointers.
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            EM_GETSEL,
+            if local {
+                0
+            } else {
+                std::ptr::from_mut(&mut start) as usize
+            },
+            if local {
+                0
+            } else {
+                std::ptr::from_mut(&mut end) as isize
+            },
+            SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+            timeout_ms,
+            &mut packed,
+        )
+    };
+    if sent == 0 {
+        return Err(blocked(last_error()));
+    }
+    if local {
+        let offsets = packed as u32;
+        if offsets == u32::MAX {
+            return Err(blocked(0));
+        }
+        (start, end) = (offsets & 0xffff, offsets >> 16);
+    }
+    if start > end || end == u32::MAX {
+        return Err(blocked(0));
+    }
+    Ok((start, end))
+}
+
+// A bound on polling an unresponsive or unchanged field, not a typing delay.
+const EDIT_TIMEOUT_MS: u32 = 200;
+
+impl PendingEdit {
+    fn observed(&self, (start, end): (u32, u32)) -> bool {
+        if start != end {
+            return false;
+        }
+        let (a, b) = self.before;
+        match self.key {
+            ControlKey::Enter => start > a,
+            ControlKey::Left | ControlKey::Backspace => start < a || (a != b && start == a),
+            _ => false,
+        }
+    }
+
+    fn confirm(self) -> Result<HWND, EmitError> {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_millis(EDIT_TIMEOUT_MS.into());
+        let hwnd = self.window as HWND;
+        loop {
+            // SAFETY: this query takes a handle and no output pointer.
+            let thread = unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) };
+            if foreground_focus() != hwnd || thread != self.thread {
+                return Err(blocked(0));
+            }
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u32;
+            if remaining == 0 {
+                return Err(blocked(0));
+            }
+            if self.observed(selection(hwnd, remaining)?) {
+                return Ok(hwnd);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
 
 impl Win32SendInputEmitter {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    // Consume the guard even on failure. The caller retains the unsent
+    // suffix for explicit retry, never the already injected key.
+    fn checked_focus(&mut self) -> Result<Option<HWND>, EmitError> {
+        let previous = self.pending.take().map(PendingEdit::confirm).transpose()?;
+        let focus = focused_edit();
+        if previous.is_some() && previous != focus {
+            return Err(blocked(0));
+        }
+        Ok(focus)
     }
 }
 
@@ -101,12 +218,6 @@ fn focused_edit() -> Option<HWND> {
 
 fn replace_selection(hwnd: HWND, text: &str) -> Result<(), EmitError> {
     let wide: Vec<_> = text.encode_utf16().chain([0]).collect();
-    let blocked = |os_code| EmitError::Blocked {
-        inserted: 0,
-        total: 1,
-        delivered_bytes: 0,
-        os_code,
-    };
     // SAFETY: querying the style needs no pointers to application data.
     if unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & ES_READONLY != 0 || foreground_focus() != hwnd {
         return Err(blocked(0));
@@ -137,15 +248,38 @@ impl TextEmitter for Win32SendInputEmitter {
         if text.is_empty() {
             return Ok(());
         }
-        if let Some(hwnd) = focused_edit() {
-            key_events::validate_text(text)?;
+        key_events::validate_text(text)?;
+        if let Some(hwnd) = self.checked_focus()? {
             return replace_selection(hwnd, text);
         }
         key_events::deliver(&key_events::text_inputs(text)?, text, send_input)
     }
 
     fn emit_control(&mut self, key: ControlKey) -> Result<(), EmitError> {
-        key_events::deliver(&key_events::control_inputs(key), "", send_input)
+        let focus = self.checked_focus()?;
+        let pending = if let Some(hwnd) = focus
+            && matches!(
+                key,
+                ControlKey::Enter | ControlKey::Left | ControlKey::Backspace
+            ) {
+            // SAFETY: no process ID output is requested.
+            let thread = unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) };
+            let before = selection(hwnd, EDIT_TIMEOUT_MS)?;
+            if thread == 0 || foreground_focus() != hwnd {
+                return Err(blocked(0));
+            }
+            Some(PendingEdit {
+                window: hwnd as usize,
+                thread,
+                key,
+                before,
+            })
+        } else {
+            None
+        };
+        key_events::deliver(&key_events::control_inputs(key), "", send_input)?;
+        self.pending = pending;
+        Ok(())
     }
 }
 
@@ -156,6 +290,43 @@ mod tests {
         KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, virtual_key,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse as km;
+
+    fn edit(key: ControlKey, before: (u32, u32)) -> PendingEdit {
+        PendingEdit {
+            window: usize::MAX,
+            thread: 0,
+            key,
+            before,
+        }
+    }
+
+    #[test]
+    fn only_accept_a_collapsed_selection_in_the_expected_direction() {
+        let enter = edit(ControlKey::Enter, (2, 2));
+        assert!(!enter.observed((2, 2)));
+        assert!(!enter.observed((1, 1)));
+        assert!(!enter.observed((3, 4)));
+        assert!(enter.observed((3, 3)));
+        assert!(enter.observed((4, 4)));
+        for key in [ControlKey::Left, ControlKey::Backspace] {
+            assert!(!edit(key, (0, 0)).observed((0, 0)));
+            assert!(!edit(key, (2, 2)).observed((3, 3)));
+            assert!(edit(key, (2, 2)).observed((0, 0)));
+            assert!(edit(key, (2, 4)).observed((2, 2)));
+        }
+    }
+
+    #[test]
+    fn stale_edit_blocks_the_next_real_delivery_without_replaying_the_key() {
+        let mut sender = Win32SendInputEmitter {
+            pending: Some(edit(ControlKey::Left, (2, 2))),
+        };
+        sender.emit_text("").unwrap();
+        assert!(sender.emit_text("\n").is_err());
+        assert!(sender.pending.is_some());
+        assert!(sender.emit_text("X").unwrap_err().nothing_delivered());
+        assert!(sender.pending.is_none());
+    }
 
     #[test]
     fn only_known_unicode_edit_classes_use_replace() {
