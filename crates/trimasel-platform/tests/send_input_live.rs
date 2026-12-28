@@ -25,7 +25,7 @@ use trimasel_platform::windows::Win32SendInputEmitter;
 use trimasel_platform::{ControlKey, TextEmitter};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
-use windows_sys::Win32::UI::Controls::EM_GETSEL;
+use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_SETREADONLY, EM_SETSEL, EM_UNDO};
 use windows_sys::Win32::UI::Input::Ime::{
     HIMC, ImmAssociateContext, ImmGetContext, ImmReleaseContext,
 };
@@ -369,12 +369,7 @@ fn types_text_and_editing_keys_into_the_focused_window() {
         // SAFETY: both messages target this thread's EDIT. The empty
         // NUL-terminated buffer remains live through the synchronous call.
         unsafe {
-            SendMessageW(
-                window.hwnd,
-                windows_sys::Win32::UI::Controls::EM_SETSEL,
-                0,
-                -1,
-            );
+            SendMessageW(window.hwnd, EM_SETSEL, 0, -1);
             SendMessageW(
                 window.hwnd,
                 windows_sys::Win32::UI::Controls::EM_REPLACESEL,
@@ -390,6 +385,31 @@ fn types_text_and_editing_keys_into_the_focused_window() {
         assert_eq!(selection(window.hwnd), (512, 512));
         println!("EDIT round {round}: 512 UTF-16 units matched");
     }
+    // The first sample starts with "a😀𠮷日本語". Select the two
+    // supplementary characters, leaving both neighbours in place.
+    assert!(has_input());
+    // SAFETY: these offsets are UTF-16 boundaries in this thread's EDIT.
+    unsafe { SendMessageW(window.hwnd, EM_SETSEL, 1, 5) };
+    assert_eq!(selection(window.hwnd), (1, 5));
+    assert!(has_input());
+    emitter.emit_text("漢😀").unwrap();
+    let replaced = burst.replacen("😀𠮷", "漢😀", 1);
+    assert_eq!(window_text(window.hwnd), replaced);
+    assert_eq!(selection(window.hwnd), (4, 4));
+
+    // SAFETY: synchronous messages with scalar arguments to our own EDIT.
+    unsafe {
+        assert_ne!(SendMessageW(window.hwnd, EM_UNDO, 0, 0), 0);
+        assert_ne!(SendMessageW(window.hwnd, EM_SETREADONLY, 1, 0), 0);
+    }
+    assert_eq!(window_text(window.hwnd), burst);
+    let before = selection(window.hwnd);
+    assert!(has_input());
+    let err = emitter.emit_text("拒否").unwrap_err();
+    assert!(err.nothing_delivered());
+    assert_eq!(window_text(window.hwnd), burst);
+    assert_eq!(selection(window.hwnd), before);
+
     assert!(has_input(), "the emitter must not move focus");
     // SAFETY: plain query.
     let clipboard_after = checked_sequence(unsafe { GetClipboardSequenceNumber() });
