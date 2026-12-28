@@ -240,6 +240,24 @@ After the wait and before the first connection, Windows listed `mozc_server.exe`
 
 Both second connections reported `zenz_applied=true` before committing `熱い`. The weather-first run shows that the tea context did not need to repeat, although both inputs used the same reading. The process checks cannot tell when the model became ready or whether a request timed out.
 
+#### Clearing a different reading before entering `atsui`
+
+With the tools from `bbdd7e6`, use the tea context on both connections. Start a fresh host with `--zenz` and a new profile for each row. Both scripts clear the composition without closing the field. Use a test field with no pending text because `{clear}` also discards undelivered commits. Only the first script types `nihongo` before the wait.
+
+| Host script (`--type`) | First commit | Second commit |
+|---|---|---|
+| `nihongo{wait:8000}{clear}atsui{wait:8000}{enter}` | 熱い | 熱い |
+| `{wait:8000}{clear}atsui{wait:8000}{enter}` | 熱い | 熱い |
+
+On both connections with `nihongo`, the client displayed `日本語` and then an empty preedit. It never received a commit for `日本語`. On all four connections, the preedit changed from `暑い` to `熱い` with `zenz_applied=true`. The client acknowledged one insertion per connection. These runs show that correction can occur without a previous commit or a second connection.
+
+For comparison, run each of the following scripts once with a fresh profile, `--zenz` and `--once`. Both omit `{clear}`.
+
+- `atsui{wait:8000}{enter}`
+- `{wait:15000}atsui{wait:8000}{enter}`
+
+Both committed `暑い` with `zenz_applied=false`. Waiting after opening the field did not prevent the miss in this sample. The comparison does not establish whether clearing the composition caused the correction.
+
 ## 7. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
 
 Release dates come from crates.io; licenses come from the `license` field and the license files in each published package.
@@ -506,6 +524,20 @@ trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cu
 15秒待って初回の接続前にWindowsのプロセス一覧を調べると、`mozc_server.exe`だけが見つかりました。`mozc_zenz_scorer.exe`と`llama-server.exe`も含めた3つを確認できたのは初回の確定後です。この試験では接続前に待っても初回のお茶は「暑い」になりました。
 
 どちらの試験でも2回目は`zenz_applied=true`となり、「熱い」が確定しました。気温の文を先に試した場合も、お茶の文を繰り返さずに補正が働きました。読みはどちらも「あつい」です。プロセスの一覧だけではモデルの準備が完了した時点や、要求が時間切れになったかどうかは分かりません。
+
+| ホストの入力指定（`--type`） | 1回目の確定 | 2回目の確定 |
+|---|---|---|
+| `nihongo{wait:8000}{clear}atsui{wait:8000}{enter}` | 熱い | 熱い |
+| `{wait:8000}{clear}atsui{wait:8000}{enter}` | 熱い | 熱い |
+
+`nihongo`を打った2回とも、クライアントの変換中の表示は「日本語」から空になり、「日本語」の確定要求は届きませんでした。全4回で「暑い」から「熱い」に変わり、`zenz_applied=true`になりました。挿入への応答は接続ごとに1回でした。先に別の文字列を確定したり、接続し直したりしなくても補正が働く例です。
+
+比較のため、消去操作を省いた次の2通りをそれぞれ新しいプロファイルで1回ずつ試します。ホストには`--zenz`と`--once`を指定します。
+
+- `atsui{wait:8000}{enter}`
+- `{wait:15000}atsui{wait:8000}{enter}`
+
+どちらも`zenz_applied=false`のまま「暑い」が確定しました。この試験では欄を開いてから待っても初回の誤変換は防げませんでした。消去操作が補正の原因だったかは、この比較だけでは分かりません。
 
 ## 7. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
 
