@@ -187,11 +187,11 @@ These screens were added on 2026-12-09, when the M3 to M6 crates were connected 
 |  - OpenVR overlay & laser input   - 2D canvas renderer            |
 |  - Romaji / no-mode-switch UX     - Local override store          |
 |  - ConversionEngine boundary      - Process supervisor (Job Obj)  |
-|  - ASTAROT local protocol server  - Generic SendInput emitter     |
+|  - ASTAROT local protocol server  - Generic text emitter     |
 +---------------------+-------------------------------+-------------+
                       |                               |
      Mozc IPC         | (Windows Named Pipe,          | Local Protocol (ASTAROT mode)
-     (commands.proto) |  isolated profile & pipe)     | OR SendInput (Generic mode)
+     (commands.proto) |  isolated profile & pipe)     | OR focused control (Generic mode)
                       v                               v
 +---------------------------------------+   +-----------------------+
 |  mozc_server.exe (bundled)            |   | ASTAROT thin receiver |
@@ -337,9 +337,9 @@ Fields marked `?` are optional.
 
 ### 4.6 Generic mode (Unicode key input)
 
-When no ASTAROT-protocol session is active (or when the user summons TRIMASEL standalone), committed text is delivered to the currently focused Windows application via Win32 `SendInput`:
+In Generic mode, TRIMASEL sends committed text to the focused Windows control. For Unicode Edit and supported Rich Edit controls, it sends one undoable UTF-16 string with `EM_REPLACESEL`. If the call fails, it reports the failure without automatically sending the text again. Other targets use `SendInput`.
 
-- **Mechanism**:
+- **SendInput path**
   - For each committed UTF-8 string, encode to UTF-16 code units.
   - Emit paired `INPUT_KEYBOARD` records with `wVk = 0`, `wScan = code_unit`, and `KEYEVENTF_UNICODE` (down, then down + `KEYEVENTF_KEYUP`).
   - Supplementary Unicode characters outside the Basic Multilingual Plane (emojis, rare CJK) are split into UTF-16 High/Low surrogate pairs and emitted as sequential code-unit events, as required by Win32 `SendInput` ([Microsoft Learn: `KEYBDINPUT`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-keybdinput)).
@@ -361,7 +361,7 @@ Windows + SteamVR is the v1 implementation target, under an explicit design cond
 | **Process supervision** | Child lifecycle state machine (`start`, `stop`, restart backoff, orphan prevention) | Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) | `PR_SET_PDEATHSIG` / process group or PID-fd supervision |
 | **ASTAROT local protocol** | Versioned UTF-8 JSON framing and session state machine | Windows Named Pipe (`\\.\pipe\trimasel-ipc-v1-<user-sid>`) with current-user DACL ([D3](#d3-transport-for-the-astarot-local-protocol)) | Unix domain socket (for example under `$XDG_RUNTIME_DIR/trimasel/`) |
 | **Mozc session IPC** | Protobuf `commands.proto` client and `ConversionEngine` mapping | Windows Named Pipe transport | Unix domain socket transport (matching Mozc's native Linux IPC) |
-| **Generic text injection** | `TextEmitter` boundary receiving committed UTF-8 strings and control keys | Win32 `SendInput` (`KEYEVENTF_UNICODE` + surrogate pairs) ([D7](#d7-generic-mode-clipboard-paste-fallback)) | OS-appropriate Linux input backend (for example X11/Wayland/uinput) |
+| **Generic text injection** | `TextEmitter` boundary receiving committed UTF-8 strings and control keys | Win32 `EM_REPLACESEL` / `SendInput` (`KEYEVENTF_UNICODE` + surrogate pairs) ([D7](#d7-generic-mode-clipboard-paste-fallback)) | OS-appropriate Linux input backend (for example X11/Wayland/uinput) |
 | **Font loading** | `FontProvider` abstraction supplying font bytes/faces to the 2D text layout layer | Runtime Windows system font loader (Yu Gothic UI, Meiryo, Segoe UI) ([D8](#d8-japanese-font-sourcing-for-the-overlay)) | Linux system font discovery (for example Fontconfig) |
 | **Overlay & VR runtime host (`VrBackend`)** | Overlay state, key geometry, laser raycast math, and thin Rust CPU 2D canvas over `tiny-skia` + `cosmic-text` ([D4](#d4-overlay-2d-rendering-stack), [D15](#d15-cpu-2d-canvas-implementation-stack)); `VrBackend` abstraction designed from M2 for both OpenVR and OpenXR ([D16](#d16-openvr-and-openxr-boundary-vrbackend)) | Runtime `openvr_api.dll` loader and Windows texture/raw submission (OpenVR v1) | Runtime `libopenvr_api.so` loader (OpenVR) or OpenXR overlay extension (`XR_EXTX_overlay` / Monado / WiVRn) |
 | **Storage paths** | Logical roots (`profile`, `models`, `config`) | `%LOCALAPPDATA%\trimasel\` | XDG base directories (`$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`) |
@@ -587,7 +587,7 @@ Before writing any TRIMASEL application code, execute these four verification it
 | **M1: Headless Conversion Core** | Stand up `ConversionEngine` boundary and `MozcIpcBackend` without VR dependencies. | Isolated child-process supervision (Job Object), `commands.proto` Named Pipe client, automated conversion tests (Japanese context + fallback switch check), zero-network and zero-orphan verification. |
 | **M2: Minimal VR Keyboard Overlay** | Render the QWERTY keyboard, preview bar, and candidate strip in SteamVR with laser input. | OpenVR dynamic loader, 2D overlay renderer, dual-hand laser raycast + press-lock + haptics, placement modes + grip drag; unattended automated checks via SERGULATH virtual HMD/controllers plus real-headset readability test. |
 | **M3: No-Mode-Switch Romaji Flow** | Deliver continuous Japanese/English typing with fast manual override. | Language decision & reranking layer, `英/あ` override with local persistence, password/private mode, curated mixed-language evaluation suite. |
-| **M4: Generic Mode Delivery** | Type into arbitrary focused Windows VR/desktop applications. | `SendInput` (`KEYEVENTF_UNICODE` + surrogate pairs + control keys), non-focus-stealing verification, real-app compatibility matrix (VRChat, browser, Discord, Notepad). |
+| **M4: Generic Mode Delivery** | Type into arbitrary focused Windows VR/desktop applications. | `EM_REPLACESEL` / `SendInput` (`KEYEVENTF_UNICODE` + surrogate pairs + control keys), non-focus-stealing verification, real-app compatibility matrix (VRChat, browser, Discord, Notepad). |
 | **M5: ASTAROT Protocol & Integration** | Connect TRIMASEL to ASTAROT's thin receiver with full field context. | Versioned local IPC server (`hello`..`commit_ack`), standalone test client, integration testing with ASTAROT's VR text fields and `preceding_text` Zenz context. |
 | **M6: Packaging & First Beta** | Prepare distributable Windows package with full license compliance. | Complete `NOTICE.md`, model consent/download flow ([D2](#d2-zenz-model-distribution-strategy)), clean install/uninstall preserving user learning data, [user guide in English and Japanese](user-guide.md) in the portable ZIP. |
 
@@ -651,11 +651,11 @@ Decisions D1–D9 were resolved by the maintainer on 2026-11-28, adopting Option
 
 ### D7. Generic mode clipboard-paste fallback
 
-- **Status**: **Decided (2026-11-28): Option 1 (`SendInput` only in v1) adopted.**
+- **Status** — No clipboard fallback (2026-11-28). Decision 621 added direct edit-control delivery on 2026-12-28.
 - **Options**:
-  1. **`SendInput` (`KEYEVENTF_UNICODE`) only in v1 (Adopted)**: clean, zero clipboard side effects, documenting incompatible apps honestly, isolated behind a platform `TextEmitter` boundary.
+  1. **Direct edit messages and `SendInput` (Adopted)**: clean, zero clipboard side effects, documenting incompatible apps honestly, isolated behind a platform `TextEmitter` boundary.
   2. **Opt-in clipboard-paste fallback (`Ctrl+V`)**: helps apps that drop `KEYEVENTF_UNICODE`, but risks clobbering clipboard history or leaking typed text into clipboard managers.
-- **Recommendation**: Option 1 (`SendInput` only in M4); consider Option 2 only if M4 real-app testing reveals that a major target (such as VRChat) rejects `KEYEVENTF_UNICODE`.
+- **Recommendation**: Option 1; consider Option 2 only if M4 real-app testing reveals that a major target (such as VRChat) rejects `KEYEVENTF_UNICODE`.
 
 ### D8. Japanese font sourcing for the overlay
 
@@ -698,7 +698,7 @@ Decisions D1–D9 were resolved by the maintainer on 2026-11-28, adopting Option
 
 - **Status**: **Decided (2026-11-29): Option (a) adopted — Keep the current Generic mode design; VRChat OSC stays ASTAROT's job.**
 - **Options**:
-  - **(a) Keep the current design; OSC stays ASTAROT's job (Adopted)**: Generic mode sends `SendInput` (`KEYEVENTF_UNICODE`) to the currently focused Windows foreground window without adding a mandatory SteamVR scene-PID gate or direct VRChat OSC output inside TRIMASEL. VRChat Chatbox OSC delivery remains ASTAROT's responsibility.
+  - **(a) Keep the current design; OSC stays ASTAROT's job (Adopted)**: Generic mode sends text to the currently focused Windows foreground window without adding a mandatory SteamVR scene-PID gate or direct VRChat OSC output inside TRIMASEL. VRChat Chatbox OSC delivery remains ASTAROT's responsibility.
   - **(b) Default to a SteamVR scene-PID foreground guard and evaluate direct VRChat OSC**: restrict `SendInput` to the active SteamVR scene application PID by default (opt-out) and consider adding direct VRChat OSC transmission for standalone users.
 
 ### D14. Fallback conversion architecture when Mozkey is unavailable
@@ -925,11 +925,11 @@ Mozc標準機能だけでは、Meltypeのような自然な日英自動判別は
 |  - OpenVRオーバーレイ・レーザー入力  - 2Dキャンバス描画           |
 |  - ローマ字／モード切替なしUX制御    - ローカル切替学習ストア     |
 |  - ConversionEngine境界              - 子プロセス監視（Job Obj）  |
-|  - ASTAROTローカルプロトコル受付     - 汎用SendInput送出          |
+|  - ASTAROTローカルプロトコル受付     - 汎用文字送出          |
 +---------------------+-------------------------------+-------------+
                       |                               |
      Mozc IPC         |（Windows名前付きパイプ、      | ローカルプロトコル（ASTAROTモード）
-     (commands.proto) |  隔離プロファイル・専用パイプ）| または SendInput（汎用モード）
+     (commands.proto) |  隔離プロファイル・専用パイプ）| または入力欄（汎用モード）
                       v                               v
 +---------------------------------------+   +-----------------------+
 |  mozc_server.exe（同梱）              |   | ASTAROTの薄い受信側   |
@@ -1075,9 +1075,9 @@ ASTAROT（および将来対応する他VRアプリ）が薄い受信側だけ�
 
 ### 4.6 汎用モード（Unicodeキー入力）
 
-ASTAROTプロトコルのセッションが存在しないときは、Win32の`SendInput`で現在フォーカス中のWindowsアプリへ確定文字列を送ります。
+汎用モードでは、フォーカスのあるWindowsの入力欄へ確定文を送ります。Unicode版のEditと対応するRich Editには、`EM_REPLACESEL`でUTF-16文字列を一度に渡します。入力は元に戻せます。失敗した場合は自動で送り直さず、失敗を通知します。ほかの入力先には`SendInput`を使います。
 
-- **仕組み**:
+- **SendInputを使う場合**
   - 確定したUTF-8文字列をUTF-16コード単位列へ変換します。
   - 各コード単位に対して`wVk = 0`、`wScan = コード単位`、`KEYEVENTF_UNICODE`を設定した`INPUT_KEYBOARD`（押下と離上の組）を送出します。
   - 基本多言語面（BMP）外の文字（絵文字や一部の漢字）はUTF-16の上位／下位サロゲートペアに分割し、Win32 `SendInput`の仕様に従って連続したイベントとして送ります（[Microsoft Learn: `KEYBDINPUT`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-keybdinput)）。
@@ -1099,7 +1099,7 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
 | **プロセス管理** | 子プロセスの寿命管理状態機械（起動、停止、再起動バックオフ、孤立防止） | Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`） | `PR_SET_PDEATHSIG`／プロセスグループまたはPID-fd監視 |
 | **ASTAROTローカルプロトコル** | 版管理されたUTF-8 JSONフレーミングとセッション状態機械 | 現在ユーザー限定DACL付きWindows名前付きパイプ（`\\.\pipe\trimasel-ipc-v1-<user-sid>`）（[D3](#d3-astarotローカルプロトコルの通信路)） | Unixドメインソケット（例: `$XDG_RUNTIME_DIR/trimasel/`配下） |
 | **MozcセッションIPC** | Protobuf `commands.proto`クライアントと`ConversionEngine`変換層 | Windows名前付きパイプ通信路 | Unixドメインソケット通信路（Linux版Mozcの標準IPCと整合） |
-| **汎用モードの文字注入** | 確定UTF-8文字列と制御キーを受け取る`TextEmitter`境界 | Win32 `SendInput`（`KEYEVENTF_UNICODE`＋サロゲートペア）（[D7](#d7-汎用モードでのクリップボード貼り付け代替)） | Linux向けのOS入力バックエンド（例: X11／Wayland／uinput） |
+| **汎用モードの文字注入** | 確定UTF-8文字列と制御キーを受け取る`TextEmitter`境界 | Win32 `EM_REPLACESEL` / `SendInput`（`KEYEVENTF_UNICODE`＋サロゲートペア）（[D7](#d7-汎用モードでのクリップボード貼り付け代替)） | Linux向けのOS入力バックエンド（例: X11／Wayland／uinput） |
 | **フォント読み込み** | 2Dテキストレイアウト層へフォントデータを提供する`FontProvider`抽象層 | Windowsシステムフォントの実行時ローダー（游ゴシックUI、メイリオ、Segoe UI）（[D8](#d8-オーバーレイ用日本語フォントの供給方式)） | Linuxのシステムフォント探索（例: Fontconfig） |
 | **オーバーレイとVRランタイムホスト（`VrBackend`）** | オーバーレイ状態、キー配置、レーザー交点計算、`tiny-skia`＋`cosmic-text`上の薄いRust CPU 2Dキャンバス（[D4](#d4-オーバーレイの2d描画方式)、[D15](#d15-cpu-2dキャンバスの実装構成)）。M2からOpenVR・OpenXR双方を見据えた`VrBackend`境界を設計（[D16](#d16-openvrとopenxrの境界vrbackend)） | `openvr_api.dll`動的ローダーおよびWindows向けテクスチャ／Raw転送（v1 OpenVR） | `libopenvr_api.so`動的ローダー（OpenVR）またはOpenXRオーバーレイ拡張（`XR_EXTX_overlay`／Monado／WiVRn） |
 | **保存パス** | 論理ルート（`profile`、`models`、`config`） | `%LOCALAPPDATA%\trimasel\` | XDGベースディレクトリ（`$XDG_CONFIG_HOME`、`$XDG_DATA_HOME`） |
@@ -1325,7 +1325,7 @@ TRIMASELのアプリ実装に着手する前に、次の4項目を順番に検�
 | **M1: ヘッドレス変換コア** | VR依存なしで`ConversionEngine`境界と`MozcIpcBackend`を動かす。 | Job Objectによる子プロセス監視、`commands.proto`名前付きパイプクライアント、文脈変換と代替切替の自動テスト、外部通信ゼロ・残留プロセスゼロ確認。 |
 | **M2: 最小VRキーボードオーバーレイ** | SteamVR上にQWERTY・プレビュー・候補バーを描画しレーザー入力を通す。 | OpenVR動的ローダー、2Dオーバーレイ描画、両手レーザー交点・押下ロック・触覚振動、配置モードとグリップ移動。SERGULATH仮想HMD／コントローラーでの無人試験と実機視認性確認。 |
 | **M3: モード切替なしローマ字入力** | 連続した日英混在入力と1操作での切替学習を実装する。 | 日英判定・再順位付け層、`英/あ`切替とローカル保存、パスワード／プライベートモード、日英混在評価セットでの検証。 |
-| **M4: 汎用モード出力** | 任意のフォーカス中Windows／VRアプリへ文字を送れるようにする。 | `SendInput`（`KEYEVENTF_UNICODE`、サロゲートペア、制御キー）、フォーカス非奪取確認、実アプリ互換表（VRChat、ブラウザー、Discord、メモ帳など）。 |
+| **M4: 汎用モード出力** | 任意のフォーカス中Windows／VRアプリへ文字を送れるようにする。 | `EM_REPLACESEL` / `SendInput`（`KEYEVENTF_UNICODE`、サロゲートペア、制御キー）、フォーカス非奪取確認、実アプリ互換表（VRChat、ブラウザー、Discord、メモ帳など）。 |
 | **M5: ASTAROTプロトコル連携** | 入力欄文脈付きでASTAROTの薄い受信側と連携する。 | 版管理ローカルIPCサーバー（`hello`〜`commit_ack`）、独立テストクライアント、ASTAROTのVR入力欄および`preceding_text`によるZenz文脈補正の結合確認。 |
 | **M6: パッケージングと初回ベータ** | ライセンス遵守を満たしたWindows配布物を用意する。 | 完成版`NOTICE.md`、モデル同意・取得フロー（[D2](#d2-zenzモデルの配布方式)）、学習データを保持する更新・アンインストール確認、ポータブルZIPに同梱する[日英の利用者ガイド](user-guide.md#日本語)。 |
 
@@ -1389,11 +1389,11 @@ D1〜D9は2026-11-28に保守担当者の判断により選択肢1（推奨案�
 
 ### D7. 汎用モードでのクリップボード貼り付け代替
 
-- **状態**: **決定済み（2026-11-28）: 選択肢1（v1では`SendInput`のみ）を採用。**
+- **状態** — クリップボードは使いません（2026-11-28）。判断セット621で編集欄への直接送出を加えました（2026-12-28）。
 - **選択肢**:
-  1. **v1では`SendInput`（`KEYEVENTF_UNICODE`）のみ（採用）**: クリップボードを汚さず、非対応アプリは仕様として明記します。文字注入はプラットフォーム側の`TextEmitter`境界へ閉じ込めます。
+  1. **編集欄への直接送出と`SendInput`（採用）**: クリップボードを汚さず、非対応アプリは仕様として明記します。文字注入はプラットフォーム側の`TextEmitter`境界へ閉じ込めます。
   2. **任意設定でクリップボード貼り付け代替（`Ctrl+V`）を用意**: `KEYEVENTF_UNICODE`を受け付けないアプリを救える反面、クリップボード履歴の汚染やパスワード管理ツールとの干渉リスクがあります。
-- **推奨案**: 選択肢1（M4は`SendInput`のみ）。M4の実アプリ検証で主要対象（VRChatなど）が`KEYEVENTF_UNICODE`を拒否する場合に限り選択肢2を検討します。
+- **推奨案**: 選択肢1。M4の実アプリ検証で主要対象（VRChatなど）が`KEYEVENTF_UNICODE`を拒否する場合に限り選択肢2を検討します。
 
 ### D8. オーバーレイ用日本語フォントの供給方式
 
@@ -1436,7 +1436,7 @@ D1〜D9は2026-11-28に保守担当者の判断により選択肢1（推奨案�
 
 - **状態**: **決定済み（2026-11-29）: 選択肢(a)を採用 — 現行の汎用モード設計を維持し、VRChat OSCは引き続きASTAROT側の担当とする。**
 - **選択肢**:
-  - **(a) 現行設計を維持し、OSCはASTAROT側の担当とする（採用）**: 汎用モードは現在フォーカス中のWindows前面ウィンドウへ`SendInput`（`KEYEVENTF_UNICODE`）を送る設計を維持し、SteamVRシーンアプリのPID限定ガードやTRIMASEL側からの直接VRChat OSC送信は入れません。VRChat ChatboxへのOSC送信は引き続きASTAROTの責務とします。
+  - **(a) 現行設計を維持し、OSCはASTAROT側の担当とする（採用）**: 汎用モードは現在フォーカス中のWindows前面ウィンドウへ確定文を送る設計を維持し、SteamVRシーンアプリのPID限定ガードやTRIMASEL側からの直接VRChat OSC送信は入れません。VRChat ChatboxへのOSC送信は引き続きASTAROTの責務とします。
   - **(b) SteamVRシーンアプリのPID前面ガードを既定有効とし、直接VRChat OSC送信も検討する**: 誤送信防止のためSteamVRシーンアプリPIDへ既定制限（オプトアウト可）をかけ、単独利用者向けにTRIMASELからの直接OSC送信を追加検討します。
 
 ### D14. Mozkeyが利用できない場合の代替変換構成

@@ -1,14 +1,19 @@
-//! Generic-mode text delivery with Win32 `SendInput` (design Section 4.6,
-//! D7, D13).
-//!
-//! Text goes out as `KEYEVENTF_UNICODE` events (`wVk = 0`,
-//! `wScan = UTF-16 code unit`), so the characters do not depend on the
-//! keyboard layout. Editing keys go out as standard virtual keys. This
-//! module calls only `SendInput`: it creates no window, never changes focus,
-//! and never touches the clipboard.
+//! Generic-mode delivery to the focused Windows control (D7, D13).
+//! Unicode edit controls accept one UTF-16 string. Other targets and
+//! editing keys use SendInput. Neither path moves focus or uses the clipboard.
 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, SendInput,
+};
+use windows_sys::Win32::{
+    Foundation::HWND,
+    UI::{
+        Controls::EM_REPLACESEL,
+        WindowsAndMessaging::{
+            ES_READONLY, GUITHREADINFO, GWL_STYLE, GetClassNameW, GetGUIThreadInfo, GetWindowLongW,
+            IsWindowUnicode, SMTO_ABORTIFHUNG, SMTO_BLOCK, SMTO_ERRORONEXIT, SendMessageTimeoutW,
+        },
+    },
 };
 
 use super::last_error;
@@ -17,9 +22,6 @@ use crate::text::{ControlKey, EmitError, TextEmitter};
 
 /// [`TextEmitter`] that types into the window that has keyboard focus.
 ///
-/// Every call is one `SendInput` call, so Windows inserts the events without
-/// mixing in other keyboard or mouse input. A short count from `SendInput`
-/// becomes [`EmitError::Blocked`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Win32SendInputEmitter;
 
@@ -61,10 +63,85 @@ fn send_input(inputs: &[KeyInput]) -> Sent {
     Sent { inserted, os_code }
 }
 
+fn supports_replace(class: &str) -> bool {
+    [
+        "Edit",
+        "RichEdit20W",
+        "RichEdit50W",
+        "RichEditD2D",
+        "RichEditD2DPT",
+    ]
+    .iter()
+    .any(|name| class.eq_ignore_ascii_case(name))
+}
+
+fn foreground_focus() -> HWND {
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: zero selects the foreground thread. The output has the required size.
+    if unsafe { GetGUIThreadInfo(0, &mut info) } == 0 {
+        return std::ptr::null_mut();
+    }
+    info.hwndFocus
+}
+
+fn focused_edit() -> Option<HWND> {
+    let focus = foreground_focus();
+    // SAFETY: these queries take window handles and fail for stale handles.
+    if focus.is_null() || unsafe { IsWindowUnicode(focus) } == 0 {
+        return None;
+    }
+    let mut name = [0u16; 64];
+    // SAFETY: the buffer holds the supplied number of UTF-16 units.
+    let len = unsafe { GetClassNameW(focus, name.as_mut_ptr(), name.len() as i32) };
+    supports_replace(&String::from_utf16_lossy(&name[..len as usize])).then_some(focus)
+}
+
+fn replace_selection(hwnd: HWND, text: &str) -> Result<(), EmitError> {
+    let wide: Vec<_> = text.encode_utf16().chain([0]).collect();
+    let blocked = |os_code| EmitError::Blocked {
+        inserted: 0,
+        total: 1,
+        delivered_bytes: 0,
+        os_code,
+    };
+    // SAFETY: querying the style needs no pointers to application data.
+    if unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & ES_READONLY != 0 || foreground_focus() != hwnd {
+        return Err(blocked(0));
+    }
+    // SAFETY: the validated string is NUL-terminated and lives through the
+    // synchronous call. Windows marshals this system message across processes.
+    // wParam enables undo. EM_REPLACESEL has no meaningful message result.
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            EM_REPLACESEL,
+            1,
+            wide.as_ptr() as isize,
+            SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+            2000,
+            std::ptr::null_mut(),
+        )
+    };
+    if sent == 0 {
+        // A timed-out receiver might still apply the edit. Never inject a second copy.
+        return Err(blocked(last_error()));
+    }
+    Ok(())
+}
+
 impl TextEmitter for Win32SendInputEmitter {
     fn emit_text(&mut self, text: &str) -> Result<(), EmitError> {
-        let inputs = key_events::text_inputs(text)?;
-        key_events::deliver(&inputs, text, send_input)
+        if text.is_empty() {
+            return Ok(());
+        }
+        if let Some(hwnd) = focused_edit() {
+            key_events::validate_text(text)?;
+            return replace_selection(hwnd, text);
+        }
+        key_events::deliver(&key_events::text_inputs(text)?, text, send_input)
     }
 
     fn emit_control(&mut self, key: ControlKey) -> Result<(), EmitError> {
@@ -79,6 +156,22 @@ mod tests {
         KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, virtual_key,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse as km;
+
+    #[test]
+    fn only_known_unicode_edit_classes_use_replace() {
+        for name in ["EDIT", "RichEdit20W", "RICHEDIT50W", "RichEditD2DPT"] {
+            assert!(supports_replace(name));
+        }
+        for name in [
+            "",
+            "RichEdit20A",
+            "RichEditCustom",
+            "ComboBox",
+            "UnityWndClass",
+        ] {
+            assert!(!supports_replace(name));
+        }
+    }
 
     #[test]
     fn flags_match_windows_sys() {

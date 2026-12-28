@@ -1,4 +1,4 @@
-# M4 Generic mode delivery: `SendInput` text emitter
+# M4 Generic mode delivery with `EM_REPLACESEL` and `SendInput`
 
 Status: first M4 work package (Issue #9), 2026-12-01. Authoritative language: English; the Japanese edition follows ([日本語](#日本語)).
 
@@ -23,8 +23,9 @@ This package does not contain:
 `TextEmitter::emit_text(text)`:
 
 1. Refuses the text if it contains a control character (`char::is_control`: U+0000–U+001F, U+007F–U+009F). Nothing is sent.
-2. Encodes the text as UTF-16. For every code unit it builds a key-down (`wVk = 0`, `wScan = code unit`, `KEYEVENTF_UNICODE`) followed by a key-up (the same plus `KEYEVENTF_KEYUP`). A character outside the Basic Multilingual Plane, such as 😀 (U+1F600), becomes high surrogate down, high surrogate up, low surrogate down, low surrogate up. The text is not normalized: combining marks and emoji sequences go out code unit by code unit.
-3. Sends all records in one `SendInput` call. `time` and `dwExtraInfo` are 0.
+2. For a focused Unicode Edit, RichEdit20W, RichEdit50W, RichEditD2D or RichEditD2DPT control, recheck focus and refuse read-only edits. Send one NUL-terminated UTF-16 string with `EM_REPLACESEL` and enable undo. This replaces the selection or inserts at the caret. A failed call leaves the text pending. After a timeout (2 seconds), check the field before retrying because the edit may still arrive. TRIMASEL never automatically repeats it with `SendInput`. A completed message alone cannot confirm the resulting text.
+3. For other controls, encode the text as UTF-16. For every code unit it builds a key-down (`wVk = 0`, `wScan = code unit`, `KEYEVENTF_UNICODE`) followed by a key-up (the same plus `KEYEVENTF_KEYUP`). A character outside the Basic Multilingual Plane, such as 😀 (U+1F600), becomes high surrogate down, high surrogate up, low surrogate down, low surrogate up. The text is not normalized: combining marks and emoji sequences go out code unit by code unit.
+4. On the keyboard path, send all records in one `SendInput` call. `time` and `dwExtraInfo` are 0.
 
 `TextEmitter::emit_control(key)` sends a key-down and a key-up of a standard virtual key in one `SendInput` call:
 
@@ -40,7 +41,7 @@ This package does not contain:
 | `Delete` | `VK_DELETE` (0x2E) | 0x53 | yes |
 
 - The scan code and the extended-key flag let applications that read scan codes tell the navigation keys from the numeric-keypad keys that share the same scan codes. Microsoft Learn ("About Keyboard Input", extended-key flag) lists the arrow, Home, End, and Delete keys of the navigation cluster as extended keys.
-- One `SendInput` call per `emit_*` call keeps one commit together: Microsoft Learn states that `SendInput` inserts the events serially and does not mix in other keyboard or mouse input.
+- On the keyboard path, one `SendInput` call per `emit_*` call keeps one commit together: Microsoft Learn states that `SendInput` inserts the events serially and does not mix in other keyboard or mouse input.
 - Control characters are refused because a line break inside text would reach the application as a Unicode character, not as an Enter key press, so an application that acts on the Enter key (for example to send a chat message) would not react. The keyboard sends `ControlKey::Enter` or `ControlKey::Tab` instead.
 
 ## 3. When delivery fails
@@ -56,7 +57,7 @@ This package does not contain:
 
 - **No clipboard (D7)**: the crate calls no clipboard API. The live test compares the clipboard sequence number before and after typing. A zero reading fails the test. If the first reading is zero, the test sends no input.
 - **No target restriction and no OSC (D13)**: input goes to whichever window has keyboard focus, without a SteamVR scene-process check, and TRIMASEL has no VRChat OSC output.
-- **No focus change**: the emitter creates no window and calls only `SendInput`. The live test checks that the foreground window is the same before and after typing. Whether the SteamVR overlay itself keeps focus away from TRIMASEL (`WS_EX_NOACTIVATE`, Section 4.6) is checked with the M2 overlay.
+- **No focus change**: the emitter creates no window and never sets focus. The live test checks that the foreground window is the same before and after typing. Whether the SteamVR overlay itself keeps focus away from TRIMASEL (`WS_EX_NOACTIVATE`, Section 4.6) is checked with the M2 overlay.
 
 ## 5. Build and test
 
@@ -110,9 +111,13 @@ On the same Windows build, the desktop probe also reached the packaged Notepad 1
 
 Both methods returned the expected UTF-16 text for all three samples. Backspace removed the final kanji after each short mixed-script sample. The long text matched on the first poll after replacement and the 33rd poll after keyboard input. The clipboard sequence number stayed unchanged. These are observations from one run outside SteamVR. Keep the known limitation until the VR delivery path has been checked.
 
+### Decision 621 verification on 2026-12-28
+
+On Windows 11 build 26320.9877, the production emitter sent `a😀𠮷日本語` repeated 64 times (512 UTF-16 units) to an empty field. The standard Win32 EDIT and packaged Notepad 11.2609.11.0 (RichEditD2DPT) each matched the entire string 20 consecutive times. Clear the field and confirm it is empty before every round. The EDIT test checks the caret before pumping keyboard events. The Notepad probe checks the foreground process, test document and focused control, then compares the raw UTF-16 readback. The clipboard sequence number stayed unchanged in both tests. Other applications and Notepad versions remain unverified.
+
 ## 7. Dependencies
 
-No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinned in M1) gains the `Win32_UI_Input_KeyboardAndMouse` feature for `SendInput`, and, for the live test only, `Win32_System_DataExchange`, `Win32_UI_Input_Ime`, and `Win32_UI_WindowsAndMessaging`. `Cargo.lock` is unchanged.
+No new crate. The existing `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0) now enables `Win32_UI_Controls` in production as well as tests. `Cargo.lock` is unchanged.
 
 ---
 
@@ -141,8 +146,9 @@ No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinn
 `TextEmitter::emit_text(text)`:
 
 1. 制御文字（`char::is_control`。U+0000〜U+001F、U+007F〜U+009F）を含む文字列は受け付けず、何も送りません。
-2. 文字列を UTF-16 に変換し、コード単位ごとに押下（`wVk = 0`、`wScan = コード単位`、`KEYEVENTF_UNICODE`）と、それに続く解放（同じ値に `KEYEVENTF_KEYUP` を加えたもの）を作ります。😀（U+1F600）のような基本多言語面の外の文字は、上位サロゲートの押下、上位サロゲートの解放、下位サロゲートの押下、下位サロゲートの解放の順になります。正規化はしません。結合文字や絵文字の連なりも、コード単位ごとにそのまま送ります。
-3. すべてのレコードを1回の `SendInput` で送ります。`time` と `dwExtraInfo` は 0 です。
+2. フォーカス先がUnicode版のEdit、RichEdit20W、RichEdit50W、RichEditD2D、RichEditD2DPTの場合は、送る直前にフォーカスを再確認します。読み取り専用なら送りません。`EM_REPLACESEL`で末尾にNULを付けたUTF-16文字列を一度に渡し、元に戻せるようにします。選択部分を置き換え、選択がなければカーソル位置に挿入します。失敗した文は再送待ちになります。2秒で時間切れになっても後から届く場合があります。再送前に入力欄を確認してください。`SendInput`で自動的に送り直すことはありません。処理の完了だけでは全文の到達を確認できません。
+3. ほかの入力欄では、文字列を UTF-16 に変換し、コード単位ごとに押下（`wVk = 0`、`wScan = コード単位`、`KEYEVENTF_UNICODE`）と、それに続く解放（同じ値に `KEYEVENTF_KEYUP` を加えたもの）を作ります。😀（U+1F600）のような基本多言語面の外の文字は、上位サロゲートの押下、上位サロゲートの解放、下位サロゲートの押下、下位サロゲートの解放の順になります。正規化はしません。結合文字や絵文字の連なりも、コード単位ごとにそのまま送ります。
+4. キーイベントを使う場合は、すべてのレコードを1回の `SendInput` で送ります。`time` と `dwExtraInfo` は 0 です。
 
 `TextEmitter::emit_control(key)` は、標準の仮想キーの押下と解放を1回の `SendInput` で送ります。
 
@@ -158,7 +164,7 @@ No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinn
 | `Delete` | `VK_DELETE`（0x2E） | 0x53 | あり |
 
 - スキャンコードを読むアプリは、スキャンコードと拡張キーのフラグを見て、同じスキャンコードを持つテンキーのキーとナビゲーションキーを区別します。Microsoft Learn の「About Keyboard Input」（拡張キーのフラグ）は、ナビゲーションキー群の矢印、Home、End、Delete を拡張キーとしています。
-- `emit_*` の1回の呼び出しを1回の `SendInput` にまとめるため、1回の確定は途中で分かれません。Microsoft Learn によると、`SendInput` はイベントを順に挿入し、ほかのキーボードやマウスの入力を間に挟みません。
+- キーイベントを使う場合は、`emit_*` の1回の呼び出しを1回の `SendInput` にまとめるため、1回の確定は途中で分かれません。Microsoft Learn によると、`SendInput` はイベントを順に挿入し、ほかのキーボードやマウスの入力を間に挟みません。
 - 文字列の中の改行はアプリに Enter キーの押下ではなく Unicode の文字として届くため、Enter キーで動くアプリ（チャットの送信など）は反応しません。そのため制御文字は受け付けず、キーボード側が `ControlKey::Enter` や `ControlKey::Tab` を送ります。
 
 ## 3. 送出に失敗したとき
@@ -174,7 +180,7 @@ No new crate. `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0, pinn
 
 - **クリップボードを使わない（D7）**: このクレートはクリップボードの API を一切呼びません。実機試験では入力前後のクリップボードのシーケンス番号を比較します。どちらかが0なら試験は失敗です。最初の値が0なら入力を送りません。
 - **送り先を制限せず、OSC も持たない（D13）**: 入力は、SteamVR のシーンのプロセスかどうかを確かめずに、キーボードフォーカスを持つウィンドウへ送ります。TRIMASEL に VRChat の OSC 送信はありません。
-- **フォーカスを動かさない**: 送出部はウィンドウを作らず、`SendInput` だけを呼びます。実機試験では、入力の前後でフォアグラウンドのウィンドウが同じであることを確かめます。SteamVR オーバーレイそのものが TRIMASEL にフォーカスを移さないこと（`WS_EX_NOACTIVATE`、4.6節）は、M2 のオーバーレイで確認します。
+- **フォーカスを動かさない**: 送出部はウィンドウを作らず、フォーカスを設定しません。実機試験では、入力の前後でフォアグラウンドのウィンドウが同じであることを確かめます。SteamVR オーバーレイそのものが TRIMASEL にフォーカスを移さないこと（`WS_EX_NOACTIVATE`、4.6節）は、M2 のオーバーレイで確認します。
 
 ## 5. ビルドと試験
 
@@ -230,6 +236,10 @@ Windows 11 ビルド 26320.9877 の従来版メモ帳 10.0.26100.6 で、Win32 �
 
 両方式とも3例すべてで UTF-16 の値が一致しました。英字とかなと漢字を含む短文では、どちらも Backspace で末尾の漢字を削除できました。長文は選択範囲の置換では初回、キー入力では33回目の読み取りで全文が一致しました。クリップボードのシーケンス番号は変わりませんでした。SteamVR を使わずに1回試した結果です。VR 経由の送出を確認するまで既知の制約は残します。
 
+### 2026-12-28の判断セット621の検証
+
+Windows 11 ビルド26320.9877で、製品の送出処理から「a😀𠮷日本語」を64回繰り返した文（UTF-16で512単位）を送りました。標準のWin32 EDITとパッケージ版メモ帳11.2609.11.0（RichEditD2DPT）の両方で20回連続して全文が一致しました。毎回、送る前に欄を消去して空であることを確認します。EDITではキーイベントを処理する前にカーソル位置も確認します。メモ帳では前面のプロセスと試験文書、フォーカス先を照合し、読み戻したUTF-16の値を直接比較します。どちらもクリップボードのシーケンス番号は変わりませんでした。ほかのアプリや別の版のメモ帳は未検証です。
+
 ## 7. 依存
 
-新しいクレートは追加していません。M1 で固定した `windows-sys` 0.61.2（公開日 2025-10-06、MIT OR Apache-2.0）に、`SendInput` のための `Win32_UI_Input_KeyboardAndMouse` を加え、実機試験のためだけに `Win32_System_DataExchange`、`Win32_UI_Input_Ime`、`Win32_UI_WindowsAndMessaging` を加えました。`Cargo.lock` は変わりません。
+新しいクレートは追加していません。既存の`windows-sys` 0.61.2（公開日2025-10-06、MIT OR Apache-2.0）の`Win32_UI_Controls`を試験に加えて製品でも有効にしました。`Cargo.lock`は変わりません。

@@ -363,6 +363,33 @@ fn types_text_and_editing_keys_into_the_focused_window() {
         );
     }
 
+    // Clear between rounds so a stale value cannot satisfy the next comparison.
+    for round in 1..=20 {
+        assert!(has_input());
+        // SAFETY: both messages target this thread's EDIT. The empty
+        // NUL-terminated buffer remains live through the synchronous call.
+        unsafe {
+            SendMessageW(
+                window.hwnd,
+                windows_sys::Win32::UI::Controls::EM_SETSEL,
+                0,
+                -1,
+            );
+            SendMessageW(
+                window.hwnd,
+                windows_sys::Win32::UI::Controls::EM_REPLACESEL,
+                0,
+                empty.as_ptr() as isize,
+            );
+        }
+        assert!(window_text(window.hwnd).is_empty());
+        assert!(has_input());
+        emitter.emit_text(&burst).unwrap();
+        // Read before pumping keyboard input to verify synchronous replacement.
+        assert_eq!(window_text(window.hwnd), burst, "round {round}");
+        assert_eq!(selection(window.hwnd), (512, 512));
+        println!("EDIT round {round}: 512 UTF-16 units matched");
+    }
     assert!(has_input(), "the emitter must not move focus");
     // SAFETY: plain query.
     let clipboard_after = checked_sequence(unsafe { GetClipboardSequenceNumber() });
