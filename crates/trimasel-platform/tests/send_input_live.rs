@@ -23,18 +23,19 @@ use std::time::{Duration, Instant};
 
 use trimasel_platform::windows::Win32SendInputEmitter;
 use trimasel_platform::{ControlKey, TextEmitter};
-use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
-use windows_sys::Win32::UI::Controls::{EM_GETSEL, EM_SETREADONLY, EM_SETSEL, EM_UNDO};
-use windows_sys::Win32::UI::Input::Ime::{
-    HIMC, ImmAssociateContext, ImmGetContext, ImmReleaseContext,
-};
+use windows_sys::Win32::UI::Controls::{EM_SETREADONLY, EM_SETSEL, EM_UNDO};
+use windows_sys::Win32::UI::Input::Ime::ImmAssociateContext;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CW_USEDEFAULT, CreateWindowExW, DestroyWindow, DispatchMessageW, ES_AUTOVSCROLL, ES_MULTILINE,
-    GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, MSG, PM_REMOVE, PeekMessageW,
-    SW_SHOW, SendMessageW, SetForegroundWindow, ShowWindow, TranslateMessage, WS_CHILD,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    CreateWindowExW, GetForegroundWindow, SendMessageW, WS_CHILD, WS_VISIBLE,
+};
+
+#[path = "common/edit.rs"]
+mod edit;
+use edit::{
+    TestWindow, dispatch_one, focused_edit, ime_detached, owns_input, pump, pump_until,
+    read_selection, selection, wide, window_text,
 };
 
 /// One action and the full window text expected after it.
@@ -64,14 +65,6 @@ const STEPS: &[(Step<'static>, &str, u32)] = &[
     (Step::Text("!"), "な漢字ab 😀𠮷\r\n\tx!", 15),
 ];
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
-
-fn owns_input(target: HWND, foreground: HWND, focus: HWND) -> bool {
-    !target.is_null() && foreground == target && focus == target
-}
-
 #[test]
 fn foreground_alone_does_not_authorize_input() {
     // Stand-in identities only. No window is created and no keys are sent.
@@ -86,14 +79,6 @@ fn foreground_alone_does_not_authorize_input() {
     assert!(!owns_input(none, none, none));
 }
 
-fn ime_detached(context: HIMC, release: impl FnOnce(HIMC)) -> bool {
-    if context.is_null() {
-        return true;
-    }
-    release(context);
-    false
-}
-
 #[test]
 fn an_attached_ime_stops_input_and_releases_the_borrowed_context() {
     assert!(ime_detached(std::ptr::null_mut(), |_| panic!("no context")));
@@ -102,70 +87,6 @@ fn an_attached_ime_stops_input_and_releases_the_borrowed_context() {
     let mut released = None;
     assert!(!ime_detached(attached, |ctx| released = Some(ctx)));
     assert_eq!(released, Some(attached));
-}
-
-/// The test window; restores its IME context and destroys it on drop.
-struct TestWindow {
-    hwnd: HWND,
-    old_ime: HIMC,
-}
-
-impl Drop for TestWindow {
-    fn drop(&mut self) {
-        // SAFETY: `hwnd` is a window created by this thread; `old_ime` is the
-        // context it had before the test detached it.
-        unsafe {
-            ImmAssociateContext(self.hwnd, self.old_ime);
-            DestroyWindow(self.hwnd);
-        }
-    }
-}
-
-/// Dispatches this thread's messages until `done` holds or `limit` passes.
-fn pump(limit: Duration, guard: impl Fn(), done: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + limit;
-    pump_until(
-        || Instant::now() >= deadline,
-        guard,
-        || dispatch_one().is_some(),
-        done,
-    )
-}
-
-fn dispatch_one() -> Option<MSG> {
-    // SAFETY: MSG is plain data; PeekMessageW fills it before use.
-    let mut msg: MSG = unsafe { std::mem::zeroed() };
-    // SAFETY: msg is writable. A null window reads this thread's messages.
-    if unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } == 0 {
-        return None;
-    }
-    // SAFETY: PeekMessageW supplied the message.
-    unsafe {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-    Some(msg)
-}
-
-fn pump_until(
-    expired: impl Fn() -> bool,
-    guard: impl Fn(),
-    mut dispatch: impl FnMut() -> bool,
-    done: impl Fn() -> bool,
-) -> bool {
-    // Keep checking the deadline even when the queue never empties.
-    while !expired() {
-        // A later message may restore focus before the queue drains.
-        guard();
-        if dispatch() {
-            continue;
-        }
-        if done() {
-            return !expired();
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    false
 }
 
 #[test]
@@ -231,39 +152,6 @@ fn valid_clipboard_readings_keep_their_identity() {
     assert_ne!(checked_sequence(1), checked_sequence(u32::MAX));
 }
 
-fn window_text(hwnd: HWND) -> String {
-    // SAFETY: `hwnd` is a live window of this thread.
-    let len = unsafe { GetWindowTextLengthW(hwnd) }.max(0) as usize;
-    let mut buf = vec![0u16; len + 1];
-    // SAFETY: `buf` has room for `buf.len()` UTF-16 units.
-    let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) }.max(0) as usize;
-    String::from_utf16_lossy(&buf[..n])
-}
-
-// A packed return value of zero can also mean a caret at the start.
-// Require the control to supply both offsets before comparing them.
-fn read_selection(query: impl FnOnce(&mut u32, &mut u32)) -> Option<(u32, u32)> {
-    let (mut start, mut end) = (u32::MAX, u32::MAX);
-    query(&mut start, &mut end);
-    (start != u32::MAX && end != u32::MAX).then_some((start, end))
-}
-
-fn selection(hwnd: HWND) -> (u32, u32) {
-    read_selection(|start, end| {
-        // SAFETY: the EDIT control belongs to this thread. Both writable
-        // DWORDs remain live until the synchronous call returns.
-        unsafe {
-            SendMessageW(
-                hwnd,
-                EM_GETSEL,
-                std::ptr::from_mut(start) as usize,
-                std::ptr::from_mut(end) as isize,
-            );
-        }
-    })
-    .expect("the test window did not return both selection offsets")
-}
-
 #[test]
 fn missing_selection_is_distinct_from_a_caret_at_zero() {
     assert_eq!(read_selection(|_, _| {}), None);
@@ -283,47 +171,10 @@ fn missing_selection_is_distinct_from_a_caret_at_zero() {
 #[test]
 #[ignore = "injects real keyboard input on Windows; requires TRIMASEL_TEST_SENDINPUT=1"]
 fn types_text_and_editing_keys_into_the_focused_window() {
-    assert!(
-        std::env::var_os("TRIMASEL_TEST_SENDINPUT").is_some_and(|v| v == "1"),
-        "set TRIMASEL_TEST_SENDINPUT=1 to inject real keyboard input"
-    );
-
-    let class = wide("EDIT");
+    let window = focused_edit();
+    let hwnd = window.hwnd;
     let empty = wide("");
-    // SAFETY: `class` and `empty` are NUL-terminated; a top-level window
-    // needs no parent, menu, or instance for the system EDIT class.
-    let hwnd = unsafe {
-        CreateWindowExW(
-            0,
-            class.as_ptr(),
-            empty.as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE | ES_MULTILINE as u32 | ES_AUTOVSCROLL as u32,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            640,
-            240,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-        )
-    };
-    assert!(!hwnd.is_null(), "CreateWindowExW failed");
-    // SAFETY: `hwnd` was just created by this thread.
-    let old_ime = unsafe { ImmAssociateContext(hwnd, std::ptr::null_mut()) };
-    let window = TestWindow { hwnd, old_ime };
-    // SAFETY: `hwnd` is a live window of this thread.
-    unsafe {
-        ShowWindow(hwnd, SW_SHOW);
-        SetForegroundWindow(hwnd);
-        SetFocus(hwnd);
-    }
-    // SAFETY: both queries run on the thread that owns the EDIT window.
-    let has_input = || unsafe { owns_input(window.hwnd, GetForegroundWindow(), GetFocus()) };
-    assert!(
-        pump(Duration::from_millis(500), || {}, has_input),
-        "test window did not acquire foreground and keyboard focus; no input sent"
-    );
+    let has_input = || window.has_input();
 
     // SAFETY: plain query.
     let clipboard_before = checked_sequence(unsafe { GetClipboardSequenceNumber() });
@@ -384,18 +235,7 @@ fn types_text_and_editing_keys_into_the_focused_window() {
     let full = format!("{prefix}{burst}");
     let tail = (Step::Text(&burst), full.as_str(), offset + 512);
     for (i, (step, expected, caret)) in STEPS.iter().chain([&tail]).enumerate() {
-        assert!(
-            has_input(),
-            "step {i}: focus moved away; leave the keyboard and mouse alone during the test"
-        );
-        // SAFETY: the EDIT belongs to this thread. Return any context
-        // obtained from it to the same window before failing the check.
-        let detached = unsafe {
-            ime_detached(ImmGetContext(window.hwnd), |ctx| {
-                ImmReleaseContext(window.hwnd, ctx);
-            })
-        };
-        assert!(detached, "step {i}: the test window has an IME context");
+        window.check_target(i);
         match step {
             Step::Text(t) => emitter.emit_text(t),
             Step::Key(k) => emitter.emit_control(*k),
