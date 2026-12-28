@@ -223,6 +223,10 @@ For a second pass, start a fresh host with `--zenz` and omit `--once`. Use a new
 
 Across all eight connections the host received the expected context and each client acknowledged exactly one insertion. The first tea conversion missed the expected `熱い` even though the host reported `ready`. This status alone cannot confirm a correction. The test did not establish the cause of the first result.
 
+The test host prints two flags on each `composition` line. `async_pending=true` means the engine still has an asynchronous update pending. `zenz_applied=true` means the engine attributes the current preedit to Zenz correction. Inspect the lines before `commit`, since the composition clears on commit. These flags stay in the host console and do not change protocol v1.
+
+In a repeat of the four connections on one host, the last preedit before each commit had `async_pending=false`. Only the second and fourth connections reported `zenz_applied=true`. Both changed from `暑い` to `熱い`. The first tea example and the weather example both committed `暑い` without a reported correction. The flags do not explain why the first tea example received no correction.
+
 ## 7. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
 
 Release dates come from crates.io; licenses come from the `license` field and the license files in each published package.
@@ -472,6 +476,10 @@ trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cu
 次に、新しいホストに`--zenz`を指定し、`--once`を外して起動します。お茶、お茶、気温、お茶の順にクライアントを毎回つなぎ直すと、「暑い」「熱い」「暑い」「熱い」の順で確定しました。2回目と4回目は確定前にクライアントの変換中の表示が「暑い」から「熱い」に変わりました。各接続の終了後にスコアラーとllama-serverのプロセスを確認しました。
 
 全8接続で指定した文脈がホストに届き、各クライアントが1回ずつ挿入に応答しました。初回のお茶はホストが`ready`を返しても「熱い」になりませんでした。この状態だけでは補正の有無を判定できません。初回の結果が異なる原因は未特定です。
+
+試験用ホストの`composition`行には2つの値を表示します。`async_pending=true`は変換エンジンが非同期の更新を待っている状態です。`zenz_applied=true`は、現在の変換中の文字列にZenzの補正を適用したとエンジンが報告したことを示します。確定すると変換中の文字列が消えるため、`commit`より前の行を確認してください。この2つの値はホストの端末にだけ表示し、プロトコルv1では送信しません。
+
+同じホストへの4回の接続を再試験すると、どの接続でも確定直前の表示は`async_pending=false`でした。`zenz_applied=true`になったのは2回目と4回目だけで、いずれも「暑い」から「熱い」に変わりました。初回のお茶と気温の例では補正の報告がなく、「暑い」が確定しました。初回のお茶に補正が適用されなかった原因は、この2つの値だけでは分かりません。
 
 ## 7. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
 
