@@ -124,6 +124,7 @@ fn mozkey_conversion_flow() {
 #[derive(Clone, Default)]
 struct ScorerTrace {
     pending: Arc<AtomicBool>,
+    pipe_error: Arc<AtomicBool>,
 }
 
 impl trimasel_platform::IpcTransport for ScorerTrace {
@@ -144,8 +145,10 @@ impl trimasel_platform::IpcTransport for ScorerTrace {
             self.pending
                 .store(output.zenz_live_correction_pending(), Ordering::Relaxed);
             match output.zenz_live_correction_debug.as_deref() {
-                Some("pipe_open_failed") => eprintln!("Zenz scorer: pipe_open_failed"),
-                Some("pipe_open_timeout") => eprintln!("Zenz scorer: pipe_open_timeout"),
+                Some(code @ ("pipe_open_failed" | "pipe_open_timeout")) => {
+                    self.pipe_error.store(true, Ordering::Relaxed);
+                    eprintln!("Zenz scorer: {code}");
+                }
                 Some("same_as_mozc") => eprintln!("Zenz scorer: same_as_mozc"),
                 _ => {}
             }
@@ -184,10 +187,11 @@ fn mozkey_zenz_uses_preceding_text() {
         enabled: true,
         ..cfg.zenz
     };
+    let trace = ScorerTrace::default();
     let mut engine = trimasel_mozc::MozcIpcBackend::new(
         cfg,
         trimasel_platform::windows::JobObjectSupervisor::new(),
-        ScorerTrace::default(),
+        trace.clone(),
     );
     engine.start().expect("start");
     assert!(engine.capabilities().zenz_rescoring);
@@ -196,9 +200,20 @@ fn mozkey_zenz_uses_preceding_text() {
     // Warm up the scorer and model (the first request can time out while
     // the model loads).
     let t0 = std::time::Instant::now();
-    while zenz_commit(&mut engine, "淹れたてのお茶が", "atsui").0 != "熱い"
-        && t0.elapsed() < Duration::from_secs(60)
-    {
+    for attempt in 1.. {
+        trace.pipe_error.store(false, Ordering::Relaxed);
+        let (text, applied) = zenz_commit(&mut engine, "淹れたてのお茶が", "atsui");
+        let pipe_error = trace.pipe_error.load(Ordering::Relaxed);
+        eprintln!("Zenz warm-up attempt {attempt}: pipe_error={pipe_error}");
+        if applied {
+            assert_eq!(text, "熱い");
+            break;
+        }
+        assert_eq!(text, "暑い");
+        assert!(
+            t0.elapsed() < Duration::from_secs(60),
+            "Zenz did not warm up"
+        );
         std::thread::sleep(Duration::from_millis(500));
     }
     eprintln!("Zenz warm-up took {:?}", t0.elapsed());
@@ -290,15 +305,21 @@ fn mozkey_zenz_recovers_when_scorer_becomes_available() {
         std::fs::copy(source.join(name), staged.join(name)).unwrap();
     }
     cfg.server_dir = staged.clone();
+    let trace = ScorerTrace::default();
     let mut engine = trimasel_mozc::MozcIpcBackend::new(
         cfg,
         trimasel_platform::windows::JobObjectSupervisor::new(),
-        ScorerTrace::default(),
+        trace.clone(),
     );
     engine.start().unwrap();
     let pid = engine.server_pid().unwrap();
     let tea = "淹れたてのお茶が";
+    trace.pipe_error.store(false, Ordering::Relaxed);
     let (fallback, applied) = zenz_commit(&mut engine, tea, "atsui");
+    assert!(
+        trace.pipe_error.load(Ordering::Relaxed),
+        "expected a scorer pipe error"
+    );
     assert_eq!(fallback, "暑い");
     assert!(!applied);
 
