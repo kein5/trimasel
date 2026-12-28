@@ -339,6 +339,34 @@ fn mozkey_zenz_revert_discards_pending_correction() {
     engine.stop();
 }
 
+// Inspect every update: settle_async returns only the last one and could
+// hide an extra commit while the scorer starts.
+fn commit_recovery_reading(engine: &mut dyn ConversionEngine, s: SessionHandle) -> bool {
+    engine.set_context(s, "淹れたてのお茶が", "").unwrap();
+    for c in "atsui".chars() {
+        let state = engine.send_key(s, c.into()).unwrap();
+        assert!(state.consumed);
+        assert!(state.committed.is_none());
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    let mut applied = false;
+    while let Some(delay) = engine.next_async_delay(s) {
+        assert!(std::time::Instant::now() + delay <= deadline);
+        std::thread::sleep(delay);
+        if let Some(update) = engine.poll_async(s).unwrap() {
+            assert!(update.committed.is_none());
+            applied |= update.zenz_applied;
+        }
+    }
+    let result = engine.send_key(s, Key::Enter.into()).unwrap();
+    let expected = if applied { "熱い" } else { "暑い" };
+    assert_eq!(result.committed.as_deref(), Some(expected));
+    assert!(result.preedit.text().is_empty());
+    assert!(engine.next_async_delay(s).is_none());
+    eprintln!("Zenz recovery commit: {expected} (zenz applied: {applied})");
+    applied
+}
+
 #[test]
 #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR and a verified Zenz model"]
 fn mozkey_zenz_recovers_when_scorer_becomes_available() {
@@ -368,9 +396,9 @@ fn mozkey_zenz_recovers_when_scorer_becomes_available() {
     );
     engine.start().unwrap();
     let pid = engine.server_pid().unwrap();
-    let tea = "淹れたてのお茶が";
+    let session = engine.create_session().unwrap();
     trace.pipe_open_error.store(false, Ordering::Relaxed);
-    let (fallback, applied) = zenz_commit(&mut engine, tea, "atsui");
+    assert!(!commit_recovery_reading(&mut engine, session));
     assert!(
         trace.pipe_open_error.load(Ordering::Relaxed),
         "expected a scorer pipe error"
@@ -379,8 +407,6 @@ fn mozkey_zenz_recovers_when_scorer_becomes_available() {
         "Zenz without scorer: scorer={}",
         scorer_presence(&engine.supervised_pids())
     );
-    assert_eq!(fallback, "暑い");
-    assert!(!applied);
 
     let scorer = "mozc_zenz_scorer.exe";
     std::fs::copy(source.join(scorer), staged.join(scorer)).unwrap();
@@ -388,13 +414,12 @@ fn mozkey_zenz_recovers_when_scorer_becomes_available() {
     // scorer can still be loading the model on the next request.
     let start = std::time::Instant::now();
     loop {
-        let (text, applied) = zenz_commit(&mut engine, tea, "atsui");
+        let applied = commit_recovery_reading(&mut engine, session);
         eprintln!(
             "Zenz recovery: scorer={}",
             scorer_presence(&engine.supervised_pids())
         );
         if applied {
-            assert_eq!(text, "熱い");
             break;
         }
         assert!(
@@ -404,6 +429,7 @@ fn mozkey_zenz_recovers_when_scorer_becomes_available() {
         std::thread::sleep(Duration::from_millis(500));
     }
     assert_eq!(engine.server_pid(), Some(pid));
+    engine.delete_session(session).unwrap();
     engine.stop();
 }
 
