@@ -97,6 +97,19 @@ For the two browser rows, open the same [local input check](fixtures/generic-inp
 
 The full SteamVR matrix remains unverified. If a major target, such as VRChat, drops `KEYEVENTF_UNICODE` input, record it here so D7 (no clipboard fallback) can be revisited.
 
+### Browser desktop check (2026-12-28)
+
+On Windows 11 build 26320.9877, the Generic mode emitter from `a928ea9` ran against the local page above in a fresh Microsoft Edge 160.0.4443.35 profile. Windows UI Automation focused each field and read both values. Before and after each input the probe checked focus. It allowed 350 ms after each call and used the Japanese keyboard layout (0411). The clipboard sequence number did not change.
+
+| Step | A | B |
+|---|---|---|
+| Start | Empty | Empty |
+| Type and edit in A | `かな漢字abc` | Empty |
+| Switch to B and edit | `かな漢字abc` | `xz` |
+| Return to A and append | `かな漢字abc😀𠮷` | `xz` |
+
+Edge matched both values at every step. Neither field lost focus unexpectedly. The target IME state was unavailable. The check compared text, not glyph rendering or rapid input. In Firefox 161.0.1 the first-run screen required consent before the page was accessible. The probe stopped without accepting or sending text. Repeat with an approved test profile. Both SteamVR rows remain unverified.
+
 ### Notepad delivery probe (2026-12-28)
 
 A separate desktop probe used Windows 11 build 26320.9877 and classic Notepad 10.0.26100.6 (the Win32 EDIT control). It ran outside SteamVR. The probe checked the foreground window and focused control, sent each sample to an empty test document, then compared the UTF-16 units read through `WM_GETTEXT`. The keyboard layout and IME state were not recorded.
@@ -221,6 +234,19 @@ SteamVR が動く Windows の PC で記入します。Windows のビルド、Ste
 | 管理者として動くウィンドウ（UIPI） | | | | | | 未検証 |
 
 SteamVR を通した表の検証は全行とも未完了です。VRChat などの主要な送り先が `KEYEVENTF_UNICODE` の入力を受け付けない場合は、D7（クリップボードを使う代替手段を持たない）を見直す材料として、この表に記録します。
+
+### デスクトップでのブラウザー試験（2026-12-28）
+
+Windows 11 ビルド26320.9877で、Microsoft Edge 160.0.4443.35の新しいプロファイルを使って上のローカルページを開きました。文字と編集キーは`a928ea9`の汎用モードの送出処理から渡しました。Windows UI Automationでフォーカスを移し、両方の欄を読み戻しました。各操作の前後でフォーカスを確認し、送信ごとに350ミリ秒待ちました。キーボードは日本語配列（0411）で、クリップボードのシーケンス番号は変わりませんでした。
+
+| 操作 | A | B |
+|---|---|---|
+| 開始時 | 空 | 空 |
+| Aで入力と編集 | `かな漢字abc` | 空 |
+| Bに移動して編集 | `かな漢字abc` | `xz` |
+| Aに戻って追記 | `かな漢字abc😀𠮷` | `xz` |
+
+Edgeでは毎回両方の欄が一致し、意図しないフォーカス移動もありませんでした。送信先のIMEの状態は取得できませんでした。字形の表示と間隔を空けない連続入力は未検証です。Firefox 161.0.1は初回画面で同意を求められたため、同意も文字送信もせずに終了しました。同意済みの試験用プロファイルで再確認が必要です。SteamVR経由ではどちらも未検証です。
 
 ### メモ帳への送出試験（2026-12-28）
 
