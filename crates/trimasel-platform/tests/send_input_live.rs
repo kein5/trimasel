@@ -136,20 +136,46 @@ fn input_must_match_before_the_deadline() {
 
 // A zero result can mean the window station denies clipboard access.
 // Two unavailable readings are not evidence that the clipboard stayed unchanged.
-fn checked_sequence(value: u32) -> std::num::NonZeroU32 {
-    std::num::NonZeroU32::new(value).expect("clipboard sequence number unavailable")
+fn check_clipboard(mut sequence: impl FnMut() -> u32, run: impl FnOnce()) {
+    let before = std::num::NonZeroU32::new(sequence())
+        .expect("clipboard sequence number unavailable before opening EDIT; no input sent");
+    run();
+    let after = std::num::NonZeroU32::new(sequence())
+        .expect("clipboard sequence number unavailable after typing; D7 unverified");
+    assert_eq!(before, after, "the clipboard changed while typing (D7)");
 }
 
 #[test]
-#[should_panic(expected = "clipboard sequence number unavailable")]
+#[should_panic(expected = "unavailable before opening EDIT")]
 fn unavailable_clipboard_reading_stops_the_check() {
-    checked_sequence(0);
+    check_clipboard(|| 0, || panic!("must not open the test window"));
 }
 
 #[test]
-fn valid_clipboard_readings_keep_their_identity() {
-    assert_eq!(checked_sequence(1), checked_sequence(1));
-    assert_ne!(checked_sequence(1), checked_sequence(u32::MAX));
+#[should_panic(expected = "unavailable after typing")]
+fn unavailable_final_reading_fails_the_check() {
+    let mut readings = [1, 0].into_iter();
+    check_clipboard(|| readings.next().unwrap(), || {});
+}
+
+#[test]
+#[should_panic(expected = "clipboard changed while typing")]
+fn changed_clipboard_fails_the_check() {
+    let mut readings = [1, u32::MAX].into_iter();
+    check_clipboard(|| readings.next().unwrap(), || {});
+}
+
+#[test]
+fn matching_readings_bracket_the_test() {
+    let reads = std::cell::Cell::new(0);
+    check_clipboard(
+        || {
+            reads.set(reads.get() + 1);
+            1
+        },
+        || assert_eq!(reads.get(), 1),
+    );
+    assert_eq!(reads.get(), 2);
 }
 
 #[test]
@@ -171,13 +197,19 @@ fn missing_selection_is_distinct_from_a_caret_at_zero() {
 #[test]
 #[ignore = "injects real keyboard input on Windows; requires TRIMASEL_TEST_SENDINPUT=1"]
 fn types_text_and_editing_keys_into_the_focused_window() {
+    check_clipboard(
+        // SAFETY: reads only the sequence number, without opening the clipboard.
+        || unsafe { GetClipboardSequenceNumber() },
+        exercise_focused_window,
+    );
+}
+
+fn exercise_focused_window() {
     let window = focused_edit();
     let hwnd = window.hwnd;
     let empty = wide("");
     let has_input = || window.has_input();
 
-    // SAFETY: plain query.
-    let clipboard_before = checked_sequence(unsafe { GetClipboardSequenceNumber() });
     // The receiver must pump messages independently. Never pump or pause
     // between emitter calls on the sending thread.
     for (key, initial, expected, rounds) in [
@@ -393,10 +425,4 @@ fn types_text_and_editing_keys_into_the_focused_window() {
     unsafe { SetFocus(hwnd) };
 
     assert!(has_input(), "the emitter must not move focus");
-    // SAFETY: plain query.
-    let clipboard_after = checked_sequence(unsafe { GetClipboardSequenceNumber() });
-    assert_eq!(
-        clipboard_before, clipboard_after,
-        "the clipboard changed while typing (D7)"
-    );
 }

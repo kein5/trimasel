@@ -55,7 +55,7 @@ This package does not contain:
 
 ## 4. What the emitter never does
 
-- **No clipboard (D7)**: the crate calls no clipboard API. The live test compares the clipboard sequence number before and after typing. A zero reading fails the test. If the first reading is zero, the test sends no input.
+- **No clipboard (D7)**: the emitter calls no clipboard API. The editing-key test compares sequence numbers before opening its window and after closing it. A zero reading at either point fails the test. If the first reading is zero, the test never opens its window, takes focus or sends input. The test reads no clipboard content.
 - **No target restriction and no OSC (D13)**: input goes to whichever window has keyboard focus, without a SteamVR scene-process check, and TRIMASEL has no VRChat OSC output.
 - **No focus change**: the emitter creates no window and never sets focus. The live test checks that the foreground window is the same before and after typing. Whether the SteamVR overlay itself keeps focus away from TRIMASEL (`WS_EX_NOACTIVATE`, Section 4.6) is checked with the M2 overlay.
 
@@ -243,7 +243,7 @@ No new crate. The existing `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apa
 
 ## 4. 送出部が行わないこと
 
-- **クリップボードを使わない（D7）**: このクレートはクリップボードの API を一切呼びません。実機試験では入力前後のクリップボードのシーケンス番号を比較します。どちらかが0なら試験は失敗です。最初の値が0なら入力を送りません。
+- **クリップボードを使わない（D7）**: 文字の送出処理はクリップボードのAPIを呼びません。編集キーの実機試験では、試験用ウィンドウを開く前と閉じた後にクリップボードの変更番号を比較します。どちらかが0なら試験は失敗です。最初の値が0ならウィンドウを開かず、フォーカスを移さずに送出前に停止します。試験ではクリップボードの内容を読みません。
 - **送り先を制限せず、OSC も持たない（D13）**: 入力は、SteamVR のシーンのプロセスかどうかを確かめずに、キーボードフォーカスを持つウィンドウへ送ります。TRIMASEL に VRChat の OSC 送信はありません。
 - **フォーカスを動かさない**: 送出部はウィンドウを作らず、フォーカスを設定しません。実機試験では、入力の前後でフォアグラウンドのウィンドウが同じであることを確かめます。SteamVR オーバーレイそのものが TRIMASEL にフォーカスを移さないこと（`WS_EX_NOACTIVATE`、4.6節）は、M2 のオーバーレイで確認します。
 
