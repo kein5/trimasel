@@ -184,6 +184,46 @@ fn zenz_commit(e: &mut dyn ConversionEngine, preceding: &str, romaji: &str) -> (
     (out, applied)
 }
 
+// Snapshot only the test job. A process may exit between enumeration and
+// lookup, so an incomplete snapshot cannot establish absence.
+fn scorer_presence(pids: &[u32]) -> &'static str {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+
+    let mut complete = !pids.is_empty();
+    let mut path = vec![0u16; 32768];
+    for &pid in pids {
+        let mut len = path.len() as u32;
+        // SAFETY: The query uses a writable buffer of len UTF-16 units.
+        // Each non-null process handle is owned here and closed once.
+        let ok = unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                complete = false;
+                continue;
+            }
+            let ok = QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut len);
+            CloseHandle(handle);
+            ok
+        };
+        if ok == 0 {
+            complete = false;
+            continue;
+        }
+        let image = String::from_utf16_lossy(&path[..len as usize]);
+        if image
+            .rsplit('\\')
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("mozc_zenz_scorer.exe"))
+        {
+            return "present";
+        }
+    }
+    if complete { "absent" } else { "unknown" }
+}
+
 #[test]
 #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR and a verified Zenz model"]
 fn mozkey_zenz_uses_preceding_text() {
@@ -216,7 +256,10 @@ fn mozkey_zenz_uses_preceding_text() {
         trace.pipe_open_error.store(false, Ordering::Relaxed);
         let (text, applied) = zenz_commit(&mut engine, "淹れたてのお茶が", "atsui");
         let pipe_open_error = trace.pipe_open_error.load(Ordering::Relaxed);
-        eprintln!("Zenz warm-up attempt {attempt}: pipe_open_error={pipe_open_error}");
+        let scorer = scorer_presence(&engine.supervised_pids());
+        eprintln!(
+            "Zenz warm-up attempt {attempt}: pipe_open_error={pipe_open_error} scorer={scorer}"
+        );
         if applied {
             assert_eq!(text, "熱い");
             break;
@@ -332,6 +375,10 @@ fn mozkey_zenz_recovers_when_scorer_becomes_available() {
         trace.pipe_open_error.load(Ordering::Relaxed),
         "expected a scorer pipe error"
     );
+    eprintln!(
+        "Zenz without scorer: scorer={}",
+        scorer_presence(&engine.supervised_pids())
+    );
     assert_eq!(fallback, "暑い");
     assert!(!applied);
 
@@ -342,6 +389,10 @@ fn mozkey_zenz_recovers_when_scorer_becomes_available() {
     let start = std::time::Instant::now();
     loop {
         let (text, applied) = zenz_commit(&mut engine, tea, "atsui");
+        eprintln!(
+            "Zenz recovery: scorer={}",
+            scorer_presence(&engine.supervised_pids())
+        );
         if applied {
             assert_eq!(text, "熱い");
             break;
