@@ -57,11 +57,11 @@ cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_cand
 
 The cancellation test waits for Mozkey to report a pending Zenz correction for `atsui` after `淹れたてのお茶が`. It cancels that composition and types `nihongo` in the same session. After the new reading is complete, asynchronous updates must show only `にほんご` or `日本語` and must not commit text. Enter must commit `日本語` with no callback left to run.
 
-The recovery test starts a private copy of the bundle without `mozc_zenz_scorer.exe`. It checks that Mozc still commits `暑い` for the tea example. It then copies the scorer into the test folder and starts new conversions until Zenz corrects the reading to `熱い`. The Mozc server PID must stay the same. The test never changes the supplied bundle or resends a commit.
+The recovery test starts a private copy of the bundle without `mozc_zenz_scorer.exe`. The first tea conversion must report `pipe_open_failed` or `pipe_open_timeout` and commit `暑い` without Zenz. It then copies the scorer into the test folder and starts new conversions until Zenz corrects the reading to `熱い`. The Mozc server PID must stay the same. The test never changes the supplied bundle or resends a commit.
 
 In [Mozkey 5381ecda](https://github.com/kein5/mozkey/blob/5381ecda2234b27063d72a2b02a5ddd1fb9fa1d1/src/session/zenz_named_pipe_client.cc#L382-L563), a missing pipe triggers a launch request. Mozkey limits launch attempts to one every two seconds and retries opening the pipe in 50 ms intervals within the request and transport deadlines. A busy pipe on the first attempt follows a separate path with up to three retries. A failed open alone does not identify why the scorer was unavailable.
 
-During the context check, `pipe_open_failed` means Mozkey could not open the scorer pipe. `pipe_open_timeout` means the open attempt timed out. `same_as_mozc` means the scorer returned the same text as Mozc. The test prints only these three reason codes, so a missing line does not confirm success. Check the committed words after warm-up.
+During the context check, `pipe_open_failed` means Mozkey could not open the scorer pipe. `pipe_open_timeout` means the open attempt timed out. `same_as_mozc` means the scorer returned the same text as Mozc. The test prints only these three reason codes, so a missing line does not confirm success. Each warm-up attempt reports whether either pipe error occurred during that conversion. The test expects `暑い` until Zenz applies a correction and commits `熱い`.
 
 Use a clean copy of `kein5/mozkey` at `5381ecda`. Apply the tokenizer and dual_liveness patches in its `src/zenz_runtime/llama_runtime.lock.json` to llama.cpp `620d222`. Run from the TRIMASEL root in an x64 MSVC shell with fresh output directories. The preparation step sets the server's `static_crt` flag because its Bazel transition otherwise cancels the global feature. The CMake cache selects /MT and disables UI assets and TLS. Cargo selects the static CRT for x64 MSVC.
 
@@ -177,11 +177,11 @@ cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_cand
 
 取り消し試験では「淹れたてのお茶が」に続けて`atsui`と打ち、MozkeyがZenzの補正待ちを報告するまで待ちます。変換を取り消し、同じセッションで`nihongo`と打ちます。読みを打ち終えた後の非同期更新では「にほんご」か「日本語」だけが表示され、文字が勝手に確定しないことを確かめます。Enterで「日本語」が確定し、次の更新が残っていなければ合格です。
 
-復帰試験では、試験用のフォルダーに`mozc_zenz_scorer.exe`を除く実行ファイルをコピーします。まず、お茶の例でMozcが「暑い」を確定できることを確かめます。次にスコアラーを試験用のフォルダーへコピーし、Zenzが「熱い」に補正するまで新たな変換を試します。前後でMozcサーバーのプロセスIDが同じことも確認します。元のバンドルは変更せず、確定済みの文も再送しません。
+復帰試験では、試験用のフォルダーに`mozc_zenz_scorer.exe`を除く実行ファイルをコピーします。最初のお茶の例で`pipe_open_failed`か`pipe_open_timeout`が記録され、Zenzの補正なしで「暑い」が確定することを確かめます。次にスコアラーを試験用のフォルダーへコピーし、Zenzが「熱い」に補正するまで新たな変換を試します。前後でMozcサーバーのプロセスIDが同じことも確認します。元のバンドルは変更せず、確定済みの文も再送しません。
 
 [Mozkey 5381ecda](https://github.com/kein5/mozkey/blob/5381ecda2234b27063d72a2b02a5ddd1fb9fa1d1/src/session/zenz_named_pipe_client.cc#L382-L563)は、パイプが見つからないとスコアラーの起動を要求します。起動の試行は2秒に1回までです。要求と通信の期限内で50ミリ秒ごとにパイプを開き直します。最初からパイプが使用中なら別の処理で最大3回試し直します。パイプを開けなかったという情報だけではスコアラーを使えなかった原因は分かりません。
 
-文脈の試験で`pipe_open_failed`が出た場合、Mozkeyはスコアラーのパイプを開けませんでした。`pipe_open_timeout`は開く処理が時間切れになったことを示します。`same_as_mozc`ならスコアラーが返した文字列はMozcの結果と同じです。試験が表示する理由はこの3種類だけなので、表示がなくても成功とは限りません。準備後に確定した語を確認してください。
+文脈の試験で`pipe_open_failed`が出た場合、Mozkeyはスコアラーのパイプを開けませんでした。`pipe_open_timeout`は開く処理が時間切れになったことを示します。`same_as_mozc`ならスコアラーが返した文字列はMozcの結果と同じです。試験が表示する理由はこの3種類だけなので、表示がなくても成功とは限りません。準備中は変換ごとに、パイプを開くときにどちらかのエラーが出たかを表示します。補正前は「暑い」が確定し、Zenzの補正が働くと「熱い」が確定することを確認します。
 
 `kein5/mozkey` の `5381ecda` の未変更のコピーを使います。`src/zenz_runtime/llama_runtime.lock.json` の tokenizer と dual_liveness のパッチを llama.cpp `620d222` に適用します。x64 MSVC のシェルで TRIMASEL のルートから実行し、新しい出力先を使います。サーバーの Bazel 設定が全体の静的リンク指定を取り消すため、準備時に `static_crt` も有効にします。CMake の初期設定で /MT を選び、UI 資産と TLS を無効にします。Cargo も x64 MSVC で CRT を静的リンクします。
 
