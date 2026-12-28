@@ -227,6 +227,19 @@ The test host prints two flags on each `composition` line. `async_pending=true` 
 
 In a repeat of the four connections on one host, the last preedit before each commit had `async_pending=false`. Only the second and fourth connections reported `zenz_applied=true`. Both changed from `暑い` to `熱い`. The first tea example and the weather example both committed `暑い` without a reported correction. The flags do not explain why the first tea example received no correction.
 
+#### Waiting before the first connection
+
+With the tools from `ff8bbf0`, repeat the Windows test above with `--zenz` and `--type "atsui{wait:8000}{enter}"`. Use a fresh host and profile for each row. Connect a separate client for each entry in the row, keeping the host running.
+
+| Before the first connection | First commit | Second commit |
+|---|---|---|
+| Wait 15 seconds after `listening`, then check processes | Tea → 暑い | Tea → 熱い |
+| Connect without an intentional delay | Weather → 暑い | Tea → 熱い |
+
+After the wait and before the first connection, Windows listed `mozc_server.exe` but neither `mozc_zenz_scorer.exe` nor `llama-server.exe`. All three appeared after the first commit. Waiting before connecting did not prevent the initial miss in this run.
+
+Both second connections reported `zenz_applied=true` before committing `熱い`. The weather-first run shows that the tea context did not need to repeat, although both inputs used the same reading. The process checks cannot tell when the model became ready or whether a request timed out.
+
 ## 7. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
 
 Release dates come from crates.io; licenses come from the `license` field and the license files in each published package.
@@ -480,6 +493,19 @@ trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cu
 試験用ホストの`composition`行には2つの値を表示します。`async_pending=true`は変換エンジンが非同期の更新を待っている状態です。`zenz_applied=true`は、現在の変換中の文字列にZenzの補正を適用したとエンジンが報告したことを示します。確定すると変換中の文字列が消えるため、`commit`より前の行を確認してください。この2つの値はホストの端末にだけ表示し、プロトコルv1では送信しません。
 
 同じホストへの4回の接続を再試験すると、どの接続でも確定直前の表示は`async_pending=false`でした。`zenz_applied=true`になったのは2回目と4回目だけで、いずれも「暑い」から「熱い」に変わりました。初回のお茶と気温の例では補正の報告がなく、「暑い」が確定しました。初回のお茶に補正が適用されなかった原因は、この2つの値だけでは分かりません。
+
+#### 初回の接続前に待った場合
+
+`ff8bbf0`のツールで、上記のWindows試験と同じく`--zenz`と`--type "atsui{wait:8000}{enter}"`を指定します。表の行ごとに新しいプロファイルでホストを起動します。同じ行の2回の接続ではホストを起動したまま、クライアントだけを起動し直します。
+
+| 初回の接続前の操作 | 1回目の確定 | 2回目の確定 |
+|---|---|---|
+| `listening`の表示から15秒待ってプロセスを確認 | お茶 → 暑い | お茶 → 熱い |
+| 待ち時間を設けずに接続 | 気温 → 暑い | お茶 → 熱い |
+
+15秒待って初回の接続前にWindowsのプロセス一覧を調べると、`mozc_server.exe`だけが見つかりました。`mozc_zenz_scorer.exe`と`llama-server.exe`も含めた3つを確認できたのは初回の確定後です。この試験では接続前に待っても初回のお茶は「暑い」になりました。
+
+どちらの試験でも2回目は`zenz_applied=true`となり、「熱い」が確定しました。気温の文を先に試した場合も、お茶の文を繰り返さずに補正が働きました。読みはどちらも「あつい」です。プロセスの一覧だけではモデルの準備が完了した時点や、要求が時間切れになったかどうかは分かりません。
 
 ## 7. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
 
