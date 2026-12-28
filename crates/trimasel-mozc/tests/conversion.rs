@@ -117,6 +117,36 @@ fn mozkey_conversion_flow() {
     engine.stop();
 }
 
+// Keep the normal PID check and report only known status codes. The server's
+// free-form diagnostic and the rest of the response stay out of the log.
+struct ScorerTrace;
+
+impl trimasel_platform::IpcTransport for ScorerTrace {
+    fn round_trip(
+        &self,
+        endpoint: &str,
+        request: &[u8],
+        expected_server_pid: Option<u32>,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, trimasel_platform::TransportError> {
+        use prost::Message;
+        use trimasel_mozc::proto::mozc::commands::Output;
+        use trimasel_platform::windows::NamedPipeTransport;
+
+        let bytes =
+            NamedPipeTransport.round_trip(endpoint, request, expected_server_pid, timeout)?;
+        if let Ok(output) = Output::decode(bytes.as_slice()) {
+            match output.zenz_live_correction_debug.as_deref() {
+                Some("pipe_open_failed") => eprintln!("Zenz scorer: pipe_open_failed"),
+                Some("pipe_open_timeout") => eprintln!("Zenz scorer: pipe_open_timeout"),
+                Some("same_as_mozc") => eprintln!("Zenz scorer: same_as_mozc"),
+                _ => {}
+            }
+        }
+        Ok(bytes)
+    }
+}
+
 /// Commits the reading `romaji` after `preceding` with Zenz on, following
 /// the server's callbacks until Zenz has finished.
 fn zenz_commit(e: &mut dyn ConversionEngine, preceding: &str, romaji: &str) -> String {
@@ -147,7 +177,11 @@ fn mozkey_zenz_uses_preceding_text() {
         enabled: true,
         ..cfg.zenz
     };
-    let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
+    let mut engine = trimasel_mozc::MozcIpcBackend::new(
+        cfg,
+        trimasel_platform::windows::JobObjectSupervisor::new(),
+        ScorerTrace,
+    );
     engine.start().expect("start");
     assert!(engine.capabilities().zenz_rescoring);
     assert!(!engine.zenz().unwrap().zenz_settings().feedback_learning);
