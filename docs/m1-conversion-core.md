@@ -37,20 +37,27 @@ Requirements on your PC: Windows 10 or later x64, Rust as specified in [mise.tom
 cargo test --workspace
 ```
 
-On Windows, Cargo marks the eight real bundle tests as ignored by default. Run the six base Mozkey checks first. Run the Zenz and upstream checks separately when their files are available. Missing required files fail an explicitly selected check.
+On Windows, Cargo marks the ten real bundle tests as ignored by default. Run the six base Mozkey checks first. Run the Zenz and upstream checks separately when their files are available. Missing required files fail an explicitly selected check.
 
 ```bat
 set TRIMASEL_TEST_MOZKEY_DIR=<bundle folder>
-cargo test -p trimasel-mozc --tests -- --ignored --test-threads=1 --skip mozkey_zenz_uses_preceding_text --skip upstream_mozc_switch_needs_no_caller_change
+cargo test -p trimasel-mozc --tests -- --ignored --test-threads=1 --skip mozkey_zenz_ --skip upstream_
 
-rem Zenz context check
+rem Zenz context and scorer recovery checks
 set TRIMASEL_TEST_GGUF=<model file>
-cargo test -p trimasel-mozc --test conversion -- --ignored --exact mozkey_zenz_uses_preceding_text --nocapture
+cargo test -p trimasel-mozc --test conversion -- --ignored --test-threads=1 mozkey_zenz_ --nocapture
 
 rem optional, for the D14 switch test:
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<upstream bundle folder>
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
+
+rem optional quality comparison with both bundles and the model
+cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey
 ```
+
+The recovery test starts a private copy of the bundle without `mozc_zenz_scorer.exe`. It checks that Mozc still commits `暑い` for the tea example. It then copies the scorer into the test folder and starts new conversions until Zenz corrects the reading to `熱い`. The Mozc server PID must stay the same. The test never changes the supplied bundle or resends a commit.
+
+In [Mozkey 5381ecda](https://github.com/kein5/mozkey/blob/5381ecda2234b27063d72a2b02a5ddd1fb9fa1d1/src/session/zenz_named_pipe_client.cc#L382-L563), a missing pipe triggers a launch request. Mozkey limits launch attempts to one every two seconds and retries opening the pipe in 50 ms intervals within the request and transport deadlines. A busy pipe on the first attempt follows a separate path with up to three retries. A failed open alone does not identify why the scorer was unavailable.
 
 During the context check, `pipe_open_failed` means Mozkey could not open the scorer pipe. `pipe_open_timeout` means the open attempt timed out. `same_as_mozc` means the scorer returned the same text as Mozc. The test prints only these three reason codes, so a missing line does not confirm success. Check the committed words after warm-up.
 
@@ -148,20 +155,27 @@ Mozc は、キーや操作が1時間届かなかったセッションを破棄�
 cargo test --workspace
 ```
 
-Windows では実際のバンドルを使う8件を Cargo が既定で ignored と表示します。まず Mozkey の基本6件を実行します。Zenz と上流版の試験はファイルを用意してから個別に実行してください。明示的に選んだ試験は必要なファイルがなければ失敗します。
+Windows では実際のバンドルを使う10件を Cargo が既定で ignored と表示します。まず Mozkey の基本6件を実行します。Zenz と上流版の試験はファイルを用意してから個別に実行してください。明示的に選んだ試験は必要なファイルがなければ失敗します。
 
 ```bat
 set TRIMASEL_TEST_MOZKEY_DIR=<バンドルのフォルダー>
-cargo test -p trimasel-mozc --tests -- --ignored --test-threads=1 --skip mozkey_zenz_uses_preceding_text --skip upstream_mozc_switch_needs_no_caller_change
+cargo test -p trimasel-mozc --tests -- --ignored --test-threads=1 --skip mozkey_zenz_ --skip upstream_
 
-rem Zenz の文脈試験
+rem Zenz の文脈試験とスコアラーの復帰試験
 set TRIMASEL_TEST_GGUF=<モデルファイル>
-cargo test -p trimasel-mozc --test conversion -- --ignored --exact mozkey_zenz_uses_preceding_text --nocapture
+cargo test -p trimasel-mozc --test conversion -- --ignored --test-threads=1 mozkey_zenz_ --nocapture
 
 rem D14 の切り替え試験を行う場合:
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<上流版バンドルのフォルダー>
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
+
+rem 両方のバンドルとモデルを使って候補の品質を比較する場合
+cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey
 ```
+
+復帰試験では、試験用のフォルダーに`mozc_zenz_scorer.exe`を除く実行ファイルをコピーします。まず、お茶の例でMozcが「暑い」を確定できることを確かめます。次にスコアラーを試験用のフォルダーへコピーし、Zenzが「熱い」に補正するまで新たな変換を試します。前後でMozcサーバーのプロセスIDが同じことも確認します。元のバンドルは変更せず、確定済みの文も再送しません。
+
+[Mozkey 5381ecda](https://github.com/kein5/mozkey/blob/5381ecda2234b27063d72a2b02a5ddd1fb9fa1d1/src/session/zenz_named_pipe_client.cc#L382-L563)は、パイプが見つからないとスコアラーの起動を要求します。起動の試行は2秒に1回までです。要求と通信の期限内で50ミリ秒ごとにパイプを開き直します。最初からパイプが使用中なら別の処理で最大3回試し直します。パイプを開けなかったという情報だけではスコアラーを使えなかった原因は分かりません。
 
 文脈の試験で`pipe_open_failed`が出た場合、Mozkeyはスコアラーのパイプを開けませんでした。`pipe_open_timeout`は開く処理が時間切れになったことを示します。`same_as_mozc`ならスコアラーが返した文字列はMozcの結果と同じです。試験が表示する理由はこの3種類だけなので、表示がなくても成功とは限りません。準備後に確定した語を確認してください。
 
