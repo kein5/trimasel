@@ -128,6 +128,20 @@ Both methods returned the expected UTF-16 text for all three samples. Backspace 
 
 On Windows 11 build 26320.9877, the production emitter sent `a😀𠮷日本語` repeated 64 times (512 UTF-16 units) to an empty field. The standard Win32 EDIT and packaged Notepad 11.2609.11.0 (RichEditD2DPT) each matched the entire string 20 consecutive times. Clear the field and confirm it is empty before every round. The EDIT test checks the caret before pumping keyboard events. The Notepad probe checks the foreground process, test document and focused control, then compares the raw UTF-16 readback. The clipboard sequence number stayed unchanged in both tests. Other applications and Notepad versions remain unverified.
 
+### Editing keys between commits in packaged Notepad (2026-12-28)
+
+On Windows 11 build 26320.9877, text following an editing key could appear in the wrong place or disappear in Notepad 11.2609.11.0 (RichEditD2DPT). The desktop probe used the release build of the platform emitter at `b8ca783` outside SteamVR. It did not measure the frequency during interactive typing.
+
+In an empty test document, send `ab` with `emit_text`, one key with `emit_control`, then `X` with `emit_text`. Check the foreground process, document and focused control before each call. Read the field after 500 ms and clear it between trials. Compare ten trials with no deliberate pause against two with a 500 ms pause after the key. Here `LF` represents a line break after normalizing CRLF and CR.
+
+| Key | Expected | No pause (10 of 10 per key) | With pause (2 of 2 per key) |
+|---|---|---|---|
+| Enter | `ab LF X` | `abX LF` | `ab LF X` |
+| Left | `aXb` | `abX` | `aXb` |
+| Backspace | `aX` | `ab` | `aX` |
+
+The text calls use synchronous `EM_REPLACESEL`. The intervening `SendInput` call queues a key and can return before the application processes it. The results are consistent with this ordering risk. The pause is a comparison condition, not a guaranteed remedy. The text-only test above cannot detect this failure.
+
 ## 7. Dependencies
 
 No new crate. The existing `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0) now enables `Win32_UI_Controls` in production as well as tests. `Cargo.lock` is unchanged.
@@ -265,6 +279,20 @@ Windows 11 ビルド 26320.9877 の従来版メモ帳 10.0.26100.6 で、Win32 �
 ### 2026-12-28の判断セット621の検証
 
 Windows 11 ビルド26320.9877で、製品の送出処理から「a😀𠮷日本語」を64回繰り返した文（UTF-16で512単位）を送りました。標準のWin32 EDITとパッケージ版メモ帳11.2609.11.0（RichEditD2DPT）の両方で20回連続して全文が一致しました。毎回、送る前に欄を消去して空であることを確認します。EDITではキーイベントを処理する前にカーソル位置も確認します。メモ帳では前面のプロセスと試験文書、フォーカス先を照合し、読み戻したUTF-16の値を直接比較します。どちらもクリップボードのシーケンス番号は変わりませんでした。ほかのアプリや別の版のメモ帳は未検証です。
+
+### パッケージ版メモ帳で確定文の間に編集キーを送った場合（2026-12-28）
+
+Windows 11 ビルド26320.9877のメモ帳11.2609.11.0（RichEditD2DPT）では、編集キーの後に送った文字の位置がずれたり、その文字が消えたりしました。`b8ca783`の送出処理をリリース設定でビルドし、SteamVRを介さずに実行しました。人が操作した場合の発生頻度は測っていません。
+
+空の試験文書に`emit_text`で`ab`を送り、`emit_control`で編集キーを1回送った後、`emit_text`で`X`を送ります。送るたびに前面のプロセスと文書、フォーカス先を照合します。最後の送信から500ミリ秒後に本文を読み戻し、毎回欄を空にします。編集キーの直後に待ち時間を設けない試験を各10回、500ミリ秒待つ試験を各2回行いました。表の`LF`は改行を表し、CRLFとCRも同じ扱いです。
+
+| キー | 期待した本文 | 待ち時間なし（各10回とも） | 待ち時間あり（各2回とも） |
+|---|---|---|---|
+| Enter | `ab LF X` | `abX LF` | `ab LF X` |
+| 左矢印 | `aXb` | `abX` | `aXb` |
+| Backspace | `aX` | `ab` | `aX` |
+
+確定文は`EM_REPLACESEL`で同期的に渡します。間に挟む`SendInput`はキーを入力キューに入れ、アプリが処理する前に戻る場合があります。結果はこの処理順のずれと整合します。500ミリ秒は比較用の条件で、解決を保証する値ではありません。上の文字だけの試験ではこの問題を検出できません。
 
 ## 7. 依存
 
