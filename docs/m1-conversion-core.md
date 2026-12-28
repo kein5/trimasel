@@ -37,13 +37,13 @@ Requirements on your PC: Windows 10 or later x64, Rust as specified in [mise.tom
 cargo test --workspace
 ```
 
-On Windows, Cargo marks the ten real bundle tests as ignored by default. Run the six base Mozkey checks first. Run the Zenz and upstream checks separately when their files are available. Missing required files fail an explicitly selected check.
+On Windows, Cargo marks the eleven real bundle tests as ignored by default. Run the six base Mozkey checks first. Run the Zenz and upstream checks separately when their files are available. Missing required files fail an explicitly selected check.
 
 ```bat
 set TRIMASEL_TEST_MOZKEY_DIR=<bundle folder>
 cargo test -p trimasel-mozc --tests -- --ignored --test-threads=1 --skip mozkey_zenz_ --skip upstream_
 
-rem Zenz context and scorer recovery checks
+rem Zenz context, cancellation, and scorer recovery checks
 set TRIMASEL_TEST_GGUF=<model file>
 cargo test -p trimasel-mozc --test conversion -- --ignored --test-threads=1 mozkey_zenz_ --nocapture
 
@@ -54,6 +54,8 @@ cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc
 rem optional quality comparison with both bundles and the model
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey
 ```
+
+The cancellation test waits for Mozkey to report a pending Zenz correction for `atsui` after `淹れたてのお茶が`. It cancels that composition and types `nihongo` in the same session. After the new reading is complete, asynchronous updates must show only `にほんご` or `日本語` and must not commit text. Enter must commit `日本語` with no callback left to run.
 
 The recovery test starts a private copy of the bundle without `mozc_zenz_scorer.exe`. It checks that Mozc still commits `暑い` for the tea example. It then copies the scorer into the test folder and starts new conversions until Zenz corrects the reading to `熱い`. The Mozc server PID must stay the same. The test never changes the supplied bundle or resends a commit.
 
@@ -155,13 +157,13 @@ Mozc は、キーや操作が1時間届かなかったセッションを破棄�
 cargo test --workspace
 ```
 
-Windows では実際のバンドルを使う10件を Cargo が既定で ignored と表示します。まず Mozkey の基本6件を実行します。Zenz と上流版の試験はファイルを用意してから個別に実行してください。明示的に選んだ試験は必要なファイルがなければ失敗します。
+Windows では実際のバンドルを使う11件を Cargo が既定で ignored と表示します。まず Mozkey の基本6件を実行します。Zenz と上流版の試験はファイルを用意してから個別に実行してください。明示的に選んだ試験は必要なファイルがなければ失敗します。
 
 ```bat
 set TRIMASEL_TEST_MOZKEY_DIR=<バンドルのフォルダー>
 cargo test -p trimasel-mozc --tests -- --ignored --test-threads=1 --skip mozkey_zenz_ --skip upstream_
 
-rem Zenz の文脈試験とスコアラーの復帰試験
+rem Zenz の文脈試験、取り消し試験、スコアラーの復帰試験
 set TRIMASEL_TEST_GGUF=<モデルファイル>
 cargo test -p trimasel-mozc --test conversion -- --ignored --test-threads=1 mozkey_zenz_ --nocapture
 
@@ -172,6 +174,8 @@ cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc
 rem 両方のバンドルとモデルを使って候補の品質を比較する場合
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey
 ```
+
+取り消し試験では「淹れたてのお茶が」に続けて`atsui`と打ち、MozkeyがZenzの補正待ちを報告するまで待ちます。変換を取り消し、同じセッションで`nihongo`と打ちます。読みを打ち終えた後の非同期更新では「にほんご」か「日本語」だけが表示され、文字が勝手に確定しないことを確かめます。Enterで「日本語」が確定し、次の更新が残っていなければ合格です。
 
 復帰試験では、試験用のフォルダーに`mozc_zenz_scorer.exe`を除く実行ファイルをコピーします。まず、お茶の例でMozcが「暑い」を確定できることを確かめます。次にスコアラーを試験用のフォルダーへコピーし、Zenzが「熱い」に補正するまで新たな変換を試します。前後でMozcサーバーのプロセスIDが同じことも確認します。元のバンドルは変更せず、確定済みの文も再送しません。
 
