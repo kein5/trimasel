@@ -124,7 +124,7 @@ fn mozkey_conversion_flow() {
 #[derive(Clone, Default)]
 struct ScorerTrace {
     pending: Arc<AtomicBool>,
-    pipe_error: Arc<AtomicBool>,
+    pipe_open_error: Arc<AtomicBool>,
 }
 
 impl trimasel_platform::IpcTransport for ScorerTrace {
@@ -146,10 +146,22 @@ impl trimasel_platform::IpcTransport for ScorerTrace {
                 .store(output.zenz_live_correction_pending(), Ordering::Relaxed);
             match output.zenz_live_correction_debug.as_deref() {
                 Some(code @ ("pipe_open_failed" | "pipe_open_timeout")) => {
-                    self.pipe_error.store(true, Ordering::Relaxed);
+                    self.pipe_open_error.store(true, Ordering::Relaxed);
                     eprintln!("Zenz scorer: {code}");
                 }
-                Some("same_as_mozc") => eprintln!("Zenz scorer: same_as_mozc"),
+                // Keep transport and server readiness separate from open errors.
+                Some(
+                    code @ ("pipe_write_timeout"
+                    | "pipe_read_header_timeout"
+                    | "pipe_read_payload_timeout"
+                    | "server_loading"
+                    | "server_start_failed"
+                    | "server_exited"
+                    | "zenz_async_timeout"
+                    | "zenz_async_poll_exhausted"
+                    | "zenz_deferred_presentation_timeout"
+                    | "same_as_mozc"),
+                ) => eprintln!("Zenz scorer: {code}"),
                 _ => {}
             }
         }
@@ -201,10 +213,10 @@ fn mozkey_zenz_uses_preceding_text() {
     // the model loads).
     let t0 = std::time::Instant::now();
     for attempt in 1.. {
-        trace.pipe_error.store(false, Ordering::Relaxed);
+        trace.pipe_open_error.store(false, Ordering::Relaxed);
         let (text, applied) = zenz_commit(&mut engine, "淹れたてのお茶が", "atsui");
-        let pipe_error = trace.pipe_error.load(Ordering::Relaxed);
-        eprintln!("Zenz warm-up attempt {attempt}: pipe_error={pipe_error}");
+        let pipe_open_error = trace.pipe_open_error.load(Ordering::Relaxed);
+        eprintln!("Zenz warm-up attempt {attempt}: pipe_open_error={pipe_open_error}");
         if applied {
             assert_eq!(text, "熱い");
             break;
@@ -314,10 +326,10 @@ fn mozkey_zenz_recovers_when_scorer_becomes_available() {
     engine.start().unwrap();
     let pid = engine.server_pid().unwrap();
     let tea = "淹れたてのお茶が";
-    trace.pipe_error.store(false, Ordering::Relaxed);
+    trace.pipe_open_error.store(false, Ordering::Relaxed);
     let (fallback, applied) = zenz_commit(&mut engine, tea, "atsui");
     assert!(
-        trace.pipe_error.load(Ordering::Relaxed),
+        trace.pipe_open_error.load(Ordering::Relaxed),
         "expected a scorer pipe error"
     );
     assert_eq!(fallback, "暑い");
