@@ -12,6 +12,14 @@ pub(super) fn check_order(window: &TestWindow) {
         (ControlKey::Enter, "ab", "ab\r\nX", 5, 20),
         (ControlKey::Left, "ab", "aXb", 2, 20),
         (ControlKey::Backspace, "ab", "aX", 2, 20),
+        // Each final character occupies two UTF-16 units. Left must
+        // cross the whole pair and Backspace must remove both units.
+        (ControlKey::Enter, "a😀", "a😀\r\nX", 6, 20),
+        (ControlKey::Left, "a😀", "aX😀", 2, 20),
+        (ControlKey::Backspace, "a😀", "aX", 2, 20),
+        (ControlKey::Enter, "a𠮷", "a𠮷\r\nX", 6, 20),
+        (ControlKey::Left, "a𠮷", "aX𠮷", 2, 20),
+        (ControlKey::Backspace, "a𠮷", "aX", 2, 20),
         // At the start of an empty EDIT the caret cannot move.
         (ControlKey::Left, "", "", 0, 1),
     ] {
@@ -40,11 +48,15 @@ pub(super) fn check_order(window: &TestWindow) {
                 worker.join().unwrap();
             });
             assert!(has_input());
-            assert_eq!(window_text(window.hwnd), expected, "{key:?} round {round}");
+            assert_eq!(
+                window_text(window.hwnd),
+                expected,
+                "{key:?} with {initial:?} round {round}"
+            );
             assert_eq!(
                 selection(window.hwnd),
                 (caret, caret),
-                "{key:?} round {round}"
+                "{key:?} with {initial:?} round {round}"
             );
             // SAFETY: the owned EDIT copies the empty string synchronously.
             unsafe {
