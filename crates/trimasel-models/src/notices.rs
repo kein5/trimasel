@@ -39,10 +39,11 @@ pub struct LicenseScreen {
 /// Builds the license screen. `installed` lists the optional models that
 /// [`ModelStore::check`](crate::ModelStore::check) reported as ready.
 pub fn license_screen(lang: Lang, installed: &[&ModelSpec]) -> LicenseScreen {
+    let version = env!("CARGO_PKG_VERSION");
     let mut sections = vec![LicenseSection {
         title: match lang {
-            Lang::En => "TRIMASEL (MIT License)".to_owned(),
-            Lang::Ja => "TRIMASEL（MITライセンス）".to_owned(),
+            Lang::En => format!("TRIMASEL {version} (MIT License)"),
+            Lang::Ja => format!("TRIMASEL {version}（MITライセンス）"),
         },
         body: TRIMASEL_LICENSE,
     }];
@@ -208,13 +209,22 @@ mod tests {
 
     #[test]
     fn license_screen_shows_model_attribution_only_while_installed() {
+        let version = env!("CARGO_PKG_VERSION");
         let without = license_screen(Lang::En, &[]);
         assert_eq!(without.sections.len(), 2);
+        assert_eq!(
+            without.sections[0].title,
+            format!("TRIMASEL {version} (MIT License)")
+        );
         assert_eq!(without.sections[0].body, TRIMASEL_LICENSE);
         assert_eq!(without.sections[1].body, NOTICE_MD);
 
         let with = license_screen(Lang::Ja, &[&ZENZ_V3_2_SMALL]);
         assert_eq!(with.sections.len(), 3);
+        assert_eq!(
+            with.sections[0].title,
+            format!("TRIMASEL {version}（MITライセンス）")
+        );
         assert_eq!(with.sections[1].body, ZENZ_V3_2_SMALL.attribution_ja);
         assert!(with.sections[1].title.contains(ZENZ_V3_2_SMALL.name_ja));
     }

@@ -928,6 +928,7 @@ impl Menu {
                         ));
                 PanelView {
                     title: t.menu_title.to_owned(),
+                    note: format!("TRIMASEL {}", env!("CARGO_PKG_VERSION")),
                     buttons: vec![PanelButton::new(t.back_to_keyboard)],
                     items,
                     ..PanelView::default()
@@ -1486,6 +1487,7 @@ mod tests {
         m.toggle();
         let p = panel(&m);
         assert_eq!(p.title, "メニュー");
+        assert_eq!(p.note, format!("TRIMASEL {}", env!("CARGO_PKG_VERSION")));
         let labels: Vec<&str> = p.items.iter().map(|i| i.label.as_str()).collect();
         assert_eq!(
             labels,

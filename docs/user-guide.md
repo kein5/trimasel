@@ -2,7 +2,7 @@
 
 [日本語](#日本語)
 
-This guide covers the Windows x64 portable beta. Windows and SteamVR operation is not verified yet because testing so far used a simulated headset on Linux. The labels below match the default Japanese keyboard.
+This guide covers the Windows x64 portable release. First launch, offline Japanese conversion (Mozc), license and attribution notices, and committed text delivery to Windows Notepad and standard edit fields are verified on Windows. Operation while wearing a physical VR headset (including Steam Frame) is not verified yet. The labels below match the default Japanese keyboard.
 
 ## 1. Install and open the keyboard
 
@@ -47,7 +47,7 @@ Check the underlined side of `英 / あ` before committing. Press once to switch
 
 ## 6. If text is missing in Generic mode
 
-**Windows Notepad can corrupt emoji and other supplementary characters such as 𠮷.** Before saving important text, compare what appeared with the original, especially in long passages. If a character is wrong, correct it in Notepad. Typing the whole passage again can duplicate text that already arrived.
+In Windows Notepad and standard Windows edit fields, committed text including emoji and supplementary characters such as `𠮷` is verified to arrive intact across 20 consecutive long mixed passages. Other applications and other Notepad versions remain unverified. Before retrying a long passage, check what already appeared so you do not duplicate text.
 
 Check focus before retrying. A change of focus can send text to another window. TRIMASEL cannot read the existing text or confirm what appeared. Administrator windows and Windows confirmation prompts are unsupported. Some games ignore Unicode input, drop fast input or mishandle emoji. If your Windows IME interferes, try direct input in the target window. There is no clipboard fallback.
 
@@ -64,7 +64,7 @@ If the program and data folders are the same or one is inside the other, quit TR
 
 # 日本語
 
-Windows x64 向けポータブルベータの利用ガイドです。Linux 上の模擬ヘッドセットで試験しており、Windows と SteamVR での動作は未検証です。以下では初期設定の日本語表示を使います。
+Windows x64 向けポータブル版の利用ガイドです。Windows 上での初回起動、オフラインの日本語変換（Mozc）、ライセンスと帰属の表示、Windows のメモ帳と標準の入力欄への文字入力は確認済みです。実機の VR ヘッドセット（Steam Frame を含む）を装着した状態での動作は未検証です。以下では初期設定の日本語表示を使います。
 
 ## 1. 導入してキーボードを開く
 
@@ -109,7 +109,7 @@ Linux では確認と破棄だけができます。終了すると確認待ち�
 
 ## 6. 汎用モードで文字が届かないとき
 
-**Windows のメモ帳では、絵文字や「𠮷」などの補助平面の文字が化けることがあります。** 特に長文では、保存前に入力結果を原文と見比べてください。文字が化けた場合はメモ帳で修正してください。全文を打ち直すと届いた部分が重複することがあります。
+Windows のメモ帳と標準の入力欄では、絵文字や「𠮷」などの補助平面の文字を含む長文が、20回連続で欠けずに届くことを確認済みです。ほかのアプリや別の版のメモ帳は未検証です。長文を送り直す前に、すでに届いた範囲を確認して重複を防いでください。
 
 再送前に入力先を確かめます。フォーカスが移ると別のウィンドウに届くことがあります。TRIMASEL は入力欄の既存の文章や実際の入力結果を読み取れません。管理者権限のウィンドウと Windows の確認画面は対象外です。ゲームによっては Unicode 入力を無視したり、速い入力の一部が抜けたり、絵文字が崩れたりします。Windows IME が干渉するときは、入力先を直接入力にして試してください。クリップボードによる代替入力はありません。
 

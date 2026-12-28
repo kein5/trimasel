@@ -226,6 +226,25 @@ mod tests {
                     );
                 }
             }
+            let menu_panel = views
+                .iter()
+                .find(|(n, _)| n == "screen-menu")
+                .and_then(|(_, v)| v.panel.as_ref())
+                .unwrap();
+            assert_eq!(
+                menu_panel.note,
+                format!("TRIMASEL {}", env!("CARGO_PKG_VERSION"))
+            );
+            let license_panel = views
+                .iter()
+                .find(|(n, _)| n == "screen-licenses-1")
+                .and_then(|(_, v)| v.panel.as_ref())
+                .unwrap();
+            assert!(
+                license_panel.title.contains(env!("CARGO_PKG_VERSION")),
+                "{}",
+                license_panel.title
+            );
             // The whole consent text can be reached, and only its last
             // page offers the download.
             let consent: Vec<_> = views
