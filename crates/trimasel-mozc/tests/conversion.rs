@@ -6,6 +6,8 @@ mod common;
 #[path = "common/homophones.rs"]
 mod homophones;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use trimasel_conversion::{
@@ -119,7 +121,10 @@ fn mozkey_conversion_flow() {
 
 // Keep the normal PID check and report only known status codes. The server's
 // free-form diagnostic and the rest of the response stay out of the log.
-struct ScorerTrace;
+#[derive(Clone, Default)]
+struct ScorerTrace {
+    pending: Arc<AtomicBool>,
+}
 
 impl trimasel_platform::IpcTransport for ScorerTrace {
     fn round_trip(
@@ -136,6 +141,8 @@ impl trimasel_platform::IpcTransport for ScorerTrace {
         let bytes =
             NamedPipeTransport.round_trip(endpoint, request, expected_server_pid, timeout)?;
         if let Ok(output) = Output::decode(bytes.as_slice()) {
+            self.pending
+                .store(output.zenz_live_correction_pending(), Ordering::Relaxed);
             match output.zenz_live_correction_debug.as_deref() {
                 Some("pipe_open_failed") => eprintln!("Zenz scorer: pipe_open_failed"),
                 Some("pipe_open_timeout") => eprintln!("Zenz scorer: pipe_open_timeout"),
@@ -180,7 +187,7 @@ fn mozkey_zenz_uses_preceding_text() {
     let mut engine = trimasel_mozc::MozcIpcBackend::new(
         cfg,
         trimasel_platform::windows::JobObjectSupervisor::new(),
-        ScorerTrace,
+        ScorerTrace::default(),
     );
     engine.start().expect("start");
     assert!(engine.capabilities().zenz_rescoring);
@@ -210,6 +217,60 @@ fn mozkey_zenz_uses_preceding_text() {
 
 #[test]
 #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR and a verified Zenz model"]
+fn mozkey_zenz_revert_discards_pending_correction() {
+    let _g = common::serial();
+    let profile = common::TestProfile::new("zenz-revert");
+    let mut cfg = common::config(EngineFlavor::Mozkey, common::mozkey_bundle(), &profile);
+    assert!(cfg.zenz_model.is_some(), "supply a verified Zenz model");
+    cfg.zenz.enabled = true;
+    let trace = ScorerTrace::default();
+    let mut engine = trimasel_mozc::MozcIpcBackend::new(
+        cfg,
+        trimasel_platform::windows::JobObjectSupervisor::new(),
+        trace.clone(),
+    );
+    engine.start().unwrap();
+    let s = engine.create_session().unwrap();
+    engine.set_context(s, "淹れたてのお茶が", "").unwrap();
+    type_text(&mut engine, s, "atsui");
+
+    // The first callback may only start live conversion. Wait for Mozkey
+    // itself to report an outstanding Zenz correction before reverting.
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while !trace.pending.load(Ordering::Relaxed) {
+        let delay = engine.next_async_delay(s).expect("no pending Zenz request");
+        assert!(std::time::Instant::now() + delay <= deadline);
+        std::thread::sleep(delay);
+        engine.poll_async(s).unwrap();
+    }
+    let cleared = engine.revert(s).unwrap();
+    assert!(cleared.preedit.text().is_empty());
+    assert!(cleared.committed.is_none());
+    assert!(engine.next_async_delay(s).is_none());
+
+    let reading = type_text(&mut engine, s, "nihongo");
+    assert_eq!(reading.preedit.text(), "にほんご");
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    while let Some(delay) = engine.next_async_delay(s) {
+        assert!(std::time::Instant::now() + delay <= deadline);
+        std::thread::sleep(delay);
+        if let Some(update) = engine.poll_async(s).unwrap() {
+            assert!(update.committed.is_none());
+            assert!(matches!(
+                update.preedit.text().as_str(),
+                "にほんご" | "日本語"
+            ));
+        }
+    }
+    let result = engine.send_key(s, Key::Enter.into()).unwrap();
+    assert_eq!(result.committed.as_deref(), Some("日本語"));
+    assert!(engine.next_async_delay(s).is_none());
+    engine.delete_session(s).unwrap();
+    engine.stop();
+}
+
+#[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR and a verified Zenz model"]
 fn mozkey_zenz_recovers_when_scorer_becomes_available() {
     let _g = common::serial();
     let source = common::mozkey_bundle();
@@ -232,7 +293,7 @@ fn mozkey_zenz_recovers_when_scorer_becomes_available() {
     let mut engine = trimasel_mozc::MozcIpcBackend::new(
         cfg,
         trimasel_platform::windows::JobObjectSupervisor::new(),
-        ScorerTrace,
+        ScorerTrace::default(),
     );
     engine.start().unwrap();
     let pid = engine.server_pid().unwrap();
