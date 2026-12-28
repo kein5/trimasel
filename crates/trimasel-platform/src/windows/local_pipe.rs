@@ -303,6 +303,7 @@ pub struct NamedPipeListener {
     endpoint: String,
     name: Vec<u16>,
     security: LocalSecurityDescriptor,
+    max_instances: u32,
     /// The instance waiting for the next client.
     pending: Mutex<Option<OwnedHandle>>,
     /// Signaled by [`IpcListener::close`].
@@ -330,6 +331,10 @@ impl NamedPipeListener {
     /// Creates the first pipe instance of `endpoint`. Fails with
     /// [`TransportError::AddressInUse`] when the pipe name already exists.
     pub fn bind(endpoint: &str) -> Result<Self, TransportError> {
+        Self::bind_with_limit(endpoint, PIPE_UNLIMITED_INSTANCES)
+    }
+
+    fn bind_with_limit(endpoint: &str, max_instances: u32) -> Result<Self, TransportError> {
         let sid = current_user_sid().map_err(io_error("current user SID"))?;
         let security = LocalSecurityDescriptor::from_sddl(&format!("O:{sid}D:P(A;;GA;;;{sid})"))
             .map_err(io_error("security descriptor"))?;
@@ -349,6 +354,7 @@ impl NamedPipeListener {
             endpoint: endpoint.to_owned(),
             name: wide(endpoint),
             security,
+            max_instances,
             pending: Mutex::new(None),
             stop,
         };
@@ -374,7 +380,7 @@ impl NamedPipeListener {
                 self.name.as_ptr(),
                 open_mode,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                PIPE_UNLIMITED_INSTANCES,
+                self.max_instances,
                 BUFFER,
                 BUFFER,
                 0,
@@ -921,6 +927,57 @@ mod tests {
         );
         drop(first);
         NamedPipeListener::bind(&name).unwrap();
+    }
+
+    #[test]
+    fn accept_recovers_when_windows_refuses_a_spare_pipe() {
+        let name = unique("no-spare");
+        // Limit just this endpoint. The connected instance occupies its only slot.
+        let listener = Arc::new(NamedPipeListener::bind_with_limit(&name, 1).unwrap());
+        let timeout = Duration::from_secs(5);
+        let mut client = NamedPipeStream::connect(&name, timeout).unwrap();
+        let mut server = listener.accept().unwrap();
+        assert!(listener.pending.lock().unwrap().is_none());
+        assert_eq!(
+            listener.create_instance(false).unwrap_err(),
+            TransportError::Io {
+                code: windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32,
+                context: "CreateNamedPipeW",
+            }
+        );
+        server.write_all(b"a").unwrap();
+        let mut byte = [0];
+        client.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"a");
+        drop(client);
+        drop(server);
+
+        assert_eq!(
+            NamedPipeListener::bind(&name).unwrap_err(),
+            TransportError::AddressInUse
+        );
+        let accepting = Arc::clone(&listener);
+        let worker = std::thread::spawn(move || accepting.accept());
+        // The name can be absent until accept creates a new first instance.
+        let deadline = std::time::Instant::now() + timeout;
+        let mut client = loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            match NamedPipeStream::connect(&name, remaining) {
+                Ok(client) => break client,
+                Err(TransportError::NotFound) if !remaining.is_zero() => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => {
+                    listener.close();
+                    let _ = worker.join().unwrap();
+                    panic!("reconnect failed: {err:?}");
+                }
+            }
+        };
+        let mut server = worker.join().unwrap().unwrap();
+        client.write_all(b"b").unwrap();
+        server.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"b");
     }
 
     #[test]
