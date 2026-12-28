@@ -169,6 +169,18 @@ On Windows 11 build 26320.9877, the release build produced the expected text in 
 
 A separate SteamVR test with two virtual controllers stopped before sending any keys because the test EDIT did not have foreground focus.
 
+### Supplementary characters in Notepad (2026-12-29)
+
+On Windows 11 build 26320.9877, a desktop probe used the release build of the platform emitter at `a1d5c8f` with packaged Notepad 11.2609.11.0 (`RichEditD2DPT`). In an empty test document, send the initial string, one editing key and `X` without pauses. Read the text with `WM_GETTEXT` and the selection with `EM_GETSEL` after the last call. Clear the document between trials. All nine combinations matched in 20 consecutive trials each. The selection was always empty.
+
+| Initial text | Enter then X | Left then X | Backspace then X |
+|---|---|---|---|
+| `ab` | `ab\r\nX` (4) | `aXb` (2) | `aX` (2) |
+| `a😀` | `a😀\r\nX` (5) | `aX😀` (2) | `aX` (2) |
+| `a𠮷` | `a𠮷\r\nX` (5) | `aX𠮷` (2) | `aX` (2) |
+
+Numbers in parentheses are zero-based caret offsets. The probe normalized line endings for text comparison. After Enter, the text read back contained one more UTF-16 unit than the caret offset. Do not use the standard EDIT offset of 6 for the last two Enter cases in this Notepad version. This probe did not check D7 or use SteamVR.
+
 ### Editing keys through SteamVR (2026-12-28)
 
 On Windows 11 build 26320.9877, all 15 trials in packaged Notepad 11.2609.11.0 (RichEditD2DPT) matched the expected text. The test used a release build of `0793361` with direct ASCII input, a virtual headset and two virtual controllers. Two setup attempts stopped before input because the foreground process or document did not match. Neither counts as a trial.
@@ -361,6 +373,18 @@ Windows 11 ビルド26320.9877のメモ帳11.2609.11.0（RichEditD2DPT）では�
 Windows 11 ビルド26320.9877でリリース設定のビルドを使いました。パッケージ版メモ帳11.2609.11.0と標準の複数行EDITの両方で、キーごとに20回連続で期待した本文と一致しました。各回とも`ab`、編集キー、`X`の呼び出しの間に待ち時間を入れていません。EDITの試験ではウィンドウが入力を処理する間に、別スレッドから送信します。空のEDITで左矢印を押した場合は、想定どおり`X`を送りませんでした。
 
 SteamVRと仮想コントローラー2本を使った別の試験では、試験用EDITが前面にないためキーを送る前に止めました。
+
+### メモ帳で補助平面の文字を編集した結果（2026-12-29）
+
+Windows 11 ビルド26320.9877で、`a1d5c8f`の送出処理をリリース設定でビルドし、パッケージ版メモ帳11.2609.11.0（`RichEditD2DPT`）に送りました。空の試験文書に最初の文字列、編集キー、`X`を間隔を空けずに送ります。最後の送出後に`WM_GETTEXT`で本文を、`EM_GETSEL`で選択範囲を読み戻し、毎回文書を空にします。9通りすべてで20回連続して本文が一致し、選択範囲は毎回空でした。
+
+| 最初の文字列 | Enterの後にX | 左矢印の後にX | Backspaceの後にX |
+|---|---|---|---|
+| `ab` | `ab\r\nX` (4) | `aXb` (2) | `aX` (2) |
+| `a😀` | `a😀\r\nX` (5) | `aX😀` (2) | `aX` (2) |
+| `a𠮷` | `a𠮷\r\nX` (5) | `aX𠮷` (2) | `aX` (2) |
+
+括弧内は先頭を0としたカーソル位置です。本文は改行の表現をそろえて比較しました。Enterの後に読み戻した本文のUTF-16単位数は、カーソル位置より1大きくなりました。この版のメモ帳で下2行のEnterの結果を判定するときは、標準EDITの値6を使わないでください。D7とSteamVR経由の操作はこの試験の対象外です。
 
 ### SteamVR経由の編集キー（2026-12-28）
 
