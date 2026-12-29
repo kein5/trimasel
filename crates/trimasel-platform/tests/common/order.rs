@@ -7,29 +7,36 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SendMessa
 
 pub(super) fn check_order(window: &TestWindow) {
     let has_input = || window.has_input();
+    let middle = Some((1, 3));
+    let beginning = Some((0, 0));
     // The receiver must pump messages independently. Never pump or pause
     // between emitter calls on the sending thread.
     for (key, initial, range, expected, caret, rounds) in [
-        (ControlKey::Enter, "ab", None, "ab\r\nX", 5, 20),
-        (ControlKey::Left, "ab", None, "aXb", 2, 20),
-        (ControlKey::Backspace, "ab", None, "aX", 2, 20),
+        (ControlKey::Enter, "ab", None, Some("ab\r\nX"), 5, 20),
+        (ControlKey::Left, "ab", None, Some("aXb"), 2, 20),
+        (ControlKey::Backspace, "ab", None, Some("aX"), 2, 20),
         // Each final character occupies two UTF-16 units. Left must
         // cross the whole pair and Backspace must remove both units.
-        (ControlKey::Enter, "a😀", None, "a😀\r\nX", 6, 20),
-        (ControlKey::Left, "a😀", None, "aX😀", 2, 20),
-        (ControlKey::Backspace, "a😀", None, "aX", 2, 20),
-        (ControlKey::Enter, "a𠮷", None, "a𠮷\r\nX", 6, 20),
-        (ControlKey::Left, "a𠮷", None, "aX𠮷", 2, 20),
-        (ControlKey::Backspace, "a𠮷", None, "aX", 2, 20),
+        (ControlKey::Enter, "a😀", None, Some("a😀\r\nX"), 6, 20),
+        (ControlKey::Left, "a😀", None, Some("aX😀"), 2, 20),
+        (ControlKey::Backspace, "a😀", None, Some("aX"), 2, 20),
+        (ControlKey::Enter, "a𠮷", None, Some("a𠮷\r\nX"), 6, 20),
+        (ControlKey::Left, "a𠮷", None, Some("aX𠮷"), 2, 20),
+        (ControlKey::Backspace, "a𠮷", None, Some("aX"), 2, 20),
         // Select one surrogate pair between two ASCII characters.
-        (ControlKey::Enter, "a😀b", Some((1, 3)), "a\r\nXb", 4, 20),
-        (ControlKey::Left, "a😀b", Some((1, 3)), "aX😀b", 2, 20),
-        (ControlKey::Backspace, "a😀b", Some((1, 3)), "aXb", 2, 20),
-        (ControlKey::Enter, "a𠮷b", Some((1, 3)), "a\r\nXb", 4, 20),
-        (ControlKey::Left, "a𠮷b", Some((1, 3)), "aX𠮷b", 2, 20),
-        (ControlKey::Backspace, "a𠮷b", Some((1, 3)), "aXb", 2, 20),
-        // At the start of an empty EDIT the caret cannot move.
-        (ControlKey::Left, "", None, "", 0, 1),
+        (ControlKey::Enter, "a😀b", middle, Some("a\r\nXb"), 4, 20),
+        (ControlKey::Left, "a😀b", middle, Some("aX😀b"), 2, 20),
+        (ControlKey::Backspace, "a😀b", middle, Some("aXb"), 2, 20),
+        (ControlKey::Enter, "a𠮷b", middle, Some("a\r\nXb"), 4, 20),
+        (ControlKey::Left, "a𠮷b", middle, Some("aX𠮷b"), 2, 20),
+        (ControlKey::Backspace, "a𠮷b", middle, Some("aXb"), 2, 20),
+        // None for the expected text means X must be withheld and the
+        // original text preserved, even when the field is not empty.
+        (ControlKey::Left, "", None, None, 0, 1),
+        (ControlKey::Backspace, "", None, None, 0, 1),
+        (ControlKey::Left, "ab", beginning, None, 0, 1),
+        (ControlKey::Backspace, "ab", beginning, None, 0, 1),
+        (ControlKey::Enter, "ab", beginning, Some("\r\nXab"), 3, 20),
     ] {
         for round in 1..=rounds {
             window.check_target(round);
@@ -52,7 +59,7 @@ pub(super) fn check_order(window: &TestWindow) {
                     }
                     sender.emit_control(key).unwrap();
                     let result = sender.emit_text("X");
-                    if expected.is_empty() {
+                    if expected.is_none() {
                         assert!(result.unwrap_err().nothing_delivered());
                     } else {
                         result.unwrap();
@@ -68,13 +75,13 @@ pub(super) fn check_order(window: &TestWindow) {
             assert!(has_input());
             assert_eq!(
                 window_text(window.hwnd),
-                expected,
-                "{key:?} with {initial:?} round {round}"
+                expected.unwrap_or(initial),
+                "{key:?} with {initial:?} range {range:?} round {round}"
             );
             assert_eq!(
                 selection(window.hwnd),
                 (caret, caret),
-                "{key:?} with {initial:?} round {round}"
+                "{key:?} with {initial:?} range {range:?} round {round}"
             );
             // SAFETY: the owned EDIT copies the empty string synchronously.
             unsafe {
@@ -87,6 +94,6 @@ pub(super) fn check_order(window: &TestWindow) {
             };
             assert!(window_text(window.hwnd).is_empty());
         }
-        println!("{key:?} with {initial:?}: {rounds} checks passed");
+        println!("{key:?} with {initial:?} range {range:?}: {rounds} checks passed");
     }
 }
