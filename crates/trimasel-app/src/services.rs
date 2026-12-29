@@ -815,22 +815,49 @@ mod tests {
         found
     }
 
+    fn check_embedded_documents(
+        image: &[u8],
+        license: &[u8],
+        notice: &[u8],
+    ) -> Result<(), &'static str> {
+        if !matches_embedded_document(image, "LICENSE", license) {
+            return Err("rebuild trimasel.exe with the packaged LICENSE");
+        }
+        if !matches_embedded_document(image, "NOTICE", notice) {
+            return Err("rebuild trimasel.exe with the packaged NOTICE.md");
+        }
+        Ok(())
+    }
+
     #[test]
-    fn every_embedded_notice_must_match_the_packaged_copy() {
-        let matches_embedded_notices =
-            |image: &[u8], notice: &[u8]| matches_embedded_document(image, "NOTICE", notice);
-        let valid = b"TRIMASEL_NOTICE_BEGIN\0terms\0TRIMASEL_NOTICE_END";
-        let stale = b"TRIMASEL_NOTICE_BEGIN\0terms extra\0TRIMASEL_NOTICE_END";
-        assert!(matches_embedded_notices(&valid.repeat(2), b"terms"));
-        assert!(!matches_embedded_notices(b"terms", b"terms"));
-        assert!(!matches_embedded_notices(
-            &[valid.as_slice(), stale].concat(),
-            b"terms"
-        ));
-        assert!(!matches_embedded_notices(
-            &valid[..valid.len() - 1],
-            b"terms"
-        ));
+    fn every_embedded_document_must_match_its_own_packaged_copy() {
+        let license = b"TRIMASEL_LICENSE_BEGIN\0terms\r\n\0TRIMASEL_LICENSE_END";
+        let notice = b"TRIMASEL_NOTICE_BEGIN\0credits\0TRIMASEL_NOTICE_END";
+        let valid = [license.as_slice(), notice].concat();
+        let check = |image: &[u8]| check_embedded_documents(image, b"terms\r\n", b"credits");
+        assert_eq!(check(&valid.repeat(2)), Ok(()));
+        // Even a line-ending difference matters between the executable and its ZIP.
+        assert!(check_embedded_documents(&valid, b"terms\n", b"credits").is_err());
+        for (missing, stale, truncated, name) in [
+            (
+                notice.as_slice(),
+                b"TRIMASEL_LICENSE_BEGIN\0terms\r\nextra\0TRIMASEL_LICENSE_END".as_slice(),
+                &license[..license.len() - 1],
+                "LICENSE",
+            ),
+            (
+                license.as_slice(),
+                b"TRIMASEL_NOTICE_BEGIN\0credits extra\0TRIMASEL_NOTICE_END".as_slice(),
+                &notice[..notice.len() - 1],
+                "NOTICE.md",
+            ),
+        ] {
+            assert!(check(missing).unwrap_err().ends_with(name));
+            for extra in [stale, truncated] {
+                let image = [valid.as_slice(), extra].concat();
+                assert!(check(&image).unwrap_err().ends_with(name));
+            }
+        }
     }
 
     fn read_consent_pages(app: &AppServices, language: UiLanguage, accept: bool) {
@@ -899,14 +926,7 @@ mod tests {
         check_document("USER-GUIDE.md", include_str!("../../../docs/user-guide.md"));
         let notice = check_document("NOTICE.md", NOTICE_MD);
         let exe = std::fs::read(package.join("trimasel.exe")).unwrap();
-        assert!(
-            matches_embedded_document(&exe, "LICENSE", license.as_bytes()),
-            "rebuild trimasel.exe with the packaged LICENSE"
-        );
-        assert!(
-            matches_embedded_document(&exe, "NOTICE", notice.as_bytes()),
-            "rebuild trimasel.exe with the packaged NOTICE.md"
-        );
+        check_embedded_documents(&exe, license.as_bytes(), notice.as_bytes()).unwrap();
         let body = body();
         let paths = StoragePaths::under(scratch("package"));
         let requests = Arc::new(AtomicU32::new(0));
