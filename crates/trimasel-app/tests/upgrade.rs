@@ -235,3 +235,52 @@ fn portable_folder_replacement_keeps_user_data_across_processes() {
     assert!(!paths.root.exists());
     fs::remove_dir_all(base).unwrap();
 }
+
+// Synthetic files written by Settings::save_atomic and OverrideStore::record
+// at 0ba5b42. Keep these inputs independent of the current serializers.
+#[test]
+fn earlier_v1_files_keep_privacy_settings_and_choice_order_after_an_edit() {
+    let (base, p) = sandbox("earlier-v1");
+    fs::write(&p.config_file, include_bytes!("fixtures/v1/config.json")).unwrap();
+    fs::write(
+        &p.overrides_file,
+        include_bytes!("fixtures/v1/overrides.json"),
+    )
+    .unwrap();
+
+    let mut file = SettingsFile::new(&p.config_file);
+    let mut settings = file.load().unwrap();
+    assert_eq!(settings.language, trimasel_overlay::UiLanguage::English);
+    assert_eq!(settings.font_family.as_deref(), Some("試験 Font"));
+    assert_eq!(
+        settings.conversion.history,
+        trimasel_conversion::HistoryMode::Off
+    );
+    assert_eq!(settings.conversion.zenz, Some(false));
+    settings.haptics.enabled = false;
+    file.save(&settings).unwrap();
+    assert_eq!(Settings::load(&p.config_file).unwrap(), settings);
+    assert!(!p.root.join("config.backup.json").exists());
+
+    let mut words = OverrideStore::open(&p.overrides_file).unwrap();
+    let make = words.get("make").unwrap();
+    assert_eq!(
+        (make.prefer, make.count, make.seq),
+        (Language::English, 2, 3)
+    );
+    let sushi = words.get("sushi").unwrap();
+    assert_eq!(
+        (sushi.prefer, sushi.count, sushi.seq),
+        (Language::Japanese, 1, 2)
+    );
+    words.record("sushi", Language::Japanese).unwrap();
+    drop(words);
+    let reopened = OverrideStore::open(&p.overrides_file).unwrap();
+    assert_eq!(reopened.get("make"), Some(make));
+    let updated = reopened.get("sushi").unwrap();
+    assert_eq!(
+        (updated.prefer, updated.count, updated.seq),
+        (Language::Japanese, 2, 4)
+    );
+    fs::remove_dir_all(base).unwrap();
+}

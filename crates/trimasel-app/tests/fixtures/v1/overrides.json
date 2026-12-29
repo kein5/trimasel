@@ -1,0 +1,8 @@
+{
+  "format": "trimasel-overrides",
+  "version": 1,
+  "entries": [
+    {"token": "sushi", "prefer": "japanese", "count": 1, "seq": 2},
+    {"token": "make", "prefer": "english", "count": 2, "seq": 3}
+  ]
+}
