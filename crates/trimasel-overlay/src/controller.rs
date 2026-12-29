@@ -626,8 +626,8 @@ impl KeyboardController {
         self.remote_session().map(|s| &s.info)
     }
 
-    pub(crate) fn download_consent_ready(&self) -> bool {
-        self.menu.download_consent_ready()
+    pub(crate) fn confirmation(&self) -> Option<crate::menu::Confirmation> {
+        self.menu.confirmation()
     }
 
     pub(crate) fn retry_notice(&self) -> Option<RetryNotice> {

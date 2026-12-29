@@ -539,6 +539,14 @@ impl Pages {
     }
 }
 
+/// Actions that require a fresh press on the first panel button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Confirmation {
+    Download,
+    ClearLearning,
+    RemoveData,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Screen {
     Conversion(ConversionPreferences),
@@ -638,8 +646,13 @@ impl Menu {
         &self.text
     }
 
-    pub(super) fn download_consent_ready(&self) -> bool {
-        matches!(self.screen, Some(Screen::Consent { read: true, .. }))
+    pub(super) fn confirmation(&self) -> Option<Confirmation> {
+        match self.screen {
+            Some(Screen::Consent { read: true, .. }) => Some(Confirmation::Download),
+            Some(Screen::ConfirmClear) => Some(Confirmation::ClearLearning),
+            Some(Screen::ConfirmRemove) => Some(Confirmation::RemoveData),
+            _ => None,
+        }
     }
 
     pub fn is_open(&self) -> bool {
