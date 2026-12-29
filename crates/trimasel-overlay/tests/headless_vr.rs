@@ -1364,7 +1364,7 @@ fn shift_is_one_shot_and_double_press_locks() {
     assert!(uppercase_shifted);
 }
 
-fn blocked_commit_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
+fn composing_x_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
     use std::sync::mpsc;
     use trimasel_overlay::EmitterSink;
     use trimasel_platform::{ControlKey, EmitError, TextEmitter};
@@ -1419,6 +1419,12 @@ fn blocked_commit_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
     );
     rig.click(Hand::Left, rig.kind(KeyKind::Left));
     rig.click(Hand::Right, rig.key('x'));
+    assert_eq!(rig.preedit(), "x");
+    (rig, events)
+}
+
+fn blocked_commit_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
+    let (mut rig, events) = composing_x_after_left();
     rig.click(Hand::Right, rig.kind(KeyKind::Enter));
     assert_eq!(rig.app.controller().undelivered(), "x");
     assert_eq!(
@@ -1427,6 +1433,40 @@ fn blocked_commit_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
     );
 
     (rig, events)
+}
+
+#[test]
+fn releasing_a_held_letter_under_a_retry_notice_does_not_type_it() {
+    for button in [0, 1] {
+        let (mut rig, events) = composing_x_after_left();
+        rig.aim(Hand::Left, rig.key('y'));
+        rig.trigger(Hand::Left, 1.0);
+        rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+        assert_eq!(rig.app.controller().undelivered(), "x");
+        assert!(rig.app.shown_view().unwrap().panel.is_some());
+
+        // The notice now covers the key that the left hand pressed.
+        rig.trigger(Hand::Left, 0.0);
+        assert_eq!(rig.typed(), "x");
+        assert!(rig.preedit().is_empty());
+        assert_eq!(rig.app.controller().undelivered(), "x");
+        assert_eq!(
+            events.try_iter().collect::<Vec<_>>(),
+            [SinkEvent::Key(Key::Left.into())]
+        );
+
+        rig.click(Hand::Right, Target::PanelButton(button));
+        assert!(rig.app.shown_view().unwrap().panel.is_none());
+        assert_eq!(rig.app.controller().undelivered(), "");
+        rig.click(Hand::Left, rig.key('z'));
+        rig.click(Hand::Left, rig.kind(KeyKind::Enter));
+        let mut expected = Vec::new();
+        if button == 0 {
+            expected.push(SinkEvent::Text("x".into()));
+        }
+        expected.push(SinkEvent::Text("z".into()));
+        assert_eq!(events.try_iter().collect::<Vec<_>>(), expected);
+    }
 }
 
 #[test]
