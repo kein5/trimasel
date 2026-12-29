@@ -93,6 +93,8 @@ The `tab_retry_live` test connects virtual controllers and a simulated conversio
 
 A second run presses Discard at the same position. It expects `cd` with the caret at 1 and the notice and queue cleared. Both runs then commit `z`. The first field must still contain `ab`. The second must contain `c日😀zd` after Retry or `czd` after Discard, with the caret just after `z`. This test runs without SteamVR.
 
+Repeat both runs with each hand taking a turn on Retry and the other on Discard. Release both buttons in the same frame. Both fields and the second caret must stay unchanged, with the notice and both pending characters still present. Only a fresh press may retry or discard the text.
+
 At offset 0 with no selection, Left and Backspace cannot move the caret. The test checks each key once in an empty field and once before `ab`. The emitter must report zero bytes delivered for the following `X`, leaving the text and caret unchanged. At the same starting position before `ab`, Enter followed by `X` must produce `\r\nXab` with the caret at offset 3 in all 20 trials.
 
 The test also runs each of the six cases in [Decision 657](#decision-657) 20 times. Home at the start of `ab` and End, Right or Delete at the end must withhold `X` and preserve the original caret and text.
@@ -392,6 +394,8 @@ cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 `tab_retry_live`では仮想コントローラーと試験用の変換エンジンからWindowsの送出処理を呼び、`ab\t日😀`を一度に確定します。Tabで欄が移った後、最初の欄が`ab`、次の欄が`cd`のままで、`日😀`だけが再送待ちになることを確認します。`c`と`d`の間にカーソルを置いて再送を押すと、本文は`c日😀d`になり、カーソル位置はUTF-16で4になります。再送待ちが空になり、通知が閉じることも確認します。
 
 2回目は同じ位置で破棄を押します。本文は`cd`、カーソル位置は1のまま、再送待ちが空になって通知が閉じることを確認します。どちらの試験でも最後に`z`を確定します。最初の欄は`ab`のままです。次の欄は再送後なら`c日😀zd`、破棄後なら`czd`となり、カーソルは`z`の直後にあります。SteamVRは使いません。
+
+さらに、左手で再送、右手で破棄を押す場合と、その逆の場合で両方の試験を繰り返します。再送と破棄を同じフレームで離した時点では、両方の欄の本文と移動先のカーソル位置は変わらず、通知と再送待ちの2文字が残ります。押し直したボタンの操作だけが実行されます。
 
 何も選択せずにカーソルを先頭に置くと、左矢印やBackspaceを押しても位置は変わりません。空欄と`ab`の先頭で各キーを1回ずつ試し、後続の`X`の送出量が0バイトで本文とカーソル位置が変わらないことを確認します。`ab`の先頭でEnterと`X`を続けて送った場合は、20回とも本文が`\r\nXab`、カーソル位置が3になることを確認します。
 
