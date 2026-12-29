@@ -49,7 +49,7 @@ pub(super) fn check_order(window: &TestWindow) {
                 window.check_target(round);
             }
             let target = window.hwnd as usize;
-            std::thread::scope(|scope| {
+            let mut sender = std::thread::scope(|scope| {
                 let worker = scope.spawn(move || {
                     let mut sender = Win32SendInputEmitter::new();
                     // SAFETY: this only queries the current foreground window.
@@ -64,13 +64,14 @@ pub(super) fn check_order(window: &TestWindow) {
                     } else {
                         result.unwrap();
                     }
+                    sender
                 });
                 assert!(pump(
                     Duration::from_secs(4),
                     || assert!(has_input()),
                     || worker.is_finished()
                 ));
-                worker.join().unwrap();
+                worker.join().unwrap()
             });
             assert!(has_input());
             assert_eq!(
@@ -83,6 +84,24 @@ pub(super) fn check_order(window: &TestWindow) {
                 (caret, caret),
                 "{key:?} with {initial:?} range {range:?} round {round}"
             );
+            if expected.is_none() {
+                // Move between a and b so a replayed Left or Backspace
+                // would change the result. An empty field stays at zero.
+                let (at, retried) = match initial {
+                    "" => (0_u32, "X"),
+                    "ab" => (1, "aXb"),
+                    _ => unreachable!("missing retry expectation"),
+                };
+                window.check_target(round);
+                // SAFETY: both offsets are within the owned EDIT.
+                unsafe { SendMessageW(window.hwnd, EM_SETSEL, at as usize, at as isize) };
+                assert_eq!(selection(window.hwnd), (at, at));
+                window.check_target(round);
+                sender.emit_text("X").unwrap();
+                assert!(has_input());
+                assert_eq!(window_text(window.hwnd), retried);
+                assert_eq!(selection(window.hwnd), (at + 1, at + 1));
+            }
             // SAFETY: the owned EDIT copies the empty string synchronously.
             unsafe {
                 SendMessageW(

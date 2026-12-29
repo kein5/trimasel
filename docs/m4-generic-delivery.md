@@ -86,6 +86,8 @@ cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 
 At offset 0 with no selection, Left and Backspace cannot move the caret. The test checks each key once in an empty field and once before `ab`. The emitter must report zero bytes delivered for the following `X`, leaving the text and caret unchanged. At the same starting position before `ab`, Enter followed by `X` must produce `\r\nXab` with the caret at offset 3 in all 20 trials.
 
+After each of the four blocked attempts, the test explicitly retries only `X` with the same emitter. In the empty field it expects `X` with the caret at 1. For `ab`, it moves the caret between the letters before retrying and expects `aXb` with the caret at 2. Repeating Left or Backspace there would change the result.
+
 For the selection cases, the test selects the middle character in `a😀b` or `a𠮷b` (UTF-16 offsets 1 to 3). It verifies the selection before sending each editing key immediately followed by `X`. Each case runs 20 times. Enter must produce `a\r\nXb` with the caret at 4, Left must produce `aX😀b` or `aX𠮷b` at 2, and Backspace must produce `aXb` at 2. No text may remain selected.
 
 A separate test, `appends_each_recovery_commit_once`, replays one sequence from the [Zenz recovery test](m1-conversion-core.md). It appends `暑い` five times and then `熱い` once to `文😀𠮷`. After each separate call it checks the full text and the collapsed selection at the UTF-16 end offset before pumping messages. Run the test binaries separately so each can acquire foreground focus. Only `send_input_live` checks the clipboard sequence number. This fixed sequence tests delivery only. It does not start Zenz or assume a fixed number of attempts before recovery.
@@ -333,6 +335,10 @@ cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 `edit_order`は`send_input_live`の入力順の検査だけを実行します。最初の文字列（`ab`、`a😀`、`a𠮷`）に続けて、編集キーと`X`を間隔を空けずに送ります。各文字列でEnter、左矢印、Backspaceをそれぞれ20回試し、全文とカーソル位置が一致して選択範囲が空であることを確認します。末尾が😀または𠮷の場合は、左矢印でUTF-16の2単位分を移動し、Backspaceで2単位とも削除します。この2例でEnterと`X`を送った後のカーソル位置は先頭から6単位進んだ位置です。この試験に合格してもD7は未検証です。
 
 何も選択せずにカーソルを先頭に置くと、左矢印やBackspaceを押しても位置は変わりません。空欄と`ab`の先頭で各キーを1回ずつ試し、後続の`X`の送出量が0バイトで本文とカーソル位置が変わらないことを確認します。`ab`の先頭でEnterと`X`を続けて送った場合は、20回とも本文が`\r\nXab`、カーソル位置が3になることを確認します。
+
+送出が止まる4例では、同じ送出処理で`X`だけを再送します。空欄では本文が`X`、カーソル位置が1になることを確認します。
+
+`ab`では再送前にカーソルを2文字の間に移します。左矢印やBackspaceを繰り返すと結果が変わるため、本文が`aXb`、カーソル位置が2になることを確認します。
 
 範囲選択の試験では、`a😀b`または`a𠮷b`の中央の1文字を選択します。UTF-16で選択範囲の始点が1、終点が3であることを確認してから、編集キーと`X`を間隔を空けずに送ります。各キーで20回ずつ試します。
 
