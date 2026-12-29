@@ -37,6 +37,7 @@ use trimasel_ui::{
 };
 
 use crate::menu::{DeliveryProblem, Menu, MenuRequest, MenuServices, delivery_panel};
+use crate::phrases::{self, Destination, Phrases};
 use crate::settings::UiLanguage;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -60,6 +61,19 @@ pub enum DeliveryError {
 /// Where committed text and unused keys go in Generic mode.
 /// [`crate::EmitterSink`] types them into the focused window.
 pub trait OutputSink {
+    fn focus_token(&self) -> Option<trimasel_platform::FocusToken> {
+        None
+    }
+
+    /// A changed focus cancels the confirmation, even if the new control accepts text.
+    fn commit_phrase(
+        &mut self,
+        target: trimasel_platform::FocusToken,
+        text: &str,
+    ) -> Option<Result<(), DeliveryError>> {
+        (self.focus_token() == Some(target)).then(|| self.commit_text(text))
+    }
+
     /// Text committed by the engine.
     fn commit_text(&mut self, text: &str) -> Result<(), DeliveryError>;
     /// A key the engine did not use, such as `Enter` with no composition.
@@ -117,6 +131,10 @@ impl RecordingSink {
 }
 
 impl OutputSink for RecordingSink {
+    fn focus_token(&self) -> Option<trimasel_platform::FocusToken> {
+        Some(trimasel_platform::FocusToken(1, 1))
+    }
+
     fn commit_text(&mut self, text: &str) -> Result<(), DeliveryError> {
         let mut mode = self.mode.lock().unwrap_or_else(|e| e.into_inner());
         let arrived = match *mode {
@@ -440,6 +458,8 @@ struct Remote {
 #[derive(Debug)]
 pub struct KeyboardController {
     reviews: Option<crate::review::Reviews>,
+    phrase_file: Option<std::path::PathBuf>,
+    phrases: Option<Phrases>,
     host: EngineHost,
     session: Option<SessionHandle>,
     sink: SinkBox,
@@ -522,6 +542,7 @@ impl KeyboardController {
 
     fn review_allowed(&self) -> bool {
         self.remote_field().is_none()
+            && self.phrases.is_none()
             && !self.is_private()
             && !self.has_draft()
             && self.problem.is_none()
@@ -556,6 +577,8 @@ impl KeyboardController {
             undelivered_private: false,
             problem: None,
             reviews: None,
+            phrase_file: None,
+            phrases: None,
             menu: Menu::new(UiLanguage::default(), Layout::standard().panel_body.h),
             control: None,
             remote: None,
@@ -606,7 +629,10 @@ impl KeyboardController {
 
     /// `true` while a menu screen or a notice covers the keys.
     pub fn panel_open(&self) -> bool {
-        self.problem.is_some() || self.menu.is_open() || self.visible_review().is_some()
+        self.problem.is_some()
+            || self.menu.is_open()
+            || self.visible_review().is_some()
+            || self.phrases.is_some()
     }
 
     /// `true` for panel buttons that repeat while the trigger is held.
@@ -674,6 +700,75 @@ impl KeyboardController {
         !self.state.preedit.segments.is_empty()
     }
 
+    /// Enable explicit, local phrases. Never seed them from the field or the history.
+    pub fn set_phrase_file(&mut self, path: std::path::PathBuf) {
+        self.phrases = None;
+        self.phrase_file = Some(path);
+    }
+
+    pub(crate) fn phrase_screen(&self) -> Option<phrases::Screen> {
+        self.phrases.as_ref().map(|p| p.screen)
+    }
+
+    fn phrases_allowed(&self) -> bool {
+        self.phrase_file.is_some()
+            && self.layer == Layer::Letters
+            && self.state.is_idle()
+            && !self.has_shown_candidates()
+            && !self.is_private()
+            && self
+                .remote_field()
+                .is_none_or(|f| f.field_hint != FieldHint::AsciiOnly)
+            && self.problem.is_none()
+            && !self.menu.is_open()
+            && self.visible_review().is_none()
+    }
+
+    fn phrase_destination(&self) -> Option<Destination> {
+        if !self.phrases_allowed() {
+            return None;
+        }
+        if let Some(field) = self.remote_field() {
+            Some(Destination::Field(field.opening.clone()))
+        } else {
+            self.sink.0.focus_token().map(Destination::Window)
+        }
+    }
+
+    fn activate_phrase(&mut self, target: Target) {
+        let Some(mut panel) = self.phrases.take() else {
+            return;
+        };
+        if self.phrase_destination().as_ref() != Some(&panel.destination) {
+            return;
+        }
+        let Some(path) = &self.phrase_file else {
+            return;
+        };
+        match panel.activate(path, target) {
+            phrases::Action::Stay => self.phrases = Some(panel),
+            phrases::Action::Close => {}
+            phrases::Action::Insert(text) => {
+                // Reading the file again may have taken time. Recheck the destination.
+                if self.phrase_destination().as_ref() != Some(&panel.destination) {
+                    return;
+                }
+                match panel.destination {
+                    Destination::Window(target) => {
+                        if let Some(result) = self.sink.0.commit_phrase(target, &text) {
+                            self.finish_delivery(&text, false, result);
+                        }
+                    }
+                    Destination::Field(opening) => {
+                        if let Some(remote) = &self.remote {
+                            remote.handle.insert_phrase(opening, text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn palette(&self) -> trimasel_ui::layout::Palette {
         use trimasel_ui::layout::Palette;
         if self.layer != Layer::Symbols
@@ -714,6 +809,7 @@ impl KeyboardController {
     /// application's field is told that the user closed the keyboard; the
     /// server keeps that field's draft.
     pub fn on_close(&mut self) {
+        self.phrases = None;
         if let Some(remote) = &self.remote
             && let Some(session) = &remote.session
         {
@@ -849,7 +945,12 @@ impl KeyboardController {
             self.problem = Some(DeliveryProblem::Blocked);
             return;
         }
-        match self.sink.0.commit_text(text) {
+        let result = self.sink.0.commit_text(text);
+        self.finish_delivery(text, private, result);
+    }
+
+    fn finish_delivery(&mut self, text: &str, private: bool, result: Result<(), DeliveryError>) {
+        match result {
             Ok(()) => {
                 if !private {
                     self.remember(text);
@@ -1139,6 +1240,15 @@ impl KeyboardController {
         target: Target,
         now: Instant,
     ) -> Option<AppCommand> {
+        if self.phrases.is_some() {
+            match target {
+                Target::Close => return Some(AppCommand::Close),
+                Target::Placement => return Some(AppCommand::CyclePlacement),
+                Target::Recenter => return Some(AppCommand::Recenter),
+                _ => self.activate_phrase(target),
+            }
+            return None;
+        }
         if self.visible_review().is_some() {
             if let Target::PanelButton(i) = target
                 && let Some(reviews) = &mut self.reviews
@@ -1176,6 +1286,16 @@ impl KeyboardController {
             _ => {}
         }
         match target {
+            Target::OpenPhrases => {
+                if let Some(destination) = self.phrase_destination()
+                    && let Some(path) = &self.phrase_file
+                {
+                    self.phrases = Some(Phrases::open(path, destination));
+                } else if self.phrases_allowed() {
+                    self.menu.no_phrase_target();
+                }
+                None
+            }
             Target::OpenPalette => {
                 if self.palette() == trimasel_ui::layout::Palette::Available {
                     self.palette_open = true;
@@ -1276,6 +1396,7 @@ impl KeyboardController {
         let Some(session) = self.remote.as_mut().and_then(|r| r.session.take()) else {
             return;
         };
+        self.phrases = None;
         self.palette_open = false;
         let local = session.local;
         self.state = local.state;
@@ -1292,6 +1413,7 @@ impl KeyboardController {
     fn on_host_event(&mut self, event: HostEvent, now: Instant) {
         match event {
             HostEvent::Opened(info) => {
+                self.phrases = None;
                 // The server closes one field before it opens the next;
                 // this only guards against a lost event.
                 self.end_remote_session(now);
@@ -1492,6 +1614,11 @@ impl KeyboardController {
         } else {
             self.frozen_since = None;
         }
+        if let Some(panel) = &self.phrases
+            && self.phrase_destination().as_ref() != Some(&panel.destination)
+        {
+            self.phrases = None;
+        }
     }
 
     /// `true` while the candidate list on screen is held back.
@@ -1553,10 +1680,17 @@ impl KeyboardController {
             None => self
                 .menu
                 .panel(self.switch_on(), self.control.is_some())
+                .or_else(|| {
+                    self.phrases
+                        .as_ref()
+                        .filter(|_| self.phrases_allowed())
+                        .map(|p| p.panel(&self.menu))
+                })
                 .or_else(|| self.visible_review().map(|r| r.panel(&self.menu))),
         };
         KeyboardView {
             layer: self.layer,
+            phrases_available: self.phrases.is_none() && self.phrases_allowed(),
             palette: self.palette(),
             shift: self.shift,
             grid_open: self.grid_open,

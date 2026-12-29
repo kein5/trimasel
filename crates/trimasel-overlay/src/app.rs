@@ -521,6 +521,7 @@ impl<B: VrBackend> OverlayApp<B> {
 
         let opening = self.controller.remote_field().map(|f| f.opening.clone());
         let notice = self.controller.retry_notice();
+        let phrases = self.controller.phrase_screen();
         if self.visible {
             self.tick_keyboard(&input, now, dt, notice.as_ref())?;
         } else {
@@ -529,9 +530,11 @@ impl<B: VrBackend> OverlayApp<B> {
         self.controller.poll(now, self.candidates_hovered());
         let field_changed = opening.as_ref() != self.controller.remote_field().map(|f| &f.opening);
         let notice_changed = notice != self.controller.retry_notice();
+        let phrases_changed = phrases != self.controller.phrase_screen();
         for laser in &mut self.lasers {
             if let Some(target) = laser.locked()
                 && (field_changed
+                    || phrases_changed
                     || (notice_changed && matches!(target, Target::PanelButton(_)))
                     || self
                         .controller
@@ -586,6 +589,8 @@ impl<B: VrBackend> OverlayApp<B> {
         let mut commands = Vec::new();
         let confirmation = self.controller.confirmation();
         let mut notice_buttons = [None; 2];
+        let choosing_phrase = self.controller.phrase_screen().is_some();
+        let mut phrase_actions = [None; 2];
         for hand in Hand::ALL {
             let i = hand.index();
             let sample = *input.controller(hand);
@@ -638,6 +643,9 @@ impl<B: VrBackend> OverlayApp<B> {
                             let h = &self.settings.haptics;
                             let (us, amp) = (h.press_us, h.press_amplitude);
                             self.haptic(hand, us, amp);
+                        }
+                        LaserEvent::Activate(t) if choosing_phrase => {
+                            phrase_actions[i] = Some(t);
                         }
                         LaserEvent::Activate(Target::PanelButton(button)) if notice.is_some() => {
                             // Wait for both hands before sending or discarding any text.
@@ -715,6 +723,14 @@ impl<B: VrBackend> OverlayApp<B> {
                 }
                 None => self.backend.set_visible(self.beams[i], false)?,
             }
+        }
+        // A preview or deletion requires a fresh, unambiguous press on its own page.
+        let [left, right] = phrase_actions;
+        if let Some(action) = left.or(right)
+            && (left.is_none() || right.is_none() || left == right)
+            && let Some(command) = self.controller.activate(&self.layout, action, now)
+        {
+            commands.push(command);
         }
         // The same button slot can change from Back to a destructive action.
         if confirmation != self.controller.confirmation() {

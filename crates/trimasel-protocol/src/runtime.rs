@@ -53,6 +53,7 @@ enum Event {
     Frame(ConnId, Result<String, FrameError>),
     Closed(ConnId),
     Host(Option<FieldOpening>, HostCommand),
+    Phrase(FieldOpening, String),
     Shutdown,
 }
 
@@ -90,6 +91,7 @@ impl std::fmt::Debug for Event {
             Self::Frame(id, _) => write!(f, "Frame({id})"),
             Self::Closed(id) => write!(f, "Closed({id})"),
             Self::Host(_, c) => write!(f, "Host({c:?})"),
+            Self::Phrase(..) => f.write_str("Phrase(..)"),
             Self::Shutdown => f.write_str("Shutdown"),
         }
     }
@@ -105,6 +107,11 @@ impl HostHandle {
         self.tx
             .send(Event::Host(Some(opening.clone()), command))
             .is_ok()
+    }
+
+    /// The confirmed phrase belongs only to the field that displayed its preview.
+    pub fn insert_phrase(&self, opening: FieldOpening, text: String) -> bool {
+        self.tx.send(Event::Phrase(opening, text)).is_ok()
     }
 
     pub fn key(&self, key: KeyStroke) -> bool {
@@ -407,6 +414,16 @@ fn core_loop<E: ConversionEngine>(
                 server.disconnect(id)
             }
             Some(Event::Host(opening, command)) => host_command(&mut server, opening, command),
+            Some(Event::Phrase(opening, text)) => {
+                if server
+                    .active_session()
+                    .is_some_and(|s| s.opening == opening)
+                {
+                    server.insert_literal(&text)
+                } else {
+                    Output::default()
+                }
+            }
             Some(Event::Shutdown) => {
                 let out = server.shutdown();
                 apply(&mut server, &mut links, out, &events);

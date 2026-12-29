@@ -19,7 +19,7 @@ use windows_sys::Win32::{
 
 use super::last_error;
 use crate::key_events::{self, KeyInput, Sent};
-use crate::text::{ControlKey, EmitError, TextEmitter};
+use crate::text::{ControlKey, EmitError, FocusToken, TextEmitter};
 
 /// Types into the focused window, keeping queued edits ahead of direct text.
 #[derive(Debug, Default)]
@@ -178,6 +178,35 @@ impl Win32SendInputEmitter {
         }
         Ok(focus)
     }
+
+    fn type_text(
+        &mut self,
+        text: &str,
+        target: Option<FocusToken>,
+    ) -> Result<Option<()>, EmitError> {
+        if text.is_empty() {
+            return Ok(Some(()));
+        }
+        key_events::validate_text(text)?;
+        let edit = self.checked_focus();
+        // Waiting for a pending edit may have yielded to another application.
+        if target.is_some_and(|t| self.focus_token() != Some(t)) {
+            return Ok(None);
+        }
+        if let Some(hwnd) = edit? {
+            if target.is_some_and(|t| t.0 != hwnd as usize) {
+                return Ok(None);
+            }
+            replace_selection(hwnd, text)?;
+        } else {
+            let inputs = key_events::text_inputs(text)?;
+            if target.is_some_and(|t| self.focus_token() != Some(t)) {
+                return Ok(None);
+            }
+            key_events::deliver(&inputs, text, send_input)?;
+        }
+        Ok(Some(()))
+    }
 }
 
 fn to_input(k: &KeyInput) -> INPUT {
@@ -276,15 +305,22 @@ fn replace_selection(hwnd: HWND, text: &str) -> Result<(), EmitError> {
 }
 
 impl TextEmitter for Win32SendInputEmitter {
+    fn focus_token(&self) -> Option<FocusToken> {
+        let hwnd = foreground_focus();
+        if hwnd.is_null() {
+            return None;
+        }
+        // SAFETY: no process ID output is requested. Stale handles return zero.
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) };
+        (thread != 0).then_some(FocusToken(hwnd as usize, thread))
+    }
+
     fn emit_text(&mut self, text: &str) -> Result<(), EmitError> {
-        if text.is_empty() {
-            return Ok(());
-        }
-        key_events::validate_text(text)?;
-        if let Some(hwnd) = self.checked_focus()? {
-            return replace_selection(hwnd, text);
-        }
-        key_events::deliver(&key_events::text_inputs(text)?, text, send_input)
+        self.type_text(text, None).map(|_| ())
+    }
+
+    fn emit_text_at(&mut self, target: FocusToken, text: &str) -> Option<Result<(), EmitError>> {
+        self.type_text(text, Some(target)).transpose()
     }
 
     fn emit_control(&mut self, key: ControlKey) -> Result<(), EmitError> {

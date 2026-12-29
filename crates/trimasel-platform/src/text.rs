@@ -94,6 +94,10 @@ impl fmt::Display for EmitError {
 
 impl std::error::Error for EmitError {}
 
+/// Identity of the focused control and its owning thread, without field contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FocusToken(pub usize, pub u32);
+
 /// Types committed text and editing keys into the application that has
 /// keyboard focus (Generic mode).
 ///
@@ -109,6 +113,17 @@ impl std::error::Error for EmitError {}
 ///   characters of one commit.
 /// - Empty text sends nothing and succeeds.
 pub trait TextEmitter: Send {
+    /// Used only for operations that require confirming a preview in the same window.
+    fn focus_token(&self) -> Option<FocusToken> {
+        None
+    }
+
+    /// Insert a confirmed single line only in the original control. A lost
+    /// target cancels the action (None), without queuing the phrase for retry.
+    fn emit_text_at(&mut self, target: FocusToken, text: &str) -> Option<Result<(), EmitError>> {
+        (self.focus_token() == Some(target)).then(|| self.emit_text(text))
+    }
+
     /// Types `text`. Control characters (`char::is_control`, such as `\n`
     /// or `\t`) are refused before anything is sent; send them as
     /// [`ControlKey`]s.

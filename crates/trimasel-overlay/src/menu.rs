@@ -262,7 +262,7 @@ impl MenuText {
 
             remove_question: "保存データをすべて消して終了しますか？",
             remove_explanation: &[
-                "消すもの：設定、変換の学習、ユーザー辞書、ダウンロードしたモデル",
+                "消すもの：設定、定型文、変換の学習、ユーザー辞書、ダウンロードしたモデル",
                 "TRIMASELを削除する前に使う操作です。消したあとは元に戻せません。",
                 "TRIMASEL本体のフォルダーは消えません。終了したあとで、そのフォルダーを削除してください。",
             ],
@@ -379,7 +379,7 @@ impl MenuText {
 
             remove_question: "Erase all saved data and quit?",
             remove_explanation: &[
-                "Erased: settings, conversion learning, the user dictionary, and downloaded models",
+                "Erased: settings, phrases, conversion learning, the user dictionary, and downloaded models",
                 "Use this before you delete TRIMASEL. It cannot be undone.",
                 "The TRIMASEL folder itself stays. Delete it after TRIMASEL has quit.",
             ],
@@ -806,6 +806,17 @@ impl Menu {
             UiLanguage::Japanese => ja,
             UiLanguage::English => en,
         }
+    }
+
+    pub(super) fn no_phrase_target(&mut self) {
+        self.notice(
+            self.words("入力先が見つかりません", "No focused window"),
+            &[self.words(
+                "入力先を選んでから「定型文」を開き直してください。",
+                "Focus the destination and open Phrases again.",
+            )],
+            &[],
+        );
     }
 
     pub(crate) fn save_failed(&mut self) {

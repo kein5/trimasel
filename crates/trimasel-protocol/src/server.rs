@@ -1055,7 +1055,9 @@ impl<E: ConversionEngine> ProtocolServer<E> {
                     FieldHint::Password | FieldHint::AsciiOnly
                 )
         }) && !text.is_empty()
-            && !text.chars().any(char::is_control)
+            && !text
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
         {
             self.commit_text(text, &mut out);
         }

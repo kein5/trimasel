@@ -527,6 +527,18 @@ impl Builder<'_> {
                 );
             }
         }
+        if view.phrases_available {
+            let t = Target::OpenPhrases;
+            let color = self.button(t, theme.key_action, 12.0);
+            self.text(
+                l.cap_rect(t),
+                &strings.phrases,
+                theme.action_size,
+                color,
+                Align::Center,
+                true,
+            );
+        }
         if view.palette == crate::layout::Palette::Available {
             let t = Target::OpenPalette;
             let color = self.button(t, theme.key_action, 12.0);

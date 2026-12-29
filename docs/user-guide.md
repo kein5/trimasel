@@ -46,6 +46,34 @@ Check the underlined side of `英 / あ` before committing. Press once to switch
 
 Finish or cancel the current word. Choose **記号** (Symbols), then **和文** (JP) at the right end of the candidate strip. Select a bracket, punctuation mark or kaomoji to insert it as shown. For example, one press inserts `(^_^)` without pressing Enter. Choose **ABC** at the bottom right to return to letters. The palette stays hidden when a connected app marks its field as password or ASCII only.
 
+### Saved phrases (after 0.1.0)
+
+To reuse a greeting, save it in `%LOCALAPPDATA%\trimasel\phrases.txt` on your PC. TRIMASEL never adds phrases from your typing history. Anyone who can read the file can see the text. Keep secrets out of it.
+
+#### Add a phrase
+
+Close the Phrases panel. Open `%LOCALAPPDATA%\trimasel` in File Explorer. Create the folder if it is missing.
+
+Create or edit `phrases.txt` in Notepad. Use one phrase per line, up to 140 characters each. Save as UTF-8, up to 64 KiB, and close the editor.
+
+Leave out tabs and other control characters. TRIMASEL ignores blank lines and spaces at either end.
+
+#### Preview and insert
+
+Focus the destination and finish or cancel any composition. On the letter keyboard, choose **Phrases** at the left of the candidate strip. Choose a phrase to preview it in full.
+
+**Insert** types the phrase once without pressing Enter. **Close** cancels.
+
+Private typing hides phrases. Connected password and ASCII-only fields also hide them. In Generic mode, turn on private typing before entering a secret.
+
+If the focused Windows control or the connected field changes, reopen the list and choose again. Windows applications can share a single control between several fields. Check the destination before inserting.
+
+#### Delete a phrase
+
+Choose **Delete…** in its preview and confirm with **Delete**. You can also remove lines in Notepad while the panel is closed.
+
+Reopen **Phrases** to reload the file. Clearing conversion history leaves saved phrases intact.
+
 ## 4. Protect secrets and clear learning
 
 - Before entering a secret, finish any draft you want to keep. Turn on `メニュー` → `パスワードなどを入力する`. This discards the draft and sends keys directly without conversion or learning. Turn it off to resume conversion. It starts off each time. Fields marked as passwords by a connected app apply this protection automatically. Generic mode cannot detect password fields.
@@ -72,7 +100,7 @@ If a warning appears, check what arrived, focus the intended field and choose `�
 If the program and data folders are the same or one is inside the other, quit TRIMASEL and leave the old folder intact. Extract a fresh copy to a separate folder as described in section 1. Deleting a shared folder can erase your settings and learning history.
 
 - **Keep your data.** Quit TRIMASEL. Replace only the separate program folder to update, or delete it to uninstall.
-- **Permanently erase settings, learning, the user dictionary and models.** Choose `メニュー` → `保存データを消して終了` → `消して終了` **before** deleting the program folder. Wait for TRIMASEL to quit.
+- **Permanently erase settings, saved phrases, learning, the user dictionary and models.** Choose `メニュー` → `保存データを消して終了` → `消して終了` **before** deleting the program folder. Wait for TRIMASEL to quit.
 
 ---
 
@@ -122,6 +150,34 @@ Linux では確認と破棄だけができます。終了すると確認待ち�
 
 入力中の文字を確定するか取り消してから、**記号**を押し、候補欄の右端にある**和文**を選びます。括弧や句読点、顔文字を選ぶと、表示どおりに入力できます。たとえば `(^_^)` は1回で入り、Enterは押されません。文字の配列に戻るには右下の **ABC** を押します。連携先のパスワード欄とASCII限定欄では「和文」は表示されません。
 
+### 定型文を使う（0.1.0より後の機能）
+
+よく使う挨拶などをお使いのPCの `%LOCALAPPDATA%\trimasel\phrases.txt` に保存できます。入力履歴から自動で追加されることはありません。ファイルを開くと文がそのまま読めるため、秘密の情報は書かないでください。
+
+#### 追加する
+
+「定型文」の画面を閉じてから、エクスプローラーで `%LOCALAPPDATA%\trimasel` を開きます。フォルダーがなければ作成してください。
+
+メモ帳で `phrases.txt` を作成または編集し、1行に1文ずつ入力します。1文は140文字まで、ファイルは64 KiBまでです。UTF-8で保存してメモ帳を閉じます。
+
+タブなどの制御文字は使えません。空行と行の両端の空白は読み飛ばします。
+
+#### 全文を確認して入力する
+
+入力先を選び、入力中の文字を確定するか取り消します。英字面で候補欄の左端にある「定型文」を押し、使いたい文を選んで全文を確認します。
+
+「入力する」を押すと文が1回だけ入ります。Enterは押されません。取り消すには「閉じる」を押します。
+
+プライベート入力中は定型文を表示しません。連携先のパスワード欄やASCII限定欄でも同様です。汎用モードで秘密の文字を打つ前に、プライベート入力をオンにしてください。
+
+Windowsの入力先や連携先の欄が切り替わったら、一覧を開き直して文を選びます。アプリによっては複数の欄がWindowsから同じ入力先に見えます。入力前に宛先を確かめてください。
+
+#### 1件削除する
+
+全文を表示して「削除…」を押し、「削除する」で確定します。定型文の画面を閉じてメモ帳で行を消すこともできます。
+
+「定型文」を開き直すと編集内容が反映されます。変換の学習を消しても定型文は残ります。
+
 ## 4. 秘密の文字を入力する・学習を消す
 
 - 残したい下書きを確定してから、`メニュー` → `パスワードなどを入力する` をオンにします。下書きは破棄され、変換も学習もせずに直接入力します。変換を再開するときはオフにします。起動時は毎回オフです。接続先のアプリがパスワード欄と指定した場合は自動で保護されます。汎用モードではパスワード欄を判別できません。
@@ -148,4 +204,4 @@ Windows のメモ帳と標準の入力欄では、絵文字や「𠮷」など�
 本体と保存データが同じフォルダーにある場合や、一方がもう一方の中にある場合は、TRIMASEL を終了して元のフォルダーを残してください。削除すると設定や学習履歴も失うおそれがあります。第1節に従って別の場所に ZIP を展開し直してください。
 
 - **データを残す場合**は TRIMASEL を終了します。更新するには本体専用のフォルダーだけを置き換えます。アンインストールするにはそのフォルダーだけを削除します。
-- **設定・学習履歴・ユーザー辞書・モデルも完全に消す場合**は、本体フォルダーを削除する**前に** `メニュー` → `保存データを消して終了` → `消して終了` を選び、終了を待ってください。
+- **設定・定型文・学習履歴・ユーザー辞書・モデルも完全に消す場合**は、本体フォルダーを削除する**前に** `メニュー` → `保存データを消して終了` → `消して終了` を選び、終了を待ってください。
