@@ -96,7 +96,7 @@ The primary typing surface is an on-screen QWERTY layout designed for romaji inp
   - Permanent top number row (`1`–`0`, `-`, `BackSpace`) above the alpha rows ([D5](#d5-qwerty-top-number-row-vs-123-layer), decided 2026-11-28); the layout engine remains row-configurable.
   - **Action keys**:
     - `Shift`: one-shot uppercase / symbol shift (double-press for caps lock; holding is avoided as a requirement because holding with a laser pointer is awkward). The no-mode-switch layer does not look at how `Shift` was pressed: it checks whether each letter it receives is uppercase, and it never reads uppercase letters as Japanese romaji ([Section 3.6](#36-the-no-mode-switch-romaji-flow)).
-    - `記号`: switches the letter rows to a layer with all 32 ASCII symbols and keeps the number row; the same key (then `ABC`) switches back. The layer has no full-width punctuation, Japanese brackets, or emoticons of its own, because symbols are sent as ASCII keys.
+    - `記号`: switches the letter rows to a layer with all 32 ASCII symbols and keeps the number row; the same key (then `ABC`) switches back. When composition and candidates are empty, `JP` (`和文`) opens a separate 5 × 3 grid with 14 literal choices and an `ABC` return key. A choice commits one string without conversion or submission. Application fields use the existing field-bound commit path. The server rechecks the composition before insertion. Password and ASCII-only application fields do not offer the palette.
     - `Space / 変換`: context-sensitive (triggers conversion or next candidate during composition; inserts an ASCII space when the active token is in English/ASCII state or no composition is active).
     - `BackSpace`: deletes last romaji/kana unit or previous character; holds to repeat.
     - `←` / `→`: moves cursor or focused conversion segment. The `縮小` / `拡大` (segment shrink/extend) buttons are not implemented (M2, 2026-12-01).
@@ -840,7 +840,7 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
   - 最上段に常設の数字列（`1`〜`0`、`-`、`BackSpace`）を配置します（[D5](#d5-qwerty最上段の数字列常設か123レイヤーか)、2026-11-28決定済み）。レイアウトエンジン自体は可変段数に対応させます。
   - **機能キー**:
     - `Shift`: 1文字限りの大文字／記号シフト（2回押しで固定。レーザー操作で押しっぱなしを要求しない設計にします）。モード切替なしの判定層は`Shift`の押し方を見ず、受け取った文字が大文字かどうかで判断し、大文字は日本語のローマ字として読みません（[3.6節](#36-モード切替なしローマ字入力の設計mozcの到達範囲と追加実装の境界)）。
-    - `記号`: 文字の段を、ASCIIの記号32種すべてを並べたレイヤーに切り替えます。数字列はそのまま残り、同じキー（表示は`ABC`に変わります）で元に戻ります。記号はASCIIのキーとして送るため、このレイヤーに全角記号、日本語の括弧、顔文字は置いていません。
+    - `記号`: 文字の段を、ASCIIの記号32種すべてを並べたレイヤーに切り替えます。数字列はそのまま残り、同じキー（表示は`ABC`に変わります）で元に戻ります。未確定の文字と候補がないときは「和文」（英語表示では「JP」）から横5列、縦3行の専用面を開けます。14種類の記号や顔文字と、元の文字面に戻る「ABC」を配置します。選んだ文字列は変換せずに1回で確定し、入力欄の送信操作は行いません。連携先には開いている欄を指定して既存の確定処理で渡し、挿入前にサーバーでも変換状態を確認します。連携先がパスワード欄かASCII限定欄の場合は表示しません。
     - `Space / 変換`: 状態依存（日本語変換中は変換／次候補、英語判定中または未変換時は半角スペース挿入）。
     - `BackSpace`: 直前のローマ字／かな、または確定文字を1文字削除（長押しリピート対応）。
     - `←` / `→`: カーソル移動または注目文節の移動。文節の`縮小`／`拡大`ボタンは実装していません（M2、2026-12-01）。

@@ -27,6 +27,32 @@ pub const MENU_ITEMS: usize = MENU_COLUMNS * MENU_ROWS;
 /// Buttons in the bottom row of a panel.
 pub const PANEL_BUTTONS: usize = 5;
 
+/// The final grid cell returns to ABC.
+pub const PALETTE: [&str; GRID_CELLS - 1] = [
+    "「",
+    "」",
+    "『",
+    "』",
+    "…",
+    "（",
+    "）",
+    "、",
+    "。",
+    "！",
+    "？",
+    "(^_^)",
+    "(・_・)",
+    "(T_T)",
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Palette {
+    #[default]
+    Hidden,
+    Available,
+    Open,
+}
+
 /// Which characters the character keys type.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Layer {
@@ -97,6 +123,8 @@ pub enum Target {
     More,
     /// Cell of the expanded candidate grid.
     GridCell(usize),
+    OpenPalette,
+    PaletteCell(usize),
     /// Grip here to move the keyboard.
     DragBar,
     /// Cycles the placement mode.
@@ -116,6 +144,7 @@ pub enum Target {
 /// What is interactive right now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HitContext {
+    pub palette: Palette,
     /// Candidates shown in the strip (empty slots do not react).
     pub strip_candidates: usize,
     /// `More` is shown.
@@ -356,6 +385,16 @@ impl Layout {
                 .find(|&i| enabled(ctx.panel_buttons, i) && self.panel_buttons[i].contains(p))
                 .map(Target::PanelButton);
         }
+        if ctx.palette == Palette::Open {
+            return self
+                .grid
+                .iter()
+                .position(|r| r.contains(p))
+                .map(Target::PaletteCell);
+        }
+        if ctx.palette == Palette::Available && self.more.contains(p) {
+            return Some(Target::OpenPalette);
+        }
         if ctx.more_enabled && self.more.contains(p) {
             return Some(Target::More);
         }
@@ -382,8 +421,8 @@ impl Layout {
         match t {
             Target::Key(i) => self.keys[i].rect,
             Target::Candidate(i) => self.slots[i],
-            Target::More => self.more,
-            Target::GridCell(i) => self.grid[i],
+            Target::More | Target::OpenPalette => self.more,
+            Target::GridCell(i) | Target::PaletteCell(i) => self.grid[i],
             Target::DragBar => self.drag_bar,
             Target::Placement => self.placement,
             Target::Recenter => self.recenter,

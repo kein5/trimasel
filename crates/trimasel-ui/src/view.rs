@@ -335,6 +335,7 @@ pub fn wrap_text(text: &str, columns: usize) -> Vec<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeyboardView {
     pub layer: Layer,
+    pub palette: crate::layout::Palette,
     pub shift: ShiftState,
     pub grid_open: bool,
     /// Hovered element per hand (index 0 left, 1 right).
@@ -371,6 +372,7 @@ impl KeyboardView {
     /// What the laser can hit in this state.
     pub fn hit_context(&self) -> HitContext {
         HitContext {
+            palette: self.palette,
             strip_candidates: if self.grid_open {
                 0
             } else {

@@ -32,6 +32,8 @@ const CLOSE_GRACE: Duration = Duration::from_secs(2);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand {
     Key(KeyStroke),
+    /// One fixed keyboard label, never a submit action.
+    InsertLiteral(&'static str),
     Action(EngineAction),
     Submit,
     Dismiss,
@@ -345,6 +347,7 @@ fn host_command<E: ConversionEngine>(
     }
     let mut out = match command {
         HostCommand::Key(k) => return server.key(k),
+        HostCommand::InsertLiteral(text) => return server.insert_literal(text),
         HostCommand::Action(a) => return server.action(a),
         HostCommand::Submit => return server.submit(),
         HostCommand::Dismiss => return server.dismiss(),

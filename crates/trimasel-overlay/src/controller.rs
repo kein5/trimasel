@@ -452,6 +452,7 @@ pub struct KeyboardController {
     shift_pressed_at: Option<Instant>,
     layer: Layer,
     grid_open: bool,
+    palette_open: bool,
     context: String,
     draft_kept: bool,
     delivery: DeliveryMode,
@@ -546,6 +547,7 @@ impl KeyboardController {
             shift_pressed_at: None,
             layer: Layer::Letters,
             grid_open: false,
+            palette_open: false,
             context: String::new(),
             draft_kept: false,
             delivery: DeliveryMode::Generic,
@@ -670,6 +672,23 @@ impl KeyboardController {
     /// `true` while there is uncommitted text.
     pub fn has_draft(&self) -> bool {
         !self.state.preedit.segments.is_empty()
+    }
+
+    fn palette(&self) -> trimasel_ui::layout::Palette {
+        use trimasel_ui::layout::Palette;
+        if self.layer != Layer::Symbols
+            || !self.state.is_idle()
+            || self.has_shown_candidates()
+            || self
+                .remote_field()
+                .is_some_and(|f| matches!(f.field_hint, FieldHint::Password | FieldHint::AsciiOnly))
+        {
+            Palette::Hidden
+        } else if self.palette_open {
+            Palette::Open
+        } else {
+            Palette::Available
+        }
     }
 
     /// Shows up to the last 24 characters before the cursor as dimmed text.
@@ -1148,14 +1167,41 @@ impl KeyboardController {
             }
             // A panel covers these; a press that was locked before the
             // panel opened must not type under it.
+            Target::OpenPalette | Target::PaletteCell(_) if self.panel_open() => return None,
             Target::Key(_) | Target::Candidate(_) | Target::GridCell(_) | Target::More
-                if self.panel_open() =>
+                if self.panel_open() || self.palette() == trimasel_ui::layout::Palette::Open =>
             {
                 return None;
             }
             _ => {}
         }
         match target {
+            Target::OpenPalette => {
+                if self.palette() == trimasel_ui::layout::Palette::Available {
+                    self.palette_open = true;
+                }
+                None
+            }
+            Target::PaletteCell(i) => {
+                use trimasel_ui::layout::{PALETTE, Palette};
+                if self.palette() != Palette::Open {
+                    return None;
+                }
+                if i == PALETTE.len() {
+                    self.palette_open = false;
+                    self.layer = Layer::Letters;
+                } else if let Some(&text) = PALETTE.get(i) {
+                    if let Some(session) = self.remote_session() {
+                        self.remote.as_ref()?.handle.send_for_field(
+                            &session.info.opening,
+                            HostCommand::InsertLiteral(text),
+                        );
+                    } else {
+                        self.deliver(text);
+                    }
+                }
+                None
+            }
             Target::Key(i) => {
                 let kind = layout.keys.get(i)?.kind(self.layer);
                 match kind {
@@ -1230,6 +1276,7 @@ impl KeyboardController {
         let Some(session) = self.remote.as_mut().and_then(|r| r.session.take()) else {
             return;
         };
+        self.palette_open = false;
         let local = session.local;
         self.state = local.state;
         self.shown = local.shown;
@@ -1248,6 +1295,7 @@ impl KeyboardController {
                 // The server closes one field before it opens the next;
                 // this only guards against a lost event.
                 self.end_remote_session(now);
+                self.palette_open = false;
                 let local = LocalView {
                     state: std::mem::take(&mut self.state),
                     shown: self.shown.take(),
@@ -1509,6 +1557,7 @@ impl KeyboardController {
         };
         KeyboardView {
             layer: self.layer,
+            palette: self.palette(),
             shift: self.shift,
             grid_open: self.grid_open,
             preview: PreviewView {

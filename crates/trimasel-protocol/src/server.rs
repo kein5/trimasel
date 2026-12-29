@@ -1044,6 +1044,24 @@ impl<E: ConversionEngine> ProtocolServer<E> {
 
     // ----- overlay input -----------------------------------------------
 
+    pub(crate) fn insert_literal(&mut self, text: &str) -> Output {
+        let mut out = Output::default();
+        // A preceding key can reach the server before its composition reaches the overlay.
+        if self.active.as_ref().is_some_and(|a| {
+            a.state.is_idle()
+                && a.info.undelivered.is_empty()
+                && !matches!(
+                    a.info.field_hint,
+                    FieldHint::Password | FieldHint::AsciiOnly
+                )
+        }) && !text.is_empty()
+            && !text.chars().any(char::is_control)
+        {
+            self.commit_text(text, &mut out);
+        }
+        out
+    }
+
     /// One key pressed on the keyboard overlay.
     pub fn key(&mut self, key: KeyStroke) -> Output {
         let mut out = Output::default();

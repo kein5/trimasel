@@ -527,7 +527,18 @@ impl Builder<'_> {
                 );
             }
         }
-        if view.more_enabled() {
+        if view.palette == crate::layout::Palette::Available {
+            let t = Target::OpenPalette;
+            let color = self.button(t, theme.key_action, 12.0);
+            self.text(
+                l.cap_rect(t),
+                &strings.palette,
+                theme.action_size,
+                color,
+                Align::Center,
+                true,
+            );
+        } else if view.more_enabled() {
             let c = self.button(Target::More, theme.key_action, 12.0);
             let label = if view.grid_open {
                 &strings.less
@@ -602,6 +613,25 @@ impl Builder<'_> {
                 &line,
                 size,
                 self.theme.legend,
+                Align::Center,
+                true,
+            );
+        }
+    }
+
+    fn palette(&mut self) {
+        for i in 0..GRID_CELLS {
+            let t = Target::PaletteCell(i);
+            let (label, base) = match crate::layout::PALETTE.get(i) {
+                Some(text) => (*text, self.theme.key),
+                None => (self.strings.letters.as_str(), self.theme.key_action),
+            };
+            let color = self.button(t, base, 12.0);
+            self.text(
+                self.layout.cap_rect(t),
+                label,
+                self.theme.key_size,
+                color,
                 Align::Center,
                 true,
             );
@@ -852,7 +882,9 @@ pub fn build_scene(
     } else {
         b.preview();
         b.candidates();
-        if view.grid_open {
+        if view.palette == crate::layout::Palette::Open {
+            b.palette();
+        } else if view.grid_open {
             b.grid();
         } else {
             b.keys();

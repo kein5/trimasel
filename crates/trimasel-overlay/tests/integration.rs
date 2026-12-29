@@ -2546,3 +2546,110 @@ fn dashboard_cancels_both_candidate_and_enter_without_losing_conversion() {
         assert!(w.preedit().is_empty());
     }
 }
+
+#[test]
+fn palette_commits_once_to_each_destination_and_returns_to_abc() {
+    use trimasel_ui::layout::{PALETTE, Palette};
+    let mut w = Wired::with_server();
+    let symbols = w.rig.kind(KeyKind::Symbols);
+    w.click(symbols);
+    assert_eq!(w.view().palette, Palette::Available);
+    w.click(Target::OpenPalette);
+    assert_eq!(w.view().palette, Palette::Open);
+    for (i, label) in PALETTE.iter().enumerate() {
+        w.click(Target::PaletteCell(i));
+        assert_eq!(
+            w.rig.sink().last(),
+            Some(&SinkEvent::Text(label.to_string()))
+        );
+        assert_eq!(w.rig.sink().len(), i + 1);
+    }
+    w.click(Target::PaletteCell(PALETTE.len()));
+    assert_eq!(w.view().layer, trimasel_ui::Layer::Letters);
+    assert_eq!(w.sent(), PALETTE.concat());
+
+    let client = w.connect("astarot");
+    open(&client, "palette", "chat", FieldHint::Chat, "");
+    w.until("field open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    w.click(symbols);
+    w.click(Target::OpenPalette);
+    for (i, label) in PALETTE.iter().enumerate() {
+        w.click(Target::PaletteCell(i));
+        let commit = next_commit(&client);
+        assert_eq!(commit.text, *label);
+        assert!(!commit.submit_field);
+        ack(&client, &commit, true);
+    }
+    w.click(Target::PaletteCell(PALETTE.len()));
+    assert_eq!(w.view().layer, trimasel_ui::Layer::Letters);
+    w.type_keys("ame \n");
+    assert_eq!(next_commit(&client).text, "雨");
+    assert_eq!(w.sent(), PALETTE.concat());
+}
+
+#[test]
+fn palette_stays_hidden_during_composition_and_in_restricted_fields() {
+    use trimasel_ui::layout::Palette;
+    let mut w = Wired::with_server();
+    w.type_keys("ame");
+    let draft = w.preedit();
+    assert!(!draft.is_empty());
+    let symbols = w.rig.kind(KeyKind::Symbols);
+    w.click(symbols);
+    assert_eq!(w.view().palette, Palette::Hidden);
+    w.click(Target::OpenPalette);
+    assert_eq!(w.preedit(), draft);
+    assert!(w.sent().is_empty());
+    for hint in [FieldHint::Password, FieldHint::AsciiOnly] {
+        let client = w.connect("astarot");
+        open(&client, "limited", "test", hint, "");
+        w.until("field open", |w| {
+            w.rig.app.controller().remote_field().is_some()
+        });
+        assert_eq!(w.view().layer, trimasel_ui::Layer::Symbols);
+        assert_eq!(w.view().palette, Palette::Hidden);
+        drop(client);
+        w.until("field closed", |w| {
+            w.rig.app.controller().remote_field().is_none()
+        });
+    }
+}
+
+#[test]
+fn palette_retries_only_the_missing_part_of_a_face() {
+    let mut w = Wired::new();
+    w.click(w.rig.kind(KeyKind::Symbols));
+    w.click(Target::OpenPalette);
+    *w.mode.lock().unwrap() = SinkMode::BlockAfter(2);
+    let i = trimasel_ui::layout::PALETTE
+        .iter()
+        .position(|s| *s == "(・_・)")
+        .unwrap();
+    w.click(Target::PaletteCell(i));
+    assert_eq!(w.sent(), "(・");
+    assert_eq!(w.rig.app.controller().undelivered(), "_・)");
+    *w.mode.lock().unwrap() = SinkMode::Deliver;
+    w.click(Target::PanelButton(0));
+    assert_eq!(w.sent(), "(・_・)");
+    assert!(w.view().panel.is_none());
+}
+
+#[test]
+fn palette_server_rechecks_a_draft_before_the_overlay_receives_it() {
+    use trimasel_conversion::Key;
+    let mut w = Wired::with_server();
+    let client = w.connect("astarot");
+    open(&client, "busy", "chat", FieldHint::Chat, "");
+    w.until("field open", |w| {
+        w.rig.app.controller().remote_field().is_some()
+    });
+    let host = w.runtime.as_ref().unwrap().host();
+    let opening = &w.rig.app.controller().remote_field().unwrap().opening;
+    // Queue the choice behind a key without giving the overlay a frame.
+    assert!(host.key(Key::Char('a').into()));
+    assert!(host.send_for_field(opening, trimasel_protocol::HostCommand::InsertLiteral("「")));
+    assert!(host.key(Key::Enter.into()));
+    assert_eq!(next_commit(&client).text, "あ");
+}
