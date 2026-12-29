@@ -8,6 +8,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SendMessa
 pub(super) fn check_order(window: &TestWindow) {
     let has_input = || window.has_input();
     let middle = Some((1, 3));
+    let before_middle = Some((1, 1));
     let beginning = Some((0, 0));
     // The receiver must pump messages independently. Never pump or pause
     // between emitter calls on the sending thread.
@@ -33,6 +34,34 @@ pub(super) fn check_order(window: &TestWindow) {
         (ControlKey::Enter, "a𠮷", None, Some("a𠮷\r\nX"), 6, 20),
         (ControlKey::Left, "a𠮷", None, Some("aX𠮷"), 2, 20),
         (ControlKey::Backspace, "a𠮷", None, Some("aX"), 2, 20),
+        // Delete must leave both neighbours intact, including when
+        // the caret stays put and only the text length changes.
+        (
+            ControlKey::Delete,
+            "a😀b",
+            before_middle,
+            Some("aXb"),
+            2,
+            20,
+        ),
+        (
+            ControlKey::Delete,
+            "a𠮷b",
+            before_middle,
+            Some("aXb"),
+            2,
+            20,
+        ),
+        (ControlKey::Delete, "a😀b", middle, Some("aXb"), 2, 20),
+        (ControlKey::Delete, "a𠮷b", middle, Some("aXb"), 2, 20),
+        (
+            ControlKey::Delete,
+            "a😀𠮷b",
+            Some((1, 5)),
+            Some("aXb"),
+            2,
+            20,
+        ),
         // Select one surrogate pair between two ASCII characters.
         (ControlKey::Enter, "a😀b", middle, Some("a\r\nXb"), 4, 20),
         (ControlKey::Left, "a😀b", middle, Some("aX😀b"), 2, 20),
