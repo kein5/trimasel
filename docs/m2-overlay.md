@@ -62,6 +62,14 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 
 The `配置` button cycles the modes and saves the choice. Gripping while pointing at the drag bar moves and rotates the keyboard with the controller; in view and hand modes the new offset is kept. Opening the dashboard or entering standby cancels the drag. After returning, release the grip and squeeze it again to start a new drag. `正面に戻す` puts the keyboard back at the default spot in front of you.
 
+To resize, point at the bar and squeeze both grips with the controllers at least 5 cm apart. In hand mode, grab the bar with your free hand first. Then point the anchor controller at the bar and squeeze its grip.
+
+Release either grip to keep the width. The other hand can move the keyboard from that position.
+
+Play space and view share a width of 30 to 150 cm. Hand mode keeps a separate width of 20 to 80 cm. Restarting restores the widths in your settings file.
+
+If the headset or either controller loses tracking, the previous width returns. Opening the dashboard, entering standby, or closing the keyboard also cancels the resize. Release both grips before you try again.
+
 ### 3.5 Conversion warm-up (design Section 3.7)
 
 The conversion engine starts on a background thread. Until it is ready, keys go to the M1 `AsciiFallbackEngine` and are committed as typed, and the status shows `日本語変換を起動中…`. The status then shows `日本語変換オン`, or `変換停止中・英字で入力` when Japanese conversion is not available.
@@ -321,6 +329,14 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 | 手元（`手元`） | 基準のコントローラーの上に、こちらへ傾けて付きます。 | 幅 0.36 m、平面 |
 
 `配置` ボタンでモードを順に切り替え、選んだモードを保存します。移動バーを指してグリップを握ると、コントローラーと一緒にキーボードを移動・回転できます。視線モードと手元モードでは新しい位置関係を保ちます。ダッシュボードを開いたときやスタンバイに入ったときは移動を中断します。復帰後に移動を再開するには、グリップをいったん離して握り直してください。`正面に戻す` はキーボードを正面の既定位置へ戻します。
+
+拡縮を始めるにはコントローラー同士を5 cm以上離し、移動バーを指して両手のグリップを握ります。手元モードでは先に空いている手でバーをつかんでください。次に基準のコントローラーでバーを指してグリップを握ります。
+
+片方のグリップを離すと表示中の幅を保ちます。もう一方の手でその位置から移動できます。
+
+空間固定と視線モードの幅は共通で30〜150 cmです。手元モードでは別に20〜80 cmの範囲で調整できます。アプリを起動し直すと設定ファイルの幅に戻ります。
+
+ヘッドセットか片方のコントローラーの追跡が途切れると元の幅に戻ります。ダッシュボードを開いたときやスタンバイに入ったとき、キーボードを閉じたときも拡縮を取り消します。再開する前に両手のグリップを離してください。
 
 ### 3.5 変換の起動待ち（設計書 3.7節）
 

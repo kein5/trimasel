@@ -1,5 +1,5 @@
 //! Keyboard placement (design Sections 3.2 and 3.8): play-space fixed,
-//! head-follow, and controller-attached modes, grip dragging, and
+//! head-follow, and controller-attached modes, grip dragging, resizing, and
 //! recentering.
 
 use trimasel_vr::{FrameInput, Hand, Pose, Vec3};
@@ -34,10 +34,24 @@ pub fn level_head(hmd: &Pose) -> Pose {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Drag {
-    hand: Hand,
+enum Drag {
     /// Keyboard pose in the grabbing controller's frame.
-    grab: Pose,
+    Move { hand: Hand, grab: Pose },
+    Resize {
+        start_span: f32,
+        start_width: f32,
+        preview: f32,
+    },
+}
+
+fn tracked_span(input: &FrameInput) -> Option<f32> {
+    input.hmd?;
+    let [left, right] = input.controllers;
+    if !left.connected || !right.connected {
+        return None;
+    }
+    let span = (left.aim?.position() - right.aim?.position()).length();
+    span.is_finite().then_some(span)
 }
 
 /// Where the keyboard is and how it moves.
@@ -49,6 +63,9 @@ pub struct Placement {
     head_offset: Pose,
     hand_offset: Pose,
     drag: Option<Drag>,
+    // Like drag offsets, width changes last only for this session.
+    width_m: Option<f32>,
+    anchored_width_m: Option<f32>,
 }
 
 impl Placement {
@@ -60,6 +77,8 @@ impl Placement {
             head_offset: default_head_offset(settings),
             hand_offset: default_hand_offset(),
             drag: None,
+            width_m: None,
+            anchored_width_m: None,
         }
     }
 
@@ -77,16 +96,26 @@ impl Placement {
         self.pose
     }
 
-    /// The hand dragging the keyboard, if any.
+    /// The hand moving the keyboard, if any.
     pub fn dragging(&self) -> Option<Hand> {
-        self.drag.map(|d| d.hand)
+        match self.drag {
+            Some(Drag::Move { hand, .. }) => Some(hand),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn held_by(&self, hand: Hand) -> bool {
+        self.dragging() == Some(hand) || matches!(self.drag, Some(Drag::Resize { .. }))
     }
 
     /// Width in meters for the current mode.
     pub fn width(&self, settings: &PlacementSettings) -> f32 {
+        if let Some(Drag::Resize { preview, .. }) = self.drag {
+            return preview;
+        }
         match self.mode {
-            PlacementMode::Controller => settings.anchored_width_m,
-            _ => settings.width_m,
+            PlacementMode::Controller => self.anchored_width_m.unwrap_or(settings.anchored_width_m),
+            _ => self.width_m.unwrap_or(settings.width_m),
         }
     }
 
@@ -173,17 +202,50 @@ impl Placement {
         let Some(pose) = self.pose else {
             return false;
         };
-        self.drag = Some(Drag {
+        self.drag = Some(Drag::Move {
             hand,
             grab: controller.inverse().then(&pose),
         });
         true
     }
 
+    /// Called once per fresh grip on the bar, including simultaneous grabs.
+    pub(crate) fn grip_bar(
+        &mut self,
+        hand: Hand,
+        input: &FrameInput,
+        settings: &PlacementSettings,
+    ) -> bool {
+        let Some(aim) = input.controller(hand).aim else {
+            return false;
+        };
+        if self.drag.is_none() {
+            return self.begin_drag(hand, &aim);
+        }
+        if self.dragging() != Some(hand.other()) || !input.controller(hand.other()).grip {
+            return false;
+        }
+        // Nearly coincident controllers give an unstable scale factor.
+        let Some(start_span) = tracked_span(input).filter(|&span| span >= 0.05) else {
+            return false;
+        };
+        let start_width = self.width(settings);
+        self.drag = Some(Drag::Resize {
+            start_span,
+            start_width,
+            preview: start_width,
+        });
+        true
+    }
+
     /// Ends a drag and keeps the new spot in the current mode.
     pub fn end_drag(&mut self, input: &FrameInput) {
-        if self.drag.take().is_none() {
-            return;
+        let Some(drag) = self.drag.take() else { return };
+        if let Drag::Resize { preview, .. } = drag {
+            match self.mode {
+                PlacementMode::Controller => self.anchored_width_m = Some(preview),
+                _ => self.width_m = Some(preview),
+            }
         }
         let Some(pose) = self.pose else { return };
         match self.mode {
@@ -218,12 +280,41 @@ impl Placement {
         if self.pose.is_none() {
             self.recenter(input, settings);
         }
-        if let Some(drag) = self.drag {
-            let c = input.controller(drag.hand);
-            if let (true, Some(aim)) = (c.connected, c.aim) {
-                self.pose = Some(aim.then(&drag.grab).orthonormalized());
+        match &mut self.drag {
+            Some(Drag::Move { hand, grab }) => {
+                let c = input.controller(*hand);
+                if let (true, Some(aim)) = (c.connected, c.aim) {
+                    self.pose = Some(aim.then(grab).orthonormalized());
+                }
+                return self.pose;
             }
-            return self.pose;
+            Some(Drag::Resize {
+                start_span,
+                start_width,
+                preview,
+            }) => {
+                // A missing pose can look like a release. Never commit that frame.
+                let Some(span) = tracked_span(input) else {
+                    self.cancel_drag();
+                    return self.pose;
+                };
+                if input.controllers.iter().all(|c| c.grip) {
+                    *preview = self.mode.clamp_width(*start_width * (span / *start_span));
+                } else {
+                    self.end_drag(input);
+                    // Rebase the remaining grip so the keyboard doesn't jump.
+                    for hand in Hand::ALL {
+                        let c = input.controller(hand);
+                        if c.grip
+                            && let Some(aim) = c.aim
+                        {
+                            self.begin_drag(hand, &aim);
+                        }
+                    }
+                }
+                return self.pose;
+            }
+            None => {}
         }
         match self.mode {
             PlacementMode::Playspace => {}

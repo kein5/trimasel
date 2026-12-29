@@ -13,6 +13,16 @@ This guide covers the Windows x64 portable release. First launch, offline Japane
 
 TRIMASEL reads trigger and grip directly. There is no separate SteamVR binding to install.
 
+### Resize the keyboard (after 0.1.0)
+
+Start with your controllers at least 5 cm apart. Point both lasers at the top bar and squeeze both grips. Spread your hands to enlarge the keyboard or bring them closer to shrink it.
+
+If the keyboard follows one hand, grab the bar with your free hand first. You can then point the other laser at the bar and squeeze the second grip.
+
+Release either grip to keep the new width until you quit. You can still move the keyboard with the other hand.
+
+If tracking stops during a resize, the keyboard returns to its previous width. Release both grips and grab the bar again.
+
 ### If typing also activates something in the game
 
 If a game responds as soon as you pull the trigger, cancelling the keystroke cannot undo the action in the game.
@@ -128,6 +138,16 @@ Windows x64 向けポータブル版の利用ガイドです。Windows 上での
 4. 上部のバーをグリップでつかんで移動します。`正面に戻す` で目の前に戻せます。汎用モードでは `閉じる ×` で下書きを残してキーボードを隠せます。手首（初期設定は左手）の `あ` を反対の手で選ぶと再び開きます。
 
 TRIMASEL はトリガーとグリップを直接読み取るため、SteamVR に専用のバインディングを追加する必要はありません。
+
+### キーボードの大きさを変える（0.1.0より後の機能）
+
+コントローラー同士を5 cm以上離してください。左右のレーザーで上部の移動バーを指し、両手のグリップを握ります。手を広げるとキーボードが大きくなり、近づけると小さくなります。
+
+キーボードが片手についてくるときは、先に空いている手でバーをつかみます。次にもう一方の手でバーを指してグリップを握ります。
+
+どちらかのグリップを離すと、アプリを終了するまでその幅を保ちます。もう一方の手ではそのままキーボードを動かせます。
+
+大きさを変えている途中で追跡が途切れると元の幅に戻ります。両手のグリップを離してからバーをつかみ直してください。
 
 ### 文字を打つとゲームも反応するとき
 
