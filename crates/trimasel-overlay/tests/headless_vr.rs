@@ -1364,8 +1364,7 @@ fn shift_is_one_shot_and_double_press_locks() {
     assert!(uppercase_shifted);
 }
 
-#[test]
-fn retry_after_left_sends_only_the_blocked_commit_once() {
+fn blocked_commit_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
     use std::sync::mpsc;
     use trimasel_overlay::EmitterSink;
     use trimasel_platform::{ControlKey, EmitError, TextEmitter};
@@ -1427,6 +1426,33 @@ fn retry_after_left_sends_only_the_blocked_commit_once() {
         [SinkEvent::Key(Key::Left.into())]
     );
 
+    (rig, events)
+}
+
+#[test]
+fn discard_after_left_keeps_the_next_commit_free_of_blocked_text() {
+    let (mut rig, events) = blocked_commit_after_left();
+    rig.click(Hand::Left, Target::PanelButton(1));
+    assert_eq!(rig.app.controller().undelivered(), "");
+    let view = rig.app.shown_view().unwrap();
+    assert!(view.panel.is_none());
+    assert!(view.preview.context.is_empty());
+    assert!(events.try_iter().next().is_none());
+
+    rig.click(Hand::Right, rig.key('y'));
+    rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+    rig.ticks(5);
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Text("y".into())]
+    );
+    assert_eq!(rig.app.shown_view().unwrap().preview.context, "y");
+    assert_eq!(rig.app.controller().undelivered(), "");
+}
+
+#[test]
+fn retry_after_left_sends_only_the_blocked_commit_once() {
+    let (mut rig, events) = blocked_commit_after_left();
     rig.click(Hand::Right, Target::PanelButton(0));
     rig.ticks(5);
     assert_eq!(
