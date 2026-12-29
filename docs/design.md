@@ -82,6 +82,7 @@ TRIMASEL supports three placement modes, with playspace-locked as the default du
   - **Press-lock with hysteresis**: once the trigger crosses the activation threshold on key `K`, small hand tremor during the pull does not slip onto an adjacent key unless the laser moves past a generous cancel margin (more than 40% of the key's width or height outside its bounds), which cancels the press rather than firing the neighbor.
   - **Feedback**: light haptic pulse on hover-enter and a distinct crisp haptic pulse on press. The optional click sound is not implemented (M2, 2026-12-01).
   - **Key repeat**: holding `BackSpace`, `←`, or `→` repeats after an initial delay (400 ms by default) at a steady interval (70 ms by default). Letter keys never repeat, to avoid unintended romaji streams.
+- **Game input**. TRIMASEL reads the trigger without blocking the scene's input. A scene that acts on a pull can change state before the letter key fires on release. Cancelling the key cannot undo the scene action. TRIMASEL leaves SteamVR bindings unchanged. See the [controlled test](m2-overlay.md#9-trigger-input-in-a-test-scene).
 - **SteamVR state handling**: SteamVR suppresses application controller buttons while the SteamVR dashboard is open and reports no overlay intersection while a headset is in standby (verified in SERGULATH measurements). TRIMASEL detects dashboard visibility and pauses laser clicks cleanly instead of sticking keys in a pressed state.
 
 ### 3.4 Key layout
@@ -826,6 +827,7 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
   - **押下ロックとヒステリシス**: トリガーが閾値を超えた瞬間にキー`K`を固定し、引き切る際の手ブレで隣キーへ滑らないようにします。キー領域から大きく外れた場合（キーの幅または高さの40%を超えて外れた場合）は、隣キーを押すのではなく押下をキャンセルします。
   - **フィードバック**: キー上に乗ったときの弱い触覚振動と、押下時の明瞭な振動を提供します。任意のクリック音は実装していません（M2、2026-12-01）。
   - **キーリピート**: `BackSpace`、`←`、`→`は長押しリピートに対応します（既定の開始遅延は400 ms、間隔は70 ms）。文字キーは、意図しないローマ字の連続入力を防ぐためリピートしません。
+- **ゲーム側の操作**。TRIMASELはゲームへの入力を遮らずにトリガーを読み取ります。引いた時点で反応するゲームでは、離して文字が入る前に操作が成立することがあります。打鍵を取り消してもゲーム側の操作は元に戻りません。TRIMASELはSteamVRの割り当てを変更しません。[試験用シーンでの確認](m2-overlay.md#9-試験用シーンでのトリガー入力)を参照してください。
 - **SteamVR状態への配慮**: SteamVRダッシュボード表示中はアプリ側へボタン入力が届かず、ヘッドセットのスタンバイ中は`ComputeOverlayIntersection`が交点を返しません（SERGULATHの実測で確認済み）。ダッシュボード表示を検知した際は押下状態を安全に解除し、キーが押しっぱなしにならないようにします。
 
 ### 3.4 キー配列
