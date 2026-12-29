@@ -584,7 +584,7 @@ impl<B: VrBackend> OverlayApp<B> {
             .unwrap_or_default();
         let eye = input.hmd.map(|h| h.position());
         let mut commands = Vec::new();
-        let consent_ready = self.controller.download_consent_ready();
+        let confirmation = self.controller.confirmation();
         let mut notice_buttons = [None; 2];
         for hand in Hand::ALL {
             let i = hand.index();
@@ -645,7 +645,7 @@ impl<B: VrBackend> OverlayApp<B> {
                         }
                         LaserEvent::Activate(t) => {
                             if t == Target::PanelButton(0)
-                                && consent_ready != self.controller.download_consent_ready()
+                                && confirmation != self.controller.confirmation()
                             {
                                 continue;
                             }
@@ -716,8 +716,8 @@ impl<B: VrBackend> OverlayApp<B> {
                 None => self.backend.set_visible(self.beams[i], false)?,
             }
         }
-        // A press must start and finish on the same enabled download button.
-        if consent_ready != self.controller.download_consent_ready() {
+        // The same button slot can change from Back to a destructive action.
+        if confirmation != self.controller.confirmation() {
             for laser in &mut self.lasers {
                 if laser.locked() == Some(Target::PanelButton(0)) {
                     laser.suspend();

@@ -1141,6 +1141,46 @@ fn licenses_open_from_the_menu() {
 }
 
 #[test]
+fn releasing_back_cannot_confirm_erasure_on_a_new_screen() {
+    for item in [1, 4] {
+        for back in Hand::ALL {
+            for same_frame in [false, true] {
+                let mut w = Wired::new();
+                w.click(Target::Menu);
+                let button = Target::PanelButton(0);
+                w.rig.aim(back, button);
+                w.rig.trigger(back, 1.0);
+                w.rig.aim(back.other(), Target::MenuItem(item));
+                w.rig.trigger(back.other(), 1.0);
+                w.rig.backend().set_trigger(back.other(), 0.0);
+                if !same_frame {
+                    assert_eq!(w.rig.tick(), TickOutcome::Continue);
+                }
+                w.rig.backend().set_trigger(back, 0.0);
+                assert_eq!(w.rig.tick(), TickOutcome::Continue);
+                assert_eq!(w.removed.get(), 0);
+                assert_eq!(w.engine.log.lock().unwrap().clears, 0);
+
+                // When Back was processed first the menu may already be closed.
+                if !same_frame {
+                    w.rig.aim(back, button);
+                    w.rig.trigger(back, 1.0);
+                    w.rig.backend().set_trigger(back, 0.0);
+                    let outcome = w.rig.tick();
+                    if item == 4 {
+                        assert_eq!(outcome, TickOutcome::Exit);
+                        assert_eq!(w.removed.get(), 1);
+                    } else {
+                        assert_eq!(outcome, TickOutcome::Continue);
+                        assert_eq!(w.engine.log.lock().unwrap().clears, 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn erasing_saved_data_asks_first_and_then_quits() {
     let mut w = Wired::new();
     w.click(Target::Menu);
