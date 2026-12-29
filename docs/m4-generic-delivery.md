@@ -177,6 +177,25 @@ On Windows 11 build 26320.9877, the release build produced the expected text in 
 
 A separate SteamVR test with two virtual controllers stopped before sending any keys because the test EDIT did not have foreground focus.
 
+### Other keys followed by text in a standard EDIT (2026-12-29)
+
+On Windows 11 build 26320.9877, a desktop probe used the debug build of the emitter at `dce7a0f` (Rust 1.100.1). Each trial reset a multiline EDIT to `ab` and set the selection as shown below. A worker sent the key and then `X` while the window thread processed messages. The probe waited at least 50 ms after sending `X` before checking the full text and caret.
+
+Each cell shows the text and final caret offset. All 20 trials per cell gave the same result. The interval is the requested pause between the key and `X`. `\t` denotes a tab.
+
+| Key | Initial offsets | No pause | 50 ms pause (expected order) |
+|---|---|---|---|
+| Home | 2–2 | `abX`, 0 | `Xab`, 1 |
+| End | 0–0 | `Xab`, 3 | `abX`, 3 |
+| Right | 0–0 | `Xab`, 2 | `aXb`, 2 |
+| Tab | 0–0 | `X\tab`, 2 | `\tXab`, 2 |
+| Delete | 0–0 | `Xb`, 1 | `Xb`, 1 |
+| Left | 2–2 | `aXb`, 2 | `aXb`, 2 |
+
+With no selection, Delete and insertion in either order can produce the same result. A separate trial selected `a` (offsets 0–1) before Delete. With no pause, 18 of 20 attempts left only `X` and two left the expected `Xb`. Inserting `X` over the selection first would leave Delete pointing at `b`. With the 50 ms pause, all 20 attempts left `Xb`. The caret ended at 1 in every attempt.
+
+The pause was a comparison condition and cannot guarantee delivery order. These tests did not cover Notepad or SteamVR.
+
 ### Editing at the start of a Notepad document (2026-12-29)
 
 On Windows 11 build 26320.9877, a desktop probe used the release build of the emitter at `7ebecb1` and packaged Notepad 11.2609.11.0 (`RichEditD2DPT`). Start with an empty document or `ab`. Verify that both selection offsets are zero, send the editing key immediately followed by `X`, then check the delivery result, text and caret. Each combination ran 20 times.
@@ -442,6 +461,25 @@ Windows 11 ビルド26320.9877のメモ帳11.2609.11.0（RichEditD2DPT）では�
 Windows 11 ビルド26320.9877でリリース設定のビルドを使いました。パッケージ版メモ帳11.2609.11.0と標準の複数行EDITの両方で、キーごとに20回連続で期待した本文と一致しました。各回とも`ab`、編集キー、`X`の呼び出しの間に待ち時間を入れていません。EDITの試験ではウィンドウが入力を処理する間に、別スレッドから送信します。空のEDITで左矢印を押した場合は、想定どおり`X`を送りませんでした。
 
 SteamVRと仮想コントローラー2本を使った別の試験では、試験用EDITが前面にないためキーを送る前に止めました。
+
+### 標準EDITでほかのキーに続けて文字を送った結果（2026-12-29）
+
+Windows 11 ビルド26320.9877で、`dce7a0f`の送出処理をデバッグ設定でビルドしました（Rust 1.100.1）。各回とも複数行の標準EDITに`ab`を入れ、選択範囲を表の位置に設定しました。ウィンドウがメッセージを処理する間に、別スレッドからキーと`X`を順に送りました。`X`の送出後に少なくとも50ミリ秒待ち、全文とカーソル位置を確認しました。
+
+表には本文と最終カーソル位置を示します。各条件で20回とも同じ結果でした。待ち時間はキーと`X`の送出の間に指定した値です。`\t`はタブを表します。
+
+| キー | 選択範囲の初期値 | 待ち時間なし | 50ミリ秒待機（期待する順序） |
+|---|---|---|---|
+| Home | 2–2 | `abX`、0 | `Xab`、1 |
+| End | 0–0 | `Xab`、3 | `abX`、3 |
+| 右矢印 | 0–0 | `Xab`、2 | `aXb`、2 |
+| Tab | 0–0 | `X\tab`、2 | `\tXab`、2 |
+| Delete | 0–0 | `Xb`、1 | `Xb`、1 |
+| 左矢印 | 2–2 | `aXb`、2 | `aXb`、2 |
+
+選択範囲が空だと、Deleteと文字の挿入は順序が逆でも同じ結果になり得ます。そこで`a`を選択してから（位置0～1）Deleteを押す追試を行いました。待ち時間なしでは20回中18回で`X`だけが残り、期待した`Xb`になったのは2回でした。先に`X`が選択範囲を置き換えると、Deleteの対象は`b`になります。50ミリ秒待つと20回とも`Xb`が残りました。カーソル位置は全回とも1でした。
+
+待ち時間は比較用の条件で、処理順を保証するものではありません。メモ帳とSteamVR経由の操作はこの試験では未検証です。
 
 ### メモ帳の文頭で編集した結果（2026-12-29）
 
