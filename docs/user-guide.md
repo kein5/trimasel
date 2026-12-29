@@ -32,6 +32,10 @@ Type `nihon`, press `Space / 変換` and choose `日本` if offered. Use `▼ �
 
 Check the underlined side of `英 / あ` before committing. Press once to switch between the original letters and Japanese, or again to switch back. The choice applies to that word and can be remembered on your PC.
 
+### Japanese punctuation and kaomoji (after 0.1.0)
+
+Finish or cancel the current word. Choose **記号** (Symbols), then **和文** (JP) at the right end of the candidate strip. Select a bracket, punctuation mark or kaomoji to insert it as shown. For example, one press inserts `(^_^)` without pressing Enter. Choose **ABC** at the bottom right to return to letters. The palette stays hidden when a connected app marks its field as password or ASCII only.
+
 ## 4. Protect secrets and clear learning
 
 - Before entering a secret, finish any draft you want to keep. Turn on `メニュー` → `パスワードなどを入力する`. This discards the draft and sends keys directly without conversion or learning. Turn it off to resume conversion. It starts off each time. Fields marked as passwords by a connected app apply this protection automatically. Generic mode cannot detect password fields.
@@ -93,6 +97,10 @@ Linux では確認と破棄だけができます。終了すると確認待ち�
 `nihon` と打ち、`Space / 変換` を押して、候補に `日本` があれば選びます。`▼ 他の候補` でさらに候補を表示できます。変換中は数字キーの 1〜7 でも候補を選べます。未確定の文字は `確定 / Enter` で確定します。`hello` などの単語が英語と判定されたときは、Space で単語と半角スペースが確定します。
 
 確定前に `英 / あ` の下線を確認します。1回押すと打ったままの英字と日本語が切り替わり、もう1回押すと戻ります。切替はその単語にだけ適用され、選び方はお使いの PC に記憶できます。
+
+### 和文記号と顔文字（0.1.0より後の機能）
+
+入力中の文字を確定するか取り消してから、**記号**を押し、候補欄の右端にある**和文**を選びます。括弧や句読点、顔文字を選ぶと、表示どおりに入力できます。たとえば `(^_^)` は1回で入り、Enterは押されません。文字の配列に戻るには右下の **ABC** を押します。連携先のパスワード欄とASCII限定欄では「和文」は表示されません。
 
 ## 4. 秘密の文字を入力する・学習を消す
 

@@ -625,6 +625,24 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires system fonts with Japanese coverage"]
+    fn palette_labels_have_visible_glyphs() {
+        let mut renderer = Renderer::new(crate::system_fonts(None).as_ref());
+        for label in crate::layout::PALETTE
+            .into_iter()
+            .chain(["和文", "JP", "ABC"])
+        {
+            let buffer = renderer.shape(label, 40.0, 400);
+            let mut glyphs = buffer
+                .layout_runs()
+                .flat_map(|run| run.glyphs.iter())
+                .peekable();
+            assert!(glyphs.peek().is_some(), "{label}");
+            assert!(glyphs.all(|g| g.glyph_id != 0), "{label}");
+        }
+    }
+
+    #[test]
     #[should_panic(expected = "pixel out of bounds")]
     fn pixel_cannot_cross_into_the_next_row() {
         let image = beam_image(Color::rgb(1, 2, 3), 2, 2);
