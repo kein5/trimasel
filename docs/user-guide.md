@@ -42,6 +42,18 @@ Type `nihon`, press `Space / 変換` and choose `日本` if offered. Use `▼ �
 
 Check the underlined side of `英 / あ` before committing. Press once to switch between the original letters and Japanese, or again to switch back. The choice applies to that word and can be remembered on your PC.
 
+### Type hiragana without romaji (after 0.1.0)
+
+Finish or cancel the current word. On the letter keyboard, choose **Kana** (五十音) at the right end of the candidate strip. Start on the right with あ and read down each column. Choose **ABC** in the same spot to return to letters when the word is finished.
+
+For `がっこう`, press **か→が**, **が**, **つ→っ**, **っ**, **こ**, **う**. For `ぱ`, press **は→ぱ**, then **ぱ**.
+
+Each selection lasts for one character. Press the same modifier again to go back without typing.
+
+- **Convert** shows the candidates. **Clear** during conversion brings back the reading. With a modifier selected, **Clear** clears that selection first. With just the reading left, it clears the draft.
+- **Commit** enters the text. When the draft is empty, that key becomes **Enter** and may send your message. **Bksp** deletes one character while you edit the reading.
+- If conversion is starting or unavailable, the kana go straight to your field. The keyboard hides **Kana** during private typing and in password or ASCII-only fields identified by a connected app.
+
 ### Japanese punctuation and kaomoji (after 0.1.0)
 
 Finish or cancel the current word. Choose **記号** (Symbols), then **和文** (JP) at the right end of the candidate strip. Select a bracket, punctuation mark or kaomoji to insert it as shown. For example, one press inserts `(^_^)` without pressing Enter. Choose **ABC** at the bottom right to return to letters. The palette stays hidden when a connected app marks its field as password or ASCII only.
@@ -145,6 +157,18 @@ Linux では確認と破棄だけができます。終了すると確認待ち�
 `nihon` と打ち、`Space / 変換` を押して、候補に `日本` があれば選びます。`▼ 他の候補` でさらに候補を表示できます。変換中は数字キーの 1〜7 でも候補を選べます。未確定の文字は `確定 / Enter` で確定します。`hello` などの単語が英語と判定されたときは、Space で単語と半角スペースが確定します。
 
 確定前に `英 / あ` の下線を確認します。1回押すと打ったままの英字と日本語が切り替わり、もう1回押すと戻ります。切替はその単語にだけ適用され、選び方はお使いの PC に記憶できます。
+
+### ローマ字を使わずにひらがなを打つ（0.1.0より後の機能）
+
+入力中の文字を確定するか取り消してから、英字面の候補欄の右端で「五十音」を押してください。右の「あ」から縦にかなが並びます。入力を終えたら同じ位置の「ABC」で英字面に戻れます。
+
+「がっこう」は「濁音」「が」「小文字」「っ」「こ」「う」の順に押します。「ぱ」は「半濁音」「ぱ」の順です。
+
+1文字打つと元の配列に戻ります。文字を打たずに戻るには、選んだ種類をもう一度押します。
+
+- 「変換」で候補を表示します。変換中に「取消」を押すと読みが戻ります。濁音などを選んでいれば、先にその選択だけを解除します。読みだけが残った状態で「取消」を押すと下書きを消します。
+- 「確定」で文字が入ります。下書きが空になると同じキーが「Enter」に変わり、押すとメッセージが送信されることがあります。読みを直すときは「消す」で1文字ずつ消せます。
+- 変換の起動中や停止中は、かながそのまま入力欄に入ります。プライベート入力中は「五十音」を隠します。連携先がパスワード欄やASCII限定欄を指定した場合も同じです。
 
 ### 和文記号と顔文字（0.1.0より後の機能）
 

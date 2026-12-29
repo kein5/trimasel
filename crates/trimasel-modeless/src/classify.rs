@@ -94,6 +94,8 @@ pub enum Reason {
     PreviousEnglish,
     /// The letters read as natural romaji.
     Romaji,
+    /// A reading entered directly on the kana keyboard.
+    Kana,
     /// Punctuation only; follows the previous word.
     Punctuation,
     /// The user chose the language of this token with `英 / あ` or by
@@ -279,10 +281,20 @@ fn with_emoticon(raw: &str, ctx: &Context<'_>) -> Option<Decision> {
     Some(decision)
 }
 
+pub(crate) fn is_kana(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw
+            .chars()
+            .all(|c| matches!(c, 'ぁ'..='ゖ' | 'ー' | '、' | '。'))
+}
+
 /// Decides the language of `raw`.
 pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     if ctx.hint.is_direct() {
         return Decision::whole(raw, Language::English, Reason::FieldHint);
+    }
+    if is_kana(raw) {
+        return Decision::whole(raw, Language::Japanese, Reason::Kana);
     }
     let (lead, core, trail) = syntax::trim_edges(raw);
     if core.is_empty() || core.chars().all(|c| c == '-' || c == 'ー') {

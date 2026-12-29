@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 
 use crate::geom::{Color, Point, Rect};
+use crate::kana::KanaModifier;
 use crate::layout::{
     GRID_CELLS, KeyKind, Layer, Layout, MENU_ITEMS, PANEL_BUTTONS, STRIP_SLOTS, Target,
 };
@@ -311,6 +312,9 @@ impl Builder<'_> {
             _ if view.private => (theme.status_private, &strings.private_status),
             EngineStatus::Starting => (theme.status_starting, &strings.engine_starting),
             EngineStatus::Ready => (theme.status_ready, &strings.engine_ready),
+            EngineStatus::Direct if view.kana.is_some() => {
+                (theme.status_direct, &strings.kana_direct)
+            }
             EngineStatus::Direct => (theme.status_direct, &strings.engine_direct),
         };
         self.items.push(Item::Circle {
@@ -426,6 +430,8 @@ impl Builder<'_> {
                 text_rect,
                 if view.private {
                     &strings.private_hint
+                } else if view.kana.is_some() {
+                    &strings.kana_hint
                 } else {
                     &strings.empty_hint
                 },
@@ -539,12 +545,18 @@ impl Builder<'_> {
                 true,
             );
         }
-        if view.palette == crate::layout::Palette::Available {
-            let t = Target::OpenPalette;
+        if view.palette == crate::layout::Palette::Available || view.can_toggle_kana {
+            let (t, label) = if view.palette == crate::layout::Palette::Available {
+                (Target::OpenPalette, &strings.palette)
+            } else if view.kana.is_some() {
+                (Target::ToggleKana, &strings.letters)
+            } else {
+                (Target::ToggleKana, &strings.kana)
+            };
             let color = self.button(t, theme.key_action, 12.0);
             self.text(
                 l.cap_rect(t),
-                &strings.palette,
+                label,
                 theme.action_size,
                 color,
                 Align::Center,
@@ -665,6 +677,7 @@ impl Builder<'_> {
 
     fn key_label(&self, kind: KeyKind) -> (String, f32) {
         let (theme, strings, view) = (self.theme, self.strings, self.view);
+        let composing = !view.preview.segments.is_empty();
         match kind {
             KeyKind::Char { base, shifted } => {
                 let c = if view.shift == ShiftState::Off || view.layer == Layer::Symbols {
@@ -675,6 +688,34 @@ impl Builder<'_> {
                 (c.to_string(), theme.key_size)
             }
             KeyKind::Shift => (strings.shift.clone(), theme.action_size),
+            KeyKind::KanaModifier(modifier) => {
+                let label = match modifier {
+                    KanaModifier::Voiced => &strings.voiced,
+                    KanaModifier::SemiVoiced => &strings.semi_voiced,
+                    KanaModifier::Small => &strings.small_kana,
+                };
+                (label.clone(), theme.action_size)
+            }
+            KeyKind::Backspace if view.kana.is_some() => {
+                (strings.kana_backspace.clone(), theme.action_size)
+            }
+            KeyKind::Space if view.kana.is_some() => (
+                if composing {
+                    &strings.kana_convert
+                } else {
+                    &strings.kana_space
+                }
+                .clone(),
+                theme.action_size,
+            ),
+            KeyKind::Enter if view.kana.is_some() => (
+                if composing {
+                    strings.kana_commit.clone()
+                } else {
+                    "Enter".into()
+                },
+                theme.action_size,
+            ),
             KeyKind::Backspace => (strings.backspace.clone(), theme.action_size),
             KeyKind::Space => (strings.space.clone(), theme.action_size),
             KeyKind::Enter => (strings.enter.clone(), theme.action_size),
@@ -691,44 +732,61 @@ impl Builder<'_> {
 
     fn keys(&mut self) {
         let (l, theme, view) = (self.layout, self.theme, self.view);
-        for (i, slot) in l.keys.iter().enumerate() {
-            let kind = slot.kind(view.layer);
-            let t = Target::Key(i);
-            let base = match kind {
-                KeyKind::Char { .. } => theme.key,
-                KeyKind::Enter => theme.key_accent,
-                KeyKind::Shift if view.shift != ShiftState::Off => theme.key_active,
-                KeyKind::Symbols if view.layer == Layer::Symbols => theme.key_active,
-                _ => theme.key_action,
-            };
-            let color = self.button(t, base, 12.0);
-            let cap = l.cap_rect(t);
-            if kind == KeyKind::Shift && view.shift == ShiftState::Locked {
-                // Caps-lock indicator bar.
-                let bar = Rect::new(cap.x + 16.0, cap.bottom() - 14.0, cap.w - 32.0, 5.0);
-                self.fill(bar, 2.0, theme.focus);
+        if let Some(page) = view.kana {
+            for i in 0..l.kana.len() {
+                let t = Target::KanaCell(i);
+                if let Some(kind) = page.key(i) {
+                    self.key(t, kind);
+                } else if page.modifier.is_some() {
+                    self.fill(l.cap_rect(t), 12.0, theme.key_disabled);
+                }
             }
-            if let KeyKind::Char { base: c, .. } = kind
-                && view.digits_select
-                && view.layer == Layer::Letters
-                && view.shift == ShiftState::Off
-                && let Some(n) = c.to_digit(10)
-                && (1..=STRIP_SLOTS as u32).contains(&n)
-                && (n as usize) <= view.candidates.len()
-            {
-                // Digit keys pick candidates while converting.
-                let mark = Rect::new(cap.right() - 22.0, cap.y + 8.0, 12.0, 12.0);
-                self.fill(mark, 6.0, theme.focus);
-            }
-            if kind == KeyKind::WordOverride
-                && let Some(side) = view.word
-            {
-                self.word_sides(t, side, color);
-                continue;
-            }
-            let (label, size) = self.key_label(kind);
-            self.text(cap, &label, size, color, Align::Center, true);
+            return;
         }
+        for (i, slot) in l.keys.iter().enumerate() {
+            self.key(Target::Key(i), slot.kind(view.layer));
+        }
+    }
+
+    fn key(&mut self, t: Target, kind: KeyKind) {
+        let (l, theme, view) = (self.layout, self.theme, self.view);
+        let active = matches!(kind, KeyKind::KanaModifier(m)
+                if view.kana.and_then(|p| p.modifier) == Some(m));
+        let base = match kind {
+            _ if active => theme.key_active,
+            KeyKind::Char { .. } => theme.key,
+            KeyKind::Enter => theme.key_accent,
+            KeyKind::Shift if view.shift != ShiftState::Off => theme.key_active,
+            KeyKind::Symbols if view.layer == Layer::Symbols => theme.key_active,
+            _ => theme.key_action,
+        };
+        let color = self.button(t, base, 12.0);
+        let cap = l.cap_rect(t);
+        if active || (kind == KeyKind::Shift && view.shift == ShiftState::Locked) {
+            // Keep the selected modifier visible even under a laser.
+            let bar = Rect::new(cap.x + 16.0, cap.bottom() - 14.0, cap.w - 32.0, 5.0);
+            self.fill(bar, 2.0, theme.focus);
+        }
+        if let KeyKind::Char { base: c, .. } = kind
+            && view.digits_select
+            && view.layer == Layer::Letters
+            && view.shift == ShiftState::Off
+            && let Some(n) = c.to_digit(10)
+            && (1..=STRIP_SLOTS as u32).contains(&n)
+            && (n as usize) <= view.candidates.len()
+        {
+            // Digit keys pick candidates while converting.
+            let mark = Rect::new(cap.right() - 22.0, cap.y + 8.0, 12.0, 12.0);
+            self.fill(mark, 6.0, theme.focus);
+        }
+        if kind == KeyKind::WordOverride
+            && let Some(side) = view.word
+        {
+            self.word_sides(t, side, color);
+            return;
+        }
+        let (label, size) = self.key_label(kind);
+        self.text(cap, &label, size, color, Align::Center, true);
     }
 
     /// Keep the current side underlined even when both labels use the pressed color.

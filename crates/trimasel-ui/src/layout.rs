@@ -85,6 +85,8 @@ pub enum KeyKind {
     Right,
     /// `Clear / Cancel`: discards the composition.
     Clear,
+    /// Selects a single variant on the kana keyboard.
+    KanaModifier(crate::kana::KanaModifier),
 }
 
 impl KeyKind {
@@ -117,6 +119,8 @@ impl KeySlot {
 pub enum Target {
     /// Index into [`Layout::keys`].
     Key(usize),
+    ToggleKana,
+    KanaCell(usize),
     /// Slot in the candidate strip.
     Candidate(usize),
     /// `More` / `▼` toggle of the candidate grid.
@@ -145,6 +149,8 @@ pub enum Target {
 /// What is interactive right now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HitContext {
+    pub kana: Option<crate::kana::KanaPage>,
+    pub can_toggle_kana: bool,
     pub palette: Palette,
     pub phrases_available: bool,
     /// Candidates shown in the strip (empty slots do not react).
@@ -182,6 +188,7 @@ pub struct Layout {
     pub more: Rect,
     pub keys_area: Rect,
     pub keys: Vec<KeySlot>,
+    pub kana: [Rect; crate::kana::CELLS],
     pub grid: [Rect; GRID_CELLS],
     /// Everything below the top bar; a panel covers it.
     pub panel: Rect,
@@ -295,6 +302,16 @@ impl Layout {
             }
         }
 
+        let kana = std::array::from_fn(|i| {
+            let w = keys_area.w / crate::kana::COLUMNS as f32;
+            let h = keys_area.h / crate::kana::ROWS as f32;
+            Rect::new(
+                keys_area.x + (i % crate::kana::COLUMNS) as f32 * w,
+                keys_area.y + (i / crate::kana::COLUMNS) as f32 * h,
+                w,
+                h,
+            )
+        });
         let cell_w = keys_area.w / GRID_COLUMNS as f32;
         let cell_h = keys_area.h / GRID_ROWS as f32;
         let grid = std::array::from_fn(|i| {
@@ -353,6 +370,7 @@ impl Layout {
             more,
             keys_area,
             keys,
+            kana,
             grid,
             panel,
             panel_title,
@@ -403,6 +421,9 @@ impl Layout {
         if ctx.more_enabled && self.more.contains(p) {
             return Some(Target::More);
         }
+        if ctx.can_toggle_kana && self.more.contains(p) {
+            return Some(Target::ToggleKana);
+        }
         if let Some(i) = self.slots[..ctx.strip_candidates.min(STRIP_SLOTS)]
             .iter()
             .position(|r| r.contains(p))
@@ -415,6 +436,14 @@ impl Layout {
                 .position(|r| r.contains(p))
                 .map(Target::GridCell);
         }
+        if let Some(page) = ctx.kana {
+            return self
+                .kana
+                .iter()
+                .position(|r| r.contains(p))
+                .filter(|&i| page.key(i).is_some())
+                .map(Target::KanaCell);
+        }
         self.keys
             .iter()
             .position(|k| k.rect.contains(p))
@@ -425,9 +454,10 @@ impl Layout {
     pub fn target_rect(&self, t: Target) -> Rect {
         match t {
             Target::Key(i) => self.keys[i].rect,
+            Target::KanaCell(i) => self.kana[i],
             Target::Candidate(i) => self.slots[i],
             Target::OpenPhrases => self.slots[0],
-            Target::More | Target::OpenPalette => self.more,
+            Target::More | Target::OpenPalette | Target::ToggleKana => self.more,
             Target::GridCell(i) | Target::PaletteCell(i) => self.grid[i],
             Target::DragBar => self.drag_bar,
             Target::Placement => self.placement,

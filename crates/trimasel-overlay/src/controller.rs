@@ -31,6 +31,7 @@ use trimasel_conversion::{
 use trimasel_modeless::{ModelessControl, TokenLanguage};
 use trimasel_protocol::message::FieldHint;
 use trimasel_protocol::{HostCommand, HostEvent, HostHandle, SessionInfo};
+use trimasel_ui::kana::KanaPage;
 use trimasel_ui::{
     CandidateView, DeliveryMode, EngineStatus, KeyKind, KeyboardView, Layer, Layout, PreviewView,
     SegmentLook, SegmentView, ShiftState, Target, WordSide,
@@ -430,6 +431,7 @@ fn preview_keeps_only_the_last_delivered_line() {
 /// application's field is open.
 #[derive(Debug, Default)]
 struct LocalView {
+    kana: bool,
     state: ConversionState,
     shown: Option<CandidateList>,
     context: String,
@@ -471,6 +473,7 @@ pub struct KeyboardController {
     shift: ShiftState,
     shift_pressed_at: Option<Instant>,
     layer: Layer,
+    kana: Option<KanaPage>,
     grid_open: bool,
     palette_open: bool,
     context: String,
@@ -567,6 +570,7 @@ impl KeyboardController {
             shift: ShiftState::Off,
             shift_pressed_at: None,
             layer: Layer::Letters,
+            kana: None,
             grid_open: false,
             palette_open: false,
             context: String::new(),
@@ -711,17 +715,7 @@ impl KeyboardController {
     }
 
     fn phrases_allowed(&self) -> bool {
-        self.phrase_file.is_some()
-            && self.layer == Layer::Letters
-            && self.state.is_idle()
-            && !self.has_shown_candidates()
-            && !self.is_private()
-            && self
-                .remote_field()
-                .is_none_or(|f| f.field_hint != FieldHint::AsciiOnly)
-            && self.problem.is_none()
-            && !self.menu.is_open()
-            && self.visible_review().is_none()
+        self.phrase_file.is_some() && self.kana.is_none() && self.idle_for_shortcuts()
     }
 
     fn phrase_destination(&self) -> Option<Destination> {
@@ -767,6 +761,25 @@ impl KeyboardController {
                 }
             }
         }
+    }
+
+    fn can_toggle_kana(&self) -> bool {
+        self.phrases.is_none() && self.idle_for_shortcuts()
+    }
+
+    // An open phrase panel keeps checking its destination against this condition.
+    fn idle_for_shortcuts(&self) -> bool {
+        self.layer == Layer::Letters
+            && self.state.is_idle()
+            && !self.has_shown_candidates()
+            && !self.grid_open
+            && self.problem.is_none()
+            && !self.menu.is_open()
+            && self.visible_review().is_none()
+            && !self.is_private()
+            && self
+                .remote_field()
+                .is_none_or(|f| f.field_hint != FieldHint::AsciiOnly)
     }
 
     fn palette(&self) -> trimasel_ui::layout::Palette {
@@ -819,6 +832,9 @@ impl KeyboardController {
         }
         self.menu.close();
         self.draft_kept = self.has_draft();
+        if let Some(page) = &mut self.kana {
+            page.modifier = None;
+        }
         self.grid_open = false;
         self.frozen_since = None;
         self.shown = self.state.candidates.clone();
@@ -835,15 +851,30 @@ impl KeyboardController {
             .is_some_and(|list| !list.candidates.is_empty())
     }
 
-    /// Compare the visible text, not the engine's pending order or transient IDs.
-    pub(crate) fn candidate_changed(
-        &self,
-        target: Target,
-        previous: Option<&KeyboardView>,
-    ) -> bool {
-        let (Target::Candidate(i) | Target::GridCell(i)) = target else {
-            return false;
+    /// A press only belongs to the face and label the user pointed at.
+    pub(crate) fn press_changed(&self, target: Target, previous: Option<&KeyboardView>) -> bool {
+        let i = match target {
+            Target::ToggleKana => {
+                return !self.can_toggle_kana()
+                    || previous.is_none_or(|v| !v.can_toggle_kana || v.kana != self.kana);
+            }
+            Target::Key(_) => return self.kana.is_some(),
+            Target::KanaCell(i) => {
+                let Some(view) = previous else { return true };
+                if view.kana != self.kana || view.grid_open != self.grid_open {
+                    return true;
+                }
+                let was_composing = !view.preview.segments.is_empty();
+                return was_composing != self.has_draft()
+                    && matches!(
+                        view.kana.and_then(|p| p.key(i)),
+                        Some(KeyKind::Enter | KeyKind::Space)
+                    );
+            }
+            Target::Candidate(i) | Target::GridCell(i) => i,
+            _ => return false,
         };
+        // Compare visible candidates, not the engine's pending order or transient IDs.
         let Some(view) = previous else {
             return true;
         };
@@ -864,7 +895,8 @@ impl KeyboardController {
     /// `true` when digit keys pick candidates: the letter layer is unshifted
     /// and a conversion with a focused segment is showing candidates.
     fn digits_select(&self) -> bool {
-        self.layer == Layer::Letters
+        self.kana.is_none()
+            && self.layer == Layer::Letters
             && self.shift == ShiftState::Off
             && self.state.preedit.focused_segment().is_some()
             && self.has_shown_candidates()
@@ -1187,8 +1219,10 @@ impl KeyboardController {
             // What was typed before stays in its window, but the keyboard
             // stops showing it next to a secret.
             self.context.clear();
+            self.kana = None;
             if let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) {
                 session.local.context.clear();
+                session.local.kana = false;
             }
         }
         if had_draft {
@@ -1278,7 +1312,11 @@ impl KeyboardController {
             // A panel covers these; a press that was locked before the
             // panel opened must not type under it.
             Target::OpenPalette | Target::PaletteCell(_) if self.panel_open() => return None,
-            Target::Key(_) | Target::Candidate(_) | Target::GridCell(_) | Target::More
+            Target::Key(_)
+            | Target::KanaCell(_)
+            | Target::Candidate(_)
+            | Target::GridCell(_)
+            | Target::More
                 if self.panel_open() || self.palette() == trimasel_ui::layout::Palette::Open =>
             {
                 return None;
@@ -1322,10 +1360,29 @@ impl KeyboardController {
                 }
                 None
             }
-            Target::Key(i) => {
-                let kind = layout.keys.get(i)?.kind(self.layer);
+            Target::ToggleKana => {
+                if self.can_toggle_kana() {
+                    self.kana = self.kana.is_none().then(KanaPage::default);
+                    self.shift = ShiftState::Off;
+                    self.shift_pressed_at = None;
+                }
+                None
+            }
+            Target::Key(i) | Target::KanaCell(i) => {
+                if self.grid_open {
+                    return None;
+                }
+                let kind = match (target, self.kana) {
+                    (Target::Key(_), None) => layout.keys.get(i)?.kind(self.layer),
+                    (Target::KanaCell(_), Some(page)) => page.key(i)?,
+                    _ => return None,
+                };
                 match kind {
+                    KeyKind::KanaModifier(modifier) => self.kana.as_mut()?.toggle(modifier),
                     KeyKind::Char { base, shifted } => {
+                        if let Some(page) = &mut self.kana {
+                            page.modifier = None;
+                        }
                         if self.digits_select()
                             && let Some(n) = base.to_digit(10)
                             && (1..=trimasel_ui::layout::STRIP_SLOTS as u32).contains(&n)
@@ -1342,6 +1399,11 @@ impl KeyboardController {
                     KeyKind::Shift => self.press_shift(now),
                     KeyKind::Backspace => self.send_key(Key::Backspace.into(), now),
                     KeyKind::Space => self.send_key(Key::Space.into(), now),
+                    // Two hands can both release Commit before a field reports the
+                    // first result. An explicit commit never sends a bare Enter.
+                    KeyKind::Enter if self.kana.is_some() && self.has_draft() => {
+                        self.send_action(EngineAction::Submit, now);
+                    }
                     KeyKind::Enter => self.send_key(Key::Enter.into(), now),
                     KeyKind::Left => self.send_key(Key::Left.into(), now),
                     KeyKind::Right => self.send_key(Key::Right.into(), now),
@@ -1359,6 +1421,15 @@ impl KeyboardController {
                         if self.has_draft() {
                             self.send_action(EngineAction::TransliterateHalfAscii, now);
                         }
+                    }
+                    KeyKind::Clear if self.kana.is_some_and(|p| p.modifier.is_some()) => {
+                        self.kana.as_mut()?.modifier = None;
+                    }
+                    KeyKind::Clear
+                        if self.kana.is_some()
+                            && self.state.preedit.focused_segment().is_some() =>
+                    {
+                        self.send_key(Key::Escape.into(), now);
                     }
                     KeyKind::Clear => {
                         if let Some((handle, opening)) = self.remote_input(now) {
@@ -1399,6 +1470,12 @@ impl KeyboardController {
         self.phrases = None;
         self.palette_open = false;
         let local = session.local;
+        self.kana = local.kana.then(KanaPage::default);
+        if self.kana.is_some() {
+            self.layer = Layer::Letters;
+            self.shift = ShiftState::Off;
+            self.shift_pressed_at = None;
+        }
         self.state = local.state;
         self.shown = local.shown;
         self.context = local.context;
@@ -1419,6 +1496,7 @@ impl KeyboardController {
                 self.end_remote_session(now);
                 self.palette_open = false;
                 let local = LocalView {
+                    kana: self.kana.take().is_some(),
                     state: std::mem::take(&mut self.state),
                     shown: self.shown.take(),
                     context: std::mem::take(&mut self.context),
@@ -1691,6 +1769,8 @@ impl KeyboardController {
         KeyboardView {
             layer: self.layer,
             phrases_available: self.phrases.is_none() && self.phrases_allowed(),
+            kana: self.kana,
+            can_toggle_kana: self.can_toggle_kana(),
             palette: self.palette(),
             shift: self.shift,
             grid_open: self.grid_open,

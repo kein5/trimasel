@@ -66,6 +66,47 @@ fn english_word_and_space_commit_ascii_with_a_space() {
 }
 
 #[test]
+fn kana_keys_keep_the_reading_through_edits_conversion_and_cancel() {
+    let (mut c, _) = composer();
+    for hint in [FieldHint::Chat, FieldHint::AsciiPreferred] {
+        c.set_field_hint(hint).unwrap();
+        let (sent, state) = type_keys(&mut c, "がっぴゅ");
+        assert!(sent.is_empty());
+        assert_eq!(state.preedit.text(), "がっぴゅ");
+        assert_eq!(state.language, Some(TokenLanguage::Japanese));
+        assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "がっぴ");
+        let cancelled = c.revert().unwrap();
+        assert!(cancelled.is_idle());
+        assert!(cancelled.committed.is_none());
+
+        let (sent, converted) = type_keys(&mut c, "きょうは ");
+        assert!(sent.is_empty());
+        assert_eq!(converted.preedit.text(), "今日は");
+        assert!(
+            converted
+                .candidates
+                .iter()
+                .all(|v| v.language == Language::Japanese)
+        );
+        assert_eq!(press(&mut c, Key::Escape).preedit.text(), "きょうは");
+        let _ = press(&mut c, Key::Space);
+        assert_eq!(
+            press(&mut c, Key::Enter).committed.as_deref(),
+            Some("今日は")
+        );
+        let (_, state) = type_keys(&mut c, "ぴゅー ");
+        assert_eq!(state.preedit.text(), "ぴゅー");
+        let choice = &state.candidates[0];
+        assert_eq!(choice.language, Language::Japanese);
+        assert_eq!(
+            c.select(choice.id).unwrap().committed.as_deref(),
+            Some("ぴゅー")
+        );
+        assert!(c.store().is_empty());
+    }
+}
+
+#[test]
 fn japanese_word_converts_with_ascii_one_press_away() {
     let (mut c, _) = composer();
     let (_, st) = type_keys(&mut c, "kyouha");

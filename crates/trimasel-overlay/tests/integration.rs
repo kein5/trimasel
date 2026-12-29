@@ -15,6 +15,8 @@
 //! `trimasel-modeless` tests.
 
 mod common;
+#[path = "integration/gojuon.rs"]
+mod gojuon;
 #[path = "../../trimasel-modeless/tests/fake/mod.rs"]
 mod mozc_like;
 
