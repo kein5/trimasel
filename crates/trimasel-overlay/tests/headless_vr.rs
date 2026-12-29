@@ -311,6 +311,57 @@ fn stalled_frame_caps_backspace_and_discards_missed_repeats() {
 }
 
 #[test]
+fn a_blocked_backspace_stops_the_remaining_repeats_in_a_stalled_frame() {
+    use trimasel_overlay::{DeliveryError, OutputSink};
+
+    struct BlockFirst {
+        first: bool,
+        sink: RecordingSink,
+    }
+
+    impl OutputSink for BlockFirst {
+        fn commit_text(&mut self, _: &str) -> Result<(), DeliveryError> {
+            panic!("expected only Backspace")
+        }
+
+        fn forward_key(&mut self, key: KeyStroke) -> Result<(), DeliveryError> {
+            assert_eq!(key, Key::Backspace.into());
+            if std::mem::take(&mut self.first) {
+                return Err(DeliveryError::Blocked {
+                    undelivered: String::new(),
+                });
+            }
+            self.sink.forward_key(key)
+        }
+    }
+
+    let (engine, calls) = FakeEngine::new();
+    let sink = RecordingSink::new();
+    let events = sink.handle();
+    let controller = KeyboardController::new(
+        EngineHost::ready(Box::new(engine)),
+        Box::new(BlockFirst { first: true, sink }),
+    );
+    let mut rig = Rig::with_controller(Settings::default(), None, controller, events, calls);
+    let delete = rig.kind(KeyKind::Backspace);
+    rig.aim(Hand::Right, delete);
+    rig.trigger(Hand::Right, 1.0);
+
+    // Two repeats are due in this update. Only the first would be refused.
+    rig.now += Duration::from_secs(1);
+    rig.tick();
+    assert!(rig.app.shown_view().unwrap().panel.is_some());
+    assert!(rig.sink().is_empty());
+
+    rig.trigger(Hand::Right, 0.0);
+    rig.click(Hand::Left, Target::PanelButton(0));
+    rig.run_ms(100);
+    assert!(rig.sink().is_empty());
+    rig.click(Hand::Right, delete);
+    assert_eq!(rig.sink(), [SinkEvent::Key(Key::Backspace.into())]);
+}
+
+#[test]
 fn placement_button_cycles_modes_and_saves_settings() {
     let dir = std::env::temp_dir().join(format!("trimasel-overlay-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
