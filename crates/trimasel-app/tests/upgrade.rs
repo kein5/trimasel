@@ -5,10 +5,15 @@ use trimasel_modeless::{Language, ModelessEngine, OverrideStore};
 use trimasel_overlay::{Settings, SettingsError, SettingsFile};
 use trimasel_platform::StoragePaths;
 
-fn sandbox(name: &str) -> (std::path::PathBuf, StoragePaths) {
+fn test_folder(name: &str) -> std::path::PathBuf {
     let base = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("upgrade-{name}-{}", std::process::id()));
     fs::create_dir(&base).unwrap();
+    base
+}
+
+fn sandbox(name: &str) -> (std::path::PathBuf, StoragePaths) {
+    let base = test_folder(name);
     let paths = StoragePaths::under(base.join("trimasel"));
     fs::create_dir_all(base.join("trimasel/profile")).unwrap();
     (base, paths)
@@ -161,5 +166,72 @@ fn first_launch_rehearsal_restores_the_original_data_without_merging() {
             .get("sushi")
             .is_some()
     );
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn portable_folder_replacement_keeps_user_data_across_processes() {
+    const PHASE: &str = "TRIMASEL_TEST_UPGRADE_PHASE";
+    if let Ok(phase) = std::env::var(PHASE) {
+        let cwd = std::env::current_dir().unwrap();
+        let paths = StoragePaths::for_current_user().unwrap();
+        // Do not touch storage unless it belongs to the isolated test user.
+        let user = cwd.parent().unwrap().join("試験 user");
+        assert_eq!(paths, StoragePaths::under(user.join("trimasel")));
+        let mut file = SettingsFile::new(&paths.config_file);
+        let mut settings = file.load().unwrap();
+        let mut choices = OverrideStore::open(&paths.overrides_file).unwrap();
+        match phase.as_str() {
+            "install" => {
+                assert!(choices.is_empty());
+                settings.font_family = Some("Original".into());
+                choices.record("make", Language::English).unwrap();
+            }
+            "update" => {
+                assert_eq!(settings.font_family.as_deref(), Some("Original"));
+                assert_eq!(choices.get("make").unwrap().prefer, Language::English);
+                settings.font_family = Some("Updated".into());
+                choices.record("sushi", Language::Japanese).unwrap();
+            }
+            _ => panic!("unknown upgrade phase"),
+        }
+        file.save(&settings).unwrap();
+        return;
+    }
+
+    // Run the same test binary from two locations, without launching SteamVR.
+    let base = test_folder("portable");
+    let user = base.join("試験 user");
+    fs::create_dir(&user).unwrap();
+    let paths = StoragePaths::under(user.join("trimasel"));
+    for phase in ["install", "update"] {
+        let folder = base.join(format!("TRIMASEL {phase}"));
+        fs::create_dir(&folder).unwrap();
+        let exe = folder.join(format!("trimasel{}", std::env::consts::EXE_SUFFIX));
+        fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        let output = std::process::Command::new(&exe)
+            .current_dir(&folder)
+            .env(PHASE, phase)
+            .env("LOCALAPPDATA", &user)
+            .env("XDG_DATA_HOME", &user)
+            .env("XDG_CONFIG_HOME", &user)
+            .args([
+                "--exact",
+                "portable_folder_replacement_keeps_user_data_across_processes",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{phase}: {output:?}");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    let settings = Settings::load(&paths.config_file).unwrap();
+    assert_eq!(settings.font_family.as_deref(), Some("Updated"));
+    let choices = OverrideStore::open(&paths.overrides_file).unwrap();
+    assert_eq!(choices.get("make").unwrap().prefer, Language::English);
+    assert_eq!(choices.get("sushi").unwrap().prefer, Language::Japanese);
+    paths.remove_user_data().unwrap();
+    assert!(!paths.root.exists());
     fs::remove_dir_all(base).unwrap();
 }
