@@ -105,6 +105,8 @@ After each of the eight blocked attempts, the test explicitly retries only `X` w
 
 For the selection cases, the test selects the middle character in `a😀b` or `a𠮷b` (UTF-16 offsets 1 to 3). It verifies the selection before sending each editing key immediately followed by `X`. Each case runs 20 times. Enter must produce `a\r\nXb` with the caret at 4, Left must produce `aX😀b` or `aX𠮷b` at 2, and Backspace must produce `aXb` at 2. No text may remain selected.
 
+For Right, place the caret at UTF-16 offset 1 in `a😀b` or `a𠮷b` with no selection. Send Right immediately followed by `X` 20 times per string, resetting the field each time. Right must cross both UTF-16 units of the middle character. Expect `a😀Xb` or `a𠮷Xb` with the caret at offset 4 and no selection.
+
 The Delete check starts with the caret immediately before the middle character in `a😀b` or `a𠮷b`, then repeats with that character selected. A fifth case selects both middle characters in `a😀𠮷b` (UTF-16 offsets 1 to 5). Each case sends Delete immediately followed by `X` 20 times, resetting the field before each trial. The result must be `aXb` with no selection and the caret at offset 2.
 
 A separate test, `appends_each_recovery_commit_once`, replays one sequence from the [Zenz recovery test](m1-conversion-core.md). It appends `暑い` five times and then `熱い` once to `文😀𠮷`. After each separate call it checks the full text and the collapsed selection at the UTF-16 end offset before pumping messages. Run the test binaries separately so each can acquire foreground focus. Only `send_input_live` checks the clipboard sequence number. This fixed sequence tests delivery only. It does not start Zenz or assume a fixed number of attempts before recovery.
@@ -412,6 +414,8 @@ cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 範囲選択の試験では、`a😀b`または`a𠮷b`の中央の1文字を選択します。UTF-16で選択範囲の始点が1、終点が3であることを確認してから、編集キーと`X`を間隔を空けずに送ります。各キーで20回ずつ試します。
 
 Enterの場合は`a\r\nXb`でカーソル位置は4です。左矢印では`aX😀b`または`aX𠮷b`、Backspaceでは`aXb`となり、どちらもカーソル位置は2です。いずれも選択範囲が空であることを確認します。
+
+右矢印の試験では、`a😀b`と`a𠮷b`の中央の文字の直前（UTF-16の位置1）にカーソルを置きます。文字は選択しません。毎回欄を初期状態に戻し、右矢印と`X`を間隔なしで各20回送ります。右矢印で中央の文字の2単位分を移動し、本文が`a😀Xb`または`a𠮷Xb`になることを確認します。カーソル位置は4で、選択範囲は空です。
 
 Deleteの試験では、`a😀b`と`a𠮷b`の中央の文字の直前にカーソルを置く場合と、その文字を選択する場合を試します。5例目では`a😀𠮷b`の中央の2文字を選択します（UTF-16の位置1から5まで）。各例で毎回本文と選択範囲を設定し直し、Deleteと`X`を間隔なしで20回ずつ送ります。本文が`aXb`で選択範囲が空になり、カーソル位置が2であることを確認します。
 
