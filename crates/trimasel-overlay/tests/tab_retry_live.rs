@@ -25,8 +25,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 #[test]
 #[ignore = "injects real keyboard input on Windows; requires TRIMASEL_TEST_SENDINPUT=1"]
-fn retry_after_tab_types_only_the_suffix_in_the_second_edit() {
+fn retry_and_discard_after_tab_keep_the_next_commit_separate() {
+    // Run serially so the two cases never compete for foreground focus.
     let window = focused_edit();
+    check_notice(&window, Target::PanelButton(0), "c日😀d", 4);
+    check_notice(&window, Target::PanelButton(1), "cd", 1);
+}
+
+fn check_notice(window: &edit::TestWindow, button: Target, expected: &str, caret: u32) {
     let first = window.child("EDIT");
     let second = window.child("EDIT");
     window.check_target(1);
@@ -47,7 +53,7 @@ fn retry_after_tab_types_only_the_suffix_in_the_second_edit() {
     assert_eq!(focus(), first.hwnd);
     let target = window.hwnd as usize;
     std::thread::scope(|scope| {
-        let (blocked, notice) = mpsc::channel();
+        let (paused, notice) = mpsc::channel();
         let (resume, ready) = mpsc::channel();
         let limit = Duration::from_secs(10);
         let worker = scope.spawn(move || {
@@ -74,10 +80,19 @@ fn retry_after_tab_types_only_the_suffix_in_the_second_edit() {
             rig.click(Hand::Right, rig.kind(KeyKind::Enter));
             assert_eq!(rig.app.controller().undelivered(), "日😀");
             assert!(rig.app.shown_view().unwrap().panel.is_some());
-            blocked.send(()).unwrap();
+            paused.send(()).unwrap();
             ready.recv_timeout(limit).unwrap();
             check();
-            rig.click(Hand::Left, Target::PanelButton(0));
+            rig.click(Hand::Left, button);
+            assert!(rig.app.controller().undelivered().is_empty());
+            assert!(rig.app.shown_view().unwrap().panel.is_none());
+
+            paused.send(()).unwrap();
+            ready.recv_timeout(limit).unwrap();
+            check();
+            rig.click(Hand::Right, rig.key('z'));
+            check();
+            rig.click(Hand::Right, rig.kind(KeyKind::Enter));
             assert!(rig.app.controller().undelivered().is_empty());
             assert!(rig.app.shown_view().unwrap().panel.is_none());
         });
@@ -107,11 +122,22 @@ fn retry_after_tab_types_only_the_suffix_in_the_second_edit() {
         assert_eq!(selection(second.hwnd), (1, 1));
         assert_eq!(focus(), second.hwnd);
         resume.send(()).unwrap();
+        pump(&|| worker.is_finished() || notice.try_recv().is_ok());
+        assert_eq!(focus(), second.hwnd);
+        assert_eq!(window_text(first.hwnd), "ab");
+        assert_eq!(window_text(second.hwnd), expected);
+        assert_eq!(selection(second.hwnd), (caret, caret));
+        resume.send(()).unwrap();
         pump(&|| worker.is_finished());
         worker.join().unwrap();
     });
     assert_eq!(focus(), second.hwnd);
     assert_eq!(window_text(first.hwnd), "ab");
-    assert_eq!(window_text(second.hwnd), "c日😀d");
-    assert_eq!(selection(second.hwnd), (4, 4));
+    let mut after = expected.to_owned();
+    after.insert(after.len() - 1, 'z');
+    assert_eq!(window_text(second.hwnd), after);
+    assert_eq!(selection(second.hwnd), (caret + 1, caret + 1));
+    // SAFETY: restore the parent before dropping the two child windows.
+    unsafe { SetFocus(window.hwnd) };
+    window.check_target(3);
 }
