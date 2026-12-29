@@ -1,0 +1,117 @@
+//! Opt-in desktop test. Only the VR controllers and conversion engine are simulated.
+#![cfg(windows)]
+
+#[path = "../../trimasel-platform/tests/common/child.rs"]
+mod child;
+mod common;
+#[path = "../../trimasel-platform/tests/common/edit.rs"]
+mod edit;
+
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use common::{FakeEngine, Rig};
+use edit::{dispatch_with, focused_edit, pump_until, selection, wide, window_text};
+use trimasel_conversion::{ConversionEngine, Key, SessionHandle};
+use trimasel_overlay::{EmitterSink, EngineHost, KeyboardController, Settings};
+use trimasel_platform::windows::Win32SendInputEmitter;
+use trimasel_ui::{KeyKind, Target};
+use trimasel_vr::Hand;
+use windows_sys::Win32::UI::Controls::EM_SETSEL;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, IsDialogMessageW, SendMessageW, WM_SETTEXT,
+};
+
+#[test]
+#[ignore = "injects real keyboard input on Windows; requires TRIMASEL_TEST_SENDINPUT=1"]
+fn retry_after_tab_types_only_the_suffix_in_the_second_edit() {
+    let window = focused_edit();
+    let first = window.child("EDIT");
+    let second = window.child("EDIT");
+    window.check_target(1);
+    // SAFETY: this thread owns both fields and the text is copied synchronously.
+    unsafe {
+        SendMessageW(second.hwnd, WM_SETTEXT, 0, wide("cd").as_ptr() as isize);
+        SetFocus(first.hwnd);
+    }
+    first.check_ime(1);
+    second.check_ime(2);
+    // SAFETY: query focus on the thread that owns the fields.
+    let focus = || unsafe {
+        assert_eq!(GetForegroundWindow(), window.hwnd);
+        let hwnd = GetFocus();
+        assert!(hwnd == first.hwnd || hwnd == second.hwnd);
+        hwnd
+    };
+    assert_eq!(focus(), first.hwnd);
+    let target = window.hwnd as usize;
+    std::thread::scope(|scope| {
+        let (blocked, notice) = mpsc::channel();
+        let (resume, ready) = mpsc::channel();
+        let limit = Duration::from_secs(10);
+        let worker = scope.spawn(move || {
+            let (mut engine, calls) = FakeEngine::new();
+            for ch in "ab\t日😀".chars() {
+                engine
+                    .send_key(SessionHandle(1), Key::Char(ch).into())
+                    .unwrap();
+            }
+            let controller = KeyboardController::new(
+                EngineHost::ready(Box::new(engine)),
+                Box::new(EmitterSink::new(Win32SendInputEmitter::new())),
+            );
+            let mut rig = Rig::with_controller(
+                Settings::default(),
+                None,
+                controller,
+                Default::default(),
+                calls,
+            );
+            // SAFETY: the query returns only the foreground window handle.
+            let check = || assert_eq!(unsafe { GetForegroundWindow() } as usize, target);
+            check();
+            rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+            assert_eq!(rig.app.controller().undelivered(), "日😀");
+            assert!(rig.app.shown_view().unwrap().panel.is_some());
+            blocked.send(()).unwrap();
+            ready.recv_timeout(limit).unwrap();
+            check();
+            rig.click(Hand::Left, Target::PanelButton(0));
+            assert!(rig.app.controller().undelivered().is_empty());
+            assert!(rig.app.shown_view().unwrap().panel.is_none());
+        });
+
+        // Keep dispatching messages while the sender waits for the effect of Tab.
+        let pump = |done: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + limit;
+            assert!(pump_until(
+                || Instant::now() >= deadline,
+                || {
+                    focus();
+                },
+                || dispatch_with(|msg| {
+                    // SAFETY: the test owns the window and dequeued message.
+                    unsafe { IsDialogMessageW(window.hwnd, msg) != 0 }
+                })
+                .is_some(),
+                done,
+            ));
+        };
+        pump(&|| worker.is_finished() || (focus() == second.hwnd && notice.try_recv().is_ok()));
+        assert_eq!(focus(), second.hwnd);
+        assert_eq!(window_text(first.hwnd), "ab");
+        assert_eq!(window_text(second.hwnd), "cd");
+        // SAFETY: put the caret between c and d in our second EDIT.
+        unsafe { SendMessageW(second.hwnd, EM_SETSEL, 1, 1) };
+        assert_eq!(selection(second.hwnd), (1, 1));
+        assert_eq!(focus(), second.hwnd);
+        resume.send(()).unwrap();
+        pump(&|| worker.is_finished());
+        worker.join().unwrap();
+    });
+    assert_eq!(focus(), second.hwnd);
+    assert_eq!(window_text(first.hwnd), "ab");
+    assert_eq!(window_text(second.hwnd), "c日😀d");
+    assert_eq!(selection(second.hwnd), (4, 4));
+}

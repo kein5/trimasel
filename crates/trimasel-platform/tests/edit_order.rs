@@ -2,6 +2,8 @@
 //! This checks input order only. Run send_input_live separately for D7.
 #![cfg(windows)]
 
+#[path = "common/child.rs"]
+mod child;
 #[path = "common/edit.rs"]
 mod edit;
 #[path = "common/order.rs"]
