@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "placement": {
+    "mode": "playspace",
+    "distance_m": 0.75,
+    "below_eye_deg": 20.0,
+    "width_m": 0.62,
+    "curvature": 0.1,
+    "follow_time_s": 0.25,
+    "anchor_hand": "left",
+    "anchored_width_m": 0.36
+  },
+  "laser": {
+    "press_threshold": 0.7,
+    "release_threshold": 0.4,
+    "cancel_margin": 0.4,
+    "hover_margin_px": 12.0,
+    "smoothing": true,
+    "smoothing_min_cutoff_hz": 2.0,
+    "smoothing_beta": 0.01,
+    "ray_pitch_deg": 0.0,
+    "dismiss_on_outside_click": false
+  },
+  "key_repeat": {
+    "delay_ms": 400,
+    "interval_ms": 70
+  },
+  "haptics": {
+    "enabled": true,
+    "hover_us": 300,
+    "hover_amplitude": 0.15,
+    "press_us": 1500,
+    "press_amplitude": 0.5
+  },
+  "language": "english",
+  "conversion": {
+    "zenz": false,
+    "live_conversion": false,
+    "feedback_learning": false,
+    "delay_ms": null,
+    "history": "off"
+  },
+  "font_family": "試験 Font"
+}
