@@ -86,6 +86,8 @@ cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 
 `fallback_live` focuses a STATIC child instead of an edit control. It sends `a😀𠮷日本語` repeated 64 times in one call and compares all 512 UTF-16 units received through `WM_CHAR` in order. The parent EDIT must remain empty with its caret at zero. This checks Windows message delivery only. Run `send_input_live` for the clipboard check (D7) and test each target app separately.
 
+The same test then types `ab` in the parent EDIT and presses Left. Once the caret reaches offset 1, the test moves focus to a STATIC child before sending `X😀`. The emitter must report that nothing was delivered. The test checks for stray `WM_CHAR` messages for 100 ms and verifies that the original text and caret stayed in place. After restoring focus to the EDIT, it retries only `X😀` and expects `aX😀b` with the caret at UTF-16 offset 4.
+
 `edit_order` runs just the order checks from `send_input_live`. It sends an initial string (`ab`, `a😀` or `a𠮷`), an editing key and `X` without pauses. For each string it checks the full text and collapsed caret position 20 times each for Enter, Left and Backspace. For the two supplementary characters, Left must move across both UTF-16 units and Backspace must delete both. After Enter and `X`, the caret must be at offset 6 for these two strings. This test does not verify D7, even when all order checks pass.
 
 The focus check moves focus to a second EDIT in the same foreground window after Left moves the caret between `a` and `b`. The second field has the same caret offset in `cd`. The test repeats the switch separately for `X`, Backspace and Delete. Each operation must report no delivery. Both fields must retain their text and caret positions while the test processes queued messages for at least 100 ms. Pressing Backspace or Delete again must leave only `d` or `c`, respectively, in the second field and leave the first field unchanged.
@@ -394,6 +396,8 @@ cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 `send_input_live` は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとに文字列とカーソル位置を確かめます。矢印キーで文字列が変わらないときも、UTF-16 で数えた位置が期待どおりで選択範囲が空かを確認します。各操作の直前と結果を待つ間に、試験用の入力欄が前面にあり、キーボードフォーカスを持つことを確認します。どちらかが外れたことを検出すると、次の操作に進まず試験を中止します。また、各操作の直前に試験用の入力欄から IME コンテキストを取得できた場合も中止します。確認から入力が届くまでの間にもフォーカスは変わり得るため、試験中はキーボードやマウスを操作しないでください。
 
 `fallback_live`は編集欄の子ウィンドウ（STATIC）にフォーカスを移し、`a😀𠮷日本語`を64回繰り返した文を一度に送ります。`WM_CHAR`で届いたUTF-16の全512単位を順番どおりに照合します。親の編集欄（EDIT）は空のままで、カーソルが先頭にあることも確かめます。検証範囲はWindowsのメッセージが届くところまでです。クリップボードの検査（D7）には`send_input_live`を使います。各アプリでの入力は別に確認してください。
+
+続いて同じ試験で親の編集欄に`ab`を入力し、左矢印を押します。カーソルが先頭から1単位の位置に移ったら、子ウィンドウ（STATIC）にフォーカスを移して`X😀`を送ります。送信処理が1文字も送らなかったと報告し、100ミリ秒間に`WM_CHAR`が届かないことを確認します。元の欄の文字とカーソル位置も変わっていないことを確かめます。元の欄にフォーカスを戻して`X😀`だけを再送すると、全文は`aX😀b`になり、カーソルは先頭からUTF-16で4単位の位置に移ります。
 
 `edit_order`は`send_input_live`の入力順の検査だけを実行します。最初の文字列（`ab`、`a😀`、`a𠮷`）に続けて、編集キーと`X`を間隔を空けずに送ります。各文字列でEnter、左矢印、Backspaceをそれぞれ20回試し、全文とカーソル位置が一致して選択範囲が空であることを確認します。末尾が😀または𠮷の場合は、左矢印でUTF-16の2単位分を移動し、Backspaceで2単位とも削除します。この2例でEnterと`X`を送った後のカーソル位置は先頭から6単位進んだ位置です。この試験に合格してもD7は未検証です。
 
