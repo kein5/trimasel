@@ -317,6 +317,15 @@ mod tests {
     }
 
     #[test]
+    fn left_between_two_selected_letters_does_not_confirm_the_edit() {
+        // Select "bc" in "abcd". The caret can move left from the end
+        // of the selection without reaching its start.
+        let left = edit(ControlKey::Left, (1, 3));
+        assert!(!left.observed((2, 2)));
+        assert!(left.observed((1, 1)));
+    }
+
+    #[test]
     fn stale_edit_blocks_the_next_real_delivery_without_replaying_the_key() {
         let mut sender = Win32SendInputEmitter {
             pending: Some(edit(ControlKey::Left, (2, 2))),
