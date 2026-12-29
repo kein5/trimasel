@@ -144,6 +144,17 @@ On Windows 11 build 26320.9877, the Generic mode emitter at `3241028` ran at med
 
 The foreground window and clipboard sequence number stayed unchanged. An accepted key did not guarantee a caret move. An error code alone cannot establish why delivery failed. The keyboard layout was Japanese (0411). The probe did not record IME state or run through SteamVR, so the matrix row remains open.
 
+### Home followed by text across integrity levels (2026-12-30)
+
+On Windows 11 build 26320.9877, a medium-integrity process used the Generic mode emitter at `6e5fdd9`. A separate process created a writable multiline EDIT with its IME context detached, initial text `seed` and caret at offset 4. The sender tried `abc日本語😀𠮷`, waited 350 ms, then tried Home and `X😀` without a deliberate pause between them. It checked the foreground window, process and focused control before each call. These were independent calls to the emitter, so the probe attempted all three even if an earlier call failed.
+
+| Receiver integrity | First text | Home | `X😀` | Final text | UTF-16 caret |
+|---|---|---|---|---|---|
+| Medium | Accepted | Accepted | Accepted | `X😀seedabc日本語😀𠮷` | 3 |
+| High | Blocked | Blocked | Blocked | `seed` | 4 |
+
+All three blocked calls reported OS error 5 and zero bytes delivered. Unlike the 2026-12-28 check, Home itself returned an error. The probe did not identify the failing Windows call or establish the cause. Each condition ran once with the Japanese keyboard layout (0411). The clipboard sequence number stayed unchanged in both runs. The probe did not exercise the retry queue or SteamVR.
+
 ### Browser desktop check (2026-12-28)
 
 On Windows 11 build 26320.9877, the Generic mode emitter from `a928ea9` ran against the local page above in a fresh Microsoft Edge 160.0.4443.35 profile. Windows UI Automation focused each field and read both values. Before and after each input the probe checked focus. It allowed 350 ms after each call and used the Japanese keyboard layout (0411). The clipboard sequence number did not change.
@@ -460,6 +471,17 @@ Windows 11 ビルド26320.9877で、`3241028`の汎用モードの送出処理�
 | 管理者 | 拒否、OSエラー5、送信済み0バイト | SendInputが受理 | `seed` | 4 |
 
 前面のウィンドウとクリップボードのシーケンス番号は変わりませんでした。キーを受理してもカーソルが動くとは限りません。エラーコードだけで失敗の原因は特定できません。キーボードは日本語配列（0411）です。IMEの状態は記録しておらず、SteamVRを介していないため、互換性検証表の判定は保留しています。
+
+### 権限の違う入力欄でHome直後に文字を送る試験（2026-12-30）
+
+Windows 11 ビルド26320.9877で、通常権限のプロセスから`6e5fdd9`の汎用モードの送信処理を呼び出しました。別プロセスに書き込み可能な複数行の標準編集欄（EDIT）を用意し、IMEを切り離しました。初期の本文は`seed`で、カーソル位置は末尾の4です。`abc日本語😀𠮷`の送信を試みて350ミリ秒待ち、Homeと`X😀`を間隔を空けずに送りました。毎回、送信前に前面のウィンドウとプロセス、フォーカス先を照合しました。送信処理を個別に呼び出す試験のため、途中で失敗しても3回とも実行しました。
+
+| 受信側の権限 | 最初の文字列 | Home | `X😀` | 最終的な本文 | カーソル位置（UTF-16） |
+|---|---|---|---|---|---|
+| 通常 | 成功 | 成功 | 成功 | `X😀seedabc日本語😀𠮷` | 3 |
+| 管理者 | 拒否 | 拒否 | 拒否 | `seed` | 4 |
+
+拒否された3回ともOSエラー5で、送信済みは0バイトでした。2026-12-28の試験と異なり、Homeの送信処理自体がエラーを返しました。どのWindows APIで失敗したかと、その原因は特定していません。日本語キーボード配列（0411）で各条件を1回ずつ試し、どちらもクリップボードの変更番号は変わりませんでした。再送待ちの処理とSteamVR経由の操作は未検証です。
 
 ### デスクトップでのブラウザー試験（2026-12-28）
 
