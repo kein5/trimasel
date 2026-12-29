@@ -4,6 +4,14 @@
 
 ## Recommended
 
+### Repository checks and releases
+
+From the root in Bash with mise active, review mise.toml, run `mise trust`, then `mise install gitleaks hk actionlint shellcheck osv-scanner` and `mise run --skip-tools check-tools`. Use a full clone for the HEAD history scan. OSV-Scanner queries OSV for dependencies in both Cargo lockfiles. Review effectiveUntil dates in osv-scanner.toml alongside deny.toml.
+
+To opt in per clone, run `mise exec -- hk install`. Try `mise exec -- hk run pre-commit` on staged changes. Gitleaks reads the index. Actionlint and ShellCheck read working files. ShellCheck also checks shell steps through actionlint.
+
+Use [trimasel-release](../skills/trimasel-release/SKILL.md) to prepare and verify the Windows ZIP or publish an authorized stable release. Both agent directories link to skills/.
+
 ### Before updating an external skill pin
 
 1. For a skill pinned to a commit, such as a pstack skill, start a separate session to read the diff between the pinned commit and the proposed commit.
@@ -88,6 +96,14 @@ Use the [bundled Impeccable skill](../skills/impeccable/SKILL.md) from this chec
 # 日本語
 
 ## 推奨ツール
+
+### リポジトリの検査とリリース
+
+miseを有効にしたBashでルートのmise.tomlを確認し、`mise trust`、`mise install gitleaks hk actionlint shellcheck osv-scanner`、`mise run --skip-tools check-tools` の順に実行します。HEADまでの履歴検査には完全なクローンを使います。OSV-Scannerは両方のCargo.lockの依存情報をOSVに照会します。osv-scanner.tomlのeffectiveUntilの期限はdeny.tomlと併せて確認します。
+
+フックを使う場合はクローンごとに `mise exec -- hk install` を実行します。ステージ後に `mise exec -- hk run pre-commit` で試せます。Gitleaksはステージした内容を、actionlintとShellCheckは作業中のファイルを読みます。ShellCheckはactionlint経由でワークフローのシェル処理も検査します。
+
+Windows用ZIPの準備・検証と許可済みの安定版公開には[trimasel-release](../skills/trimasel-release/SKILL.md)を使います。両エージェントのスキルディレクトリはskills/を参照します。
 
 ### 外部スキルの固定版を更新する前に
 

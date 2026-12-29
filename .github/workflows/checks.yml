@@ -1,0 +1,31 @@
+name: Repository checks
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+# A pull request keeps only its newest run. A branch keeps the run in progress and the newest
+# one waiting, so merges cannot queue a run for every commit they land.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.11.14
+          install_args: gitleaks hk actionlint shellcheck osv-scanner
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+      - run: mise run --skip-tools check-tools
