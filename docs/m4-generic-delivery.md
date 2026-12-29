@@ -84,6 +84,8 @@ cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 
 `edit_order` runs just the order checks from `send_input_live`. It sends an initial string (`ab`, `a😀` or `a𠮷`), an editing key and `X` without pauses. For each string it checks the full text and collapsed caret position 20 times each for Enter, Left and Backspace. For the two supplementary characters, Left must move across both UTF-16 units and Backspace must delete both. After Enter and `X`, the caret must be at offset 6 for these two strings. It also checks that Left in an empty field blocks the following `X`. This test does not verify D7, even when all order checks pass.
 
+For the selection cases, the test selects the middle character in `a😀b` or `a𠮷b` (UTF-16 offsets 1 to 3). It verifies the selection before sending each editing key immediately followed by `X`. Each case runs 20 times. Enter must produce `a\r\nXb` with the caret at 4, Left must produce `aX😀b` or `aX𠮷b` at 2, and Backspace must produce `aXb` at 2. No text may remain selected.
+
 A separate test, `appends_each_recovery_commit_once`, replays one sequence from the [Zenz recovery test](m1-conversion-core.md). It appends `暑い` five times and then `熱い` once to `文😀𠮷`. After each separate call it checks the full text and the collapsed selection at the UTF-16 end offset before pumping messages. Run the test binaries separately so each can acquire foreground focus. Only `send_input_live` checks the clipboard sequence number. This fixed sequence tests delivery only. It does not start Zenz or assume a fixed number of attempts before recovery.
 
 ## 6. Compatibility matrix
@@ -304,6 +306,10 @@ cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 `send_input_live` は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとに文字列とカーソル位置を確かめます。矢印キーで文字列が変わらないときも、UTF-16 で数えた位置が期待どおりで選択範囲が空かを確認します。各操作の直前と結果を待つ間に、試験用の入力欄が前面にあり、キーボードフォーカスを持つことを確認します。どちらかが外れたことを検出すると、次の操作に進まず試験を中止します。また、各操作の直前に試験用の入力欄から IME コンテキストを取得できた場合も中止します。確認から入力が届くまでの間にもフォーカスは変わり得るため、試験中はキーボードやマウスを操作しないでください。
 
 `edit_order`は`send_input_live`の入力順の検査だけを実行します。最初の文字列（`ab`、`a😀`、`a𠮷`）に続けて、編集キーと`X`を間隔を空けずに送ります。各文字列でEnter、左矢印、Backspaceをそれぞれ20回試し、全文とカーソル位置が一致して選択範囲が空であることを確認します。末尾が😀または𠮷の場合は、左矢印でUTF-16の2単位分を移動し、Backspaceで2単位とも削除します。この2例でEnterと`X`を送った後のカーソル位置は先頭から6単位進んだ位置です。空欄で左矢印を押したときは後続の`X`が届かないことも確認します。この試験に合格してもD7は未検証です。
+
+範囲選択の試験では、`a😀b`または`a𠮷b`の中央の1文字を選択します。UTF-16で選択範囲の始点が1、終点が3であることを確認してから、編集キーと`X`を間隔を空けずに送ります。各キーで20回ずつ試します。
+
+Enterの場合は`a\r\nXb`でカーソル位置は4です。左矢印では`aX😀b`または`aX𠮷b`、Backspaceでは`aXb`となり、どちらもカーソル位置は2です。いずれも選択範囲が空であることを確認します。
 
 別の試験`appends_each_recovery_commit_once`で[Zenzの復帰試験](m1-conversion-core.md)の一例を再現します。入力欄の「文😀𠮷」に「暑い」を5回、続けて「熱い」を1回、1語ずつ書き足します。送るたびにメッセージを処理する前に全文を読み戻し、選択範囲がなくカーソルがUTF-16で数えた末尾にあることを確認します。各試験が前面でフォーカスを取得できるように、実行ファイルは別々に起動してください。クリップボードの変更番号は`send_input_live`だけで確認します。送出だけを調べるため、Zenzは起動しません。実際に補正が復帰するまでの回数は一定ではありません。
 
