@@ -136,6 +136,10 @@ impl TestWindow {
             self.has_input(),
             "step {i}: focus moved away; leave the keyboard and mouse alone during the test"
         );
+        self.check_ime(i);
+    }
+
+    pub(super) fn check_ime(&self, i: usize) {
         // SAFETY: the EDIT belongs to this thread. Return any context
         // obtained from it to the same window before failing the check.
         let detached = unsafe {

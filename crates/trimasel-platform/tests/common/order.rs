@@ -115,4 +115,89 @@ pub(super) fn check_order(window: &TestWindow) {
         }
         println!("{key:?} with {initial:?} range {range:?}: {rounds} checks passed");
     }
+    check_focus_switch(window);
+}
+
+fn check_focus_switch(window: &TestWindow) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    use windows_sys::Win32::UI::WindowsAndMessaging::WM_SETTEXT;
+
+    let child = window.child("EDIT");
+    let mut sender = Win32SendInputEmitter::new();
+    window.check_target(1);
+    sender.emit_text("ab").unwrap();
+    assert_eq!(selection(window.hwnd), (2, 2));
+    window.check_target(2);
+    sender.emit_control(ControlKey::Left).unwrap();
+    assert!(pump(
+        Duration::from_secs(2),
+        || assert!(window.has_input()),
+        || selection(window.hwnd) == (1, 1)
+    ));
+
+    // Match the expected caret in both fields so only the target distinguishes them.
+    window.check_target(3);
+    // SAFETY: both controls belong to this thread and copy text synchronously.
+    unsafe {
+        SendMessageW(child.hwnd, WM_SETTEXT, 0, wide("cd").as_ptr() as isize);
+        SetFocus(child.hwnd);
+        SendMessageW(child.hwnd, EM_SETSEL, 1, 1);
+    }
+    let check_child = || {
+        // SAFETY: query focus on the thread that owns both controls.
+        unsafe {
+            assert_eq!(GetForegroundWindow(), window.hwnd);
+            assert_eq!(GetFocus(), child.hwnd);
+        }
+        child.check_ime(3);
+    };
+    assert_eq!(selection(child.hwnd), (1, 1));
+    check_child();
+    assert!(sender.emit_text("X").unwrap_err().nothing_delivered());
+    check_child();
+    assert_eq!(window_text(child.hwnd), "cd");
+    assert_eq!(selection(child.hwnd), (1, 1));
+    assert_eq!(window_text(window.hwnd), "ab");
+    assert_eq!(selection(window.hwnd), (1, 1));
+    // SAFETY: restore the owned parent for the remaining live checks.
+    unsafe {
+        SetFocus(window.hwnd);
+        SendMessageW(window.hwnd, WM_SETTEXT, 0, wide("").as_ptr() as isize);
+    }
+    window.check_target(4);
+    assert!(window_text(window.hwnd).is_empty());
+    println!("Left followed by focus switch: X withheld from both fields");
+}
+
+impl TestWindow {
+    pub(super) fn child(&self, name: &str) -> TestWindow {
+        use windows_sys::Win32::UI::Input::Ime::ImmAssociateContext;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WS_CHILD, WS_VISIBLE};
+        let empty = wide("");
+        let name = wide(name);
+        // SAFETY: the parent belongs to this thread and outlives the child.
+        // Both strings are terminated and the system classes need no instance.
+        let child = unsafe {
+            CreateWindowExW(
+                0,
+                name.as_ptr(),
+                empty.as_ptr(),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                200,
+                32,
+                self.hwnd,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!child.is_null());
+        TestWindow {
+            hwnd: child,
+            // SAFETY: the child belongs to this thread. Its guard restores the IME on drop.
+            old_ime: unsafe { ImmAssociateContext(child, std::ptr::null_mut()) },
+        }
+    }
 }
