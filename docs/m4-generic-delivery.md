@@ -175,6 +175,18 @@ Select `bc` in `abcd` from offset 1 to 3. If Left collapses the selection betwee
 
 On Windows 11 build 26320.9877, a desktop probe using the debug emitter at `b592c68` sent Left immediately followed by `X` to a standard multiline EDIT. In all 20 trials the caret ended at offset 2, the text remained `abcd`, and the emitter reported zero bytes delivered for `X`. Three calls reported Windows error 1460 (timeout). The probe did not exercise the retry UI.
 
+### Two selected letters in Notepad (2026-12-29)
+
+On Windows 11 build 26320.9877, packaged Notepad 11.2609.11.0 (`RichEditD2DPT`) accepted `X` before `b` after Left in all 20 trials. The standard EDIT above withheld `X`. Both reported a final caret offset of 2, so check the text as well as the caret.
+
+Use the release build of the platform emitter at `34135d0`. In an empty test document, send `abcd`, select `bc` with `EM_SETSEL` and verify offsets 1 and 3 with `EM_GETSEL`. Send the editing key immediately followed by `X`. Read the text and selection after the last call, then clear the document. Each row matched 20 consecutive times with no selection remaining. The table represents a line break as `\n` and counts caret offsets from zero.
+
+| Key before X | Final text | Final caret |
+|---|---|---|
+| Left | `aXbcd` | 2 |
+| Enter | `a\nXd` | 3 |
+| Backspace | `aXd` | 2 |
+
 ### Supplementary characters in Notepad (2026-12-29)
 
 On Windows 11 build 26320.9877, a desktop probe used the release build of the platform emitter at `a1d5c8f` with packaged Notepad 11.2609.11.0 (`RichEditD2DPT`). In an empty test document, send the initial string, one editing key and `X` without pauses. Read the text with `WM_GETTEXT` and the selection with `EM_GETSEL` after the last call. Clear the document between trials. All nine combinations matched in 20 consecutive trials each. The selection was always empty.
@@ -385,6 +397,20 @@ SteamVRと仮想コントローラー2本を使った別の試験では、試験
 `abcd`のうち`bc`を位置1から3まで選択します。左矢印で選択が解除されても、`b`と`c`の間（位置2）では編集の完了を確認できません。その位置にとどまると、後続の`X`は再送待ちになります。再送前にカーソル位置を確認してください。再送時に左矢印は繰り返しません。
 
 Windows 11 ビルド26320.9877の標準の複数行EDITで、`b592c68`のデバッグ版の送出処理を使い、左矢印と`X`を間隔なしで送りました。20回ともカーソル位置は2、本文は`abcd`のままで、`X`の送出量は0バイトでした。うち3回はWindowsのエラー1460（タイムアウト）が返りました。再送画面の操作は試験の対象外です。
+
+### メモ帳で英字2文字を選択した結果（2026-12-29）
+
+Windows 11 ビルド26320.9877のパッケージ版メモ帳11.2609.11.0（`RichEditD2DPT`）では、左矢印の後に20回とも`b`の前に`X`が入りました。前述の標準EDITでは`X`は未送信でした。どちらも最後のカーソル位置は2なので、位置とあわせて本文も確認してください。
+
+`34135d0`のリリースビルドの送出処理で、空の試験文書に`abcd`を送ります。`EM_SETSEL`で`bc`を選択し、`EM_GETSEL`で始点が1、終点が3であることを確かめます。編集キーと`X`を間隔なしで送った後に本文と選択範囲を読み戻し、文書を空にします。
+
+各行で20回連続して結果が一致し、選択範囲は毎回空でした。表では改行を`\n`で表し、カーソル位置は先頭を0として数えます。
+
+| Xの直前のキー | 最後の本文 | 最後のカーソル位置 |
+|---|---|---|
+| Left | `aXbcd` | 2 |
+| Enter | `a\nXd` | 3 |
+| Backspace | `aXd` | 2 |
 
 ### メモ帳で補助平面の文字を編集した結果（2026-12-29）
 
