@@ -657,6 +657,40 @@ fn conversion_forgets_text_that_was_refused_and_dropped() {
 }
 
 #[test]
+fn closing_a_blocked_key_notice_does_not_resume_held_backspace() {
+    for hand in Hand::ALL {
+        let mut w = Wired::new();
+        let delete = w.rig.kind(KeyKind::Backspace);
+        w.rig.aim(hand, delete);
+        w.rig.trigger(hand, 1.0);
+        w.rig.run_ms(600);
+        let mut sent = w.rig.sink();
+        let backspace = SinkEvent::Key(trimasel_conversion::Key::Backspace.into());
+        assert!(sent.len() >= 2 && sent.iter().all(|event| event == &backspace));
+
+        // Only the next repeat fails. A blocked control key has no text to retry.
+        *w.mode.lock().unwrap() = SinkMode::Block;
+        w.until("blocked Backspace notice", |w| w.view().panel.is_some());
+        let notice = w.panel();
+        assert_eq!(notice.title, "キーを送れませんでした");
+        assert_eq!(notice.buttons.len(), 1);
+        assert_eq!(w.rig.app.controller().undelivered(), "");
+        *w.mode.lock().unwrap() = SinkMode::Deliver;
+        w.rig.click(hand.other(), Target::PanelButton(0));
+        assert!(w.view().panel.is_none());
+
+        // Keep holding past the repeat delay even though delivery works again.
+        w.rig.run_ms(650);
+        w.rig.trigger(hand, 0.0);
+        assert_eq!(w.rig.sink(), sent);
+
+        w.rig.click(hand, delete);
+        sent.push(backspace);
+        assert_eq!(w.rig.sink(), sent);
+    }
+}
+
+#[test]
 fn dropping_a_refused_word_keeps_the_word_being_typed() {
     let mut w = Wired::new();
     // `n` commits the converted word and starts the next one.
