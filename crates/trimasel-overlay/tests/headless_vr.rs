@@ -1415,28 +1415,32 @@ fn shift_is_one_shot_and_double_press_locks() {
     assert!(uppercase_shifted);
 }
 
-fn composing_x_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
+fn block_text_after_control(initial: &str) -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
     use std::sync::mpsc;
     use trimasel_overlay::EmitterSink;
     use trimasel_platform::{ControlKey, EmitError, TextEmitter};
 
-    struct AfterLeft {
+    struct BlockAfterControl {
         block_next: bool,
         delivered: mpsc::Sender<SinkEvent>,
     }
 
-    impl TextEmitter for AfterLeft {
+    impl TextEmitter for BlockAfterControl {
         fn emit_control(&mut self, key: ControlKey) -> Result<(), EmitError> {
-            assert_eq!(key, ControlKey::Left);
+            let forwarded = match key {
+                ControlKey::Left => Key::Left,
+                ControlKey::Tab => Key::Tab,
+                other => panic!("unexpected control: {other:?}"),
+            };
             self.delivered
-                .send(SinkEvent::Key(Key::Left.into()))
+                .send(SinkEvent::Key(forwarded.into()))
                 .unwrap();
             self.block_next = true;
             Ok(())
         }
 
         fn emit_text(&mut self, text: &str) -> Result<(), EmitError> {
-            // The caret stopped inside the old selection. Left was already sent.
+            // The key was sent, but its effect could not be confirmed.
             if std::mem::take(&mut self.block_next) {
                 return Err(EmitError::Blocked {
                     inserted: 0,
@@ -1453,21 +1457,65 @@ fn composing_x_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
     }
 
     let (delivered, events) = mpsc::channel();
-    let (engine, calls) = FakeEngine::new();
+    use trimasel_conversion::{ConversionEngine, SessionHandle};
+    let (mut engine, calls) = FakeEngine::new();
+    for ch in initial.chars() {
+        engine
+            .send_key(SessionHandle(1), Key::Char(ch).into())
+            .unwrap();
+    }
     let controller = KeyboardController::new(
         EngineHost::ready(Box::new(engine)),
-        Box::new(EmitterSink::new(AfterLeft {
+        Box::new(EmitterSink::new(BlockAfterControl {
             block_next: false,
             delivered,
         })),
     );
-    let mut rig = Rig::with_controller(
+    let rig = Rig::with_controller(
         Settings::default(),
         None,
         controller,
         Default::default(),
         calls,
     );
+    (rig, events)
+}
+
+#[test]
+fn tab_inside_a_commit_is_not_replayed_by_retry_or_discard() {
+    for button in [0, 1] {
+        // One commit reaches the real EmitterSink, which splits it at Tab.
+        let (mut rig, events) = block_text_after_control("ab\t日😀");
+        rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+        assert_eq!(
+            events.try_iter().collect::<Vec<_>>(),
+            [
+                SinkEvent::Text("ab".into()),
+                SinkEvent::Key(Key::Tab.into())
+            ]
+        );
+        assert_eq!(rig.app.controller().undelivered(), "日😀");
+        assert!(rig.app.shown_view().unwrap().panel.is_some());
+
+        rig.click(Hand::Left, Target::PanelButton(button));
+        rig.ticks(5);
+        assert!(rig.app.controller().undelivered().is_empty());
+        assert!(rig.app.shown_view().unwrap().panel.is_none());
+        if button == 0 {
+            assert_eq!(events.try_recv().unwrap(), SinkEvent::Text("日😀".into()));
+        }
+        assert!(events.try_iter().next().is_none());
+        rig.click(Hand::Right, rig.key('z'));
+        rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+        assert_eq!(
+            events.try_iter().collect::<Vec<_>>(),
+            [SinkEvent::Text("z".into())]
+        );
+    }
+}
+
+fn composing_x_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
+    let (mut rig, events) = block_text_after_control("");
     rig.click(Hand::Left, rig.kind(KeyKind::Left));
     rig.click(Hand::Right, rig.key('x'));
     assert_eq!(rig.preedit(), "x");
