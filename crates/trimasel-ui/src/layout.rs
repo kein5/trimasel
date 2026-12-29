@@ -130,7 +130,7 @@ pub enum Target {
     OpenPhrases,
     OpenPalette,
     PaletteCell(usize),
-    /// Grip here to move the keyboard.
+    /// Grip with one hand to move or both hands to resize.
     DragBar,
     /// Cycles the placement mode.
     Placement,

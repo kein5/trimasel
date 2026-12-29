@@ -70,6 +70,7 @@ TRIMASEL supports three placement modes, with playspace-locked as the default du
 | **Controller-attached** | Anchored to the non-dominant controller (compact scale or dock launcher). | Quick one-handed entry or summoning anchor. |
 
 - **Manual repositioning**: squeezing grip while aiming at the keyboard's drag bar moves and rotates the overlay directly in 3D space (the same grip-grab ergonomic pattern proven in ASTAROT's VR overlays). A one-press `Recenter` button snaps the keyboard back in front of the HMD.
+- **Grip the bar with both hands to resize the keyboard.** Its center and orientation stay fixed. The width changes in proportion to the distance between the controllers. The width stays within 30 to 150 cm in playspace and head modes, or 20 to 80 cm in controller mode. A release keeps the width for the session. Loss of tracking cancels the resize.
 - **Default geometry**: spawned at roughly 0.65–0.85 m from the headset, pitched 15–25 degrees below eye level, with gentle horizontal curvature (via OpenVR `IVROverlay::SetOverlayCurvature`) so outer keys stay within a comfortable wrist sweep.
 
 ### 3.3 Laser input behavior
@@ -829,6 +830,7 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
 | **コントローラー固定** | 利き手と反対のコントローラーに小型表示または呼び出し用ランチャーとして固定します。 | 片手での短い入力や呼び出しの起点に使います。 |
 
 - **手動での位置調整**: キーボードの移動バーを狙ってグリップを握ると、3D空間内で自由に移動・回転できます（ASTAROTのオーバーレイで実績のある把持操作と同じ方式です）。`正面に戻す`ボタン1回で現在のHMD正面へ再配置できます。
+- **両手で移動バーをつかむと大きさを変えられます。** 中心と向きは固定されます。幅はコントローラー同士の距離に比例して変わります。空間固定と視線モードでは30〜150 cm、手元モードでは20〜80 cmの範囲で調整できます。片手でもグリップを離すとアプリを終了するまで幅を保ちます。追跡が途切れると拡縮を取り消します。
 - **既定の配置寸法**: ヘッドセットからおよそ0.65〜0.85 m、視線から下向きに15〜25度の位置に出現させ、OpenVRの`IVROverlay::SetOverlayCurvature`による緩やかな水平湾曲を加えることで、端のキーも手首の可動域に収めます。
 
 ### 3.3 レーザー入力の振る舞い

@@ -441,7 +441,7 @@ impl<B: VrBackend> OverlayApp<B> {
             let i = hand.index();
             v.hover[i] = self.lasers[i].hover();
             v.pressed[i] = self.lasers[i].locked();
-            if self.placement.dragging() == Some(hand) {
+            if self.placement.held_by(hand) {
                 v.pressed[i] = Some(Target::DragBar);
             }
         }
@@ -596,7 +596,7 @@ impl<B: VrBackend> OverlayApp<B> {
             let sample = *input.controller(hand);
             let tracked = sample.connected && !self.suspended;
             let ray = sample.aim.filter(|_| tracked).map(|a| self.aim_ray(&a));
-            let dragging = self.placement.dragging() == Some(hand);
+            let dragging = self.placement.held_by(hand);
             let hit = if dragging {
                 None
             } else {
@@ -690,14 +690,14 @@ impl<B: VrBackend> OverlayApp<B> {
                 }
             }
 
-            // Grip on the drag bar moves the keyboard.
+            // Only a fresh grip on the bar may join an existing drag.
             let grip_rise = sample.grip && !self.prev_grip[i];
             if grip_rise
                 && !self.suspended
-                && self.placement.dragging().is_none()
                 && self.lasers[i].hover() == Some(Target::DragBar)
-                && let Some(aim) = sample.aim
-                && self.placement.begin_drag(hand, &aim)
+                && self
+                    .placement
+                    .grip_bar(hand, input, &self.settings.placement)
             {
                 self.lasers[i].suspend();
                 self.haptic(

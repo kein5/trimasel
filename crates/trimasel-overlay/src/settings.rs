@@ -25,6 +25,13 @@ pub enum PlacementMode {
 }
 
 impl PlacementMode {
+    pub(crate) fn clamp_width(self, width_m: f32) -> f32 {
+        match self {
+            Self::Controller => width_m.clamp(0.2, 0.8),
+            Self::Playspace | Self::Head => width_m.clamp(0.3, 1.5),
+        }
+    }
+
     /// The next mode for the placement button.
     pub fn next(self) -> Self {
         match self {
@@ -330,11 +337,11 @@ impl Settings {
         let p = &mut self.placement;
         p.distance_m = finite_or(p.distance_m, d.placement.distance_m).clamp(0.3, 2.0);
         p.below_eye_deg = finite_or(p.below_eye_deg, d.placement.below_eye_deg).clamp(-10.0, 60.0);
-        p.width_m = finite_or(p.width_m, d.placement.width_m).clamp(0.3, 1.5);
+        p.width_m = PlacementMode::Playspace.clamp_width(finite_or(p.width_m, d.placement.width_m));
         p.curvature = finite_or(p.curvature, d.placement.curvature).clamp(0.0, 0.5);
         p.follow_time_s = finite_or(p.follow_time_s, d.placement.follow_time_s).clamp(0.0, 3.0);
-        p.anchored_width_m =
-            finite_or(p.anchored_width_m, d.placement.anchored_width_m).clamp(0.2, 0.8);
+        p.anchored_width_m = PlacementMode::Controller
+            .clamp_width(finite_or(p.anchored_width_m, d.placement.anchored_width_m));
         let l = &mut self.laser;
         l.press_threshold = finite_or(l.press_threshold, d.laser.press_threshold).clamp(0.2, 1.0);
         l.release_threshold = finite_or(l.release_threshold, d.laser.release_threshold)

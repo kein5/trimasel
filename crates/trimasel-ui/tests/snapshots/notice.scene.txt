@@ -4,7 +4,7 @@ text 16.0,20.0 112.0x40.0 s22 w600 #f4f6fa Center fit "汎用"
 circle 150.0,40.0 r9.0 fill #4cd17a
 text 168.0,12.0 268.0x56.0 s22 w600 #f4f6fa Left fit "日本語変換オン"
 fill 453.0,17.0 370.0x46.0 r24 #171a21
-text 453.0,17.0 370.0x46.0 s22 w600 #8a93a3 Center fit "≡  グリップでつかんで移動  ≡"
+text 453.0,17.0 370.0x46.0 s22 w600 #8a93a3 Center fit "≡  グリップで移動・両手で拡縮  ≡"
 fill 845.0,17.0 158.0x46.0 r12 #1b1e25
 text 845.0,17.0 158.0x46.0 s22 w600 #8a93a3 Center fit "メニュー"
 fill 1025.0,17.0 190.0x46.0 r12 #1f2a3a
