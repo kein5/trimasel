@@ -46,10 +46,10 @@ This package does not contain:
 
 ## 3. When delivery fails
 
-- If events remain unsent after any key-up retry, `emit_*` returns `EmitError::Blocked { inserted, total, delivered_bytes, os_code }`. `inserted == 0` (`EmitError::nothing_delivered`) means the focused window received nothing.
+- If events remain unsent after any key-up retry, `emit_*` returns `EmitError::Blocked { inserted, total, delivered_bytes, os_code }`. `inserted == 0` (`EmitError::nothing_delivered`) means the emitter recorded no accepted input. If `EM_REPLACESEL` timed out, check the field before retrying because the edit may still arrive.
 - `delivered_bytes` is the length of the start of the text whose events were all inserted (0 for a control key), so the keyboard can keep the rest instead of losing it.
 - If insertion stops after a key-down, the emitter retries just its key-up once. An accepted release counts toward `inserted`. If it completes the input, delivery succeeds. Otherwise only complete characters count toward `delivered_bytes`, including both UTF-16 units of a supplementary character.
-- `os_code` is `GetLastError` after the short count. Microsoft Learn states that `SendInput` fails when UIPI blocks it, but that neither the return value nor `GetLastError` identifies UIPI as the cause. Section 6 compares desktop delivery at two integrity levels.
+- For a short `SendInput` count, `os_code` comes from `GetLastError`. A failed `SendMessageTimeoutW` can also supply this code, including when checking the selection before sending a key. Microsoft Learn states that `SendInput` fails when UIPI blocks it, but that neither the return value nor `GetLastError` identifies UIPI as the cause. Section 6 compares desktop delivery at two integrity levels.
 - The overlay shows a notice for a `Blocked` result since 2026-12-09 (design Section 3.9). `EmitterSink` keeps the text after `delivered_bytes`, and the notice offers to send it again or to drop it. A blocked control key is not kept: the notice says the key was not sent, and the user presses it again. Not verified on Windows: the notice has run only against a scripted `TextEmitter`, because a Windows PC with SteamVR was not available.
 - If one hand resends part of the text while the other holds a notice button, the keyboard cancels the held action. Review the remaining text and press again.
 
@@ -154,6 +154,8 @@ On Windows 11 build 26320.9877, a medium-integrity process used the Generic mode
 | High | Blocked | Blocked | Blocked | `seed` | 4 |
 
 All three blocked calls reported OS error 5 and zero bytes delivered. Unlike the 2026-12-28 check, Home itself returned an error. The probe did not identify the failing Windows call or establish the cause. Each condition ran once with the Japanese keyboard layout (0411). The clipboard sequence number stayed unchanged in both runs. The probe did not exercise the retry queue or SteamVR.
+
+A diagnostic build of `e60950f` repeated each condition once on the same desktop. It cleared the thread's last error before each selection query and replacement, then recorded which calls failed. For the high-integrity EDIT, `SendMessageTimeoutW` returned zero with error 5 for both `EM_REPLACESEL` calls and the `EM_GETSEL` query before Home. The emitter stopped before calling `SendInput`. For the medium-integrity EDIT, the query succeeded, the emitter called `SendInput`, and the final text and caret matched the table. This locates the failure in the diagnostic run without establishing its cause.
 
 ### Browser desktop check (2026-12-28)
 
@@ -368,10 +370,10 @@ No new crate. The existing `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apa
 
 ## 3. 送出に失敗したとき
 
-- 必要な再試行の後も未送出のイベントが残る場合、`emit_*` は `EmitError::Blocked { inserted, total, delivered_bytes, os_code }` を返します。`inserted == 0`（`EmitError::nothing_delivered`）は、フォーカス中のウィンドウに何も届かなかったことを表します。
+- 必要な再試行の後も未送出のイベントが残る場合、`emit_*` は `EmitError::Blocked { inserted, total, delivered_bytes, os_code }` を返します。`inserted == 0`（`EmitError::nothing_delivered`）は、送出側で受理を確認できた入力がないことを表します。`EM_REPLACESEL`がタイムアウトした場合は、遅れて文字が入ることがあるため再送前に入力欄を確認してください。
 - `delivered_bytes` は、イベントがすべて挿入された先頭部分の長さ（バイト数。制御キーでは 0）です。キーボードは残りを捨てずに保持できます。
 - 押下直後に送出が止まると、対応する解放だけを一度再送します。受理された解放は `inserted` に加えます。これで全件がそろえば送出成功です。未送出分がある場合は、全イベントがそろった文字だけを `delivered_bytes` に含めます。補助平面の文字は UTF-16 の2単位がそろう必要があります。
-- `os_code` は件数が足りなかった直後の `GetLastError` です。Microsoft Learn には、UIPI に遮断されると `SendInput` は失敗するが、戻り値でも `GetLastError` でも原因が UIPI だとは分からない、とあります。6節では受信側の権限を変えて結果を比較しています。
+- `SendInput`が受理した件数が足りないときは、直後の`GetLastError`を`os_code`に記録します。キーを送る前の選択範囲の確認などで`SendMessageTimeoutW`が失敗した場合も、エラーコードをここに記録します。Microsoft Learn には、UIPI に遮断されると `SendInput` は失敗するが、戻り値でも `GetLastError` でも原因が UIPI だとは分からない、とあります。6節では受信側の権限を変えて結果を比較しています。
 - 2026-12-09 以降、オーバーレイは `Blocked` のときに通知を表示します（設計書 3.9節）。`EmitterSink` が `delivered_bytes` より後ろの文字を保持し、通知で送り直すか捨てるかを選べます。遮断された制御キーは保持しません。通知はキーを送れなかったことを伝え、利用者がもう一度押します。Windows では未検証です。SteamVR が動く Windows の PC がなかったため、通知は台本どおりに動く `TextEmitter` でしか動かしていません。
 - 片手で通知のボタンを押している間に、もう一方の手で再送して一部の文字が届くと、押していた操作は取り消されます。残りの文字を確認してから押し直してください。
 
@@ -482,6 +484,8 @@ Windows 11 ビルド26320.9877で、通常権限のプロセスから`6e5fdd9`�
 | 管理者 | 拒否 | 拒否 | 拒否 | `seed` | 4 |
 
 拒否された3回ともOSエラー5で、送信済みは0バイトでした。2026-12-28の試験と異なり、Homeの送信処理自体がエラーを返しました。どのWindows APIで失敗したかと、その原因は特定していません。日本語キーボード配列（0411）で各条件を1回ずつ試し、どちらもクリップボードの変更番号は変わりませんでした。再送待ちの処理とSteamVR経由の操作は未検証です。
+
+同じデスクトップで`e60950f`の試験用コピーに記録処理を加え、各条件を1回ずつ再現しました。選択範囲の取得と文字の挿入の直前にスレッドのエラー番号を毎回0に戻し、どの呼び出しが失敗したかを記録しました。管理者権限の欄では、2回の文字挿入（`EM_REPLACESEL`）とHomeを送る前の選択範囲の取得（`EM_GETSEL`）で`SendMessageTimeoutW`が0を返し、エラー番号は5でした。Homeの処理は`SendInput`を呼ぶ前に止まりました。通常権限の欄では選択範囲を取得でき、`SendInput`が呼ばれました。最終的な本文とカーソル位置は表のとおりです。この追試で失敗箇所を確認しましたが、拒否の原因は特定していません。
 
 ### デスクトップでのブラウザー試験（2026-12-28）
 
