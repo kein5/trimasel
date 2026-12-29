@@ -57,11 +57,18 @@ pub(super) fn pump(limit: Duration, guard: impl Fn(), done: impl Fn() -> bool) -
 }
 
 pub(super) fn dispatch_one() -> Option<MSG> {
+    dispatch_with(|_| false)
+}
+
+pub(super) fn dispatch_with(handled: impl FnOnce(&mut MSG) -> bool) -> Option<MSG> {
     // SAFETY: MSG is plain data; PeekMessageW fills it before use.
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     // SAFETY: msg is writable. A null window reads this thread's messages.
     if unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } == 0 {
         return None;
+    }
+    if handled(&mut msg) {
+        return Some(msg);
     }
     // SAFETY: PeekMessageW supplied the message.
     unsafe {
