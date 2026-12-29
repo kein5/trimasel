@@ -161,10 +161,10 @@ foreach ($doc in 'LICENSE', 'NOTICE.md', 'docs/user-guide.md') {
 }
 
 Invoke-Case 'rejects a shortened package license' {
-    $fixture = New-Repo 'repo-license' $clean
+    $fixture = New-Repo 'repo-short-license' $clean
     $path = Join-Path $fixture 'LICENSE'
     [IO.File]::WriteAllText($path, [IO.File]::ReadAllText($path).Substring(0, 10))
-    Assert-Refused (Base-Args 'out-license' (New-Bundle 'bundle-license') $fixture) 'Rebuild trimasel.exe with the packaged LICENSE'
+    Assert-Refused (Base-Args 'out-short-license' (New-Bundle 'bundle-short-license') $fixture) 'Rebuild trimasel.exe with the packaged LICENSE'
 }
 
 Invoke-Case 'rejects a conflicting second license in the executable' {
