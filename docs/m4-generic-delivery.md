@@ -215,6 +215,20 @@ For each trial, the harness set the document to `ab` with the caret at the end. 
 
 These results cover the scripted trigger sequence. They do not measure the error rate during manual typing or the back-to-back emitter calls tested above.
 
+### Two selected letters through SteamVR (2026-12-29)
+
+All 15 trials placed lowercase `x` where the direct Notepad check inserted uppercase `X`. Two setup attempts stopped before input and are excluded. The test used Windows 11 build 26320.9877, packaged Notepad 11.2609.11.0 (`RichEditD2DPT`) and a release build of `94b5600` with direct ASCII input. A virtual headset and two virtual controllers drove the overlay.
+
+Set the document to `abcd` and verify that `bc` is selected at offsets 1 to 3 before each trial. Check both laser hits, then press the editing key with the left trigger and `x` with the right. Hold each for 100 ms. Read the text and selection 450 ms after releasing the right trigger. The table uses `\n` for a line break and zero-based caret offsets. No selection remained.
+
+| Editing key | Final text | Final caret | Matches |
+|---|---|---|---|
+| Enter | `a\nxd` | 3 | 5/5 |
+| Left | `axbcd` | 2 | 5/5 |
+| Backspace | `axd` | 2 | 5/5 |
+
+These trials cover selected ASCII letters in Notepad. They do not measure physical controller tracking or manual typing errors.
+
 ## 7. Dependencies
 
 No new crate. The existing `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0) now enables `Win32_UI_Controls` in production as well as tests. `Cargo.lock` is unchanged.
@@ -443,6 +457,22 @@ Windows 11 ビルド26320.9877のパッケージ版メモ帳11.2609.11.0（RichE
 | Backspace | `ax` | 5/5 |
 
 この結果は自動操作での値です。装着して手で入力した場合の発生頻度は未測定です。上記の送信処理を間隔なしで呼び出す試験とは操作の間隔が異なります。
+
+### SteamVR経由で英字2文字を選択した結果（2026-12-29）
+
+15回とも、前述の直接送出で大文字の`X`が入った位置に小文字の`x`が入りました。入力前に中止した準備段階の2回は集計から除きました。Windows 11 ビルド26320.9877のパッケージ版メモ帳11.2609.11.0（`RichEditD2DPT`）を使いました。`94b5600`をリリース設定でビルドし、英字を直接入力する状態で仮想ヘッドセットと仮想コントローラー2本を使いました。
+
+毎回、本文を`abcd`にして位置1から3までの`bc`が選択されていることを確認します。左右のレーザーが狙ったキーに当たることを確かめ、左のトリガーで編集キーを押してから右のトリガーで`x`を押します。各トリガーを100ミリ秒押し、右を離した450ミリ秒後に本文と選択範囲を読み戻します。
+
+表では改行を`\n`で表し、カーソル位置は先頭を0として数えます。選択範囲は毎回空でした。
+
+| 編集キー | 最後の本文 | 最後のカーソル位置 | 一致した回数 |
+|---|---|---|---|
+| Enter | `a\nxd` | 3 | 5/5 |
+| 左矢印 | `axbcd` | 2 | 5/5 |
+| Backspace | `axd` | 2 | 5/5 |
+
+対象はメモ帳で英字を選択した場合です。実際のコントローラーの追跡精度や手入力での誤りの頻度は未測定です。
 
 ## 7. 依存
 
