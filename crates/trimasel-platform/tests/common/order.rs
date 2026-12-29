@@ -157,6 +157,69 @@ pub(super) fn check_order(window: &TestWindow) {
     for next in [None, Some(ControlKey::Backspace), Some(ControlKey::Delete)] {
         check_focus_switch(window, next);
     }
+    check_tab_navigation(window);
+}
+
+fn check_tab_navigation(window: &TestWindow) {
+    use super::edit::{dispatch_with, pump_until};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsDialogMessageW, WM_SETTEXT};
+
+    let first = window.child("EDIT");
+    let second = window.child("EDIT");
+    window.check_target(1);
+    // SAFETY: these controls and the parent belong to the test thread.
+    unsafe {
+        SendMessageW(second.hwnd, WM_SETTEXT, 0, wide("cd").as_ptr() as isize);
+        SetFocus(first.hwnd);
+    }
+    // SAFETY: query the focus of the thread that owns both controls.
+    let focus = || unsafe {
+        assert_eq!(GetForegroundWindow(), window.hwnd);
+        let hwnd = GetFocus();
+        assert!(hwnd == first.hwnd || hwnd == second.hwnd);
+        hwnd
+    };
+    first.check_ime(1);
+    second.check_ime(2);
+    let mut sender = Win32SendInputEmitter::new();
+    assert_eq!(focus(), first.hwnd);
+    sender.emit_text("ab").unwrap();
+    assert_eq!(focus(), first.hwnd);
+    sender.emit_control(ControlKey::Tab).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    assert!(pump_until(
+        || std::time::Instant::now() >= deadline,
+        || {
+            focus();
+        },
+        || dispatch_with(|msg| {
+            // SAFETY: the test owns the parent and the dequeued message.
+            unsafe { IsDialogMessageW(window.hwnd, msg) != 0 }
+        })
+        .is_some(),
+        || focus() == second.hwnd,
+    ));
+    let before = selection(second.hwnd);
+    assert_eq!(focus(), second.hwnd);
+    assert!(sender.emit_text("X").unwrap_err().nothing_delivered());
+    assert_eq!(focus(), second.hwnd);
+    assert_eq!(window_text(first.hwnd), "ab");
+    assert_eq!(window_text(second.hwnd), "cd");
+    assert_eq!(selection(second.hwnd), before);
+
+    // SAFETY: select an insertion point in the second owned EDIT.
+    unsafe { SendMessageW(second.hwnd, EM_SETSEL, 1, 1) };
+    assert_eq!(focus(), second.hwnd);
+    sender.emit_text("X").unwrap();
+    assert_eq!(focus(), second.hwnd);
+    assert_eq!(window_text(second.hwnd), "cXd");
+    assert_eq!(selection(second.hwnd), (2, 2));
+    assert_eq!(window_text(first.hwnd), "ab");
+    // SAFETY: restore focus to the test window before the children drop.
+    unsafe { SetFocus(window.hwnd) };
+    window.check_target(3);
+    println!("Tab moved focus: X withheld, then retried once in the second field");
 }
 
 fn check_focus_switch(window: &TestWindow, next: Option<ControlKey>) {
@@ -252,7 +315,7 @@ impl TestWindow {
                 0,
                 name.as_ptr(),
                 empty.as_ptr(),
-                WS_CHILD | WS_VISIBLE,
+                WS_CHILD | WS_VISIBLE | windows_sys::Win32::UI::WindowsAndMessaging::WS_TABSTOP,
                 0,
                 0,
                 200,
