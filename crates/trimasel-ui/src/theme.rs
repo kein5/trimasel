@@ -108,6 +108,8 @@ pub struct Strings {
     pub empty_hint: String,
     pub kana: String,
     pub kana_hint: String,
+    pub flick: String,
+    pub flick_hint: String,
     pub kana_direct: String,
     pub voiced: String,
     pub semi_voiced: String,
@@ -158,6 +160,9 @@ impl Strings {
             empty_hint: "ローマ字で入力（日本語も英語もそのまま）".into(),
             kana: "五十音".into(),
             kana_hint: "濁音・半濁音・小文字は左のキーを先に押します".into(),
+            flick: "フリック".into(),
+            flick_hint: "中央はそのまま離します。ほかの文字は押したまま上下左右に動かして選びます"
+                .into(),
             kana_direct: "変換停止中・かなで入力".into(),
             voiced: "濁音".into(),
             semi_voiced: "半濁音".into(),
@@ -206,6 +211,10 @@ impl Strings {
             empty_hint: "Type romaji for Japanese or English".into(),
             kana: "Kana".into(),
             kana_hint: "For が, ぱ or っ, choose a key on the left first".into(),
+            flick: "Flick".into(),
+            flick_hint:
+                "Tap for the center letter. Hold and slide up, down, left or right for the others."
+                    .into(),
             kana_direct: "Conversion off, typing kana".into(),
             voiced: "か→が".into(),
             semi_voiced: "は→ぱ".into(),

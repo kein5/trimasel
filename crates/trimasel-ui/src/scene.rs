@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use crate::geom::{Color, Point, Rect};
-use crate::kana::KanaModifier;
+use crate::kana::{FlickDirection, KanaLayout, KanaModifier, KanaPage};
 use crate::layout::{
     GRID_CELLS, KeyKind, Layer, Layout, MENU_ITEMS, PANEL_BUTTONS, STRIP_SLOTS, Target,
 };
@@ -202,7 +202,10 @@ enum Interaction {
 
 fn interaction(view: &KeyboardView, t: Target) -> (Interaction, Option<usize>) {
     let pressed = (0..2).find(|&h| view.pressed[h] == Some(t));
-    if let Some(h) = pressed {
+    // On a flick pad only the selected letter lights up.
+    if let Some(h) = pressed
+        && !matches!(t, Target::FlickPad(..))
+    {
         return (Interaction::Pressed(h), None);
     }
     let hovers: Vec<usize> = (0..2).filter(|&h| view.hover[h] == Some(t)).collect();
@@ -270,7 +273,13 @@ impl Builder<'_> {
                 self.fill(cap, radius, theme.hover_fill);
                 self.stroke(cap.inflate(-2.0, -2.0), radius, theme.hand[h], 4.0);
                 if let Some(h2) = second {
-                    self.stroke(cap.inflate(-7.0, -7.0), radius, theme.hand[h2], 3.0);
+                    // Keep the second outline clear of the top and bottom vowels.
+                    let offset = if matches!(t, Target::FlickPad(..)) {
+                        2.5
+                    } else {
+                        -7.0
+                    };
+                    self.stroke(cap.inflate(offset, offset), radius, theme.hand[h2], 3.0);
                 }
                 theme.legend
             }
@@ -430,6 +439,8 @@ impl Builder<'_> {
                 text_rect,
                 if view.private {
                     &strings.private_hint
+                } else if view.kana.is_some_and(|p| p.layout == KanaLayout::Flick) {
+                    &strings.flick_hint
                 } else if view.kana.is_some() {
                     &strings.kana_hint
                 } else {
@@ -533,12 +544,24 @@ impl Builder<'_> {
                 );
             }
         }
-        if view.phrases_available {
-            let t = Target::OpenPhrases;
+        let shortcut = if view.phrases_available {
+            Some((Target::OpenPhrases, &strings.phrases))
+        } else if let Some(page) = view.kana
+            && view.can_toggle_kana
+        {
+            let label = match page.layout {
+                KanaLayout::Gojuon => &strings.flick,
+                KanaLayout::Flick => &strings.kana,
+            };
+            Some((Target::ToggleFlick, label))
+        } else {
+            None
+        };
+        if let Some((t, label)) = shortcut {
             let color = self.button(t, theme.key_action, 12.0);
             self.text(
                 l.cap_rect(t),
-                &strings.phrases,
+                label,
                 theme.action_size,
                 color,
                 Align::Center,
@@ -733,7 +756,15 @@ impl Builder<'_> {
     fn keys(&mut self) {
         let (l, theme, view) = (self.layout, self.theme, self.view);
         if let Some(page) = view.kana {
+            if page.layout == KanaLayout::Flick {
+                for pad in 0..l.flick.len() {
+                    self.flick_pad(page, pad);
+                }
+            }
             for i in 0..l.kana.len() {
+                if page.layout == KanaLayout::Flick && !matches!(i % crate::kana::COLUMNS, 0 | 11) {
+                    continue;
+                }
                 let t = Target::KanaCell(i);
                 if let Some(kind) = page.key(i) {
                     self.key(t, kind);
@@ -745,6 +776,60 @@ impl Builder<'_> {
         }
         for (i, slot) in l.keys.iter().enumerate() {
             self.key(Target::Key(i), slot.kind(view.layer));
+        }
+    }
+
+    fn flick_pad(&mut self, page: KanaPage, pad: usize) {
+        let t = Target::FlickPad(pad, None);
+        let cap = self.layout.cap_rect(t);
+        let theme = self.theme;
+        if !page.has_flick_pad(pad) {
+            self.fill(cap, 12.0, theme.key_disabled);
+            return;
+        }
+        self.button(t, theme.key, 12.0);
+        let center = cap.center();
+        for direction in FlickDirection::ALL {
+            let Some(ch) = page.flick_char(pad, direction) else {
+                continue;
+            };
+            let rect = self.layout.flick_legend(pad, direction);
+            let (size, mut color) = if direction == FlickDirection::Center {
+                (36., theme.legend)
+            } else {
+                (28., theme.legend_soft)
+            };
+            let selected = Target::FlickPad(pad, Some(direction));
+            let hands = self.view.pressed.map(|p| p == Some(selected));
+            if let Some(h) = hands.iter().position(|&on| on) {
+                self.fill(rect, 8., theme.hand[h]);
+                if hands == [true, true] {
+                    self.fill(
+                        Rect::new(rect.center().x, rect.y, rect.w * 0.5, rect.h),
+                        8.,
+                        theme.hand[1],
+                    );
+                }
+                color = theme.legend_on_hand;
+            }
+            self.text(rect, &ch.to_string(), size, color, Align::Center, true);
+        }
+        for (h, pressed) in self.view.pressed.into_iter().enumerate() {
+            if pressed == Some(t) {
+                let x = if h == 0 {
+                    cap.x + 12.
+                } else {
+                    cap.right() - 52.
+                };
+                self.text(
+                    Rect::new(x, center.y - 20., 40., 40.),
+                    "×",
+                    32.,
+                    theme.hand[h],
+                    Align::Center,
+                    true,
+                );
+            }
         }
     }
 

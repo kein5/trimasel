@@ -1,11 +1,34 @@
-//! Five vowel rows, read from the あ column on the right. Both rendering
-//! and laser hit testing use the same map, including the empty cells.
+//! The gojuon and flick keyboards share the same kana and editing keys.
 
 use crate::KeyKind;
 
 pub const COLUMNS: usize = 12;
 pub const ROWS: usize = 5;
 pub const CELLS: usize = ROWS * COLUMNS;
+pub const FLICK_COLUMNS: usize = 3;
+pub const FLICK_ROWS: usize = 4;
+pub const FLICK_PADS: usize = FLICK_COLUMNS * FLICK_ROWS;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KanaLayout {
+    #[default]
+    Gojuon,
+    Flick,
+}
+
+/// In vowel order, matching the rows on the gojuon face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FlickDirection {
+    Center,
+    Left,
+    Up,
+    Right,
+    Down,
+}
+
+impl FlickDirection {
+    pub const ALL: [Self; 5] = [Self::Center, Self::Left, Self::Up, Self::Right, Self::Down];
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum KanaModifier {
@@ -17,12 +40,35 @@ pub enum KanaModifier {
 /// A modifier selects one character, without rewriting the draft.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KanaPage {
+    pub layout: KanaLayout,
     pub modifier: Option<KanaModifier>,
 }
 
 impl KanaPage {
     pub fn toggle(&mut self, modifier: KanaModifier) {
         self.modifier = (self.modifier != Some(modifier)).then_some(modifier);
+    }
+
+    pub fn flick_char(self, pad: usize, direction: FlickDirection) -> Option<char> {
+        if self.layout != KanaLayout::Flick {
+            return None;
+        }
+        // The bottom row separates the two punctuation marks from わ・を・ん.
+        let row = direction as usize;
+        let (column, row) = match pad {
+            0..=8 => (10 - pad, row),
+            9 if row == 0 => (1, 3),
+            10 if row <= 2 => (1, row),
+            11 if row == 0 => (1, 4),
+            _ => return None,
+        };
+        self.letter(column, row)
+    }
+
+    pub fn has_flick_pad(self, pad: usize) -> bool {
+        FlickDirection::ALL
+            .into_iter()
+            .any(|d| self.flick_char(pad, d).is_some())
     }
 
     pub fn key(self, index: usize) -> Option<KeyKind> {
@@ -45,32 +91,32 @@ impl KanaPage {
             .get(row)
             .copied(),
             11 => [Backspace, Left, Right, Space, Enter].get(row).copied(),
-            _ => {
-                let base = [
-                    "わらやまはなたさかあ",
-                    "をり みひにちしきい",
-                    "んるゆむふぬつすくう",
-                    "、れ めへねてせけえ",
-                    "。ろよもほのとそこお",
-                ]
-                .get(row)?
-                .chars()
-                .nth(column - 1)?;
-                let variant = match self.modifier {
-                    None if base == ' ' => return None,
-                    None => base,
-                    Some(Voiced) => replace(
-                        base,
-                        "かきくけこさしすせそたちつてとはひふへほう",
-                        "がぎぐげござじずぜぞだぢづでどばびぶべぼゔ",
-                    )?,
-                    Some(SemiVoiced) => replace(base, "はひふへほ", "ぱぴぷぺぽ")?,
-                    Some(Small) => {
-                        replace(base, "あいうえおつやゆよわかけ", "ぁぃぅぇぉっゃゅょゎゕゖ")?
-                    }
-                };
-                Some(letter(variant))
-            }
+            _ if self.layout == KanaLayout::Flick => None,
+            _ => self.letter(column, row).map(letter),
+        }
+    }
+
+    fn letter(self, column: usize, row: usize) -> Option<char> {
+        use KanaModifier::*;
+        let base = [
+            "わらやまはなたさかあ",
+            "をり みひにちしきい",
+            "んるゆむふぬつすくう",
+            "、れ めへねてせけえ",
+            "。ろよもほのとそこお",
+        ]
+        .get(row)?
+        .chars()
+        .nth(column - 1)?;
+        match self.modifier {
+            None => (base != ' ').then_some(base),
+            Some(Voiced) => replace(
+                base,
+                "かきくけこさしすせそたちつてとはひふへほう",
+                "がぎぐげござじずぜぞだぢづでどばびぶべぼゔ",
+            ),
+            Some(SemiVoiced) => replace(base, "はひふへほ", "ぱぴぷぺぽ"),
+            Some(Small) => replace(base, "あいうえおつやゆよわかけ", "ぁぃぅぇぉっゃゅょゎゕゖ"),
         }
     }
 }
@@ -100,7 +146,10 @@ mod tests {
             (Some(SemiVoiced), "ぱぴぷぺぽ"),
             (Some(Small), "ぁぃぅぇぉっゃゅょゎゕゖ"),
         ] {
-            let page = KanaPage { modifier };
+            let page = KanaPage {
+                modifier,
+                ..Default::default()
+            };
             let ctx = HitContext {
                 kana: Some(page),
                 ..Default::default()
@@ -119,6 +168,57 @@ mod tests {
             assert_eq!(letters.chars().count(), expected.chars().count());
             assert!(expected.chars().all(|c| letters.contains(c)));
             assert_eq!(page.key(CELLS), None);
+        }
+    }
+
+    #[test]
+    fn flick_keeps_the_side_keys_and_offers_each_letter_exactly_once() {
+        use KanaModifier::*;
+        let layout = Layout::standard();
+        for modifier in [None, Some(Voiced), Some(SemiVoiced), Some(Small)] {
+            let grid = KanaPage {
+                layout: KanaLayout::Gojuon,
+                modifier,
+            };
+            let page = KanaPage {
+                layout: KanaLayout::Flick,
+                modifier,
+            };
+            let ctx = HitContext {
+                kana: Some(page),
+                ..Default::default()
+            };
+            let mut wanted = Vec::new();
+            let mut seen = Vec::new();
+            for (i, rect) in layout.kana.iter().enumerate() {
+                if matches!(i % COLUMNS, 0 | 11) {
+                    assert_eq!(page.key(i), grid.key(i));
+                    assert_eq!(
+                        layout.hit(rect.center(), &ctx),
+                        page.key(i).map(|_| Target::KanaCell(i))
+                    );
+                } else if let Some(KeyKind::Char { base, .. }) = grid.key(i) {
+                    wanted.push(base);
+                }
+            }
+            for (i, rect) in layout.flick.iter().enumerate() {
+                let start = seen.len();
+                for d in FlickDirection::ALL {
+                    if let Some(ch) = page.flick_char(i, d) {
+                        seen.push(ch);
+                        assert!(rect.contains(layout.flick_legend(i, d).center()));
+                    }
+                }
+                assert_eq!(
+                    layout.hit(rect.center(), &ctx),
+                    (seen.len() > start).then_some(Target::FlickPad(i, None))
+                );
+            }
+            seen.sort_unstable();
+            wanted.sort_unstable();
+            assert_eq!(seen, wanted);
+            assert!(!page.has_flick_pad(FLICK_PADS));
+            assert!(!grid.has_flick_pad(0));
         }
     }
 

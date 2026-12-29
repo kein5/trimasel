@@ -15,6 +15,8 @@
 //! `trimasel-modeless` tests.
 
 mod common;
+#[path = "integration/flick.rs"]
+mod flick;
 #[path = "integration/gojuon.rs"]
 mod gojuon;
 #[path = "../../trimasel-modeless/tests/fake/mod.rs"]

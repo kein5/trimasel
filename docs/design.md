@@ -78,9 +78,9 @@ TRIMASEL supports three placement modes, with playspace-locked as the default du
 - **Dual-hand laser typing**: both left and right VR controllers project independent laser rays and can press keys alternately. Single-handed typing works identically with either controller.
 - **Hit testing**: controller poses are intersected against the keyboard overlay using OpenVR `IVROverlay::ComputeOverlayIntersection`. Each controller shows a short beam (0.25 m) and its own small pointer at the hit point on the keyboard surface, and the hovered key is highlighted on the canvas ([Section 4.2](#42-overlay-rendering-approach)).
 - **Press mechanics and tremor tolerance**:
-  - Pulling the trigger to 0.70 or more locks the hovered key, and releasing it below 0.40 fires the key (default thresholds).
+  - A trigger reading of 0.70 or more locks the hovered key. A reading of 0.40 or less releases it at the default settings.
   - If the field changes between pressing a key and processing the input, TRIMASEL cancels that input. Press the key again to type in the new field.
-  - **Press-lock with hysteresis**: once the trigger crosses the activation threshold on key `K`, small hand tremor during the pull does not slip onto an adjacent key unless the laser moves past a generous cancel margin (more than 40% of the key's width or height outside its bounds), which cancels the press rather than firing the neighbor.
+  - **Press lock** keeps the original key under small hand movements. Moving more than 40% of the key's width or height outside it cancels the press. Only the twelve flick keys use the stroke rules in Section 3.4. Neither path fires a neighboring key.
   - **Feedback**: light haptic pulse on hover-enter and a distinct crisp haptic pulse on press. The optional click sound is not implemented (M2, 2026-12-01).
   - **Key repeat**: holding `BackSpace`, `←`, or `→` repeats after an initial delay (400 ms by default) at a steady interval (70 ms by default). Letter keys never repeat, to avoid unintended romaji streams.
 - **Game input**. TRIMASEL reads the trigger without blocking the scene's input. A scene that acts on a pull can change state before the letter key fires on release. Cancelling the key cannot undo the scene action. TRIMASEL leaves SteamVR bindings unchanged. See the [controlled test](m2-overlay.md#9-trigger-input-in-a-test-scene).
@@ -99,6 +99,8 @@ The primary typing surface is an on-screen QWERTY layout designed for romaji inp
 - **Optional gojuon keyboard** (after 0.1.0). The right end of the idle letter strip switches between `Kana` and `ABC`. Private typing and connected password or ASCII-only fields hide the switch. Opening a connected field puts the local layout and draft aside. Closing the field restores them without a pending modifier.
   - Five rows share the QWERTY key area. Ten columns run from あ on the right to わ on the left. The side columns hold editing keys, ー and three one-shot modifiers for voiced, semi-voiced and small kana. A modifier changes eligible keys in place. Blank cells have no action. Switching layouts or variants cancels held letter presses.
   - The same conversion engine takes kana as individual characters. `Clear` removes a pending modifier first, then backs out of conversion or discards the reading. While composing, Commit requests only a conversion commit, so a duplicate release cannot submit a connected field. When idle, that key is Enter.
+- **Optional flick keyboard** (after 0.1.0). The first slot on the idle kana strip switches between the grid and a three-column, four-row keypad. Both layouts share modifiers, editing keys, field restrictions and conversion. The bottom row holds `、`, `わ` and `。`. On わ, slide left for を or up for ん.
+  - Only a press on one of these twelve keys starts a stroke. Each hand measures movement from its own press. A tap selects the center. On the first nine keys, the other vowels follow in order to the left, above, to the right and below. Only a valid release enters a character and consumes the modifier. See [laser input](m2-overlay.md#31-laser-input-design-section-33) for the thresholds.
 
 - **Main key grid**:
   - Standard QWERTY rows (`q`–`p` with `[` `]`, `a`–`l`, `z`–`m`) plus `,`, `.`, `?`, and `!`. The keys send ASCII and the engine decides the Japanese form (for example `[` becomes `「` in Mozc). There is no separate `ー` key; `-` is in the number row.
@@ -838,9 +840,9 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
 - **両手レーザー入力**: 左右のVRコントローラーが独立してレーザーを出し、交互にキーを押せます。片手のみでの入力も同様に動作します。
 - **当たり判定**: OpenVRの`IVROverlay::ComputeOverlayIntersection`でコントローラー姿勢とオーバーレイの交点を計算します。各コントローラーには短い光線（0.25 m）と、キーボード面の交点に置く手ごとの小さなポインターを表示し、狙っているキーはキャンバス上で強調表示します（[4.2節](#42-オーバーレイ描画方式)）。
 - **押下判定と手ブレ対策**:
-  - トリガーを0.70以上引くとホバー中のキーを固定し、0.40未満まで離すとそのキーを入力します（既定のしきい値）。
+  - 既定の設定ではトリガーを0.70以上引くと指しているキーを固定し、0.40以下まで戻すと離します。
   - キーを押してから入力が反映されるまでに入力欄が変わると、その操作を取り消します。新しい欄で入力するにはキーを押し直してください。
-  - **押下ロックとヒステリシス**: トリガーが閾値を超えた瞬間にキー`K`を固定し、引き切る際の手ブレで隣キーへ滑らないようにします。キー領域から大きく外れた場合（キーの幅または高さの40%を超えて外れた場合）は、隣キーを押すのではなく押下をキャンセルします。
+  - **キーの固定**。手が少し動いても押したキーを保ちます。キーの幅か高さの40%を超えて外に出ると操作を取り消します。フリック面の12キーだけは3.4節の判定を使います。どちらも隣のキーは入力しません。
   - **フィードバック**: キー上に乗ったときの弱い触覚振動と、押下時の明瞭な振動を提供します。任意のクリック音は実装していません（M2、2026-12-01）。
   - **キーリピート**: `BackSpace`、`←`、`→`は長押しリピートに対応します（既定の開始遅延は400 ms、間隔は70 ms）。文字キーは、意図しないローマ字の連続入力を防ぐためリピートしません。
 - **ゲーム側の操作**。TRIMASELはゲームへの入力を遮らずにトリガーを読み取ります。引いた時点で反応するゲームでは、離して文字が入る前に操作が成立することがあります。打鍵を取り消してもゲーム側の操作は元に戻りません。TRIMASELはSteamVRの割り当てを変更しません。[試験用シーンでの確認](m2-overlay.md#9-試験用シーンでのトリガー入力)を参照してください。
@@ -859,6 +861,8 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
 - **五十音面**（0.1.0より後の機能）。未確定の文字と候補がないときに、候補欄の右端の「五十音」と「ABC」で英字面と切り替えます。プライベート入力中と連携先のパスワード欄やASCII限定欄では切り替えを隠します。連携先の欄を開くと汎用モードの配列と下書きを退避し、閉じると復元します。濁音などの選択は引き継ぎません。
   - QWERTYと同じ範囲に5段を置きます。かなは右の「あ」から左の「わ」まで10列です。両端に編集キーと「ー」を置き、濁音・半濁音・小文字を1文字ずつ選べるようにします。選べる文字は元のかなと同じ位置に表示します。空きマスは反応しません。配列や文字の種類が変わると、押していた文字キーの操作を取り消します。
   - かなは1文字ずつ同じ変換エンジンに渡します。「取消」は濁音などの選択を先に解除します。変換中なら読みに戻し、読みだけなら下書きを消します。「確定」は変換中の文字だけを確定します。両手で同時に離しても連携先の欄は送信しません。未確定の文字がないときは同じ位置が「Enter」になります。
+- **フリック面**（0.1.0より後の機能）。未確定の文字と候補がないときに、候補欄の左端で五十音と3列4段のフリック面を切り替えます。濁音などの選択と編集キーは共通です。入力欄の制限と変換も同じです。最下段は「、」「わ」「。」で、「わ」から左で「を」、上で「ん」を選べます。
+  - この12キーのどれかを押したときだけ、左右の手ごとに押した位置からの動きを判定します。そのまま離すと中央の文字が入ります。上の9キーでは、い段は左、う段は上です。え段は右、お段は下です。文字を選んで離したときだけ1文字を入力し、濁音などの選択を解除します。判定に使う値は[レーザー入力](m2-overlay.md#31-レーザー入力設計書-33節)を参照してください。
 
 - **メインキー領域**:
   - 標準QWERTYの3段（`q`〜`p`と`[` `]`、`a`〜`l`、`z`〜`m`）に加え、`,`、`.`、`?`、`!`を配置します。キーはASCIIの文字を送り、日本語での形はエンジンが決めます（たとえばMozcでは`[`が`「`になります）。`ー`専用のキーはなく、`-`は数字列にあります。

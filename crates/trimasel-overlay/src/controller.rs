@@ -31,7 +31,7 @@ use trimasel_conversion::{
 use trimasel_modeless::{ModelessControl, TokenLanguage};
 use trimasel_protocol::message::FieldHint;
 use trimasel_protocol::{HostCommand, HostEvent, HostHandle, SessionInfo};
-use trimasel_ui::kana::KanaPage;
+use trimasel_ui::kana::{KanaLayout, KanaPage};
 use trimasel_ui::{
     CandidateView, DeliveryMode, EngineStatus, KeyKind, KeyboardView, Layer, Layout, PreviewView,
     SegmentLook, SegmentView, ShiftState, Target, WordSide,
@@ -431,7 +431,7 @@ fn preview_keeps_only_the_last_delivered_line() {
 /// application's field is open.
 #[derive(Debug, Default)]
 struct LocalView {
-    kana: bool,
+    kana: Option<KanaLayout>,
     state: ConversionState,
     shown: Option<CandidateList>,
     context: String,
@@ -854,11 +854,15 @@ impl KeyboardController {
     /// A press only belongs to the face and label the user pointed at.
     pub(crate) fn press_changed(&self, target: Target, previous: Option<&KeyboardView>) -> bool {
         let i = match target {
-            Target::ToggleKana => {
+            Target::ToggleKana | Target::ToggleFlick => {
                 return !self.can_toggle_kana()
                     || previous.is_none_or(|v| !v.can_toggle_kana || v.kana != self.kana);
             }
             Target::Key(_) => return self.kana.is_some(),
+            Target::FlickPad(..) => {
+                return previous
+                    .is_none_or(|v| v.kana != self.kana || v.grid_open != self.grid_open);
+            }
             Target::KanaCell(i) => {
                 let Some(view) = previous else { return true };
                 if view.kana != self.kana || view.grid_open != self.grid_open {
@@ -1222,7 +1226,7 @@ impl KeyboardController {
             self.kana = None;
             if let Some(session) = self.remote.as_mut().and_then(|r| r.session.as_mut()) {
                 session.local.context.clear();
-                session.local.kana = false;
+                session.local.kana = None;
             }
         }
         if had_draft {
@@ -1314,6 +1318,7 @@ impl KeyboardController {
             Target::OpenPalette | Target::PaletteCell(_) if self.panel_open() => return None,
             Target::Key(_)
             | Target::KanaCell(_)
+            | Target::FlickPad(..)
             | Target::Candidate(_)
             | Target::GridCell(_)
             | Target::More
@@ -1368,13 +1373,32 @@ impl KeyboardController {
                 }
                 None
             }
-            Target::Key(i) | Target::KanaCell(i) => {
+            Target::ToggleFlick => {
+                if self.can_toggle_kana()
+                    && let Some(page) = &mut self.kana
+                {
+                    page.layout = match page.layout {
+                        KanaLayout::Gojuon => KanaLayout::Flick,
+                        KanaLayout::Flick => KanaLayout::Gojuon,
+                    };
+                    page.modifier = None;
+                }
+                None
+            }
+            Target::Key(i) | Target::KanaCell(i) | Target::FlickPad(i, _) => {
                 if self.grid_open {
                     return None;
                 }
                 let kind = match (target, self.kana) {
                     (Target::Key(_), None) => layout.keys.get(i)?.kind(self.layer),
                     (Target::KanaCell(_), Some(page)) => page.key(i)?,
+                    (Target::FlickPad(_, Some(d)), Some(page)) => {
+                        let base = page.flick_char(i, d)?;
+                        KeyKind::Char {
+                            base,
+                            shifted: base,
+                        }
+                    }
                     _ => return None,
                 };
                 match kind {
@@ -1470,7 +1494,10 @@ impl KeyboardController {
         self.phrases = None;
         self.palette_open = false;
         let local = session.local;
-        self.kana = local.kana.then(KanaPage::default);
+        self.kana = local.kana.map(|layout| KanaPage {
+            layout,
+            modifier: None,
+        });
         if self.kana.is_some() {
             self.layer = Layer::Letters;
             self.shift = ShiftState::Off;
@@ -1496,7 +1523,7 @@ impl KeyboardController {
                 self.end_remote_session(now);
                 self.palette_open = false;
                 let local = LocalView {
-                    kana: self.kana.take().is_some(),
+                    kana: self.kana.take().map(|p| p.layout),
                     state: std::mem::take(&mut self.state),
                     shown: self.shown.take(),
                     context: std::mem::take(&mut self.context),
