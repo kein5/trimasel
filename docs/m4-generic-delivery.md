@@ -95,6 +95,8 @@ A second run presses Discard at the same position. It expects `cd` with the care
 
 Repeat both runs with each hand taking a turn on Retry and the other on Discard. Release both buttons in the same frame. Both fields and the second caret must stay unchanged, with the notice and both pending characters still present. Only a fresh press may retry or discard the text.
 
+Finally, commit `ab\t日\t😀𠮷` across three fields. After the first Tab, hold Discard with the left hand and press Retry with the right. Releasing the left trigger after the second Tab must leave `😀𠮷` pending. Place the caret between `c` and `d` in the last field and press Retry again. Expect `ab`, `日` and `c😀𠮷d` in order. Committing `z` must change only the last field to `c😀𠮷zd`.
+
 At offset 0 with no selection, Left and Backspace cannot move the caret. The test checks each key once in an empty field and once before `ab`. The emitter must report zero bytes delivered for the following `X`, leaving the text and caret unchanged. At the same starting position before `ab`, Enter followed by `X` must produce `\r\nXab` with the caret at offset 3 in all 20 trials.
 
 The test also runs each of the six cases in [Decision 657](#decision-657) 20 times. Home at the start of `ab` and End, Right or Delete at the end must withhold `X` and preserve the original caret and text.
@@ -396,6 +398,8 @@ cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 2回目は同じ位置で破棄を押します。本文は`cd`、カーソル位置は1のまま、再送待ちが空になって通知が閉じることを確認します。どちらの試験でも最後に`z`を確定します。最初の欄は`ab`のままです。次の欄は再送後なら`c日😀zd`、破棄後なら`czd`となり、カーソルは`z`の直後にあります。SteamVRは使いません。
 
 さらに、左手で再送、右手で破棄を押す場合と、その逆の場合で両方の試験を繰り返します。再送と破棄を同じフレームで離した時点では、両方の欄の本文と移動先のカーソル位置は変わらず、通知と再送待ちの2文字が残ります。押し直したボタンの操作だけが実行されます。
+
+最後に、3つの欄で`ab\t日\t😀𠮷`を一度に確定します。最初のTabで移動したら、左手で破棄を押したまま右手で再送します。2回目のTabで移動した後に左手を離しても、再送待ちの`😀𠮷`は残ります。最後の欄の`c`と`d`の間で再送を押し直すと、各欄の本文は順に`ab`、`日`、`c😀𠮷d`になります。続けて`z`を確定すると最後の欄だけが`c😀𠮷zd`に変わります。
 
 何も選択せずにカーソルを先頭に置くと、左矢印やBackspaceを押しても位置は変わりません。空欄と`ab`の先頭で各キーを1回ずつ試し、後続の`X`の送出量が0バイトで本文とカーソル位置が変わらないことを確認します。`ab`の先頭でEnterと`X`を続けて送った場合は、20回とも本文が`\r\nXab`、カーソル位置が3になることを確認します。
 

@@ -28,34 +28,51 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 fn retry_and_discard_after_tab_keep_the_next_commit_separate() {
     // Run serially so the cases never compete for foreground focus.
     let window = focused_edit();
-    for retry_hand in [None, Some(Hand::Left), Some(Hand::Right)] {
-        check_notice(&window, retry_hand, Target::PanelButton(0), "c日😀d", 4);
-        check_notice(&window, retry_hand, Target::PanelButton(1), "cd", 1);
+    for case in [
+        Case::Single,
+        Case::Conflict(Hand::Left),
+        Case::Conflict(Hand::Right),
+    ] {
+        check_notice(&window, case, Target::PanelButton(0), "c日😀d", 4);
+        check_notice(&window, case, Target::PanelButton(1), "cd", 1);
     }
+    check_notice(
+        &window,
+        Case::SecondTab,
+        Target::PanelButton(0),
+        "c😀𠮷d",
+        5,
+    );
 }
 
-fn check_notice(
-    window: &edit::TestWindow,
-    retry_hand: Option<Hand>,
-    button: Target,
-    expected: &str,
-    caret: u32,
-) {
+#[derive(Clone, Copy)]
+enum Case {
+    Single,
+    Conflict(Hand),
+    SecondTab,
+}
+
+fn check_notice(window: &edit::TestWindow, case: Case, button: Target, expected: &str, caret: u32) {
     let first = window.child("EDIT");
-    let second = window.child("EDIT");
+    let middle = matches!(case, Case::SecondTab).then(|| window.child("EDIT"));
+    let last = window.child("EDIT");
+    let next = middle.as_ref().unwrap_or(&last);
     window.check_target(1);
     // SAFETY: this thread owns both fields and the text is copied synchronously.
     unsafe {
-        SendMessageW(second.hwnd, WM_SETTEXT, 0, wide("cd").as_ptr() as isize);
+        SendMessageW(last.hwnd, WM_SETTEXT, 0, wide("cd").as_ptr() as isize);
         SetFocus(first.hwnd);
     }
     first.check_ime(1);
-    second.check_ime(2);
+    next.check_ime(2);
+    if middle.is_some() {
+        last.check_ime(3);
+    }
     // SAFETY: query focus on the thread that owns the fields.
     let focus = || unsafe {
         assert_eq!(GetForegroundWindow(), window.hwnd);
         let hwnd = GetFocus();
-        assert!(hwnd == first.hwnd || hwnd == second.hwnd);
+        assert!(hwnd == first.hwnd || hwnd == next.hwnd || hwnd == last.hwnd);
         hwnd
     };
     assert_eq!(focus(), first.hwnd);
@@ -66,7 +83,12 @@ fn check_notice(
         let limit = Duration::from_secs(10);
         let worker = scope.spawn(move || {
             let (mut engine, calls) = FakeEngine::new();
-            for ch in "ab\t日😀".chars() {
+            let suffix = if matches!(case, Case::SecondTab) {
+                "日\t😀𠮷"
+            } else {
+                "日😀"
+            };
+            for ch in "ab\t".chars().chain(suffix.chars()) {
                 engine
                     .send_key(SessionHandle(1), Key::Char(ch).into())
                     .unwrap();
@@ -86,12 +108,24 @@ fn check_notice(
             let check = || assert_eq!(unsafe { GetForegroundWindow() } as usize, target);
             check();
             rig.click(Hand::Right, rig.kind(KeyKind::Enter));
-            assert_eq!(rig.app.controller().undelivered(), "日😀");
+            assert_eq!(rig.app.controller().undelivered(), suffix);
             assert!(rig.app.shown_view().unwrap().panel.is_some());
             paused.send(()).unwrap();
             ready.recv_timeout(limit).unwrap();
             check();
-            if let Some(retry) = retry_hand {
+            if matches!(case, Case::SecondTab) {
+                // Hold Discard across the retry that creates a new notice.
+                rig.aim(Hand::Left, Target::PanelButton(1));
+                rig.trigger(Hand::Left, 1.0);
+                rig.click(Hand::Right, Target::PanelButton(0));
+                rig.trigger(Hand::Left, 0.0);
+                assert_eq!(rig.app.controller().undelivered(), "😀𠮷");
+                assert!(rig.app.shown_view().unwrap().panel.is_some());
+                paused.send(()).unwrap();
+                ready.recv_timeout(limit).unwrap();
+                check();
+            }
+            if let Case::Conflict(retry) = case {
                 let panel = rig.app.shown_view().unwrap().panel.clone().unwrap();
                 let discard = retry.other();
                 rig.aim(retry, Target::PanelButton(0));
@@ -102,7 +136,7 @@ fn check_notice(
                 rig.backend().set_trigger(retry, 0.0);
                 rig.trigger(discard, 0.0);
                 rig.tick();
-                assert_eq!(rig.app.controller().undelivered(), "日😀");
+                assert_eq!(rig.app.controller().undelivered(), suffix);
                 assert_eq!(rig.app.shown_view().unwrap().panel.as_ref(), Some(&panel));
                 paused.send(()).unwrap();
                 ready.recv_timeout(limit).unwrap();
@@ -138,38 +172,50 @@ fn check_notice(
                 done,
             ));
         };
-        pump(&|| worker.is_finished() || (focus() == second.hwnd && notice.try_recv().is_ok()));
-        assert_eq!(focus(), second.hwnd);
+        pump(&|| worker.is_finished() || (focus() == next.hwnd && notice.try_recv().is_ok()));
+        assert_eq!(focus(), next.hwnd);
+        if let Some(field) = &middle {
+            assert_eq!(window_text(first.hwnd), "ab");
+            assert_eq!(window_text(field.hwnd), "");
+            assert_eq!(window_text(last.hwnd), "cd");
+            resume.send(()).unwrap();
+            pump(&|| worker.is_finished() || (focus() == last.hwnd && notice.try_recv().is_ok()));
+            assert_eq!(window_text(field.hwnd), "日");
+        }
+        assert_eq!(focus(), last.hwnd);
         assert_eq!(window_text(first.hwnd), "ab");
-        assert_eq!(window_text(second.hwnd), "cd");
-        // SAFETY: put the caret between c and d in our second EDIT.
-        unsafe { SendMessageW(second.hwnd, EM_SETSEL, 1, 1) };
-        assert_eq!(selection(second.hwnd), (1, 1));
-        assert_eq!(focus(), second.hwnd);
+        assert_eq!(window_text(last.hwnd), "cd");
+        // SAFETY: put the caret between c and d in the final EDIT.
+        unsafe { SendMessageW(last.hwnd, EM_SETSEL, 1, 1) };
+        assert_eq!(selection(last.hwnd), (1, 1));
+        assert_eq!(focus(), last.hwnd);
         resume.send(()).unwrap();
         pump(&|| worker.is_finished() || notice.try_recv().is_ok());
-        assert_eq!(focus(), second.hwnd);
+        assert_eq!(focus(), last.hwnd);
         assert_eq!(window_text(first.hwnd), "ab");
-        if retry_hand.is_some() {
-            assert_eq!(window_text(second.hwnd), "cd");
-            assert_eq!(selection(second.hwnd), (1, 1));
+        if matches!(case, Case::Conflict(_)) {
+            assert_eq!(window_text(last.hwnd), "cd");
+            assert_eq!(selection(last.hwnd), (1, 1));
             resume.send(()).unwrap();
             pump(&|| worker.is_finished() || notice.try_recv().is_ok());
-            assert_eq!(focus(), second.hwnd);
+            assert_eq!(focus(), last.hwnd);
             assert_eq!(window_text(first.hwnd), "ab");
         }
-        assert_eq!(window_text(second.hwnd), expected);
-        assert_eq!(selection(second.hwnd), (caret, caret));
+        assert_eq!(window_text(last.hwnd), expected);
+        assert_eq!(selection(last.hwnd), (caret, caret));
         resume.send(()).unwrap();
         pump(&|| worker.is_finished());
         worker.join().unwrap();
     });
-    assert_eq!(focus(), second.hwnd);
+    assert_eq!(focus(), last.hwnd);
     assert_eq!(window_text(first.hwnd), "ab");
+    if let Some(field) = &middle {
+        assert_eq!(window_text(field.hwnd), "日");
+    }
     let mut after = expected.to_owned();
     after.insert(after.len() - 1, 'z');
-    assert_eq!(window_text(second.hwnd), after);
-    assert_eq!(selection(second.hwnd), (caret + 1, caret + 1));
+    assert_eq!(window_text(last.hwnd), after);
+    assert_eq!(selection(last.hwnd), (caret + 1, caret + 1));
     // SAFETY: restore the parent before dropping the two child windows.
     unsafe { SetFocus(window.hwnd) };
     window.check_target(3);
