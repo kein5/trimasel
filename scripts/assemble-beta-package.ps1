@@ -30,6 +30,7 @@
     - NOTICE.md still has a pending marker (a line starting with
       "[PENDING:"). -AllowPendingNotices builds a test package named
       "...-not-for-release" instead;
+    - the embedded LICENSE or NOTICE.md is missing or differs from the packaged file;
     - the output folder already exists.
 
   Writes <name>.zip and <name>.zip.sha256 next to the package folder.
@@ -168,18 +169,22 @@ if (-not (Test-Path -LiteralPath $TrimaselExe -PathType Leaf)) { throw "$Trimase
 Assert-PortableExecutable (Resolve-Path -LiteralPath $TrimaselExe).Path
 foreach ($name in $required) { Assert-PortableExecutable (Join-Path $bundleRoot $name) }
 
-# The license screen embeds NOTICE.md at compile time. Compare bytes so
+# The license screen embeds LICENSE and NOTICE.md at compile time. Compare bytes so
 # a stale executable cannot ship different terms from the adjacent file.
 $appBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $TrimaselExe).Path)
 $noticeBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $notice).Path)
 $binary = [Text.Encoding]::GetEncoding(28591)
-$framed = "TRIMASEL_NOTICE_BEGIN`0" + $binary.GetString($noticeBytes) + "`0TRIMASEL_NOTICE_END"
 $image = $binary.GetString($appBytes)
-# Optimized binaries can contain several copies. Every copy must agree.
-if (!$noticeBytes.Length -or !$image.Contains($framed) -or
-    $image.Replace($framed, '').Contains("TRIMASEL_NOTICE_BEGIN`0")) {
-    throw 'Rebuild trimasel.exe with the packaged NOTICE.md.'
+function Assert-EmbeddedDocument([string]$Name, [string]$Marker, [byte[]]$Bytes) {
+    $start = "TRIMASEL_${Marker}_BEGIN`0"
+    $framed = $start + $binary.GetString($Bytes) + "`0TRIMASEL_${Marker}_END"
+    # Optimized binaries can contain several copies. Every copy must agree.
+    if (!$Bytes.Length -or !$image.Contains($framed) -or $image.Replace($framed, '').Contains($start)) {
+        throw "Rebuild trimasel.exe with the packaged $Name."
+    }
 }
+Assert-EmbeddedDocument 'NOTICE.md' 'NOTICE' $noticeBytes
+Assert-EmbeddedDocument 'LICENSE' 'LICENSE' ([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $license).Path))
 
 # Check the authoritative text even for private packages. A matching
 # executable and file can both have lost the same attribution.

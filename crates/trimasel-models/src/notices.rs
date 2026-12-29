@@ -8,7 +8,17 @@
 use crate::catalog::{Lang, ModelSpec};
 
 /// TRIMASEL's own license (`LICENSE`).
-pub const TRIMASEL_LICENSE: &str = include_str!("../../../LICENSE");
+pub const TRIMASEL_LICENSE: &str = {
+    // Bound the bytes checked by the ZIP builder so a truncated license
+    // cannot match a prefix of the embedded license screen.
+    let framed = concat!(
+        "TRIMASEL_LICENSE_BEGIN\0",
+        include_str!("../../../LICENSE"),
+        "\0TRIMASEL_LICENSE_END"
+    );
+    let body = framed.split_at("TRIMASEL_LICENSE_BEGIN\0".len()).1;
+    body.split_at(body.len() - "\0TRIMASEL_LICENSE_END".len()).0
+};
 
 /// Third-party notices (`NOTICE.md`).
 pub const NOTICE_MD: &str = {
@@ -216,7 +226,7 @@ mod tests {
             without.sections[0].title,
             format!("TRIMASEL {version} (MIT License)")
         );
-        assert_eq!(without.sections[0].body, TRIMASEL_LICENSE);
+        assert_eq!(without.sections[0].body, include_str!("../../../LICENSE"));
         assert_eq!(without.sections[1].body, NOTICE_MD);
 
         let with = license_screen(Lang::Ja, &[&ZENZ_V3_2_SMALL]);

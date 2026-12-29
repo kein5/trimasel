@@ -796,16 +796,16 @@ mod tests {
         std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
-    fn matches_embedded_notices(image: &[u8], notice: &[u8]) -> bool {
-        let start = b"TRIMASEL_NOTICE_BEGIN\0";
-        let end = b"\0TRIMASEL_NOTICE_END";
+    fn matches_embedded_document(image: &[u8], marker: &str, document: &[u8]) -> bool {
+        let start = format!("TRIMASEL_{marker}_BEGIN\0");
+        let end = format!("\0TRIMASEL_{marker}_END");
         let mut found = false;
         for (offset, bytes) in image.windows(start.len()).enumerate() {
-            if bytes == start {
+            if bytes == start.as_bytes() {
                 let body = &image[offset + start.len()..];
                 if !body
-                    .strip_prefix(notice)
-                    .is_some_and(|tail| tail.starts_with(end))
+                    .strip_prefix(document)
+                    .is_some_and(|tail| tail.starts_with(end.as_bytes()))
                 {
                     return false;
                 }
@@ -817,6 +817,8 @@ mod tests {
 
     #[test]
     fn every_embedded_notice_must_match_the_packaged_copy() {
+        let matches_embedded_notices =
+            |image: &[u8], notice: &[u8]| matches_embedded_document(image, "NOTICE", notice);
         let valid = b"TRIMASEL_NOTICE_BEGIN\0terms\0TRIMASEL_NOTICE_END";
         let stale = b"TRIMASEL_NOTICE_BEGIN\0terms extra\0TRIMASEL_NOTICE_END";
         assert!(matches_embedded_notices(&valid.repeat(2), b"terms"));
@@ -893,12 +895,16 @@ mod tests {
             );
             document
         };
-        check_document("LICENSE", trimasel_models::TRIMASEL_LICENSE);
+        let license = check_document("LICENSE", trimasel_models::TRIMASEL_LICENSE);
         check_document("USER-GUIDE.md", include_str!("../../../docs/user-guide.md"));
         let notice = check_document("NOTICE.md", NOTICE_MD);
         let exe = std::fs::read(package.join("trimasel.exe")).unwrap();
         assert!(
-            matches_embedded_notices(&exe, notice.as_bytes()),
+            matches_embedded_document(&exe, "LICENSE", license.as_bytes()),
+            "rebuild trimasel.exe with the packaged LICENSE"
+        );
+        assert!(
+            matches_embedded_document(&exe, "NOTICE", notice.as_bytes()),
             "rebuild trimasel.exe with the packaged NOTICE.md"
         );
         let body = body();

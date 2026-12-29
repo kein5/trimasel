@@ -95,6 +95,8 @@ $cleanRepo = New-Repo 'repo-clean' $clean
 $pendingRepo = New-Repo 'repo-pending' ($clean + "`n[PENDING: something to confirm.]`n- [PENDING: another item.]`n")
 
 function Add-Notice([string]$Path, [string]$Fixture) {
+    $terms = [IO.File]::ReadAllText((Join-Path $Fixture 'LICENSE'))
+    [IO.File]::AppendAllText($Path, "TRIMASEL_LICENSE_BEGIN`0${terms}`0TRIMASEL_LICENSE_END")
     $body = [IO.File]::ReadAllText((Join-Path $Fixture 'NOTICE.md'))
     [IO.File]::AppendAllText($Path, "TRIMASEL_NOTICE_BEGIN`0${body}`0TRIMASEL_NOTICE_END")
 }
@@ -156,6 +158,21 @@ foreach ($doc in 'LICENSE', 'NOTICE.md', 'docs/user-guide.md') {
         [IO.File]::WriteAllText((Join-Path $repo $doc), '')
         Assert-Refused (Base-Args "out-$id" (New-Bundle "bundle-$id") $repo) 'Empty document'
     }
+}
+
+Invoke-Case 'rejects a shortened package license' {
+    $fixture = New-Repo 'repo-license' $clean
+    $path = Join-Path $fixture 'LICENSE'
+    [IO.File]::WriteAllText($path, [IO.File]::ReadAllText($path).Substring(0, 10))
+    Assert-Refused (Base-Args 'out-license' (New-Bundle 'bundle-license') $fixture) 'Rebuild trimasel.exe with the packaged LICENSE'
+}
+
+Invoke-Case 'rejects a conflicting second license in the executable' {
+    $a = Base-Args 'out-license-conflict' (New-Bundle 'bundle-license-conflict')
+    $a.TrimaselExe = Join-Path $WorkDir 'conflicting-license.exe'
+    Copy-Item $exe $a.TrimaselExe
+    [IO.File]::AppendAllText($a.TrimaselExe, "TRIMASEL_LICENSE_BEGIN`0old terms`0TRIMASEL_LICENSE_END")
+    Assert-Refused $a 'Rebuild trimasel.exe with the packaged LICENSE'
 }
 
 Invoke-Case 'rejects a stale embedded notice' {
