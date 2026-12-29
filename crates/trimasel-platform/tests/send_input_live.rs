@@ -19,7 +19,7 @@
 
 #![cfg(windows)]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use trimasel_platform::windows::Win32SendInputEmitter;
 use trimasel_platform::{ControlKey, TextEmitter};
@@ -32,11 +32,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SendMessa
 mod child;
 #[path = "common/edit.rs"]
 mod edit;
+#[path = "common/fallback.rs"]
+mod fallback;
 #[path = "common/order.rs"]
 mod order;
 use edit::{
-    dispatch_one, focused_edit, ime_detached, owns_input, pump, pump_until, read_selection,
-    selection, wide, window_text,
+    focused_edit, ime_detached, owns_input, pump, pump_until, read_selection, selection, wide,
+    window_text,
 };
 
 /// One action and the full window text expected after it.
@@ -313,43 +315,8 @@ fn exercise_focused_window() {
     assert_eq!(window_text(child.hwnd), "入力😀");
     assert_eq!(window_text(hwnd), burst);
 
-    // STATIC is not an edit control. Its thread must receive the fallback
-    // keystrokes as WM_CHAR, including both halves of each surrogate pair.
-    let other = window.child("STATIC");
-    assert!(has_input());
-    // SAFETY: both handles belong to this thread.
-    unsafe { SetFocus(other.hwnd) };
-    // SAFETY: query focus on the thread that owns both windows.
-    let check_focus = || unsafe {
-        assert_eq!(GetForegroundWindow(), hwnd);
-        assert_eq!(GetFocus(), other.hwnd);
-    };
-    let sample = "a😀𠮷日本語";
-    let expected: Vec<_> = sample.encode_utf16().collect();
-    let mut units = Vec::new();
-    check_focus();
-    emitter.emit_text(sample).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        check_focus();
-        assert!(Instant::now() < deadline, "missing fallback input");
-        if let Some(msg) = dispatch_one() {
-            if msg.hwnd == other.hwnd
-                && msg.message == windows_sys::Win32::UI::WindowsAndMessaging::WM_CHAR
-            {
-                units.push(u16::try_from(msg.wParam).unwrap());
-            }
-        } else if units.len() >= expected.len() {
-            break;
-        } else {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-    assert_eq!(units, expected);
+    fallback::check_fallback(&window, &mut emitter, "a😀𠮷日本語");
     assert_eq!(window_text(child.hwnd), "入力😀");
     assert_eq!(window_text(hwnd), burst);
-    // SAFETY: restore focus to the parent owned by this thread.
-    unsafe { SetFocus(hwnd) };
-
     assert!(has_input(), "the emitter must not move focus");
 }
