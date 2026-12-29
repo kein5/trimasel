@@ -130,7 +130,7 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
 
 ## 6. Open items and decisions
 
-The ZIP check compares the complete delimited NOTICE in the app and checks required attributions even for test packages. Each remaining pending marker blocks release.
+The ZIP builder compares every embedded copy of `LICENSE` and `NOTICE.md` byte for byte with the corresponding file, including line endings. Rebuild older executables that lack the document markers. The builder checks required attributions even for test packages. Each remaining pending marker blocks release.
 
 1. Crates added by M2–M5 (resolved by M2 on 2026-12-01: every crate of M1 to M5 is listed with its notice; M3 added no third-party crate).
 2. Windows x64 link inputs and imports matched the [license ledger](design.md) and NOTICE §3 on 2026-12-18.
@@ -280,7 +280,7 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <作業フォルダー>
 
 ## 6. 残件と判断事項
 
-ZIP 作成時にはアプリ内で開始と終了を明示した NOTICE の全文を照合し、試験用でも必須の帰属表示を確認します。確認待ちの印が1つでも残ると公開できません。
+ZIP 作成時に、アプリに埋め込まれた `LICENSE` と `NOTICE.md` のすべてのコピーを、改行も含めて同梱ファイルとバイト単位で照合します。文書の開始と終了を示す印がない古い実行ファイルはビルドし直してください。試験用でも必須の帰属表示を確認します。確認待ちの印が1つでも残ると公開できません。
 
 1. M2〜M5 で追加されるクレート（2026-12-01 に M2 で解消。M1〜M5 のクレートはすべて表記とともに載せ済みで、M3 はサードパーティのクレートを追加していない）。
 2. 2026-12-18 に Windows x64 のリンク入力とインポートを[台帳](design.md)と NOTICE 3節に照合しました。
