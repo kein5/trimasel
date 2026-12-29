@@ -521,6 +521,7 @@ dependencies = [
  "trimasel-protocol",
  "trimasel-ui",
  "trimasel-vr",
+ "windows-sys",
 ]
 
 [[package]]

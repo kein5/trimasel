@@ -78,6 +78,7 @@ set TRIMASEL_TEST_SENDINPUT=1
 cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_order -- --ignored --nocapture
 cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
+cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 ```
 
 `send_input_live` creates a multi-line edit window without a Windows IME context, types ASCII, kana, kanji, 😀, and 𠮷, presses every `ControlKey`, and checks the text and caret position after each step. The selection must be empty at the expected UTF-16 offset, even when an arrow key leaves the text unchanged. The test checks that the edit window is in the foreground and has keyboard focus before each action and while waiting for its result. If it detects a loss of either, it stops before the next action. Before each action it also stops if Windows returns an IME context for the edit window. Leave the keyboard and mouse alone because focus can change between a check and delivery.
@@ -87,6 +88,8 @@ cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 The focus check moves focus to a second EDIT in the same foreground window after Left moves the caret between `a` and `b`. The second field has the same caret offset in `cd`. The test repeats the switch separately for `X`, Backspace and Delete. Each operation must report no delivery. Both fields must retain their text and caret positions while the test processes queued messages for at least 100 ms. Pressing Backspace or Delete again must leave only `d` or `c`, respectively, in the second field and leave the first field unchanged.
 
 A separate check uses two single-line EDIT controls in the same window. After Tab moves focus from the first field to the second, sending `X` must report no delivery. Both texts (`ab` and `cd`) and the selection in the second field must remain unchanged. The test then places the caret between `c` and `d` and retries only `X` with the same emitter. It expects `ab` and `cXd`, with the caret after `X`.
+
+The `tab_retry_live` test connects virtual controllers and a simulated conversion engine to the Windows emitter. It commits `ab\t日😀` in one action. After Tab moves focus, the first field must contain `ab`, the second must still contain `cd` and only `日😀` may be pending. The test places the caret between `c` and `d` and presses Retry. It expects `c日😀d` with the caret at UTF-16 offset 4, an empty retry queue and no notice. This test runs without SteamVR.
 
 At offset 0 with no selection, Left and Backspace cannot move the caret. The test checks each key once in an empty field and once before `ab`. The emitter must report zero bytes delivered for the following `X`, leaving the text and caret unchanged. At the same starting position before `ab`, Enter followed by `X` must produce `\r\nXab` with the caret at offset 3 in all 20 trials.
 
@@ -289,7 +292,7 @@ These trials cover selected ASCII letters in Notepad. They do not measure physic
 
 ## 7. Dependencies
 
-No new crate. The existing `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0) now enables `Win32_UI_Controls` in production as well as tests. `Cargo.lock` is unchanged.
+No new crate. The existing `windows-sys` 0.61.2 (released 2025-10-06, MIT OR Apache-2.0) now enables `Win32_UI_Controls` in production as well as tests. The Windows-only overlay test uses the same version. `Cargo.lock` lists it under `trimasel-overlay` without changing any versions.
 
 ---
 
@@ -373,6 +376,7 @@ set TRIMASEL_TEST_SENDINPUT=1
 cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_order -- --ignored --nocapture
 cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
+cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 ```
 
 `send_input_live` は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとに文字列とカーソル位置を確かめます。矢印キーで文字列が変わらないときも、UTF-16 で数えた位置が期待どおりで選択範囲が空かを確認します。各操作の直前と結果を待つ間に、試験用の入力欄が前面にあり、キーボードフォーカスを持つことを確認します。どちらかが外れたことを検出すると、次の操作に進まず試験を中止します。また、各操作の直前に試験用の入力欄から IME コンテキストを取得できた場合も中止します。確認から入力が届くまでの間にもフォーカスは変わり得るため、試験中はキーボードやマウスを操作しないでください。
@@ -382,6 +386,8 @@ cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 左矢印でカーソルが`a`と`b`の間に移った後、同じウィンドウ内の別の編集欄にフォーカスを移します。移動先でもカーソルを`c`と`d`の間に置きます。`X`、Backspace、Deleteをそれぞれ試すたびに、この切り替えを繰り返します。どの操作も未送出と判定され、少なくとも100ミリ秒間メッセージを処理しても両方の欄で本文とカーソル位置が変わらないことを確認します。移動先でBackspaceを押し直すと`d`だけが、Deleteを押し直すと`c`だけが残り、元の欄は変わりません。
 
 別の試験では同じウィンドウ内に1行の編集欄を2つ用意します。Tabで最初の欄から次の欄へ移った後に`X`を送ると、未送出となることを確認します。両方の本文（`ab`と`cd`）と移動先の選択範囲は変わりません。次に`c`と`d`の間にカーソルを置き、同じ送出処理で`X`だけを再送します。本文が`ab`と`cXd`になり、カーソルが`X`の直後にあることを確認します。
+
+`tab_retry_live`では仮想コントローラーと試験用の変換エンジンからWindowsの送出処理を呼び、`ab\t日😀`を一度に確定します。Tabで欄が移った後、最初の欄が`ab`、次の欄が`cd`のままで、`日😀`だけが再送待ちになることを確認します。`c`と`d`の間にカーソルを置いて再送を押すと、本文は`c日😀d`になり、カーソル位置はUTF-16で4になります。再送待ちが空になり、通知が閉じることも確認します。SteamVRは使いません。
 
 何も選択せずにカーソルを先頭に置くと、左矢印やBackspaceを押しても位置は変わりません。空欄と`ab`の先頭で各キーを1回ずつ試し、後続の`X`の送出量が0バイトで本文とカーソル位置が変わらないことを確認します。`ab`の先頭でEnterと`X`を続けて送った場合は、20回とも本文が`\r\nXab`、カーソル位置が3になることを確認します。
 
@@ -596,4 +602,4 @@ Windows 11 ビルド26320.9877のパッケージ版メモ帳11.2609.11.0（RichE
 
 ## 7. 依存
 
-新しいクレートは追加していません。既存の`windows-sys` 0.61.2（公開日2025-10-06、MIT OR Apache-2.0）の`Win32_UI_Controls`を試験に加えて製品でも有効にしました。`Cargo.lock`は変わりません。
+新しいクレートは追加していません。既存の`windows-sys` 0.61.2（公開日2025-10-06、MIT OR Apache-2.0）の`Win32_UI_Controls`を試験に加えて製品でも有効にしました。Windows専用のオーバーレイ試験でも同じバージョンを使います。`Cargo.lock`の`trimasel-overlay`に依存先を追加し、バージョンは変更していません。

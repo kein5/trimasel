@@ -28,6 +28,8 @@ use windows_sys::Win32::UI::Controls::{EM_SETREADONLY, EM_SETSEL, EM_UNDO};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SendMessageW};
 
+#[path = "common/child.rs"]
+mod child;
 #[path = "common/edit.rs"]
 mod edit;
 #[path = "common/order.rs"]
