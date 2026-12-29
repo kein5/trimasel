@@ -25,19 +25,16 @@ use trimasel_platform::windows::Win32SendInputEmitter;
 use trimasel_platform::{ControlKey, TextEmitter};
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows_sys::Win32::UI::Controls::{EM_SETREADONLY, EM_SETSEL, EM_UNDO};
-use windows_sys::Win32::UI::Input::Ime::ImmAssociateContext;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetForegroundWindow, SendMessageW, WS_CHILD, WS_VISIBLE,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SendMessageW};
 
 #[path = "common/edit.rs"]
 mod edit;
 #[path = "common/order.rs"]
 mod order;
 use edit::{
-    TestWindow, dispatch_one, focused_edit, ime_detached, owns_input, pump, pump_until,
-    read_selection, selection, wide, window_text,
+    dispatch_one, focused_edit, ime_detached, owns_input, pump, pump_until, read_selection,
+    selection, wide, window_text,
 };
 
 /// One action and the full window text expected after it.
@@ -292,34 +289,7 @@ fn exercise_focused_window() {
     assert_eq!(selection(window.hwnd), before);
 
     // Keep the same foreground window while the focused EDIT changes.
-    let make_child = |name: &str| {
-        let name = wide(name);
-        // SAFETY: the parent belongs to this thread and outlives the child.
-        // Both strings are terminated and the system classes need no instance.
-        let child = unsafe {
-            CreateWindowExW(
-                0,
-                name.as_ptr(),
-                empty.as_ptr(),
-                WS_CHILD | WS_VISIBLE,
-                0,
-                0,
-                200,
-                32,
-                hwnd,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null(),
-            )
-        };
-        assert!(!child.is_null());
-        TestWindow {
-            hwnd: child,
-            // SAFETY: the child belongs to this thread. Its guard restores the IME on drop.
-            old_ime: unsafe { ImmAssociateContext(child, std::ptr::null_mut()) },
-        }
-    };
-    let child = make_child("EDIT");
+    let child = window.child("EDIT");
     assert!(has_input());
     // SAFETY: only direct focus to our child and check both handles before sending.
     unsafe {
@@ -343,7 +313,7 @@ fn exercise_focused_window() {
 
     // STATIC is not an edit control. Its thread must receive the fallback
     // keystrokes as WM_CHAR, including both halves of each surrogate pair.
-    let other = make_child("STATIC");
+    let other = window.child("STATIC");
     assert!(has_input());
     // SAFETY: both handles belong to this thread.
     unsafe { SetFocus(other.hwnd) };
