@@ -26,13 +26,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 #[test]
 #[ignore = "injects real keyboard input on Windows; requires TRIMASEL_TEST_SENDINPUT=1"]
 fn retry_and_discard_after_tab_keep_the_next_commit_separate() {
-    // Run serially so the two cases never compete for foreground focus.
+    // Run serially so the cases never compete for foreground focus.
     let window = focused_edit();
-    check_notice(&window, Target::PanelButton(0), "c日😀d", 4);
-    check_notice(&window, Target::PanelButton(1), "cd", 1);
+    for retry_hand in [None, Some(Hand::Left), Some(Hand::Right)] {
+        check_notice(&window, retry_hand, Target::PanelButton(0), "c日😀d", 4);
+        check_notice(&window, retry_hand, Target::PanelButton(1), "cd", 1);
+    }
 }
 
-fn check_notice(window: &edit::TestWindow, button: Target, expected: &str, caret: u32) {
+fn check_notice(
+    window: &edit::TestWindow,
+    retry_hand: Option<Hand>,
+    button: Target,
+    expected: &str,
+    caret: u32,
+) {
     let first = window.child("EDIT");
     let second = window.child("EDIT");
     window.check_target(1);
@@ -83,6 +91,23 @@ fn check_notice(window: &edit::TestWindow, button: Target, expected: &str, caret
             paused.send(()).unwrap();
             ready.recv_timeout(limit).unwrap();
             check();
+            if let Some(retry) = retry_hand {
+                let panel = rig.app.shown_view().unwrap().panel.clone().unwrap();
+                let discard = retry.other();
+                rig.aim(retry, Target::PanelButton(0));
+                rig.trigger(retry, 1.0);
+                rig.aim(discard, Target::PanelButton(1));
+                rig.trigger(discard, 1.0);
+                // Release both in one frame with the second EDIT ready to accept text.
+                rig.backend().set_trigger(retry, 0.0);
+                rig.trigger(discard, 0.0);
+                rig.tick();
+                assert_eq!(rig.app.controller().undelivered(), "日😀");
+                assert_eq!(rig.app.shown_view().unwrap().panel.as_ref(), Some(&panel));
+                paused.send(()).unwrap();
+                ready.recv_timeout(limit).unwrap();
+                check();
+            }
             rig.click(Hand::Left, button);
             assert!(rig.app.controller().undelivered().is_empty());
             assert!(rig.app.shown_view().unwrap().panel.is_none());
@@ -125,6 +150,14 @@ fn check_notice(window: &edit::TestWindow, button: Target, expected: &str, caret
         pump(&|| worker.is_finished() || notice.try_recv().is_ok());
         assert_eq!(focus(), second.hwnd);
         assert_eq!(window_text(first.hwnd), "ab");
+        if retry_hand.is_some() {
+            assert_eq!(window_text(second.hwnd), "cd");
+            assert_eq!(selection(second.hwnd), (1, 1));
+            resume.send(()).unwrap();
+            pump(&|| worker.is_finished() || notice.try_recv().is_ok());
+            assert_eq!(focus(), second.hwnd);
+            assert_eq!(window_text(first.hwnd), "ab");
+        }
         assert_eq!(window_text(second.hwnd), expected);
         assert_eq!(selection(second.hwnd), (caret, caret));
         resume.send(()).unwrap();
