@@ -1365,6 +1365,79 @@ fn shift_is_one_shot_and_double_press_locks() {
 }
 
 #[test]
+fn retry_after_left_sends_only_the_blocked_commit_once() {
+    use std::sync::mpsc;
+    use trimasel_overlay::EmitterSink;
+    use trimasel_platform::{ControlKey, EmitError, TextEmitter};
+
+    struct AfterLeft {
+        block_next: bool,
+        delivered: mpsc::Sender<SinkEvent>,
+    }
+
+    impl TextEmitter for AfterLeft {
+        fn emit_control(&mut self, key: ControlKey) -> Result<(), EmitError> {
+            assert_eq!(key, ControlKey::Left);
+            self.delivered
+                .send(SinkEvent::Key(Key::Left.into()))
+                .unwrap();
+            self.block_next = true;
+            Ok(())
+        }
+
+        fn emit_text(&mut self, text: &str) -> Result<(), EmitError> {
+            // The caret stopped inside the old selection. Left was already sent.
+            if std::mem::take(&mut self.block_next) {
+                return Err(EmitError::Blocked {
+                    inserted: 0,
+                    total: 1,
+                    delivered_bytes: 0,
+                    os_code: 0,
+                });
+            }
+            self.delivered
+                .send(SinkEvent::Text(text.to_owned()))
+                .unwrap();
+            Ok(())
+        }
+    }
+
+    let (delivered, events) = mpsc::channel();
+    let (engine, calls) = FakeEngine::new();
+    let controller = KeyboardController::new(
+        EngineHost::ready(Box::new(engine)),
+        Box::new(EmitterSink::new(AfterLeft {
+            block_next: false,
+            delivered,
+        })),
+    );
+    let mut rig = Rig::with_controller(
+        Settings::default(),
+        None,
+        controller,
+        Default::default(),
+        calls,
+    );
+    rig.click(Hand::Left, rig.kind(KeyKind::Left));
+    rig.click(Hand::Right, rig.key('x'));
+    rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+    assert_eq!(rig.app.controller().undelivered(), "x");
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Key(Key::Left.into())]
+    );
+
+    rig.click(Hand::Right, Target::PanelButton(0));
+    rig.ticks(5);
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Text("x".into())]
+    );
+    assert_eq!(rig.app.controller().undelivered(), "");
+    assert!(rig.app.shown_view().unwrap().panel.is_none());
+}
+
+#[test]
 fn blocked_forwarded_space_can_be_sent_again() {
     use trimasel_overlay::EmitterSink;
     use trimasel_platform::{ControlKey, EmitError, TextEmitter};
