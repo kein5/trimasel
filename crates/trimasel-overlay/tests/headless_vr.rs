@@ -1514,6 +1514,44 @@ fn tab_inside_a_commit_is_not_replayed_by_retry_or_discard() {
     }
 }
 
+#[test]
+fn retry_stopping_at_a_second_tab_keeps_only_the_new_suffix() {
+    let (mut rig, events) = block_text_after_control("ab\t日\t😀𠮷");
+    rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+    let tab = SinkEvent::Key(Key::Tab.into());
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Text("ab".into()), tab.clone()]
+    );
+    assert_eq!(rig.app.controller().undelivered(), "日\t😀𠮷");
+
+    // Discard was pressed for the original suffix. The other hand's
+    // retry sends the middle field and Tab before delivery stops again.
+    rig.aim(Hand::Left, Target::PanelButton(1));
+    rig.trigger(Hand::Left, 1.0);
+    rig.click(Hand::Right, Target::PanelButton(0));
+    rig.trigger(Hand::Left, 0.0);
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Text("日".into()), tab]
+    );
+    assert_eq!(rig.app.controller().undelivered(), "😀𠮷");
+    let view = rig.app.shown_view().unwrap();
+    assert_eq!(
+        view.panel.as_ref().unwrap().lines.last().unwrap(),
+        "まだ送れていない文字：😀𠮷"
+    );
+
+    rig.click(Hand::Left, Target::PanelButton(0));
+    rig.ticks(5);
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Text("😀𠮷".into())]
+    );
+    assert!(rig.app.controller().undelivered().is_empty());
+    assert!(rig.app.shown_view().unwrap().panel.is_none());
+}
+
 fn composing_x_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
     let (mut rig, events) = block_text_after_control("");
     rig.click(Hand::Left, rig.kind(KeyKind::Left));
