@@ -284,3 +284,48 @@ fn earlier_v1_files_keep_privacy_settings_and_choice_order_after_an_edit() {
     );
     fs::remove_dir_all(base).unwrap();
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn removing_data_leaves_linked_desktop_profile_intact() {
+    let base = test_folder("linked-profile");
+    let paths = StoragePaths::under(base.join("trimasel"));
+    let neighbor = base.join("Mozc");
+    fs::create_dir(&neighbor).unwrap();
+    fs::write(neighbor.join("config1.db"), b"neighbor").unwrap();
+
+    for nested in [true, false] {
+        let link = if nested {
+            fs::create_dir(&paths.root).unwrap();
+            fs::write(&paths.config_file, b"{}").unwrap();
+            &paths.models
+        } else {
+            &paths.root
+        };
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&neighbor, link).unwrap();
+        // Junctions do not require permission to create Windows symbolic links.
+        #[cfg(windows)]
+        {
+            let relative = if nested {
+                r"trimasel\models"
+            } else {
+                "trimasel"
+            };
+            let output = std::process::Command::new("cmd.exe")
+                .current_dir(&base)
+                .args(["/d", "/c", "mklink", "/J", relative, "Mozc"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        }
+        assert_eq!(fs::read(link.join("config1.db")).unwrap(), b"neighbor");
+        paths.remove_user_data().unwrap();
+        assert_eq!(
+            fs::symlink_metadata(&paths.root).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(fs::read(neighbor.join("config1.db")).unwrap(), b"neighbor");
+    }
+    fs::remove_dir_all(base).unwrap();
+}
