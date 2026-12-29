@@ -903,6 +903,42 @@ fn a_refused_commit_survives_closing_the_keyboard() {
 }
 
 #[test]
+fn reopening_after_partial_delivery_cancels_a_held_notice_choice() {
+    for hand in Hand::ALL {
+        for held in [0, 1] {
+            let mut w = Wired::new();
+            *w.mode.lock().unwrap() = SinkMode::BlockAfter(1);
+            w.type_keys("kyouha \n");
+            assert_eq!(w.sent(), "今");
+            assert_eq!(w.rig.app.controller().undelivered(), "日は");
+            let notice = w.panel();
+
+            let button = Target::PanelButton(held);
+            w.rig.aim(hand, button);
+            w.rig.trigger(hand, 1.0);
+            assert_eq!(w.view().pressed[hand.index()], Some(button));
+            w.rig.click(hand.other(), Target::Close);
+            assert!(!w.rig.app.is_visible());
+
+            *w.mode.lock().unwrap() = SinkMode::Deliver;
+            w.rig.app.open().unwrap();
+            w.rig.aim(hand, button);
+            w.rig.trigger(hand, 0.0);
+            assert_eq!(w.panel(), notice);
+            assert_eq!(w.sent(), "今");
+            assert_eq!(w.rig.app.controller().undelivered(), "日は");
+
+            // Only the new choice counts, even if it reverses the old one.
+            let fresh = 1 - held;
+            w.rig.click(hand, Target::PanelButton(fresh));
+            assert_eq!(w.sent(), if fresh == 0 { "今日は" } else { "今" });
+            assert_eq!(w.rig.app.controller().undelivered(), "");
+            assert!(w.view().panel.is_none());
+        }
+    }
+}
+
+#[test]
 fn the_menu_switch_types_secrets_directly_and_remembers_nothing() {
     let mut w = Wired::new();
     w.type_keys("ame \n");
