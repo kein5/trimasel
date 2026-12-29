@@ -1,0 +1,20 @@
+# Review together with deny.toml. Remove the JSON entries on upgrade to 1.0.157.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0649"
+effectiveUntil = 2027-01-15
+reason = "serde_json has only std enabled. Map to RawValue requires raw_value."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0650"
+effectiveUntil = 2027-01-15
+reason = "The recursive Value path requires the disabled raw_value feature."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0659"
+effectiveUntil = 2027-01-15
+reason = "No JSON input is decoded into maps with boolean keys."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+effectiveUntil = 2027-02-01
+reason = "fontdb 0.23.0 requires unmaintained ttf-parser via cosmic-text. Recheck upstream migration."

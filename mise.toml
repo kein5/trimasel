@@ -9,3 +9,19 @@ min_version = "2026.11.14"
 rust = { version = "1.100.1", profile = "minimal", components = "clippy,rustfmt", targets = "x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu" }
 cocogitto = "7.0.0"
 cargo-deny = "0.22.2"
+gitleaks = "8.30.1"
+hk = "2.14.0"
+actionlint = "1.7.12"
+shellcheck = "0.11.0"
+osv-scanner = "2.7.1"
+
+[tasks.check-tools]
+description = "Check hooks, workflows, shell scripts, Git history and both Cargo lockfiles"
+run = [
+  "hk validate",
+  "shellcheck --version",
+  "actionlint -pyflakes=",
+  "bash scripts/check-shell.sh",
+  "gitleaks git --log-opts=HEAD --redact --no-banner .",
+  "osv-scanner scan source --lockfile=Cargo.lock --lockfile=tools/protogen/Cargo.lock",
+]
