@@ -8,8 +8,18 @@ This guide covers the Windows x64 portable release. First launch, offline Japane
 
 1. Extract the entire ZIP to a dedicated folder you can write to, such as `%USERPROFILE%\TRIMASEL-app`. Keep it separate from the data folder `%LOCALAPPDATA%\trimasel\`. Neither folder should contain the other. Keep `mozc` beside `trimasel.exe`. You can use Japanese conversion offline without downloading a model or registering a Windows IME.
 2. Start SteamVR, turn on both controllers and run `trimasel.exe` as a regular user. Close the SteamVR dashboard and release both triggers. Wait for `日本語変換オン` before typing Japanese. While conversion starts or is unavailable, keys go through as typed.
-3. Point either laser at a key, squeeze the trigger and release it to type. Move well away before releasing to cancel. TRIMASEL reads trigger and grip directly. There is no separate SteamVR binding to install.
+3. In a game, check what's behind the keyboard before you pull the trigger. Point either laser at a key, squeeze the trigger and release it to type. Moving well away before releasing cancels the keystroke.
 4. Hold the grip over the top bar to move the keyboard. Choose `正面に戻す` to bring it back in front of you. In Generic mode, `閉じる ×` hides the keyboard and keeps your draft. Aim the opposite controller at the wrist button `あ` (left wrist by default) to reopen it.
+
+TRIMASEL reads trigger and grip directly. There is no separate SteamVR binding to install.
+
+### If typing also activates something in the game
+
+If a game responds as soon as you pull the trigger, cancelling the keystroke cannot undo the action in the game.
+
+Choose a place where an accidental action won't affect anyone. Type one letter in a field that won't send a message. If an object behind the key responds, move the keyboard in front of an empty area and try the same letter again.
+
+If the game still reacts, stop typing and check the game's trigger binding in SteamVR. Changing it is optional. TRIMASEL never changes your bindings.
 
 ## 2. Choose where to type
 
@@ -74,8 +84,18 @@ Windows x64 向けポータブル版の利用ガイドです。Windows 上での
 
 1. 書き込みできる専用フォルダー（例：`%USERPROFILE%\TRIMASEL-app`）に ZIP を丸ごと展開します。保存先の `%LOCALAPPDATA%\trimasel\` とは別にし、本体用と保存用のフォルダーは入れ子にしないでください。`mozc` フォルダーは `trimasel.exe` と同じ階層に置きます。モデルの取得や Windows IME の登録をせずに、オフラインで日本語変換を使えます。
 2. SteamVR を起動して両方のコントローラーの電源を入れ、通常の権限で `trimasel.exe` を起動します。SteamVR ダッシュボードを閉じ、両手のトリガーを一度離します。日本語を打つときは `日本語変換オン` の表示を待ちます。変換の起動中や停止中は打ったキーがそのまま入力されます。
-3. 左右どちらかのレーザーをキーに合わせ、トリガーを引いて離すと入力できます。離す前にキーから大きく外すと取り消せます。トリガーとグリップを直接読み取るため、SteamVR に専用のバインディングを追加する必要はありません。
+3. ゲーム中はトリガーを引く前にキーボードの奥を確認してください。左右どちらかのレーザーをキーに合わせ、トリガーを引いて離すと入力できます。離す前にキーから大きく外すと打鍵を取り消せます。
 4. 上部のバーをグリップでつかんで移動します。`正面に戻す` で目の前に戻せます。汎用モードでは `閉じる ×` で下書きを残してキーボードを隠せます。手首（初期設定は左手）の `あ` を反対の手で選ぶと再び開きます。
+
+TRIMASEL はトリガーとグリップを直接読み取るため、SteamVR に専用のバインディングを追加する必要はありません。
+
+### 文字を打つとゲームも反応するとき
+
+トリガーを引いた時点で反応するゲームがあります。離す前に打鍵を取り消しても、ゲーム側の操作は元に戻りません。
+
+誤って操作しても誰にも影響しない場所で、メッセージを送信しない欄に1文字だけ打ってみてください。キーの奥にある物が反応したら、何もない場所にキーボードを移して同じ文字をもう一度打ちます。
+
+それでもゲームが反応したら入力を止め、SteamVR でそのゲームのトリガーの割り当てを確認してください。割り当ての変更は任意です。TRIMASEL が割り当てを変更することはありません。
 
 ## 2. 入力先を選ぶ
 

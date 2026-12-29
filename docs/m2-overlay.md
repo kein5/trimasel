@@ -230,7 +230,31 @@ Behavior:
 - `閉じる ×` during an ASTAROT session ends the session with `user_dismissed`; the server keeps the draft (D6).
 - If the protocol endpoint cannot be opened, for example because another program owns it, TRIMASEL prints the reason and runs in Generic mode only.
 
-Not verified: everything in this section on Windows with SteamVR. The integration tests ran on Linux (x86_64, Rust 1.100.0) with a fake conversion server, `MockVrBackend`, a scripted `TextEmitter`, and a real protocol connection over a Unix socket.
+The 2026-12-09 integration tests ran on Linux (x86_64, Rust 1.100.0) with a fake conversion server, `MockVrBackend`, a scripted `TextEmitter`, and a real protocol connection over a Unix socket. They did not cover Windows with SteamVR.
+
+## 9. Trigger input in a test scene
+
+On 2026-12-30 a single trigger pull operated a switch behind a letter key. Releasing the trigger typed the letter.
+
+The result was the same on TRIMASEL `7f3f6bc` and `05b177e`. Both builds ran on Windows 11 with SteamVR build 27305959, a virtual headset, two virtual controllers and a local test scene without graphics. Input in VRChat and on physical controllers remains unverified.
+
+1. Use a local field that accepts ASCII without submitting it. Close the dashboard. Check that the test scene has SteamVR scene focus and can read input throughout the trial.
+
+2. In the scene, read the trigger through `IVRSystem::GetControllerState`. Toggle a switch when the trigger changes from released to pressed while the ray intersects it. Place one switch 16 cm behind A, another 16 cm behind K and a third outside the keyboard. Keep all three fixed.
+
+3. Use the left hand for A and the right for K. Check both the overlay intersection and the highlighted key. With each hand, compare the switch state with the text received in the field.
+
+| Action | Switch | Field |
+|---|---|---|
+| Point at the key without pulling, or pull while pointing at empty space | Unchanged | Unchanged |
+| Pull and release over the outside switch | Toggles once | Unchanged |
+| Pull over the letter and hold | Toggles once | Unchanged |
+| Release over the same letter | No further change | One letter |
+| Pull over the letter, move off the keyboard and release | Toggles once on pull | Unchanged |
+| Pull over the letter, disconnect and reconnect with the trigger released | Toggles once on pull | Unchanged |
+| Move the keyboard clear of the switches with the grip, then press and release the same letter | Unchanged | One letter |
+
+Moving the keyboard worked here because the scene checked where the ray pointed. A game that acts on every trigger pull can still respond wherever you put the keyboard.
 
 ---
 
@@ -466,4 +490,30 @@ M2 に含めなかったこと（後の作業に残した設計項目）:
 - ASTAROT のセッション中に `閉じる ×` を押すと、セッションを `user_dismissed` で終えます。下書きはサーバーが保持します（D6）。
 - ほかのプログラムが使っているなどの理由でプロトコルの待ち受けを開けなかった場合、TRIMASEL は理由を出力し、汎用モードだけで動きます。
 
-未検証: この節の内容すべてについて、SteamVR が動く Windows での確認。結合試験は Linux（x86_64、Rust 1.100.0）で、模擬の変換サーバー、`MockVrBackend`、台本どおりに動く `TextEmitter`、Unix ソケット上の実際のプロトコル接続を使って実行しました。
+2026-12-09 の結合試験は Linux（x86_64、Rust 1.100.0）で実施しました。模擬の変換サーバーと `MockVrBackend` に加え、台本どおりに動く `TextEmitter` と Unix ソケット上の実際のプロトコル接続を使いました。この試験では SteamVR が動く Windows での動作は未検証でした。
+
+## 9. 試験用シーンでのトリガー入力
+
+2026-12-30 の試験ではトリガーを引くと文字キーの奥にあるスイッチが切り替わり、離すと文字が入りました。
+
+TRIMASEL の `7f3f6bc` と `05b177e` で同じ結果になりました。Windows 11 と SteamVR ビルド 27305959 で仮想ヘッドセットと左右の仮想コントローラーを使いました。
+
+確認には描画を行わないローカルの試験用シーンを使いました。VRChat と実物のコントローラーでは未検証です。
+
+1. ASCII 文字を入力でき、投稿しないローカルの欄を使います。ダッシュボードを閉じます。試験中は SteamVR の操作対象が試験用シーンであり、入力を受け取れることを確認します。
+
+2. 試験用シーンでは `IVRSystem::GetControllerState` でトリガーを読み取ります。光線がスイッチに当たった状態でトリガーを引くとスイッチが切り替わります。A と K の各キーの 16 cm 奥とキーボードの外にスイッチを固定します。
+
+3. 左手で A を指し、右手で K を指します。キーボードとの交点とキーの強調表示を確認します。左右それぞれでスイッチの状態と入力欄に届いた文字を照合します。
+
+| 操作 | スイッチ | 入力欄 |
+|---|---|---|
+| キーを指すだけ、または何もない場所でトリガーを引く | 変化なし | 変化なし |
+| キーボードの外のスイッチを指して引き、離す | 1回切り替わる | 変化なし |
+| 文字キーを指して引いたままにする | 1回切り替わる | 変化なし |
+| そのキーの上で離す | 変化なし | 1文字入る |
+| キーの上で引き、キーボードの外に移して離す | 引いたときに1回切り替わる | 変化なし |
+| キーの上で引き、接続を切ってトリガーを離した状態で再接続する | 引いたときに1回切り替わる | 変化なし |
+| グリップでキーボードをスイッチと重ならない場所に移し、同じ文字キーを押して離す | 変化なし | 1文字入る |
+
+移動で誤操作を防げたのは、試験用シーンが光線の向きを判定していたためです。指す場所に関係なくトリガーに反応するゲームでは、キーボードを移しても操作が伝わることがあります。
