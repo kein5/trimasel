@@ -33,6 +33,7 @@ struct PendingEdit {
     thread: u32,
     key: ControlKey,
     before: (u32, u32),
+    delete_length: Option<usize>,
 }
 
 fn blocked(os_code: i32) -> EmitError {
@@ -91,6 +92,29 @@ fn selection(hwnd: HWND, timeout_ms: u32) -> Result<(u32, u32), EmitError> {
     Ok((start, end))
 }
 
+// Delete can remove a character without moving the caret. Only query
+// the length, never the field contents.
+fn text_length(hwnd: HWND, timeout_ms: u32) -> Result<usize, EmitError> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::WM_GETTEXTLENGTH;
+    let mut length = 0;
+    // SAFETY: this system message takes no pointers. The result is local.
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_GETTEXTLENGTH,
+            0,
+            0,
+            SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+            timeout_ms,
+            &mut length,
+        )
+    };
+    if sent == 0 {
+        return Err(blocked(last_error()));
+    }
+    Ok(length)
+}
+
 // A bound on polling an unresponsive or unchanged field, not a typing delay.
 const EDIT_TIMEOUT_MS: u32 = 200;
 
@@ -101,9 +125,12 @@ impl PendingEdit {
         }
         let (a, b) = self.before;
         match self.key {
-            ControlKey::Enter => start > a,
-            ControlKey::Left | ControlKey::Backspace => start < a || (a != b && start == a),
-            _ => false,
+            ControlKey::Enter | ControlKey::Tab => start > a,
+            ControlKey::Left | ControlKey::Backspace | ControlKey::Home => {
+                start < a || (a != b && start == a)
+            }
+            ControlKey::Right | ControlKey::End => start > b || (a != b && start == b),
+            ControlKey::Delete => start == a,
         }
     }
 
@@ -117,13 +144,18 @@ impl PendingEdit {
             if foreground_focus() != hwnd || thread != self.thread {
                 return Err(blocked(0));
             }
-            let remaining = deadline
-                .saturating_duration_since(Instant::now())
-                .as_millis() as u32;
-            if remaining == 0 {
-                return Err(blocked(0));
-            }
-            if self.observed(selection(hwnd, remaining)?) {
+            let remaining = || {
+                let ms = deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_millis() as u32;
+                if ms == 0 { Err(blocked(0)) } else { Ok(ms) }
+            };
+            if self.observed(selection(hwnd, remaining()?)?)
+                && match self.delete_length {
+                    Some(before) => text_length(hwnd, remaining()?)? < before,
+                    None => true,
+                }
+            {
                 return Ok(hwnd);
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -257,14 +289,13 @@ impl TextEmitter for Win32SendInputEmitter {
 
     fn emit_control(&mut self, key: ControlKey) -> Result<(), EmitError> {
         let focus = self.checked_focus()?;
-        let pending = if let Some(hwnd) = focus
-            && matches!(
-                key,
-                ControlKey::Enter | ControlKey::Left | ControlKey::Backspace
-            ) {
+        let pending = if let Some(hwnd) = focus {
             // SAFETY: no process ID output is requested.
             let thread = unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) };
             let before = selection(hwnd, EDIT_TIMEOUT_MS)?;
+            let delete_length = (key == ControlKey::Delete)
+                .then(|| text_length(hwnd, EDIT_TIMEOUT_MS))
+                .transpose()?;
             if thread == 0 || foreground_focus() != hwnd {
                 return Err(blocked(0));
             }
@@ -273,6 +304,7 @@ impl TextEmitter for Win32SendInputEmitter {
                 thread,
                 key,
                 before,
+                delete_length,
             })
         } else {
             None
@@ -297,6 +329,7 @@ mod tests {
             thread: 0,
             key,
             before,
+            delete_length: None,
         }
     }
 
@@ -313,6 +346,39 @@ mod tests {
             assert!(!edit(key, (2, 2)).observed((3, 3)));
             assert!(edit(key, (2, 2)).observed((0, 0)));
             assert!(edit(key, (2, 4)).observed((2, 2)));
+        }
+    }
+
+    #[test]
+    fn navigation_requires_movement_or_collapse_at_the_expected_edge() {
+        for key in [ControlKey::Right, ControlKey::End] {
+            assert!(!edit(key, (2, 2)).observed((2, 2)));
+            assert!(!edit(key, (1, 3)).observed((2, 2)));
+            assert!(!edit(key, (1, 3)).observed((3, 4)));
+            assert!(edit(key, (1, 3)).observed((3, 3)));
+            assert!(edit(key, (1, 1)).observed((3, 3)));
+        }
+        assert!(!edit(ControlKey::Home, (0, 0)).observed((0, 0)));
+        assert!(!edit(ControlKey::Home, (1, 3)).observed((2, 2)));
+        assert!(edit(ControlKey::Home, (1, 3)).observed((0, 0)));
+        assert!(!edit(ControlKey::Tab, (1, 3)).observed((1, 1)));
+        assert!(edit(ControlKey::Tab, (1, 3)).observed((2, 2)));
+    }
+
+    #[test]
+    fn focus_loss_consumes_each_guard_without_delivering_the_suffix() {
+        for key in [
+            ControlKey::Home,
+            ControlKey::End,
+            ControlKey::Right,
+            ControlKey::Tab,
+            ControlKey::Delete,
+        ] {
+            let mut sender = Win32SendInputEmitter {
+                pending: Some(edit(key, (1, 1))),
+            };
+            assert!(sender.emit_text("X").unwrap_err().nothing_delivered());
+            assert!(sender.pending.is_none());
         }
     }
 

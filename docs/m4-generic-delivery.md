@@ -88,7 +88,9 @@ The final check moves focus to a second EDIT in the same foreground window after
 
 At offset 0 with no selection, Left and Backspace cannot move the caret. The test checks each key once in an empty field and once before `ab`. The emitter must report zero bytes delivered for the following `X`, leaving the text and caret unchanged. At the same starting position before `ab`, Enter followed by `X` must produce `\r\nXab` with the caret at offset 3 in all 20 trials.
 
-After each of the four blocked attempts, the test explicitly retries only `X` with the same emitter. In the empty field it expects `X` with the caret at 1. For `ab`, it moves the caret between the letters before retrying and expects `aXb` with the caret at 2. Repeating Left or Backspace there would change the result.
+The test also runs each of the six cases in [Decision 657](#decision-657) 20 times. Home at the start of `ab` and End, Right or Delete at the end must withhold `X` and preserve the original caret and text.
+
+After each of the eight blocked attempts, the test explicitly retries only `X` with the same emitter. In the empty field it expects `X` with the caret at 1. For `ab`, it moves the caret between the letters before retrying and expects `aXb` with the caret at 2. Repeating Left or Backspace there would change the result.
 
 For the selection cases, the test selects the middle character in `a😀b` or `a𠮷b` (UTF-16 offsets 1 to 3). It verifies the selection before sending each editing key immediately followed by `X`. Each case runs 20 times. Enter must produce `a\r\nXb` with the caret at 4, Left must produce `aX😀b` or `aX𠮷b` at 2, and Backspace must produce `aXb` at 2. No text may remain selected.
 
@@ -195,6 +197,16 @@ Each cell shows the text and final caret offset. All 20 trials per cell gave the
 With no selection, Delete and insertion in either order can produce the same result. A separate trial selected `a` (offsets 0–1) before Delete. With no pause, 18 of 20 attempts left only `X` and two left the expected `Xb`. Inserting `X` over the selection first would leave Delete pointing at `b`. With the 50 ms pause, all 20 attempts left `Xb`. The caret ended at 1 in every attempt.
 
 The pause was a comparison condition and cannot guarantee delivery order. These tests did not cover Notepad or SteamVR.
+
+### Decision 657
+
+The same 200 ms confirmation window applies to Home, End, Right, Tab and Delete. Home must move before the original selection or collapse it to its start. End and Right must move past the original selection or collapse it to its end. Tab must advance past the original start. Delete must leave the caret at the original start and shorten the text. Only Delete queries the length with `WM_GETTEXTLENGTH`. No text is retrieved.
+
+The test sends each key immediately followed by `X` in `ab`. It expects `Xab` after Home from the end, `abX` after End from the start, `aXb` after Right from the start and `\tXab` after Tab from the start. Delete must produce `Xb` both from the start and with `a` selected.
+
+A focus change, including Tab moving to another field, blocks the next input. If confirmation fails after a key was sent, retry starts at the unsent text. For example, after the Tab in `ab\tX` only `X` remains. Unrelated changes in the same field can still resemble a completed edit.
+
+On Windows 11 build 26320.9877, all six cases matched the expected text and caret 20 times each in both a standard multiline EDIT (debug) and Notepad 11.2609.11.0 (release). Home at the start and End, Right and Delete at the end withheld `X`. Moving between the letters and retrying only `X` produced `aXb` with the caret at 2. Each of these four cases ran once in EDIT and 20 times in Notepad. Both tests called the emitter directly, outside SteamVR.
 
 ### Editing at the start of a Notepad document (2026-12-29)
 
@@ -367,7 +379,9 @@ cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 
 何も選択せずにカーソルを先頭に置くと、左矢印やBackspaceを押しても位置は変わりません。空欄と`ab`の先頭で各キーを1回ずつ試し、後続の`X`の送出量が0バイトで本文とカーソル位置が変わらないことを確認します。`ab`の先頭でEnterと`X`を続けて送った場合は、20回とも本文が`\r\nXab`、カーソル位置が3になることを確認します。
 
-送出が止まる4例では、同じ送出処理で`X`だけを再送します。空欄では本文が`X`、カーソル位置が1になることを確認します。
+[判断セット657](#判断セット657)の6例も各20回試します。`ab`の先頭でHomeを押した場合と、末尾でEnd、右矢印、Deleteのいずれかを押した場合は、`X`を送らずに本文とカーソル位置を保つことを確認します。
+
+送出が止まる8例では、同じ送出処理で`X`だけを再送します。空欄では本文が`X`、カーソル位置が1になることを確認します。
 
 `ab`では再送前にカーソルを2文字の間に移します。左矢印やBackspaceを繰り返すと結果が変わるため、本文が`aXb`、カーソル位置が2になることを確認します。
 
@@ -480,6 +494,16 @@ Windows 11 ビルド26320.9877で、`dce7a0f`の送出処理をデバッグ設�
 選択範囲が空だと、Deleteと文字の挿入は順序が逆でも同じ結果になり得ます。そこで`a`を選択してから（位置0～1）Deleteを押す追試を行いました。待ち時間なしでは20回中18回で`X`だけが残り、期待した`Xb`になったのは2回でした。先に`X`が選択範囲を置き換えると、Deleteの対象は`b`になります。50ミリ秒待つと20回とも`Xb`が残りました。カーソル位置は全回とも1でした。
 
 待ち時間は比較用の条件で、処理順を保証するものではありません。メモ帳とSteamVR経由の操作はこの試験では未検証です。
+
+### 判断セット657
+
+Home、End、右矢印、Tab、Deleteも同じく最長200ミリ秒で処理を確認します。Homeでは元の選択範囲より前への移動か、先頭での選択解除を確認します。Endと右矢印では元の範囲より後ろへの移動か、末尾での選択解除を確認します。Tabでは元の先頭より後ろに進むことが条件です。Deleteでは元の先頭にカーソルがあり、本文が短くなったことを確認します。Deleteのときだけ`WM_GETTEXTLENGTH`で長さを調べます。本文は取得しません。
+
+試験では`ab`に対して各キーと`X`を間隔なしで送ります。末尾からHomeなら`Xab`、先頭からEndなら`abX`、先頭から右矢印なら`aXb`、先頭からTabなら`\tXab`になることを確認します。Deleteでは先頭に置いた場合と`a`を選択した場合の両方で`Xb`になることを確認します。
+
+Tabで別の欄に移った場合など、フォーカスが変わると次の入力を止めます。キーの送出後に処理を確認できないときは、未送信の文字から再送します。たとえば`ab\tX`のTabを送った後なら、残るのは`X`だけです。同じ欄で別の操作が起きた場合は、キーの処理と見分けられないことがあります。
+
+Windows 11 ビルド26320.9877で標準の複数行EDIT（デバッグビルド）とメモ帳11.2609.11.0（リリースビルド）を試し、どちらも6例各20回で本文とカーソル位置が一致しました。文頭のHomeと文末のEnd、右矢印、Deleteでは`X`を送りませんでした。2文字の間に移動して`X`だけを再送すると本文は`aXb`、カーソル位置は2になりました。この4例は標準EDITで各1回、メモ帳で各20回試しました。いずれもSteamVRを介さずに送出処理を直接呼び出しました。
 
 ### メモ帳の文頭で編集した結果（2026-12-29）
 

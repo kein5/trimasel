@@ -12,6 +12,16 @@ pub(super) fn check_order(window: &TestWindow) {
     // The receiver must pump messages independently. Never pump or pause
     // between emitter calls on the sending thread.
     for (key, initial, range, expected, caret, rounds) in [
+        (ControlKey::Home, "ab", None, Some("Xab"), 1, 20),
+        (ControlKey::End, "ab", beginning, Some("abX"), 3, 20),
+        (ControlKey::Right, "ab", beginning, Some("aXb"), 2, 20),
+        (ControlKey::Tab, "ab", beginning, Some("\tXab"), 2, 20),
+        (ControlKey::Delete, "ab", beginning, Some("Xb"), 1, 20),
+        (ControlKey::Delete, "ab", Some((0, 1)), Some("Xb"), 1, 20),
+        (ControlKey::Home, "ab", beginning, None, 0, 1),
+        (ControlKey::End, "ab", None, None, 2, 1),
+        (ControlKey::Right, "ab", None, None, 2, 1),
+        (ControlKey::Delete, "ab", None, None, 2, 1),
         (ControlKey::Enter, "ab", None, Some("ab\r\nX"), 5, 20),
         (ControlKey::Left, "ab", None, Some("aXb"), 2, 20),
         (ControlKey::Backspace, "ab", None, Some("aX"), 2, 20),
@@ -85,7 +95,7 @@ pub(super) fn check_order(window: &TestWindow) {
                 "{key:?} with {initial:?} range {range:?} round {round}"
             );
             if expected.is_none() {
-                // Move between a and b so a replayed Left or Backspace
+                // Move between a and b so a replayed editing key
                 // would change the result. An empty field stays at zero.
                 let (at, retried) = match initial {
                     "" => (0_u32, "X"),
