@@ -336,6 +336,8 @@ pub fn wrap_text(text: &str, columns: usize) -> Vec<String> {
 pub struct KeyboardView {
     pub layer: Layer,
     pub phrases_available: bool,
+    pub kana: Option<crate::kana::KanaPage>,
+    pub can_toggle_kana: bool,
     pub palette: crate::layout::Palette,
     pub shift: ShiftState,
     pub grid_open: bool,
@@ -373,6 +375,8 @@ impl KeyboardView {
     /// What the laser can hit in this state.
     pub fn hit_context(&self) -> HitContext {
         HitContext {
+            kana: self.kana,
+            can_toggle_kana: self.can_toggle_kana,
             palette: self.palette,
             phrases_available: self.phrases_available,
             strip_candidates: if self.grid_open {

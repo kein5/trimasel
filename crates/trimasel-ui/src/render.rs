@@ -626,6 +626,23 @@ mod tests {
 
     #[test]
     #[ignore = "requires system fonts with Japanese coverage"]
+    fn kana_labels_have_visible_glyphs() {
+        use crate::kana::{CELLS, KanaModifier::*, KanaPage};
+        let mut renderer = Renderer::new(crate::system_fonts(None).as_ref());
+        for modifier in [None, Some(Voiced), Some(SemiVoiced), Some(Small)] {
+            let page = KanaPage { modifier };
+            for i in 0..CELLS {
+                if let Some(crate::KeyKind::Char { base, .. }) = page.key(i) {
+                    let buffer = renderer.shape(&base.to_string(), 42.0, 400);
+                    let mut glyphs = buffer.layout_runs().flat_map(|run| run.glyphs.iter());
+                    assert!(glyphs.next().is_some_and(|g| g.glyph_id != 0), "{base}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires system fonts with Japanese coverage"]
     fn palette_labels_have_visible_glyphs() {
         let mut renderer = Renderer::new(crate::system_fonts(None).as_ref());
         for label in crate::layout::PALETTE.into_iter().chain([

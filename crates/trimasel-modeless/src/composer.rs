@@ -154,6 +154,14 @@ struct Token {
 }
 
 impl Token {
+    fn candidate_language(&self, text: &str) -> Language {
+        if text == self.raw && !classify::is_kana(&self.raw) {
+            Language::English
+        } else {
+            Language::Japanese
+        }
+    }
+
     fn new(raw: String, previous: Option<Language>) -> Self {
         Self {
             raw,
@@ -629,7 +637,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
 
     /// Remembers a manual language choice (never in private mode).
     fn learn(&mut self, token: &Token, language: Language) {
-        if self.is_private() || token.managed || !token.manual {
+        if self.is_private() || token.managed || !token.manual || classify::is_kana(&token.raw) {
             return;
         }
         let key = classify::learning_key(&token.raw);
@@ -1385,11 +1393,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                     self.flush_degraded(&mut step);
                 } else {
                     let text = state.committed.unwrap_or_default();
-                    let language = if text == token.raw {
-                        Language::English
-                    } else {
-                        Language::Japanese
-                    };
+                    let language = token.candidate_language(&text);
                     self.mark_manual();
                     self.finish(&mut step, &text, language);
                 }
@@ -1543,11 +1547,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                                 id: ViewCandidateId::Engine(c.id),
                                 text: c.text.clone(),
                                 annotation: c.annotation.clone(),
-                                language: if c.text == token.raw {
-                                    Language::English
-                                } else {
-                                    Language::Japanese
-                                },
+                                language: token.candidate_language(&c.text),
                             })
                             .collect()
                     })
@@ -1585,13 +1585,15 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                         let mut list = engine_candidates();
                         if list.is_empty() {
                             list.extend(composition());
-                            if !list.iter().any(|c| c.text == token.raw) {
+                            if d.reason != Reason::Kana && !list.iter().any(|c| c.text == token.raw)
+                            {
                                 list.push(raw_candidate);
                             }
                             state.focused = Some(0);
                         } else {
                             let mut focused = engine.candidates.as_ref().and_then(|l| l.focused);
-                            if !list.iter().any(|c| c.text == token.raw) {
+                            if d.reason != Reason::Kana && !list.iter().any(|c| c.text == token.raw)
+                            {
                                 let at = list.len().min(1);
                                 list.insert(at, raw_candidate);
                                 focused = focused.map(|f| if f >= at { f + 1 } else { f });

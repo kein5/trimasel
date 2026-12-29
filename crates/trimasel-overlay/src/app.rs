@@ -538,7 +538,7 @@ impl<B: VrBackend> OverlayApp<B> {
                     || (notice_changed && matches!(target, Target::PanelButton(_)))
                     || self
                         .controller
-                        .candidate_changed(target, self.last_view.as_ref()))
+                        .press_changed(target, self.last_view.as_ref()))
             {
                 laser.suspend();
             }
@@ -628,6 +628,9 @@ impl<B: VrBackend> OverlayApp<B> {
                             .keys
                             .get(k)
                             .is_some_and(|s| s.kind(trimasel_ui::Layer::Letters).repeats()),
+                        Target::KanaCell(i) => {
+                            ctx.kana.and_then(|p| p.key(i)).is_some_and(|k| k.repeats())
+                        }
                         // Paging and delay adjustments.
                         Target::PanelButton(_) | Target::MenuItem(_) => controller.repeats(t),
                         _ => false,
@@ -663,10 +666,7 @@ impl<B: VrBackend> OverlayApp<B> {
                             {
                                 continue;
                             }
-                            if self
-                                .controller
-                                .candidate_changed(t, self.last_view.as_ref())
-                            {
+                            if self.controller.press_changed(t, self.last_view.as_ref()) {
                                 continue;
                             }
                             if let Some(cmd) = self.controller.activate(&self.layout, t, now) {
@@ -675,7 +675,14 @@ impl<B: VrBackend> OverlayApp<B> {
                         }
                         LaserEvent::Cancelled(_) => {}
                         LaserEvent::PressedOutside => {
-                            if ray.is_some() && self.settings.laser.dismiss_on_outside_click {
+                            let blank_kana = ctx.kana.is_some()
+                                && !ctx.panel_open
+                                && !ctx.grid_open
+                                && point.is_some_and(|p| self.layout.keys_area.contains(p));
+                            if !blank_kana
+                                && ray.is_some()
+                                && self.settings.laser.dismiss_on_outside_click
+                            {
                                 commands.push(AppCommand::Close);
                             }
                         }

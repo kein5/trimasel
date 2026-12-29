@@ -95,6 +95,10 @@ The primary typing surface is an on-screen QWERTY layout designed for romaji inp
 - **Saved phrases** (after 0.1.0). With no composition or candidates, the letter layer uses the first candidate slot for `Phrases` (`定型文`). The panel shows six choices per page and previews the entire selected phrase before insertion or deletion. Private typing, password fields and ASCII-only fields hide this feature.
   - An insertion requires the same focused Windows control and thread or the same local field opening. Generic mode cannot distinguish fields sharing a window handle. The server checks the field and composition again before committing. A phrase is a single literal without Enter or a field submission.
   - A page change cancels held presses. Opposing choices released together have no effect. A changed file invalidates an insertion or deletion. Deletion requires separate confirmation and replaces the file atomically, preserving the other lines.
+- **Optional gojuon keyboard** (after 0.1.0). The right end of the idle letter strip switches between `Kana` and `ABC`. Private typing and connected password or ASCII-only fields hide the switch. Opening a connected field puts the local layout and draft aside. Closing the field restores them without a pending modifier.
+  - Five rows share the QWERTY key area. Ten columns run from あ on the right to わ on the left. The side columns hold editing keys, ー and three one-shot modifiers for voiced, semi-voiced and small kana. A modifier changes eligible keys in place. Blank cells have no action. Switching layouts or variants cancels held letter presses.
+  - The same conversion engine takes kana as individual characters. `Clear` removes a pending modifier first, then backs out of conversion or discards the reading. While composing, Commit requests only a conversion commit, so a duplicate release cannot submit a connected field. When idle, that key is Enter.
+
 - **Main key grid**:
   - Standard QWERTY rows (`q`–`p` with `[` `]`, `a`–`l`, `z`–`m`) plus `,`, `.`, `?`, and `!`. The keys send ASCII and the engine decides the Japanese form (for example `[` becomes `「` in Mozc). There is no separate `ー` key; `-` is in the number row.
   - Permanent top number row (`1`–`0`, `-`, `BackSpace`) above the alpha rows ([D5](#d5-qwerty-top-number-row-vs-123-layer), decided 2026-11-28); the layout engine remains row-configurable.
@@ -117,6 +121,12 @@ The primary typing surface is an on-screen QWERTY layout designed for romaji inp
 ### 3.6 The no-mode-switch romaji flow
 
 The defining UX idea, inspired by [Meltype](https://github.com/yksr-melt/Meltype) (GPL-3.0; idea only, no code or OS IME form adopted), is that the user types continuously on a single QWERTY romaji keyboard without manually toggling between Japanese and English modes.
+
+For a reading consisting only of hiragana, ー, 、 or 。, the keyboard skips the romaji decision and uses Japanese conversion. A candidate matching that reading is still Japanese.
+
+The keyboard adds no Latin alternative and learns no language override from this selection.
+
+Direct field hints take precedence.
 
 #### What Mozc already provides
 
@@ -153,10 +163,10 @@ To bridge this gap without coupling to a specific conversion engine, TRIMASEL pl
 
 ### 3.7 Error and empty states
 
-- **Engine warm-up (startup)**: the keyboard overlay opens immediately even while `mozc_server.exe` or the Zenz scorer is still initializing. The engine status in the top bar reads `日本語変換を起動中…` ("Starting Japanese conversion..."). Keys pressed before conversion is ready are typed as direct ASCII; they are not queued for conversion.
-- **Conversion server failure**: if `mozc_server.exe` crashes or fails to respond within timeout, TRIMASEL automatically attempts a bounded restart (3 attempts, after 250 ms, 1 s, and 4 s). While unavailable, the keyboard degrades to direct ASCII input and the engine status reads `変換停止中・英字で入力` ("Conversion stopped: typing in English"). The `[Restart]` action is not implemented (M2, 2026-12-01). Keystrokes are never silently dropped and the overlay never freezes.
+- **During startup**, the keyboard overlay opens even while `mozc_server.exe` or the Zenz scorer is still initializing. The engine status in the top bar reads `日本語変換を起動中…` ("Starting Japanese conversion..."). Until conversion is ready, each character goes straight to the field as shown, including kana.
+- **If the conversion server fails** (`mozc_server.exe` crashes or times out), TRIMASEL automatically attempts a bounded restart (3 attempts, after 250 ms, 1 s, and 4 s). Until it recovers, the keyboard types characters directly. The status shows `Conversion off, typing kana` on the kana keyboard and `Conversion stopped: typing in English` on QWERTY. The `[Restart]` action is not implemented (M2, 2026-12-01). Keystrokes are never silently dropped and the overlay never freezes.
 - **Zenz scorer failure or timeout**: if the Zenz scorer process fails to start, runs out of memory, or misses its latency budget, Mozkey/TRIMASEL falls back to standard Mozc dictionary conversion without interrupting typing. The "Context correction off" indicator is not implemented (M2, 2026-12-01).
-- **Empty state**: when opened with an empty buffer, the preview bar displays a short hint (`ローマ字で入力（日本語も英語もそのまま）`, "Type romaji for Japanese or English"), and the candidate strip stays empty until text is entered.
+- **With an empty preview**, the keyboard shows a hint for the current layout. With no composition or candidates, the strip can show the shortcuts described in Section 3.4.
 - **Generic mode focus notice**: the mode badge in the top bar reads `汎用` ("Generic"). A separate "Typing to focused window" badge is not implemented (M2, 2026-12-01).
 
 ### 3.8 Fatigue and reach considerations
@@ -844,6 +854,10 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
 - **定型文**（0.1.0より後の機能）。未確定の文字と候補がないときに、英字面の候補欄の左端に「定型文」を表示します。1ページに最大6件を並べ、挿入や削除の前に選んだ文の全文を表示します。プライベート入力中と連携先のパスワード欄やASCII限定欄では表示しません。
   - 汎用モードではWindowsで選択中のコントロールと所有スレッドが同じ場合に挿入します。同じウィンドウハンドルを共有する欄は区別できません。ローカル連携ではサーバーでも入力欄が変わっていないことと変換状態を確かめます。文はそのまま1回だけ確定し、Enterや入力欄の送信操作は伴いません。
   - ページが変わると押していた操作を取り消します。異なる選択肢を同時に離しても実行しません。ファイルが変わっていた場合は挿入や削除を取り消します。削除はもう一度確認し、他の行を保ったままファイルを一括で置き換えます。
+- **五十音面**（0.1.0より後の機能）。未確定の文字と候補がないときに、候補欄の右端の「五十音」と「ABC」で英字面と切り替えます。プライベート入力中と連携先のパスワード欄やASCII限定欄では切り替えを隠します。連携先の欄を開くと汎用モードの配列と下書きを退避し、閉じると復元します。濁音などの選択は引き継ぎません。
+  - QWERTYと同じ範囲に5段を置きます。かなは右の「あ」から左の「わ」まで10列です。両端に編集キーと「ー」を置き、濁音・半濁音・小文字を1文字ずつ選べるようにします。選べる文字は元のかなと同じ位置に表示します。空きマスは反応しません。配列や文字の種類が変わると、押していた文字キーの操作を取り消します。
+  - かなは1文字ずつ同じ変換エンジンに渡します。「取消」は濁音などの選択を先に解除します。変換中なら読みに戻し、読みだけなら下書きを消します。「確定」は変換中の文字だけを確定します。両手で同時に離しても連携先の欄は送信しません。未確定の文字がないときは同じ位置が「Enter」になります。
+
 - **メインキー領域**:
   - 標準QWERTYの3段（`q`〜`p`と`[` `]`、`a`〜`l`、`z`〜`m`）に加え、`,`、`.`、`?`、`!`を配置します。キーはASCIIの文字を送り、日本語での形はエンジンが決めます（たとえばMozcでは`[`が`「`になります）。`ー`専用のキーはなく、`-`は数字列にあります。
   - 最上段に常設の数字列（`1`〜`0`、`-`、`BackSpace`）を配置します（[D5](#d5-qwerty最上段の数字列常設か123レイヤーか)、2026-11-28決定済み）。レイアウトエンジン自体は可変段数に対応させます。
@@ -866,6 +880,12 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
 ### 3.6 モード切替なしローマ字入力の設計（Mozcの到達範囲と追加実装の境界）
 
 [Meltype](https://github.com/yksr-melt/Meltype)（GPL-3.0。コードやOS IME形式は採用せず着想のみ借用）に倣い、利用者が日本語モードと英語モードを手動で切り替えず、単一のQWERTYローマ字入力で打ち続けられる体験を目指します。
+
+ひらがなと長音符や句読点だけの読みは、ローマ字の判定を通さずに日本語として変換します。読みと同じ候補も日本語として扱います。
+
+英字候補を追加せず、この選択から言語の指定を学習することもありません。
+
+入力先が直接入力を指定したときはそちらを優先します。
 
 #### Mozc自身がすでに備えている機能
 
@@ -902,10 +922,10 @@ Mozc標準機能だけでは、Meltypeのような自然な日英自動判別は
 
 ### 3.7 エラー状態と空状態
 
-- **起動・ウォームアップ中**: `mozc_server.exe`やZenzスコアラーの初期化中でもキーボード自体は即座に表示します。上部バーの状態表示に`日本語変換を起動中…`と示します。変換の準備が整う前に押したキーは、直接の英数字入力として入り、変換待ちにはなりません。
-- **変換サーバー異常終了時**: `mozc_server.exe`が落ちたか応答が途切れた場合、回数上限と待機間隔を設けて自動再起動します（3回。250 ms後、1秒後、4秒後）。復旧までの間は直接の英数字入力へ安全に縮退し、状態表示に`変換停止中・英字で入力`と示します。`［再起動］`の操作は実装していません（M2、2026-12-01）。入力を取りこぼしたりオーバーレイを固まらせたりしません。
+- **起動中**は`mozc_server.exe`やZenzスコアラーの初期化を待たずにキーボードを表示します。上部バーの状態表示に`日本語変換を起動中…`と示します。変換の準備が整う前は、かなも英数字もそのまま入力欄に入ります。
+- **変換サーバー**（`mozc_server.exe`）が異常終了するか応答が途切れると、最大3回まで自動で再起動を試みます。250 ms待って最初の再起動を試し、次は1秒、その次は4秒待ちます。復旧までは文字を直接入力します。五十音面では「変換停止中・かなで入力」、QWERTYでは「変換停止中・英字で入力」と表示します。`［再起動］`の操作は実装していません（M2、2026-12-01）。入力を取りこぼしたりオーバーレイを固まらせたりしません。
 - **Zenzスコアラーの障害・タイムアウト時**: スコアラーが起動できない、メモリ不足、または応答遅延を超えた場合は、打鍵を止めずにMozc標準の辞書変換へ切り替えます。「文脈補正オフ」の表示は実装していません（M2、2026-12-01）。
-- **空状態**: 入力が空のときはプレビューバーに案内（`ローマ字で入力（日本語も英語もそのまま）`）を出します。候補バーは、文字を入力するまで空のままです。
+- **プレビューが空のとき**は配列に合わせた案内を出します。未確定の文字と候補がないときは、3.4節に記載した操作を候補欄に表示できます。
 - **汎用モードのフォーカス案内**: 上部バーの出力モード表示が`汎用`になります。「フォーカス中のウィンドウへ入力します」という別の表示は実装していません（M2、2026-12-01）。
 
 ### 3.8 疲労と到達距離への配慮
