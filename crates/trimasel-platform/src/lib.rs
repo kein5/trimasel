@@ -33,4 +33,4 @@ pub use download::{
 pub use ipc::{IpcListener, IpcStream, IpcTransport, TransportError};
 pub use paths::StoragePaths;
 pub use process::{LaunchMode, LaunchSpec, Launched, ProcessSupervisor, SupervisorError};
-pub use text::{ControlKey, EmitError, TextEmitter};
+pub use text::{ControlKey, EmitError, FocusToken, TextEmitter};

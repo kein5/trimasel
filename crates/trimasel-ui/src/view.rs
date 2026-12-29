@@ -335,6 +335,7 @@ pub fn wrap_text(text: &str, columns: usize) -> Vec<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeyboardView {
     pub layer: Layer,
+    pub phrases_available: bool,
     pub palette: crate::layout::Palette,
     pub shift: ShiftState,
     pub grid_open: bool,
@@ -373,6 +374,7 @@ impl KeyboardView {
     pub fn hit_context(&self) -> HitContext {
         HitContext {
             palette: self.palette,
+            phrases_available: self.phrases_available,
             strip_candidates: if self.grid_open {
                 0
             } else {

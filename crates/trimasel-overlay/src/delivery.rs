@@ -35,35 +35,43 @@ fn control_key(c: char) -> Option<ControlKey> {
     }
 }
 
+fn blocked(error: EmitError, run: &str, tail: &str) -> DeliveryError {
+    let delivered = match error {
+        EmitError::Blocked {
+            delivered_bytes, ..
+        } => delivered_bytes,
+        EmitError::ControlCharacter { .. } => 0,
+    };
+    // Never cut inside a character, whatever the adapter reports.
+    let sent = run.floor_char_boundary(delivered);
+    DeliveryError::Blocked {
+        undelivered: format!("{}{tail}", &run[sent..]),
+    }
+}
+
 impl<E: TextEmitter> OutputSink for EmitterSink<E> {
+    fn focus_token(&self) -> Option<trimasel_platform::FocusToken> {
+        self.emitter.focus_token()
+    }
+
+    fn commit_phrase(
+        &mut self,
+        target: trimasel_platform::FocusToken,
+        text: &str,
+    ) -> Option<Result<(), DeliveryError>> {
+        self.emitter
+            .emit_text_at(target, text)
+            .map(|result| result.map_err(|e| blocked(e, text, "")))
+    }
+
     fn commit_text(&mut self, text: &str) -> Result<(), DeliveryError> {
         let mut rest = text;
         while !rest.is_empty() {
             let end = rest.find(char::is_control).unwrap_or(rest.len());
             let (run, tail) = rest.split_at(end);
-            match self.emitter.emit_text(run) {
-                Ok(()) => {}
-                Err(EmitError::Blocked {
-                    delivered_bytes, ..
-                }) => {
-                    // Never cut inside a character, whatever the adapter
-                    // reports.
-                    let mut sent = delivered_bytes.min(run.len());
-                    while !run.is_char_boundary(sent) {
-                        sent -= 1;
-                    }
-                    return Err(DeliveryError::Blocked {
-                        undelivered: format!("{}{tail}", &run[sent..]),
-                    });
-                }
-                // Cannot happen: `run` has no control character. Nothing
-                // was sent, so everything from here on waits.
-                Err(EmitError::ControlCharacter { .. }) => {
-                    return Err(DeliveryError::Blocked {
-                        undelivered: rest.to_owned(),
-                    });
-                }
-            }
+            self.emitter
+                .emit_text(run)
+                .map_err(|e| blocked(e, run, tail))?;
             let mut chars = tail.chars();
             if tail.starts_with("\r\n") {
                 chars.next();

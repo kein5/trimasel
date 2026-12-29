@@ -628,10 +628,16 @@ mod tests {
     #[ignore = "requires system fonts with Japanese coverage"]
     fn palette_labels_have_visible_glyphs() {
         let mut renderer = Renderer::new(crate::system_fonts(None).as_ref());
-        for label in crate::layout::PALETTE
-            .into_iter()
-            .chain(["和文", "JP", "ABC"])
-        {
+        for label in crate::layout::PALETTE.into_iter().chain([
+            "和文",
+            "JP",
+            "ABC",
+            "定型文",
+            "Phrases",
+            "入力する",
+            "削除…",
+            "一覧に戻る",
+        ]) {
             let buffer = renderer.shape(label, 40.0, 400);
             let mut glyphs = buffer
                 .layout_runs()

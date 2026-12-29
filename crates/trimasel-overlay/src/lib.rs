@@ -24,6 +24,7 @@ mod delivery;
 mod laser;
 mod menu;
 mod one_euro;
+mod phrases;
 mod placement;
 mod review;
 mod settings;

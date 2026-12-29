@@ -2653,3 +2653,6 @@ fn palette_server_rechecks_a_draft_before_the_overlay_receives_it() {
     assert!(host.key(Key::Enter.into()));
     assert_eq!(next_commit(&client).text, "あ");
 }
+
+#[path = "integration/phrases.rs"]
+mod phrases;

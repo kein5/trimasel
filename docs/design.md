@@ -92,6 +92,9 @@ The primary typing surface is an on-screen QWERTY layout designed for romaji inp
 - **Top bar (overlay frame)**: from left to right, the mode badge (`汎用` for Generic, or `ASTAROT`), the engine status, the drag bar, the menu button, the placement-mode button (`配置`), the recenter button (`正面に戻す`), and the close button (`閉じる ×`).
 - **Preview bar**: displays preceding field context (muted, when provided by ASTAROT) and active preedit/composition text with clear segment underlines (active conversion segment highlighted). Long text scrolls to the caret or the focused conversion segment.
 - **Candidate strip**: sits directly between the preview bar and the key grid to minimize eye travel. Displays up to 7 conversion candidates of the engine's current page as laser-sized buttons. `▼ 他の候補` opens a 3 x 5 grid over the keys with up to 15 candidates of that page. Long labels keep both ends around an ellipsis. Even a single candidate can be expanded. The strip then shows the full candidate under the laser without covering the composition. Page arrows for candidates beyond the engine's current page and thumbstick scrolling are not implemented (M2, 2026-12-01).
+- **Saved phrases** (after 0.1.0). With no composition or candidates, the letter layer uses the first candidate slot for `Phrases` (`定型文`). The panel shows six choices per page and previews the entire selected phrase before insertion or deletion. Private typing, password fields and ASCII-only fields hide this feature.
+  - An insertion requires the same focused Windows control and thread or the same local field opening. Generic mode cannot distinguish fields sharing a window handle. The server checks the field and composition again before committing. A phrase is a single literal without Enter or a field submission.
+  - A page change cancels held presses. Opposing choices released together have no effect. A changed file invalidates an insertion or deletion. Deletion requires separate confirmation and replaces the file atomically, preserving the other lines.
 - **Main key grid**:
   - Standard QWERTY rows (`q`–`p` with `[` `]`, `a`–`l`, `z`–`m`) plus `,`, `.`, `?`, and `!`. The keys send ASCII and the engine decides the Japanese form (for example `[` becomes `「` in Mozc). There is no separate `ー` key; `-` is in the number row.
   - Permanent top number row (`1`–`0`, `-`, `BackSpace`) above the alpha rows ([D5](#d5-qwerty-top-number-row-vs-123-layer), decided 2026-11-28); the layout engine remains row-configurable.
@@ -174,7 +177,7 @@ These screens were added on 2026-12-09, when the M3 to M6 crates were connected 
 - **`変換の学習を消す` (clear learning)**: asks once, then deletes TRIMASEL's override store and Mozc's learning data ([Section 5.4](#54-learning-data-location-and-privacy)) and reports the result. If a part could not be deleted, for example because conversion is stopped, the result screen says so.
 - **`文脈から漢字を選ぶ（Zenz）` (Zenz model)**: the second line reports file status. A verified file does not confirm that correction is running. While no model is installed, the button opens the consent screen of [D2](#d2-zenz-model-distribution-strategy): what Zenz does, the model name, author, size in bytes, SHA-256, source URL, license, and attribution text, over several pages. `ダウンロード` stays disabled until the last page has been shown, and it is the only control that starts a network request. `ファイルから追加…` verifies a file the user copied into the model folder, without the network; the overlay has no file picker. TRIMASEL passes the verified path at the next start. The package build [prepares the scorer](m6-beta-packaging.md) to read this path from `TRIMASEL_MOZC_ZENZ_MODEL`.
 - **`ライセンス` (licenses)**: shows TRIMASEL's license, the attribution of an installed model, and `NOTICE.md`. `NOTICE.md` is split at its headings so `次の項目` jumps to the next part, and its Japanese half comes first when the display language is Japanese.
-- **`保存データを消して終了` (erase saved data and quit)**: asks once and names the folder. It stops conversion, deletes the settings, learning data, user dictionary, and downloaded models, and quits. It is for use before deleting TRIMASEL's own folder. If deleting fails, TRIMASEL stays open and shows the folder to delete by hand.
+- **`保存データを消して終了` (erase saved data and quit)**: asks once and names the folder. It stops conversion, deletes the settings, saved phrases, learning data, user dictionary, and downloaded models, and quits. It is for use before deleting TRIMASEL's own folder. If deleting fails, TRIMASEL stays open and shows the folder to delete by hand.
 - **Delivery notice**: in Generic mode, when the focused window does not accept committed text (`EmitError::Blocked`, [Section 4.6](#46-generic-mode-unicode-key-input)), a notice titled `The text was not sent` covers the keyboard. It shows the reason and the unsent text. For more than 32 characters it shows `…` followed by the last 32 characters. `Send again` retries all unsent text and `Discard this text` drops it. The notice waits for one of these answers, so nothing typed later overtakes the kept text. Closing the keyboard keeps the text too. In private typing the notice shows only the number of characters. If a key fails in Generic mode, the notice says `The key was not sent` and offers only `Close`. In ASTAROT mode a notice with the same retry and discard options appears when the application answers a `commit` with `accepted: false`. In either mode, releasing retry and discard in the same frame cancels both actions. The notice keeps the unsent text until you choose again.
 
 ## 4. Architecture
@@ -414,6 +417,7 @@ The [upstream validation build](../tools/upstream-mozc/README.md) uses a separat
   - `profile\mozc\`: isolated Mozc/Mozkey user profile (user history DB, user dictionary, Mozc config).
   - `profile\overrides.json`: TRIMASEL's local Japanese/English override preferences (JSON with `"format": "trimasel-overrides"`, version 1; at most 2,000 entries; written atomically). An entry is written only when the user commits a word in a language they chose themselves, and holds the word, the chosen language, a count, and a change order, with no time stamps ([m3-modeless-romaji.md](m3-modeless-romaji.md) Section 4).
   - `models\`: verified Zenz model files (if downloaded on demand).
+  - `phrases.txt` (optional). The user saves one plain-text phrase per line in UTF-8, up to 140 Unicode scalar values per phrase and 64 KiB per file. The keyboard ignores blank lines and trims surrounding whitespace. It rejects control characters within lines and Unicode line and paragraph separators. It never collects phrases from history. Clearing learning keeps this file.
   - `config.json`: placement, laser, key repeat, haptics, language, font, and conversion settings.
 - **Privacy guarantees**:
   - Typed text, preedit buffers, surrounding field context, and learning databases never leave the device.
@@ -837,6 +841,9 @@ TRIMASELは3種類の配置モードを備え、入力時の既定はプレイ�
 - **上部バー（フレーム）**: 左から、出力モード表示（`汎用`または`ASTAROT`）、変換エンジンの状態表示、移動用のバー、メニューボタン、配置モードのボタン（`配置`）、正面に戻すボタン（`正面に戻す`）、閉じるボタン（`閉じる ×`）。
 - **プレビューバー**: ASTAROTから受け取ったカーソル前の文脈（控えめな色）、変換中の未確定文字列を文節下線付きで表示します（注目文節を強調表示）。長文ではカーソルまたは注目文節に合わせて表示範囲を移動します。
 - **候補バー**: 視線移動を最小化するため、プレビューバーとキー配列の間に水平配置します。エンジンの現在のページの候補を最大7個、レーザーで押しやすい大きさのボタンで表示します。`▼ 他の候補`を押すと、キーの上に3行5列のグリッドを開き、そのページの候補を最大15個表示します。長い候補は先頭と末尾を残して中央を「…」で省略します。候補が1件でも展開できます。展開時は編集中の文を隠さずに、レーザーを合わせた候補の全文を候補バーに表示します。エンジンの現在のページより先の候補へ進むページ送り矢印と、スティックによるスクロールは実装していません（M2、2026-12-01）。
+- **定型文**（0.1.0より後の機能）。未確定の文字と候補がないときに、英字面の候補欄の左端に「定型文」を表示します。1ページに最大6件を並べ、挿入や削除の前に選んだ文の全文を表示します。プライベート入力中と連携先のパスワード欄やASCII限定欄では表示しません。
+  - 汎用モードではWindowsで選択中のコントロールと所有スレッドが同じ場合に挿入します。同じウィンドウハンドルを共有する欄は区別できません。ローカル連携ではサーバーでも入力欄が変わっていないことと変換状態を確かめます。文はそのまま1回だけ確定し、Enterや入力欄の送信操作は伴いません。
+  - ページが変わると押していた操作を取り消します。異なる選択肢を同時に離しても実行しません。ファイルが変わっていた場合は挿入や削除を取り消します。削除はもう一度確認し、他の行を保ったままファイルを一括で置き換えます。
 - **メインキー領域**:
   - 標準QWERTYの3段（`q`〜`p`と`[` `]`、`a`〜`l`、`z`〜`m`）に加え、`,`、`.`、`?`、`!`を配置します。キーはASCIIの文字を送り、日本語での形はエンジンが決めます（たとえばMozcでは`[`が`「`になります）。`ー`専用のキーはなく、`-`は数字列にあります。
   - 最上段に常設の数字列（`1`〜`0`、`-`、`BackSpace`）を配置します（[D5](#d5-qwerty最上段の数字列常設か123レイヤーか)、2026-11-28決定済み）。レイアウトエンジン自体は可変段数に対応させます。
@@ -919,7 +926,7 @@ Mozc標準機能だけでは、Meltypeのような自然な日英自動判別は
 - **`変換の学習を消す`**: 1回確認してから、TRIMASELの切替学習ストアとMozcの学習データ（[5.4節](#54-学習データの保存場所とプライバシー)）を消去し、結果を表示します。変換が止まっている場合など、消せなかったものがあるときは、結果の画面でそのことを伝えます。
 - **`文脈から漢字を選ぶ（Zenz）`**: 2行目にはファイルの状態を表示します。照合に成功しても文脈補正の動作までは確認できません。モデルが入っていないときに押すと、[D2](#d2-zenzモデルの配布方式)の同意画面を開きます。同意画面は、Zenzの働き、モデル名、作者、バイト単位のサイズ、SHA-256、入手元のURL、ライセンス、帰属表示を複数のページで示します。`ダウンロード`は最後のページを表示するまで押せず、通信を始めるのはこのボタンだけです。`ファイルから追加…`は、利用者がモデルのフォルダーにコピーしたファイルを、通信せずに検証します。オーバーレイにはファイルを選ぶ画面がないためです。次の起動時に照合したファイルの場所を渡します。配布用ビルドでは[スコアラーを準備](m6-beta-packaging.md)し、`TRIMASEL_MOZC_ZENZ_MODEL` からこの場所を読み取れるようにします。
 - **`ライセンス`**: TRIMASELのライセンス、導入済みモデルの帰属表示、`NOTICE.md`を表示します。`NOTICE.md`は見出しごとに分け、`次の項目`で次の部分へ移れます。表示言語が日本語のときは、日本語の部分を先に並べます。
-- **`保存データを消して終了`**: 1回確認し、消すフォルダーを示します。変換を止め、設定、変換の学習、ユーザー辞書、ダウンロードしたモデルを削除して終了します。TRIMASEL本体のフォルダーを削除する前に使う操作です。削除に失敗したときは終了せず、手で削除するフォルダーを表示します。
+- **`保存データを消して終了`**: 1回確認し、消すフォルダーを示します。変換を止め、設定や定型文、変換の学習を消します。ユーザー辞書とダウンロードしたモデルも削除して終了します。TRIMASEL本体のフォルダーを削除する前に使う操作です。削除に失敗したときは終了せず、手で削除するフォルダーを表示します。
 - **送出の通知**: 汎用モードで、フォーカス中のウィンドウが確定した文字を受け取らなかったとき（`EmitError::Blocked`、[4.6節](#46-汎用モードunicodeキー入力)）は、キーボードを覆う通知を出します。通知には`文字を送れませんでした`の見出し、理由、まだ送れていない文字を表示します。32文字を超える場合は、`…`に続けて末尾の32文字を表示します。`もう一度送る`は残りをすべて送り直し、`この文字を捨てる`は残りを捨てます。どちらかを選ぶまで通知は閉じないため、後から打った文字が残りの文字を追い越すことはありません。キーボードを閉じても残りの文字は保持します。プライベート入力中は、文字そのものではなく文字数だけを表示します。汎用モードでキーの送信に失敗した場合は、`キーを送れませんでした`と表示し、選べる操作は`閉じる`だけです。ASTAROTモードでは、アプリが`commit`に`accepted: false`を返したときに、文字の再送と破棄を選べる通知を出します。どちらのモードでも、再送と破棄のボタンを同じフレームで離すと両方の操作を取り消します。未送信の文字は残るので、通知でどちらかを押し直してください。
 
 ## 4. アーキテクチャ
@@ -1159,6 +1166,7 @@ v1の実装対象はWindowsとSteamVRですが、2026-11-28の決定に伴う設
   - `profile\mozc\`: 隔離したMozc／Mozkeyユーザープロファイル（変換学習DB、ユーザー辞書、Mozc設定）。
   - `profile\overrides.json`: TRIMASELの日英切替学習データ（JSON形式、`"format": "trimasel-overrides"`、版1。最大2,000件で、一時ファイルを書いてから置き換える方式で保存します）。利用者が自分で選んだ言語で語を確定したときだけ書き込み、語、選んだ言語、回数、変更順を保存します。日時は保存しません（[m3-modeless-romaji.md](m3-modeless-romaji.md) 4節）。
   - `models\`: 検証済みZenzモデルファイル（オンデマンド取得時）。
+  - `phrases.txt`（任意）。利用者がUTF-8の平文で1行に1文ずつ保存します。1文はUnicodeスカラー値で140文字まで、ファイルは64 KiBまでです。空行と行の両端の空白は無視します。行内の制御文字とUnicodeの行区切り文字・段落区切り文字は受け付けません。履歴から文を収集しません。学習を消去してもこのファイルは残ります。
   - `config.json`: 配置、レーザー、キーリピート、触覚フィードバック、言語、フォント、変換の設定。
 - **プライバシー保証**:
   - 入力文字、変換中文字列、入力欄の文脈、学習DBはお使いのPCの外へ一切送信しません。

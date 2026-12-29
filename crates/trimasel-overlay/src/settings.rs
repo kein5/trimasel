@@ -461,29 +461,42 @@ impl Settings {
     /// written and flushed to disk, then renamed over `config.json`. Readers
     /// see either the old or the new file, never a partial one.
     pub fn save_atomic(&self, path: &Path) -> io::Result<()> {
-        let dir = path
-            .parent()
-            .filter(|d| !d.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        std::fs::create_dir_all(dir)?;
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("config.json");
-        let prefix = format!(".{name}.{}", std::process::id());
-        let (tmp, mut f) = create_unique(|n| dir.join(format!("{prefix}{n}.tmp")))?;
-        let result = (|| {
-            f.write_all(self.to_json().as_bytes())?;
-            f.write_all(b"\n")?;
-            f.sync_all()?;
-            drop(f);
-            std::fs::rename(&tmp, path)
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        result
+        write_atomic(path, (self.to_json() + "\n").as_bytes(), || true).map(|_| ())
     }
+}
+
+/// Recheck a user-edited source after flushing the temporary file, immediately
+/// before replacement. A rejected change removes only the temporary file.
+pub(super) fn write_atomic(
+    path: &Path,
+    contents: &[u8],
+    still_current: impl FnOnce() -> bool,
+) -> io::Result<bool> {
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config.json");
+    let prefix = format!(".{name}.{}", std::process::id());
+    let (tmp, mut f) = create_unique(|n| dir.join(format!("{prefix}{n}.tmp")))?;
+    let result = (|| {
+        f.write_all(contents)?;
+        f.sync_all()?;
+        drop(f);
+        if !still_current() {
+            return Ok(false);
+        }
+        std::fs::rename(&tmp, path)?;
+        Ok(true)
+    })();
+    if !matches!(result, Ok(true)) {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// Creates the first of the files `name("")`, `name(".1")`, `name(".2")`,
@@ -574,6 +587,21 @@ mod tests {
             Settings::load(&d.join("config.json")).unwrap(),
             Settings::default()
         );
+    }
+
+    #[test]
+    fn a_late_edit_cancels_the_replacement_and_removes_the_temporary_file() {
+        let dir = temp_dir("late-edit");
+        let path = dir.join("phrases.txt");
+        let replaced = write_atomic(&path, b"proposal", || {
+            std::fs::write(&path, b"edited elsewhere").unwrap();
+            false
+        })
+        .unwrap();
+        assert!(!replaced);
+        assert_eq!(std::fs::read(&path).unwrap(), b"edited elsewhere");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

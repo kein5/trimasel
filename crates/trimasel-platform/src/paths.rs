@@ -23,6 +23,11 @@ pub struct StoragePaths {
 }
 
 impl StoragePaths {
+    /// Optional, user-authored text. Clearing conversion history leaves it intact.
+    pub fn phrase_file(&self) -> PathBuf {
+        self.root.join("phrases.txt")
+    }
+
     /// Keep the upstream server away from existing Mozkey rankings.
     pub fn upstream_profile(&self) -> PathBuf {
         self.root.join("profile").join("mozc-upstream")
@@ -277,12 +282,14 @@ mod tests {
         std::fs::write(paths.mozc_profile.join("user_history.db"), b"x").unwrap();
         std::fs::write(paths.models.join("model.gguf"), b"x").unwrap();
         std::fs::write(&paths.config_file, b"{}").unwrap();
+        std::fs::write(paths.phrase_file(), b"meeting place").unwrap();
         // A desktop IME's profile next to TRIMASEL's folder.
         std::fs::create_dir_all(base.join("Mozc")).unwrap();
         std::fs::write(base.join("Mozc").join("config1.db"), b"x").unwrap();
 
         let removed = paths.remove_user_data().unwrap();
         assert_eq!(removed, vec![paths.root.clone()]);
+        assert!(!paths.phrase_file().exists());
         assert!(!paths.root.exists());
         assert!(base.join("Mozc").join("config1.db").is_file());
         // Nothing left to delete is not an error.

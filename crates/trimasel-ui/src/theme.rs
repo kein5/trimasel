@@ -115,6 +115,7 @@ pub struct Strings {
     pub enter: String,
     pub symbols: String,
     pub palette: String,
+    pub phrases: String,
     pub letters: String,
     pub word_override: String,
     /// The two sides of the `英 / あ` key, drawn separately while a word is
@@ -154,6 +155,7 @@ impl Strings {
             enter: "確定 / Enter".into(),
             symbols: "記号".into(),
             palette: "和文".into(),
+            phrases: "定型文".into(),
             letters: "ABC".into(),
             word_override: "英 / あ".into(),
             word_latin: "英".into(),
@@ -191,6 +193,7 @@ impl Strings {
             enter: "Enter / Commit".into(),
             symbols: "Symbols".into(),
             palette: "JP".into(),
+            phrases: "Phrases".into(),
             letters: "ABC".into(),
             word_override: "英 / あ".into(),
             word_latin: "英".into(),

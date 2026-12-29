@@ -123,6 +123,7 @@ pub enum Target {
     More,
     /// Cell of the expanded candidate grid.
     GridCell(usize),
+    OpenPhrases,
     OpenPalette,
     PaletteCell(usize),
     /// Grip here to move the keyboard.
@@ -145,6 +146,7 @@ pub enum Target {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HitContext {
     pub palette: Palette,
+    pub phrases_available: bool,
     /// Candidates shown in the strip (empty slots do not react).
     pub strip_candidates: usize,
     /// `More` is shown.
@@ -392,6 +394,9 @@ impl Layout {
                 .position(|r| r.contains(p))
                 .map(Target::PaletteCell);
         }
+        if ctx.phrases_available && self.slots[0].contains(p) {
+            return Some(Target::OpenPhrases);
+        }
         if ctx.palette == Palette::Available && self.more.contains(p) {
             return Some(Target::OpenPalette);
         }
@@ -421,6 +426,7 @@ impl Layout {
         match t {
             Target::Key(i) => self.keys[i].rect,
             Target::Candidate(i) => self.slots[i],
+            Target::OpenPhrases => self.slots[0],
             Target::More | Target::OpenPalette => self.more,
             Target::GridCell(i) | Target::PaletteCell(i) => self.grid[i],
             Target::DragBar => self.drag_bar,
