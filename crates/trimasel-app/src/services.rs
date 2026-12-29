@@ -1472,7 +1472,22 @@ mod tests {
     fn removing_data_reports_a_locked_profile_and_succeeds_after_close() {
         use std::os::windows::fs::OpenOptionsExt;
 
+        use trimasel_conversion::AsciiFallbackEngine;
+        use trimasel_overlay::{AppCommand, EngineHost, KeyboardController, RecordingSink};
+        use trimasel_ui::{Layout, Target};
+
         let s = setup("locked-profile", BODY, false, None);
+        let layout = Layout::standard();
+        let mut keyboard = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        keyboard.set_services(Box::new(s.services.clone()));
+        keyboard.configure(UiLanguage::Japanese, &layout);
+        let mut press = |target| {
+            let command = keyboard.activate(&layout, target, Instant::now());
+            (command, keyboard.view().panel)
+        };
         std::fs::create_dir_all(&s.paths.mozc_profile).unwrap();
         let history = s.paths.mozc_profile.join("user_history.db");
         std::fs::write(&history, b"history").unwrap();
@@ -1488,14 +1503,42 @@ mod tests {
             .share_mode(0)
             .open(&history)
             .unwrap();
-        let error = s.services.remove_user_data().unwrap_err();
-        assert!(!error.is_empty());
+        let (command, menu) = press(Target::Menu);
+        assert_eq!(command, None);
+        let (command, confirm) = press(Target::MenuItem(4));
+        assert_eq!(command, None);
+        assert_eq!(s.stops.load(Ordering::SeqCst), 0);
+        let (command, failure) = press(Target::PanelButton(0));
+        assert_eq!(command, None);
+        let failure = failure.unwrap();
+        assert_eq!(failure.title, "保存データを消せませんでした");
+        let location = trimasel_ui::wrap_text(
+            &format!("場所：{}", s.paths.root.display()),
+            trimasel_ui::PanelText::Large.columns(),
+        );
+        assert!(
+            failure
+                .lines
+                .windows(location.len())
+                .any(|lines| lines == location)
+        );
+        let message = failure.lines.concat();
+        let (_, detail) = message.split_once("詳細：").unwrap();
+        assert!(!detail.trim().is_empty());
         assert_eq!(s.stops.load(Ordering::SeqCst), 1);
         assert_eq!(std::fs::read(&other).unwrap(), b"neighbor");
 
         drop(lock);
         assert_eq!(std::fs::read(&history).unwrap(), b"history");
-        s.services.remove_user_data().unwrap();
+        // Dismissing the error must not repeat a destructive action.
+        assert_eq!(press(Target::PanelButton(0)), (None, menu));
+        assert_eq!(press(Target::MenuItem(4)), (None, confirm));
+        assert_eq!(s.stops.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read(&history).unwrap(), b"history");
+        assert_eq!(
+            press(Target::PanelButton(0)),
+            (Some(AppCommand::Exit), None)
+        );
         assert_eq!(s.stops.load(Ordering::SeqCst), 2);
         assert!(!s.paths.root.try_exists().unwrap());
         assert_eq!(std::fs::read(&other).unwrap(), b"neighbor");
