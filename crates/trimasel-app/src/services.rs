@@ -1467,6 +1467,40 @@ mod tests {
         std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn removing_data_reports_a_locked_profile_and_succeeds_after_close() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let s = setup("locked-profile", BODY, false, None);
+        std::fs::create_dir_all(&s.paths.mozc_profile).unwrap();
+        let history = s.paths.mozc_profile.join("user_history.db");
+        std::fs::write(&history, b"history").unwrap();
+        let neighbor = s.paths.root.with_file_name("Mozc");
+        std::fs::create_dir(&neighbor).unwrap();
+        let other = neighbor.join("user_history.db");
+        std::fs::write(&other, b"neighbor").unwrap();
+
+        // Keep the handle open for the entire retry loop. Other files in the
+        // same tree may already be gone when removal reports the failure.
+        let lock = std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&history)
+            .unwrap();
+        let error = s.services.remove_user_data().unwrap_err();
+        assert!(!error.is_empty());
+        assert_eq!(s.stops.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read(&other).unwrap(), b"neighbor");
+
+        drop(lock);
+        assert_eq!(std::fs::read(&history).unwrap(), b"history");
+        s.services.remove_user_data().unwrap();
+        assert_eq!(s.stops.load(Ordering::SeqCst), 2);
+        assert!(!s.paths.root.try_exists().unwrap());
+        assert_eq!(std::fs::read(&other).unwrap(), b"neighbor");
+    }
+
     #[test]
     fn erasing_saved_data_stops_conversion_first_and_deletes_the_folders() {
         let s = setup("remove", BODY, false, None);
