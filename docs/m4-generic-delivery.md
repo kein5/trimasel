@@ -84,7 +84,7 @@ cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 
 `edit_order` runs just the order checks from `send_input_live`. It sends an initial string (`ab`, `a😀` or `a𠮷`), an editing key and `X` without pauses. For each string it checks the full text and collapsed caret position 20 times each for Enter, Left and Backspace. For the two supplementary characters, Left must move across both UTF-16 units and Backspace must delete both. After Enter and `X`, the caret must be at offset 6 for these two strings. This test does not verify D7, even when all order checks pass.
 
-The final check moves focus to a second EDIT in the same foreground window after Left moves the caret between `a` and `b`. The second field has the same caret offset in `cd`. The emitter must report that it delivered none of `X`, and both fields must retain their text and caret positions.
+The final check moves focus to a second EDIT in the same foreground window after Left moves the caret between `a` and `b`. The second field has the same caret offset in `cd`. The test repeats the switch separately for `X`, Backspace and Delete. Each operation must report no delivery. Both fields must retain their text and caret positions while the test processes queued messages for at least 100 ms. Pressing Backspace or Delete again must leave only `d` or `c`, respectively, in the second field and leave the first field unchanged.
 
 At offset 0 with no selection, Left and Backspace cannot move the caret. The test checks each key once in an empty field and once before `ab`. The emitter must report zero bytes delivered for the following `X`, leaving the text and caret unchanged. At the same starting position before `ab`, Enter followed by `X` must produce `\r\nXab` with the caret at offset 3 in all 20 trials.
 
@@ -344,7 +344,7 @@ cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 
 `edit_order`は`send_input_live`の入力順の検査だけを実行します。最初の文字列（`ab`、`a😀`、`a𠮷`）に続けて、編集キーと`X`を間隔を空けずに送ります。各文字列でEnter、左矢印、Backspaceをそれぞれ20回試し、全文とカーソル位置が一致して選択範囲が空であることを確認します。末尾が😀または𠮷の場合は、左矢印でUTF-16の2単位分を移動し、Backspaceで2単位とも削除します。この2例でEnterと`X`を送った後のカーソル位置は先頭から6単位進んだ位置です。この試験に合格してもD7は未検証です。
 
-最後に、左矢印でカーソルが`a`と`b`の間に移った後、同じウィンドウ内の別の編集欄にフォーカスを移します。移動先でもカーソルを`c`と`d`の間に置きます。`X`が未送出と判定され、両方の欄で本文とカーソル位置が変わらないことを確認します。
+最後に、左矢印でカーソルが`a`と`b`の間に移った後、同じウィンドウ内の別の編集欄にフォーカスを移します。移動先でもカーソルを`c`と`d`の間に置きます。`X`、Backspace、Deleteをそれぞれ試すたびに、この切り替えを繰り返します。どの操作も未送出と判定され、少なくとも100ミリ秒間メッセージを処理しても両方の欄で本文とカーソル位置が変わらないことを確認します。移動先でBackspaceを押し直すと`d`だけが、Deleteを押し直すと`c`だけが残り、元の欄は変わりません。
 
 何も選択せずにカーソルを先頭に置くと、左矢印やBackspaceを押しても位置は変わりません。空欄と`ab`の先頭で各キーを1回ずつ試し、後続の`X`の送出量が0バイトで本文とカーソル位置が変わらないことを確認します。`ab`の先頭でEnterと`X`を続けて送った場合は、20回とも本文が`\r\nXab`、カーソル位置が3になることを確認します。
 

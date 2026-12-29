@@ -115,10 +115,12 @@ pub(super) fn check_order(window: &TestWindow) {
         }
         println!("{key:?} with {initial:?} range {range:?}: {rounds} checks passed");
     }
-    check_focus_switch(window);
+    for next in [None, Some(ControlKey::Backspace), Some(ControlKey::Delete)] {
+        check_focus_switch(window, next);
+    }
 }
 
-fn check_focus_switch(window: &TestWindow) {
+fn check_focus_switch(window: &TestWindow, next: Option<ControlKey>) {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
     use windows_sys::Win32::UI::WindowsAndMessaging::WM_SETTEXT;
 
@@ -153,12 +155,38 @@ fn check_focus_switch(window: &TestWindow) {
     };
     assert_eq!(selection(child.hwnd), (1, 1));
     check_child();
-    assert!(sender.emit_text("X").unwrap_err().nothing_delivered());
+    let result = match next {
+        None => sender.emit_text("X"),
+        Some(key) => sender.emit_control(key),
+    };
+    assert!(result.unwrap_err().nothing_delivered());
+    // A stray injected key could still be waiting in the message queue.
+    let start = std::time::Instant::now();
+    assert!(pump(Duration::from_secs(2), check_child, || start
+        .elapsed()
+        >= Duration::from_millis(100)));
     check_child();
     assert_eq!(window_text(child.hwnd), "cd");
     assert_eq!(selection(child.hwnd), (1, 1));
     assert_eq!(window_text(window.hwnd), "ab");
     assert_eq!(selection(window.hwnd), (1, 1));
+    if let Some(key) = next {
+        // A fresh press must still work in the second field. The two
+        // directions remove different characters at the same offset.
+        let (expected, caret) = match key {
+            ControlKey::Backspace => ("d", 0),
+            ControlKey::Delete => ("c", 1),
+            _ => unreachable!(),
+        };
+        check_child();
+        sender.emit_control(key).unwrap();
+        assert!(pump(Duration::from_secs(2), check_child, || window_text(
+            child.hwnd
+        ) == expected));
+        assert_eq!(selection(child.hwnd), (caret, caret));
+        assert_eq!(window_text(window.hwnd), "ab");
+        assert_eq!(selection(window.hwnd), (1, 1));
+    }
     // SAFETY: restore the owned parent for the remaining live checks.
     unsafe {
         SetFocus(window.hwnd);
@@ -166,7 +194,10 @@ fn check_focus_switch(window: &TestWindow) {
     }
     window.check_target(4);
     assert!(window_text(window.hwnd).is_empty());
-    println!("Left followed by focus switch: X withheld from both fields");
+    match next {
+        None => println!("Left followed by focus switch: X withheld from both fields"),
+        Some(key) => println!("{key:?} withheld after focus switch and delivered on fresh press"),
+    }
 }
 
 impl TestWindow {
