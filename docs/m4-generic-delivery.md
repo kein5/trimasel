@@ -82,7 +82,9 @@ cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 
 `send_input_live` creates a multi-line edit window without a Windows IME context, types ASCII, kana, kanji, 😀, and 𠮷, presses every `ControlKey`, and checks the text and caret position after each step. The selection must be empty at the expected UTF-16 offset, even when an arrow key leaves the text unchanged. The test checks that the edit window is in the foreground and has keyboard focus before each action and while waiting for its result. If it detects a loss of either, it stops before the next action. Before each action it also stops if Windows returns an IME context for the edit window. Leave the keyboard and mouse alone because focus can change between a check and delivery.
 
-`edit_order` runs just the order checks from `send_input_live`. It sends an initial string (`ab`, `a😀` or `a𠮷`), an editing key and `X` without pauses. For each string it checks the full text and collapsed caret position 20 times each for Enter, Left and Backspace. For the two supplementary characters, Left must move across both UTF-16 units and Backspace must delete both. After Enter and `X`, the caret must be at offset 6 for these two strings. It also checks that Left in an empty field blocks the following `X`. This test does not verify D7, even when all order checks pass.
+`edit_order` runs just the order checks from `send_input_live`. It sends an initial string (`ab`, `a😀` or `a𠮷`), an editing key and `X` without pauses. For each string it checks the full text and collapsed caret position 20 times each for Enter, Left and Backspace. For the two supplementary characters, Left must move across both UTF-16 units and Backspace must delete both. After Enter and `X`, the caret must be at offset 6 for these two strings. This test does not verify D7, even when all order checks pass.
+
+At offset 0 with no selection, Left and Backspace cannot move the caret. The test checks each key once in an empty field and once before `ab`. The emitter must report zero bytes delivered for the following `X`, leaving the text and caret unchanged. At the same starting position before `ab`, Enter followed by `X` must produce `\r\nXab` with the caret at offset 3 in all 20 trials.
 
 For the selection cases, the test selects the middle character in `a😀b` or `a𠮷b` (UTF-16 offsets 1 to 3). It verifies the selection before sending each editing key immediately followed by `X`. Each case runs 20 times. Enter must produce `a\r\nXb` with the caret at 4, Left must produce `aX😀b` or `aX𠮷b` at 2, and Backspace must produce `aXb` at 2. No text may remain selected.
 
@@ -305,7 +307,9 @@ cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 
 `send_input_live` は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとに文字列とカーソル位置を確かめます。矢印キーで文字列が変わらないときも、UTF-16 で数えた位置が期待どおりで選択範囲が空かを確認します。各操作の直前と結果を待つ間に、試験用の入力欄が前面にあり、キーボードフォーカスを持つことを確認します。どちらかが外れたことを検出すると、次の操作に進まず試験を中止します。また、各操作の直前に試験用の入力欄から IME コンテキストを取得できた場合も中止します。確認から入力が届くまでの間にもフォーカスは変わり得るため、試験中はキーボードやマウスを操作しないでください。
 
-`edit_order`は`send_input_live`の入力順の検査だけを実行します。最初の文字列（`ab`、`a😀`、`a𠮷`）に続けて、編集キーと`X`を間隔を空けずに送ります。各文字列でEnter、左矢印、Backspaceをそれぞれ20回試し、全文とカーソル位置が一致して選択範囲が空であることを確認します。末尾が😀または𠮷の場合は、左矢印でUTF-16の2単位分を移動し、Backspaceで2単位とも削除します。この2例でEnterと`X`を送った後のカーソル位置は先頭から6単位進んだ位置です。空欄で左矢印を押したときは後続の`X`が届かないことも確認します。この試験に合格してもD7は未検証です。
+`edit_order`は`send_input_live`の入力順の検査だけを実行します。最初の文字列（`ab`、`a😀`、`a𠮷`）に続けて、編集キーと`X`を間隔を空けずに送ります。各文字列でEnter、左矢印、Backspaceをそれぞれ20回試し、全文とカーソル位置が一致して選択範囲が空であることを確認します。末尾が😀または𠮷の場合は、左矢印でUTF-16の2単位分を移動し、Backspaceで2単位とも削除します。この2例でEnterと`X`を送った後のカーソル位置は先頭から6単位進んだ位置です。この試験に合格してもD7は未検証です。
+
+何も選択せずにカーソルを先頭に置くと、左矢印やBackspaceを押しても位置は変わりません。空欄と`ab`の先頭で各キーを1回ずつ試し、後続の`X`の送出量が0バイトで本文とカーソル位置が変わらないことを確認します。`ab`の先頭でEnterと`X`を続けて送った場合は、20回とも本文が`\r\nXab`、カーソル位置が3になることを確認します。
 
 範囲選択の試験では、`a😀b`または`a𠮷b`の中央の1文字を選択します。UTF-16で選択範囲の始点が1、終点が3であることを確認してから、編集キーと`X`を間隔を空けずに送ります。各キーで20回ずつ試します。
 
