@@ -171,6 +171,15 @@ On Windows 11 build 26320.9877, the release build produced the expected text in 
 
 A separate SteamVR test with two virtual controllers stopped before sending any keys because the test EDIT did not have foreground focus.
 
+### Editing at the start of a Notepad document (2026-12-29)
+
+On Windows 11 build 26320.9877, a desktop probe used the release build of the emitter at `7ebecb1` and packaged Notepad 11.2609.11.0 (`RichEditD2DPT`). Start with an empty document or `ab`. Verify that both selection offsets are zero, send the editing key immediately followed by `X`, then check the delivery result, text and caret. Each combination ran 20 times.
+
+- Left and Backspace left the text unchanged and the caret at zero in all 80 trials. The emitter reported zero bytes delivered for `X`.
+- Enter inserted a line break followed by `X` in all 40 trials. With line endings normalized to LF, the final text was `\nX` or `\nXab`. Notepad reported caret offset 2 in both cases.
+
+This probe did not press the retry button or use SteamVR.
+
 ### Left inside a two-letter selection (decision 642)
 
 Select `bc` in `abcd` from offset 1 to 3. If Left collapses the selection between `b` and `c` (offset 2), that position does not confirm the edit. If the caret stays there, the following `X` waits for retry. Check the caret before retrying. The retry does not repeat Left.
@@ -411,6 +420,15 @@ Windows 11 ビルド26320.9877のメモ帳11.2609.11.0（RichEditD2DPT）では�
 Windows 11 ビルド26320.9877でリリース設定のビルドを使いました。パッケージ版メモ帳11.2609.11.0と標準の複数行EDITの両方で、キーごとに20回連続で期待した本文と一致しました。各回とも`ab`、編集キー、`X`の呼び出しの間に待ち時間を入れていません。EDITの試験ではウィンドウが入力を処理する間に、別スレッドから送信します。空のEDITで左矢印を押した場合は、想定どおり`X`を送りませんでした。
 
 SteamVRと仮想コントローラー2本を使った別の試験では、試験用EDITが前面にないためキーを送る前に止めました。
+
+### メモ帳の文頭で編集した結果（2026-12-29）
+
+Windows 11 ビルド26320.9877のパッケージ版メモ帳11.2609.11.0（`RichEditD2DPT`）で、`7ebecb1`のリリースビルドの送出処理を使いました。試験文書は空か、`ab`が入った状態から始めます。選択範囲の始点と終点がともに0であることを確認し、編集キーと`X`を間隔なしで送ります。各組み合わせで20回ずつ、送出結果と本文、カーソル位置を確認しました。
+
+- 左矢印とBackspaceでは計80回とも本文が変わらず、カーソル位置は0のままでした。`X`の送出量は0バイトでした。
+- Enterでは計40回とも改行に続いて`X`が入りました。改行をLFにそろえると本文は`\nX`または`\nXab`で、メモ帳が返したカーソル位置はどちらも2でした。
+
+再送ボタンの操作とSteamVR経由の入力はこの試験の対象外です。
 
 ### 英字2文字の間に左矢印で移動した場合（判断セット642）
 
