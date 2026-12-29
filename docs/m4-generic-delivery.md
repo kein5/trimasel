@@ -76,12 +76,15 @@ The live test injects real keyboard input. Cargo reports it as ignored by defaul
 ```bat
 set TRIMASEL_TEST_SENDINPUT=1
 cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
+cargo test -p trimasel-platform --test fallback_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_order -- --ignored --nocapture
 cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 ```
 
 `send_input_live` creates a multi-line edit window without a Windows IME context, types ASCII, kana, kanji, 😀, and 𠮷, presses every `ControlKey`, and checks the text and caret position after each step. The selection must be empty at the expected UTF-16 offset, even when an arrow key leaves the text unchanged. The test checks that the edit window is in the foreground and has keyboard focus before each action and while waiting for its result. If it detects a loss of either, it stops before the next action. Before each action it also stops if Windows returns an IME context for the edit window. Leave the keyboard and mouse alone because focus can change between a check and delivery.
+
+`fallback_live` focuses a STATIC child instead of an edit control. It sends `a😀𠮷日本語` repeated 64 times in one call and compares all 512 UTF-16 units received through `WM_CHAR` in order. The parent EDIT must remain empty with its caret at zero. This checks Windows message delivery only. Run `send_input_live` for the clipboard check (D7) and test each target app separately.
 
 `edit_order` runs just the order checks from `send_input_live`. It sends an initial string (`ab`, `a😀` or `a𠮷`), an editing key and `X` without pauses. For each string it checks the full text and collapsed caret position 20 times each for Enter, Left and Backspace. For the two supplementary characters, Left must move across both UTF-16 units and Backspace must delete both. After Enter and `X`, the caret must be at offset 6 for these two strings. This test does not verify D7, even when all order checks pass.
 
@@ -382,12 +385,15 @@ Windows では `cargo test --workspace` で次の単体試験も動きます。�
 ```bat
 set TRIMASEL_TEST_SENDINPUT=1
 cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
+cargo test -p trimasel-platform --test fallback_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_order -- --ignored --nocapture
 cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 ```
 
 `send_input_live` は Windows の IME を切り離した複数行のエディットウィンドウを作り、ASCII、かな、漢字、😀、𠮷 を入力し、すべての `ControlKey` を押して、手順ごとに文字列とカーソル位置を確かめます。矢印キーで文字列が変わらないときも、UTF-16 で数えた位置が期待どおりで選択範囲が空かを確認します。各操作の直前と結果を待つ間に、試験用の入力欄が前面にあり、キーボードフォーカスを持つことを確認します。どちらかが外れたことを検出すると、次の操作に進まず試験を中止します。また、各操作の直前に試験用の入力欄から IME コンテキストを取得できた場合も中止します。確認から入力が届くまでの間にもフォーカスは変わり得るため、試験中はキーボードやマウスを操作しないでください。
+
+`fallback_live`は編集欄の子ウィンドウ（STATIC）にフォーカスを移し、`a😀𠮷日本語`を64回繰り返した文を一度に送ります。`WM_CHAR`で届いたUTF-16の全512単位を順番どおりに照合します。親の編集欄（EDIT）は空のままで、カーソルが先頭にあることも確かめます。検証範囲はWindowsのメッセージが届くところまでです。クリップボードの検査（D7）には`send_input_live`を使います。各アプリでの入力は別に確認してください。
 
 `edit_order`は`send_input_live`の入力順の検査だけを実行します。最初の文字列（`ab`、`a😀`、`a𠮷`）に続けて、編集キーと`X`を間隔を空けずに送ります。各文字列でEnter、左矢印、Backspaceをそれぞれ20回試し、全文とカーソル位置が一致して選択範囲が空であることを確認します。末尾が😀または𠮷の場合は、左矢印でUTF-16の2単位分を移動し、Backspaceで2単位とも削除します。この2例でEnterと`X`を送った後のカーソル位置は先頭から6単位進んだ位置です。この試験に合格してもD7は未検証です。
 
