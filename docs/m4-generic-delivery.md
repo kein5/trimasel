@@ -182,7 +182,15 @@ On Windows 11 build 26320.9877, a desktop probe used the release build of the em
 - Left and Backspace left the text unchanged and the caret at zero in all 80 trials. The emitter reported zero bytes delivered for `X`.
 - Enter inserted a line break followed by `X` in all 40 trials. With line endings normalized to LF, the final text was `\nX` or `\nXab`. Notepad reported caret offset 2 in both cases.
 
-This probe did not press the retry button or use SteamVR.
+A second probe used the release build at `4a4d558` with the same Windows and Notepad versions. After Left or Backspace at offset 0, it verified that the first attempt to send `X` delivered zero bytes and left the text and caret unchanged. It then retried only `X` with the same emitter. Each row matched 20 times per key. The final selection was empty in all 120 trials.
+
+| Initial text | Caret before retry | Final text | Final caret |
+|---|---|---|---|
+| Empty | 0 | `X` | 1 |
+| `ab` | 0 | `Xab` | 1 |
+| `ab` | 1 | `aXb` | 2 |
+
+Moving the caret between the letters before retrying makes a repeated Left or Backspace visible in the result. Neither probe pressed the retry button or used SteamVR.
 
 ### Left inside a two-letter selection (decision 642)
 
@@ -438,7 +446,17 @@ Windows 11 ビルド26320.9877のパッケージ版メモ帳11.2609.11.0（`Rich
 - 左矢印とBackspaceでは計80回とも本文が変わらず、カーソル位置は0のままでした。`X`の送出量は0バイトでした。
 - Enterでは計40回とも改行に続いて`X`が入りました。改行をLFにそろえると本文は`\nX`または`\nXab`で、メモ帳が返したカーソル位置はどちらも2でした。
 
-再送ボタンの操作とSteamVR経由の入力はこの試験の対象外です。
+同じ版のWindowsとメモ帳で、`4a4d558`のリリースビルドを使って再送も試しました。文頭で左矢印またはBackspaceを押した後、最初の`X`の送出量が0バイトで本文とカーソル位置が変わらないことを確認しました。その後、同じ送出処理で`X`だけを再送しました。
+
+各行でキーごとに20回ずつ結果が一致しました。計120回とも再送後の選択範囲は空でした。
+
+| 最初の本文 | 再送前のカーソル位置 | 最後の本文 | 最後のカーソル位置 |
+|---|---|---|---|
+| 空欄 | 0 | `X` | 1 |
+| `ab` | 0 | `Xab` | 1 |
+| `ab` | 1 | `aXb` | 2 |
+
+再送前にカーソルを2文字の間に移すと、左矢印やBackspaceが繰り返された場合に本文の違いで見分けられます。どちらの試験も再送ボタンの操作とSteamVR経由の入力は対象外です。
 
 ### 英字2文字の間に左矢印で移動した場合（判断セット642）
 
