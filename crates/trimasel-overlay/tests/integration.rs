@@ -718,6 +718,39 @@ fn the_word_key_switches_both_ways_and_the_choice_is_learned() {
 }
 
 #[test]
+fn a_letter_held_across_a_partial_delivery_notice_needs_a_fresh_press() {
+    for held in Hand::ALL {
+        for (choice, expected) in [(0, "今日は"), (1, "今")] {
+            let mut w = Wired::new();
+            w.type_keys("kyouha ");
+            let letter = w.rig.key('a');
+            w.rig.aim(held, letter);
+            w.rig.trigger(held, 1.0);
+            assert_eq!(w.view().pressed[held.index()], Some(letter));
+
+            *w.mode.lock().unwrap() = SinkMode::BlockAfter(1);
+            w.rig.click(held.other(), w.rig.kind(KeyKind::Enter));
+            assert_eq!(w.sent(), "今");
+            assert_eq!(w.rig.app.controller().undelivered(), "日は");
+            assert!(w.view().panel.is_some());
+
+            // Keep the trigger down until the other hand closes the notice.
+            *w.mode.lock().unwrap() = SinkMode::Deliver;
+            w.rig.click(held.other(), Target::PanelButton(choice));
+            assert!(w.view().panel.is_none());
+            assert_eq!(w.rig.app.controller().undelivered(), "");
+            w.rig.trigger(held, 0.0);
+            assert_eq!(w.sent(), expected);
+            assert!(w.preedit().is_empty());
+
+            w.rig.click(held, letter);
+            assert_eq!(w.preedit(), "あ");
+            assert_eq!(w.sent(), expected);
+        }
+    }
+}
+
+#[test]
 fn simultaneous_retry_and_discard_wait_for_a_fresh_choice() {
     for retry_hand in Hand::ALL {
         for choice in [0, 1] {
