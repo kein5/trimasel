@@ -164,6 +164,16 @@ The separate `tests/data/switch_eval.tsv` set tests a change of language after t
 
 The paired examples in `tests/data/boundary_eval.tsv` join each of 16 English words to romaji, once with a particle and once with a verb. We committed the inputs and exact boundaries before scoring `65bc694`. No complete input repeats one in the three earlier sets, ignoring ASCII case. Each group scored 11/16, the regression floor. Seven misses involved `voice`, `screenshot`, `offline` or `battery`. Both `game` examples and `chathiraita` were read entirely as Japanese. The set deliberately revisits difficult words and does not estimate their frequency in conversation.
 
+### 7.1 Consecutive commits in one field (2026-12-30)
+
+Run `cargo test -p trimasel-modeless --test composer chat_sequence_evaluation -- --nocapture`. The 16 original lines and their expected text in `tests/data/sequence_eval.tsv` were committed as `cc63603` before scoring the code at `1c2168c`. None of the 64 inputs repeats another input in this set or the four sets above, ignoring ASCII case.
+
+Each line starts with a fresh composer and an empty in-memory store. Spaces in the file mark Enter presses. The test types each part one character at a time and compares all text committed through Enter. It keeps the preceding result even after a miss.
+
+With the test conversion engine on Linux x86_64 and Rust 1.100.1, 62 of 64 commits matched exactly. All four commits matched on 14 of 16 lines. Kana matched 32/32, ASCII 16/16 and mixed text 14/16. Starting each part with a fresh composer in a separate check gave the same 64 results.
+
+`pinkno` and `ticketno` stayed in ASCII instead of becoming `pinkの` and `ticketの`. The test allows those two unchanged inputs or their intended results. A new miss fails even if one of those two improves. The sample measures these specific sequences with a simulated engine. It cannot predict accuracy in everyday conversation or kanji conversion with Mozc.
+
 ## 8. English lexicon: provenance and license
 
 `data/english.txt` was written for TRIMASEL by topic (function words, chat, everyday words, social VR, games, technology, services) and is distributed under TRIMASEL's MIT License. It is not copied or derived from any third-party word list, so it needs no separate notice (`NOTICE.md` Section 7 says so) and adds no dependency subject to the 14-day rule. A test (`builtin_lexicon_is_consistent`) checks that every word is lowercase ASCII, appears once, and carries a `+` (English in practice) or `?` (ambiguous) marker exactly when its letters read as natural romaji.
@@ -368,6 +378,26 @@ Linux x86_64 と Rust 1.100.1 で72件中67件が正解でした（93.1%）。�
 `tests/data/boundary_eval.tsv` では英単語16語のそれぞれに、助詞で始まるローマ字と動詞で始まるローマ字をつなぎました。入力と期待する区切りをコミットしてから `65bc694` で採点しました。英字の大小を無視しても入力全体が既存の3組と一致する例はありません。
 
 正解は両組とも16件中11件で、この件数を下限にします。誤りのうち7件は `voice`、`screenshot`、`offline`、`battery` を含みます。`game` の2例と `chathiraita` は全体が日本語になりました。苦手な語を意図的に含めたため、会話中の発生頻度は推定できません。
+
+### 7.1 同じ入力欄で続けて確定する試験（2026-12-30）
+
+`cargo test -p trimasel-modeless --test composer chat_sequence_evaluation -- --nocapture` で実行します。
+
+会話を想定した16文と期待する結果を `tests/data/sequence_eval.tsv` に書きました。`cc63603` で例を固定してから `1c2168c` の処理を採点しました。
+
+英字の大小を区別せずに入力を比べました。64回の中にも上の4組との間にも重複はありません。
+
+1文ごとに新しい入力欄とメモリー上の空の学習履歴を使います。ファイルの空白はEnterを押す位置を表します。
+
+1文字ずつ打ち、Enterを押すまでに確定した全文を比べます。間違っても直さず、そのまま次の部分を打ちます。
+
+Linux x86_64とRust 1.100.1で模擬変換器を使い、64回中62回が完全に一致しました。4回とも一致した文は16文中14文です。
+
+かなは32回中32回、ASCIIは16回中16回、両方を含む入力は16回中14回が一致しました。毎回入力欄を新しくする別の試験でも、64回すべてで同じ結果になりました。
+
+`pinkno` と `ticketno` は末尾が「の」に変わらず、英字のまま確定しました。この2例は入力どおりの結果か、期待する `pinkの` と `ticketの` を認めます。
+
+この2例のどちらかが改善しても、別の入力で誤れば試験は失敗します。模擬変換器で特定の文を調べたため、普段の会話やMozcの漢字変換の正解率は推定できません。
 
 ## 8. 英単語リストの出典とライセンス
 
