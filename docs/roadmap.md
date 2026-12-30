@@ -19,7 +19,16 @@ Versions are cut by what has been verified, not by date. No release dates are pr
 
 M1–M6 are all in `develop`, and `trimasel.exe` connects them: the conversion core, the SteamVR overlay with two laser pointers, no-mode-switch Japanese-English detection (390 of 394 on the evaluation set), Generic mode over EM_REPLACESEL and SendInput, the versioned local protocol v1, and the Windows portable ZIP with the consent flow and notices. The Mozkey migration is also done. PR #227 moved the bundle directly to Mozkey v1.4.0 on 2026-12-18 under an approved exception to the 14-day rule, so the migration is not what 0.1.0 waits for.
 
-Issues #6–#11 stay open because verification gates remain, not because implementation is missing. #6 and #8 are candidates for closure after independent verification. #7 needs tracked hands and the wearing check, #9 needs per-app delivery and focus, #10 needs a real ASTAROT VR field, and #11 needs offline setup and removal in VR. Draft PR #228 holds the 0.1.0 notes, the changelog, and the compatibility and installation evidence. The compatibility matrix in [m4-generic-delivery.md](m4-generic-delivery.md) still has six empty rows: Notepad, Chromium-based browsers, Firefox, Discord, VRChat, and administrator windows.
+Two issues closed on 2026-12-30. We verified switching conversion servers on Windows for [#6](https://github.com/kein5/trimasel/issues/6#issuecomment-8212532385). [#8](https://github.com/kein5/trimasel/issues/8#issuecomment-8211726049) met all five regression criteria for Japanese and English input. Four issues remain open.
+
+| Issue | What the tests showed | What remains |
+|---|---|---|
+| [#7](https://github.com/kein5/trimasel/issues/7) | Two virtual controllers could type in SteamVR. | Wear the headset and type with both hands in a VR scene. Check readability, fatigue and stutter. |
+| [#9](https://github.com/kein5/trimasel/issues/9) | The [compatibility matrix](m4-generic-delivery.md) has partial results for Notepad, Edge and an elevated window. Text from a normal process did not reach the elevated window. | Finish those three checks. Test Firefox, Discord and VRChat for text delivery and focus changes. |
+| [#10](https://github.com/kein5/trimasel/issues/10) | In the [ASTAROT receiver test](m5-local-protocol.md#astarot-receiver-module-2026-12-30), retrying a rejected commit inserted the text once. | Open the keyboard from a real ASTAROT VR field and check conversion using the text before the cursor, commit, retry, discard and close. |
+| [#11](https://github.com/kein5/trimasel/issues/11) | [Replacing the test ZIP](m6-beta-packaging.md#51-checking-an-update-between-two-portable-builds-2026-12-30) preserved settings and saved data. Confirming erasure removed the test data. | Disconnect a fresh Windows environment before first launch. Check basic Japanese conversion with no model or saved data and confirm there are no automatic downloads or network errors. |
+
+Draft PR #228 holds the 0.1.0 notes, the changelog, and the compatibility and installation evidence.
 
 Decision 621 lifts the hold on #43 only for the switch to `EM_REPLACESEL`. The key timing workaround remains rejected. #45 (`windows-sys` 0.61.2 to 0.101.0) stays held.
 
@@ -106,7 +115,20 @@ Tracking Mozkey is the standing external cost. The fork carries patches for the 
 
 M1〜M6は全部`develop`に入っていて、`trimasel.exe`がそれらをつないでいます。変換コア、両手レーザーのSteamVRオーバーレイ、モード切替なしの日英判定（評価セットで390/394）、EM_REPLACESELとSendInputの汎用モード、版管理つきローカルプロトコルv1、同意フローとNOTICEつきのWindowsポータブルZIPです。Mozkey移行も終わっています。2026-12-18に14日ルールの例外が承認され、PR #227がMozkey v1.4.0への直接移行として入ったため、0.1.0が待つのは移行ではありません。
 
-Issue #6〜#11が開いたままなのは実装が無いからではなく、検証の関門が残っているからです。#6と#8は独立検証のあとで完了候補です。#7は両手と装着確認、#9はアプリ別の到達とフォーカス、#10はASTAROTのVR入力欄、#11はオフライン導入とVRでの削除が残っています。ドラフトPR #228には0.1.0のノート、変更履歴、互換性と導入の記録が用意されています。[m4-generic-delivery.md](m4-generic-delivery.md#日本語)の互換性検証表は、メモ帳、Chromium系、Firefox、Discord、VRChat、管理者権限の窓の6行ともまだ空欄です。
+2026-12-30に2件のIssueを閉じました。
+
+[変換処理の #6](https://github.com/kein5/trimasel/issues/6#issuecomment-8212532385) ではWindowsで変換サーバーを切り替えて確認しました。[日英入力の #8](https://github.com/kein5/trimasel/issues/8#issuecomment-8211726049) では5つの回帰基準をすべて満たしました。
+
+残る4件は引き続き検証します。
+
+| Issue | 確認したこと | 残る確認 |
+|---|---|---|
+| [#7](https://github.com/kein5/trimasel/issues/7) | SteamVRで仮想コントローラー2台を使って入力できました。 | ヘッドセットを装着し、VRシーンで両手入力を試します。文字の読みやすさや疲れ、表示の引っかかりを確かめます。 |
+| [#9](https://github.com/kein5/trimasel/issues/9) | メモ帳とEdge、管理者権限のウィンドウで[入力試験](m4-generic-delivery.md)の一部を終えました。通常権限から管理者権限のウィンドウには文字が届きませんでした。 | この3件の残りを確認します。FirefoxとDiscord、VRChatでも文字が届くか、フォーカスが移らないかを調べます。 |
+| [#10](https://github.com/kein5/trimasel/issues/10) | [ASTAROTの受信処理の試験](m5-local-protocol.md#astarotの受信モジュールとの接続試験2026-12-30)では、一度拒否した文字を再送すると1回だけ入りました。 | 実際のASTAROTのVR入力欄から開き、カーソル前の文字を使った変換と確定を試します。再送と破棄、閉じた後の状態も確認します。 |
+| [#11](https://github.com/kein5/trimasel/issues/11) | [試験用ZIPの入れ替え](m6-beta-packaging.md#51-ポータブル版の更新試験2026-12-30)で設定と保存データが残りました。消去を確定すると試験用データが消えました。 | モデルと保存データがない新しいWindows環境で、初回起動前に回線を切ります。自動取得や通信エラーが起きずに日本語を変換できるか確認します。 |
+
+ドラフトPR #228には0.1.0のノート、変更履歴、互換性と導入の記録が用意されています。
 
 判断セット621で、`EM_REPLACESEL`への切り替えに限り#43の保留を解除しました。キーの送出間隔を変える案は採用しません。#45（`windows-sys` 0.61.2→0.101.0）は保留のままです。
 
