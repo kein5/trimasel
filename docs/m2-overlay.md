@@ -206,7 +206,7 @@ Verified on the Linux development host (x86_64, Rust 1.100.0) on 2026-12-01:
 - `trimasel` on Linux found the installed SteamVR runtime through `openvrpaths.vrpath`, loaded its `libopenvr_api.so`, and stopped at `Hmd Not Found (108)` because no headset was connected.
 - Rendered PNGs of all sample states were reviewed with Noto Sans CJK JP.
 
-Not verified (Windows with SteamVR and a headset were not available):
+The following checks were still open on 2026-12-01 because the test environment lacked a Windows PC with SteamVR and a headset.
 
 - Launch and rendering with SteamVR on Windows, and the unattended SERGULATH runs listed in Issue #7.
 - The real-headset check of kanji and kana readability, curvature comfort, and frame time while typing beside a running VR scene.
@@ -233,6 +233,43 @@ On Windows 11 build 26320.9877 with SteamVR build 27305959 and a virtual headset
 | Same texture path | 12 ms | 1,100 | 61 of 80 |
 
 In all 19 mismatches the first pixel held the preceding update number. After one more 16 ms wait, the whole image matched without resubmission. All five short-wait runs therefore failed the first-read check. The test did not measure what a person would see in a headset. The app still uses `SetOverlayRaw`.
+
+### 7.2 Scene frame intervals during conversion (2026-12-30)
+
+A separate OpenVR scene submitted the same 512 × 512 Direct3D 11 image to both eyes after each `WaitGetPoses`. It recorded `QueryPerformanceCounter` after the second `Submit` returned. The interval between adjacent readings includes the wait for the next frame. It does not measure GPU rendering time, display latency or the number of frames a headset showed.
+
+- Windows 11 Home Insider Preview build 26320.9877, Core i7-1255U, GeForce RTX 3060 Ti (32.0.16.1742) and Iris Xe (32.0.101.7085). SteamVR build 27305959 selected adapter 0.
+- SERGULATH `f925233` with a virtual headset reporting 90 Hz and two virtual controllers. TRIMASEL `8e0207e`, release build, Rust 1.100.1. The keyboard used `SetOverlayRaw`.
+- Mozkey 1.4.0, live conversion on, history and feedback learning off. Each run started a new keyboard process with an empty profile and the same verified Zenz v3.2 small Q5_K_M file.
+
+The local test field started with `淹れたてのお茶が`. The controllers took turns typing `atsui`, starting with the left hand. Each trigger stayed down for about 130 ms. The test kept the pointer on the key for another 260 ms after release.
+
+With `0` for off and `1` for on, the four blocks used Zenz settings `0110`, `1001`, `1001`, `0110`. Each keyboard process opened a field twice, with a fresh scene and field client each time. This gave eight first openings and eight reopenings per setting. The two openings shared a conversion server and, when enabled, the same scoring processes.
+
+An idle window lasted five seconds with the keyboard visible. The input window began as the first controller moved to the keys. It ended eight seconds after the last letter was released, before aiming at Enter. Only intervals with both endpoints inside a window counted.
+
+#### Intervals between submissions
+
+All times are in milliseconds. For each of the eight trials in a row, we calculated the median and the 95th and 99th percentiles (nearest rank). The table gives the median of each statistic across trials, the range of the eight p95 values and the single longest interval. Counts cover all eight trials.
+
+| Field | Zenz | Window | Intervals | Median | p95 | p99 | p95 range | Longest |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| First | Off | Idle | 2,392 | 16.67 | 18.01 | 18.79 | 17.71–18.22 | 20.59 |
+| First | On | Idle | 2,392 | 16.67 | 18.10 | 18.86 | 17.84–18.72 | 22.02 |
+| First | Off | Input | 5,752 | 16.68 | 18.32 | 19.93 | 18.20–18.52 | 32.64 |
+| First | On | Input | 5,751 | 16.67 | 18.16 | 19.59 | 18.10–18.47 | 28.17 |
+| Reopened | Off | Idle | 2,392 | 16.66 | 18.19 | 18.84 | 18.01–18.48 | 21.70 |
+| Reopened | On | Idle | 2,391 | 16.66 | 18.12 | 19.21 | 17.90–19.89 | 32.02 |
+| Reopened | Off | Input | 5,751 | 16.69 | 18.33 | 20.58 | 18.22–18.43 | 28.64 |
+| Reopened | On | Input | 5,750 | 16.68 | 18.07 | 19.23 | 17.96–18.36 | 31.66 |
+
+We paired the first two runs and the last two runs of each block separately. The difference in input p95 (on minus off) ranged from -0.37 to 0.23 ms on first opening and -0.40 to -0.08 ms on reopening. Restricting the window to typing, through the release of `i`, gave median p95 values of 18.86 ms off and 18.58 ms on for first openings, then 19.12 and 18.29 ms for reopenings.
+
+#### Conversion results and limits of the test
+
+All 32 trials committed once without a chat submission. With Zenz off, all 16 results ended in `暑い`. With Zenz on, the preedit changed from `暑い` to `熱い` before commit on 7 of 8 first openings and all 8 reopenings. One first opening kept `暑い`.
+
+The CPU time of `llama-server` increased in all 16 trials with Zenz on. This covers the whole trial and does not identify which correction ran during a given frame. The virtual headset reported 90 Hz, but the scene typically sent images about 16.7 ms apart. Frame indices sometimes repeated. A physical headset and a game under load remain untested.
 
 ## 8. Connections added on 2026-12-09
 
@@ -489,7 +526,7 @@ Linux の開発環境（x86_64、Rust 1.100.0）で 2026-12-01 に確認した�
 - Linux の `trimasel` が `openvrpaths.vrpath` からインストール済みの SteamVR を見つけて `libopenvr_api.so` を読み込み、ヘッドセット未接続のため `Hmd Not Found (108)` で止まることを確認しました。
 - 見本状態をすべて Noto Sans CJK JP で PNG に描き、目で確認しました。
 
-確認していないこと（SteamVR とヘッドセットのある Windows 環境がないため）:
+2026-12-01の試験ではSteamVRとヘッドセットを使えるWindows環境がなく、次の項目は未検証でした。
 
 - Windows の SteamVR での起動と描画、Issue #7 の SERGULATH による無人試験。
 - 実機ヘッドセットでの漢字・かなの読みやすさ、湾曲の操作感、VR シーンの横で入力したときのフレーム時間。
@@ -520,6 +557,65 @@ Windows 11ビルド26320.9877で、SteamVRビルド27305959と仮想ヘッドセ
 一致しなかった19回はすべて、先頭の画素に1つ前の更新番号が残っていました。再送せずに16ミリ秒待って読み直すと全画素が一致しました。
 
 12ミリ秒待つ試験では5試行とも最初の読み戻しで不一致がありました。装着時の見え方は未検証です。本体は引き続き `SetOverlayRaw` を使います。
+
+### 7.2 変換中に試験用のシーンが画像を送る間隔（2026-12-30）
+
+キーボードとは別にOpenVRの試験用シーンを動かしました。`WaitGetPoses`の後、両目に同じ512×512の固定画像をDirect3D 11で送りました。
+
+2回目の`Submit`から戻った時点で`QueryPerformanceCounter`の値を記録しました。隣り合う記録の差には次のフレームを待つ時間も含まれます。
+
+GPUの描画時間や表示までの遅延は測っていません。ヘッドセットに何枚表示されたかも未検証です。
+
+- Windows 11 Home Insider Previewのビルドは26320.9877です。CPUはCore i7-1255Uです。
+- GPUはGeForce RTX 3060 Ti（32.0.16.1742）とIris Xe（32.0.101.7085）です。SteamVRのビルド27305959はアダプター0を選びました。
+- SERGULATHの`f925233`で仮想ヘッドセットと仮想コントローラー2台を使いました。ヘッドセットが返した周波数は90 Hzです。
+- TRIMASELの`8e0207e`をRust 1.100.1でリリース用にビルドしました。キーボードは`SetOverlayRaw`を使います。
+- Mozkey 1.4.0でライブ変換を有効にしました。履歴とフィードバック学習は無効です。毎回空のプロファイルと検証済みの同じZenz v3.2 small Q5_K_Mのファイルを用意してキーボードを起動しました。
+
+ローカルの試験用入力欄に「淹れたてのお茶が」を入れ、左手から交互に`atsui`と打ちました。トリガーを約130ミリ秒引き、離してから260ミリ秒は同じキーを指し続けます。
+
+Zenzの無効を0、有効を1とすると、4組の試験で使った順序は `0110 → 1001 → 1001 → 0110` です。キーボードを起動するたびに入力欄を2回開きました。
+
+シーンと入力欄のプロセスは毎回新しくしました。どちらの設定も初回と再表示が8回ずつです。
+
+初回と再表示で同じ変換サーバーを使いました。補正が有効なときは補正用のプロセスも共通です。
+
+待機区間はキーボードを表示してから操作を始める前の5秒間です。入力区間は先頭のキーを指す動作から、最後の文字のトリガーを離した8秒後までです。
+
+Enterを指す動作は区間に含めません。両端が同じ区間内にある間隔だけを数えました。
+
+#### 画像を送った間隔
+
+時間の単位はミリ秒です。各試行で中央値と、小さい順に並べて95%と99%の位置にある値を求めました。順位は端数を切り上げました。
+
+表の中央値、p95、p99は各行8試行で求めた値の中央値です。範囲は8個のp95の最小値と最大値を示します。
+
+間隔の数は8試行の合計です。最大の列には8試行で最も長い間隔を載せました。
+
+| 入力欄 | Zenz | 区間 | 間隔の数 | 中央値 | p95 | p99 | p95の範囲 | 最大 |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| 初回 | 無効 | 待機 | 2,392 | 16.67 | 18.01 | 18.79 | 17.71〜18.22 | 20.59 |
+| 初回 | 有効 | 待機 | 2,392 | 16.67 | 18.10 | 18.86 | 17.84〜18.72 | 22.02 |
+| 初回 | 無効 | 入力 | 5,752 | 16.68 | 18.32 | 19.93 | 18.20〜18.52 | 32.64 |
+| 初回 | 有効 | 入力 | 5,751 | 16.67 | 18.16 | 19.59 | 18.10〜18.47 | 28.17 |
+| 再表示 | 無効 | 待機 | 2,392 | 16.66 | 18.19 | 18.84 | 18.01〜18.48 | 21.70 |
+| 再表示 | 有効 | 待機 | 2,391 | 16.66 | 18.12 | 19.21 | 17.90〜19.89 | 32.02 |
+| 再表示 | 無効 | 入力 | 5,751 | 16.69 | 18.33 | 20.58 | 18.22〜18.43 | 28.64 |
+| 再表示 | 有効 | 入力 | 5,750 | 16.68 | 18.07 | 19.23 | 17.96〜18.36 | 31.66 |
+
+各組を前半と後半の2試行ずつに分け、入力区間のp95を比べました。Zenzを有効にした値から無効にした値を引いています。差は初回が-0.37〜0.23ミリ秒、再表示が-0.40〜-0.08ミリ秒です。
+
+先頭のキーを指してから最後の`i`を離すまでに限っても集計しました。p95の中央値は初回が無効で18.86ミリ秒、有効で18.58ミリ秒です。再表示では無効で19.12ミリ秒、有効で18.29ミリ秒でした。
+
+#### 変換結果と試験の限界
+
+32試行とも確定は1回で、チャットの送信要求はありません。Zenzが無効だと16回とも「暑い」で終わりました。
+
+有効な場合は初回の8回中7回と再表示の全8回で、確定前に「暑い」が「熱い」に変わりました。初回の残る1回は「暑い」のままです。
+
+有効にした16試行すべてで`llama-server`のCPU時間が増えました。試行全体の値なので、どのフレームでどの補正が走ったかまでは分かりません。
+
+仮想ヘッドセットが返す周波数は90 Hzですが、試験シーンが画像を送る間隔はおおむね16.7ミリ秒でした。フレーム番号が繰り返されることもあります。実機を装着した場合や負荷のかかるゲームでの挙動は未検証です。
 
 ## 8. 2026-12-09 に追加した接続
 
