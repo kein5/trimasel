@@ -75,6 +75,7 @@ After each warm-up or recovery conversion, the test looks for `mozc_zenz_scorer.
 The trace prints selected codes only. It omits free-form diagnostics. Read the codes by stage.
 
 - `pipe_write_timeout`, `pipe_read_header_timeout` and `pipe_read_payload_timeout` indicate a timeout after opening the pipe.
+- `winhttp_receive_response_failed_12002` reports a [timeout](https://learn.microsoft.com/en-us/windows/win32/winhttp/error-messages) while waiting for a response from the local model server. The code alone cannot explain a difference in committed text.
 - `server_loading` means the [scorer](https://github.com/kein5/mozkey/blob/5381ecda2234b27063d72a2b02a5ddd1fb9fa1d1/src/zenz_scorer/main.cc#L1500-L1561) stopped waiting for the local model server to become ready. `server_start_failed` and `server_exited` indicate a launch failure and a server exit, respectively.
 - `zenz_async_timeout` and `zenz_async_poll_exhausted` indicate that Mozkey reached its time or poll limit while waiting for a result. `zenz_deferred_presentation_timeout` indicates that the wait to display a result expired.
 - `same_as_mozc` means the scorer returned the same text as Mozc.
@@ -288,6 +289,7 @@ cargo test --release --locked -p trimasel-mozc --test conversion -- --ignored --
 試験では決められた診断コードだけを表示し、自由記述の診断文は省きます。どの段階で何が起きたかを次のように読み取れます。
 
 - `pipe_write_timeout`、`pipe_read_header_timeout`、`pipe_read_payload_timeout`はパイプを開いた後の書き込みや読み取りが時間切れになったことを示します。
+- `winhttp_receive_response_failed_12002` は、お使いのPCで動く補正用サーバーの応答を待つ間に[時間切れ](https://learn.microsoft.com/ja-jp/windows/win32/winhttp/error-messages)が起きたことを示します。この記録だけでは、確定した語に差が出た原因は分かりません。
 - `server_loading`は、[スコアラー](https://github.com/kein5/mozkey/blob/5381ecda2234b27063d72a2b02a5ddd1fb9fa1d1/src/zenz_scorer/main.cc#L1500-L1561)がローカルのモデルサーバーの準備を待つ時間を使い切ったことを示します。`server_start_failed`は起動の失敗、`server_exited`はサーバーの終了を示します。
 - `zenz_async_timeout`と`zenz_async_poll_exhausted`は、Mozkeyが結果を待つ時間か問い合わせ回数の上限に達したことを示します。`zenz_deferred_presentation_timeout`は結果の表示を待つ時間が切れたことを示します。
 - `same_as_mozc`ならスコアラーが返した文字列はMozcの結果と同じです。

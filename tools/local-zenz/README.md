@@ -56,6 +56,14 @@ The `page` field describes the candidates TRIMASEL returns to the caller.
 
 The test prints `position=-` when the position is unknown. It never infers a position from the committed text, even if that text appears on the page.
 
+## Find when the displayed text differed
+
+Each `space-steps` line pairs both servers on the same case and keystrokes. For example, `case=3/18` identifies the third of 18 cases. In `TwoSpaces`, the first press comes from that same trial.
+
+`before_equal` compares the displayed text before the first Space, `first_equal` compares it after that press and `commit_equal` compares the text committed by Enter. For example, `before_equal=false` means the previews already differed before either server received the first Space from the test.
+
+`first_position` compares the selected positions after the first press. `final_position` compares them just before Enter. The values are `same`, `different` and `unknown`. If either position is unavailable, the result is `unknown` even when the text matches.
+
 ## Compare the commit after one press of Space
 
 On Windows, prepare both bundles and the model. Once Cargo has cached the dependencies, run this command from the TRIMASEL root.
@@ -157,6 +165,14 @@ For example, `same_as_mozc` means the scorer returned the same text. An `applied
 - 選択位置が分かれば `focused` です。`position` はページの先頭を1として数えます。先頭5件の外でも、6番目なら `position=6` と表示します。
 
 選択位置が分からないときは `position=-` と表示します。確定した語が候補にあっても、そこから位置を推定しません。
+
+## どの段階で表示が違ったかを調べる
+
+`space-steps` の各行で、同じ例に同じキーを送った結果を比べます。`case=3/18` は18例のうち3番目です。`TwoSpaces` の途中の状態はその試行で1回目のSpaceを押した直後に記録します。
+
+`before_equal` は最初のSpaceを押す前の表示が一致したかを示します。`first_equal` は1回押した後の表示、`commit_equal` はEnterで確定した語を比べます。たとえば `before_equal=false` なら、Spaceを押す前にすでに差がありました。
+
+`first_position` は1回押した後の選択位置、`final_position` は確定直前の選択位置を比べます。一致は `same`、相違は `different` です。どちらかの位置が分からなければ、文字が同じでも `unknown` です。
 
 ## Spaceを1回押して確定した語を比べる
 
