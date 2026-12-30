@@ -119,6 +119,8 @@ The Rust workflow runs the assembly checks on Windows and Linux with stand-in fi
 
 The assembly tests remove pending items only from the copy of `NOTICE.md` used to simulate a release. The consent test uses the original text. If it contains pending items, `-PassThru` returns the folder extracted from the `-not-for-release` ZIP.
 
+The consent test checks the header of the extracted `MANIFEST.txt`. It must contain exactly one `NOT FOR RELEASE` warning if the original `NOTICE.md` has pending items and none otherwise.
+
 The ZIP test checks each extracted file against its source and verifies its path, byte count and SHA-256 digest in `MANIFEST.txt`. The manifest excludes itself. On Windows the test marks the stand-in `trimasel_mozc_launcher.exe` as hidden to check that the manifest still lists it.
 
 ```bat
@@ -305,6 +307,8 @@ Rust の CI は Windows と Linux で毎回新しい作業フォルダーに模�
 公開用の構成を試すときだけ、`NOTICE.md` のコピーから未確認の項目を除きます。同意画面の試験に使うのは元の本文です。
 
 未確認の項目がある場合、`-PassThru` は `-not-for-release` の付いた ZIP を展開したフォルダーを返します。
+
+同意画面の試験では展開した `MANIFEST.txt` の冒頭に `NOT FOR RELEASE` の警告があるかを調べます。元の `NOTICE.md` に未確認の項目があるときだけこの警告が1行必要です。
 
 ZIP の試験では展開した各ファイルを元のファイルと照合します。`MANIFEST.txt` 自体を除き、一覧にあるパスとバイト数、SHA-256 も確認します。
 
