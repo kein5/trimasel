@@ -2,17 +2,18 @@
 //! Unicode edit controls accept one UTF-16 string. Other targets and
 //! editing keys use SendInput. Neither path moves focus or uses the clipboard.
 
+use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, SendInput,
 };
 use windows_sys::Win32::{
     Foundation::HWND,
     UI::{
-        Controls::{EM_GETSEL, EM_REPLACESEL},
+        Controls::{EM_GETLIMITTEXT, EM_GETSEL, EM_REPLACESEL},
         WindowsAndMessaging::{
             ES_READONLY, GUITHREADINFO, GWL_STYLE, GetClassNameW, GetGUIThreadInfo, GetWindowLongW,
             GetWindowThreadProcessId, IsWindowUnicode, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-            SMTO_ERRORONEXIT, SendMessageTimeoutW,
+            SMTO_ERRORONEXIT, SendMessageTimeoutW, WM_GETTEXTLENGTH,
         },
     },
 };
@@ -92,31 +93,63 @@ fn selection(hwnd: HWND, timeout_ms: u32) -> Result<(u32, u32), EmitError> {
     Ok((start, end))
 }
 
-// Delete can remove a character without moving the caret. Only query
-// the length, never the field contents.
-fn text_length(hwnd: HWND, timeout_ms: u32) -> Result<usize, EmitError> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::WM_GETTEXTLENGTH;
-    let mut length = 0;
+// Both WM_GETTEXTLENGTH and EM_GETLIMITTEXT return counts, never field contents.
+fn edit_count(hwnd: HWND, message: u32, timeout_ms: u32) -> Result<usize, EmitError> {
+    let mut count = 0;
     // SAFETY: this system message takes no pointers. The result is local.
     let sent = unsafe {
         SendMessageTimeoutW(
             hwnd,
-            WM_GETTEXTLENGTH,
+            message,
             0,
             0,
             SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
             timeout_ms,
-            &mut length,
+            &mut count,
         )
     };
     if sent == 0 {
         return Err(blocked(last_error()));
     }
-    Ok(length)
+    Ok(count)
 }
 
-// A bound on polling an unresponsive or unchanged field, not a typing delay.
+// Bound each set of queries even when the field is slow to respond.
 const EDIT_TIMEOUT_MS: u32 = 200;
+
+fn remaining(deadline: Instant) -> Result<u32, EmitError> {
+    let ms = deadline
+        .saturating_duration_since(Instant::now())
+        .as_millis() as u32;
+    if ms == 0 { Err(blocked(0)) } else { Ok(ms) }
+}
+
+fn replacement_fits(length: usize, (start, end): (u32, u32), limit: usize, units: usize) -> bool {
+    // A field seeded with WM_SETTEXT can already be over its limit. Subtract
+    // the selection first, but never trust offsets outside the reported text.
+    // A multiline EDIT with EM_SETLIMITTEXT(0) reports the full DWORD limit.
+    if limit == 0
+        || limit > u32::MAX as usize
+        || length > i32::MAX as usize
+        || start > end
+        || end as usize > length
+    {
+        return false;
+    }
+    let kept = length - (end - start) as usize;
+    kept.checked_add(units).is_some_and(|total| total <= limit)
+}
+
+fn check_capacity(hwnd: HWND, units: usize) -> Result<(), EmitError> {
+    let deadline = Instant::now() + Duration::from_millis(EDIT_TIMEOUT_MS.into());
+    let limit = edit_count(hwnd, EM_GETLIMITTEXT, remaining(deadline)?)?;
+    let length = edit_count(hwnd, WM_GETTEXTLENGTH, remaining(deadline)?)?;
+    let range = selection(hwnd, remaining(deadline)?)?;
+    if !replacement_fits(length, range, limit, units) {
+        return Err(blocked(0));
+    }
+    Ok(())
+}
 
 impl PendingEdit {
     fn observed(&self, (start, end): (u32, u32)) -> bool {
@@ -135,7 +168,6 @@ impl PendingEdit {
     }
 
     fn confirm(self) -> Result<HWND, EmitError> {
-        use std::time::{Duration, Instant};
         let deadline = Instant::now() + Duration::from_millis(EDIT_TIMEOUT_MS.into());
         let hwnd = self.window as HWND;
         loop {
@@ -144,15 +176,11 @@ impl PendingEdit {
             if foreground_focus() != hwnd || thread != self.thread {
                 return Err(blocked(0));
             }
-            let remaining = || {
-                let ms = deadline
-                    .saturating_duration_since(Instant::now())
-                    .as_millis() as u32;
-                if ms == 0 { Err(blocked(0)) } else { Ok(ms) }
-            };
-            if self.observed(selection(hwnd, remaining()?)?)
+            if self.observed(selection(hwnd, remaining(deadline)?)?)
                 && match self.delete_length {
-                    Some(before) => text_length(hwnd, remaining()?)? < before,
+                    Some(before) => {
+                        edit_count(hwnd, WM_GETTEXTLENGTH, remaining(deadline)?)? < before
+                    }
                     None => true,
                 }
             {
@@ -170,10 +198,10 @@ impl Win32SendInputEmitter {
 
     // Consume the guard even on failure. The caller retains the unsent
     // suffix for explicit retry, never the already injected key.
-    fn checked_focus(&mut self) -> Result<Option<HWND>, EmitError> {
+    fn checked_focus(&mut self) -> Result<Option<(HWND, EditKind)>, EmitError> {
         let previous = self.pending.take().map(PendingEdit::confirm).transpose()?;
         let focus = focused_edit();
-        if previous.is_some() && previous != focus {
+        if previous.is_some() && previous != focus.map(|(hwnd, _)| hwnd) {
             return Err(blocked(0));
         }
         Ok(focus)
@@ -193,9 +221,18 @@ impl Win32SendInputEmitter {
         if target.is_some_and(|t| self.focus_token() != Some(t)) {
             return Ok(None);
         }
-        if let Some(hwnd) = edit? {
+        if let Some((hwnd, kind)) = edit? {
             if target.is_some_and(|t| t.0 != hwnd as usize) {
                 return Ok(None);
+            }
+            if kind == EditKind::Standard {
+                // EM_REPLACESEL can truncate the text or just delete the selection
+                // while reporting success. Block the whole run before either happens.
+                let capacity = check_capacity(hwnd, text.encode_utf16().count());
+                if target.is_some_and(|t| self.focus_token() != Some(t)) {
+                    return Ok(None);
+                }
+                capacity?;
             }
             replace_selection(hwnd, text)?;
         } else {
@@ -241,16 +278,20 @@ fn send_input(inputs: &[KeyInput]) -> Sent {
     Sent { inserted, os_code }
 }
 
-fn supports_replace(class: &str) -> bool {
-    [
-        "Edit",
-        "RichEdit20W",
-        "RichEdit50W",
-        "RichEditD2D",
-        "RichEditD2DPT",
-    ]
-    .iter()
-    .any(|name| class.eq_ignore_ascii_case(name))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditKind {
+    Standard,
+    Rich,
+}
+
+fn edit_kind(class: &str) -> Option<EditKind> {
+    if class.eq_ignore_ascii_case("Edit") {
+        return Some(EditKind::Standard);
+    }
+    ["RichEdit20W", "RichEdit50W", "RichEditD2D", "RichEditD2DPT"]
+        .iter()
+        .any(|name| class.eq_ignore_ascii_case(name))
+        .then_some(EditKind::Rich)
 }
 
 fn foreground_focus() -> HWND {
@@ -265,7 +306,7 @@ fn foreground_focus() -> HWND {
     info.hwndFocus
 }
 
-fn focused_edit() -> Option<HWND> {
+fn focused_edit() -> Option<(HWND, EditKind)> {
     let focus = foreground_focus();
     // SAFETY: these queries take window handles and fail for stale handles.
     if focus.is_null() || unsafe { IsWindowUnicode(focus) } == 0 {
@@ -274,7 +315,8 @@ fn focused_edit() -> Option<HWND> {
     let mut name = [0u16; 64];
     // SAFETY: the buffer holds the supplied number of UTF-16 units.
     let len = unsafe { GetClassNameW(focus, name.as_mut_ptr(), name.len() as i32) };
-    supports_replace(&String::from_utf16_lossy(&name[..len as usize])).then_some(focus)
+    let kind = edit_kind(&String::from_utf16_lossy(&name[..len as usize]))?;
+    Some((focus, kind))
 }
 
 fn replace_selection(hwnd: HWND, text: &str) -> Result<(), EmitError> {
@@ -325,12 +367,12 @@ impl TextEmitter for Win32SendInputEmitter {
 
     fn emit_control(&mut self, key: ControlKey) -> Result<(), EmitError> {
         let focus = self.checked_focus()?;
-        let pending = if let Some(hwnd) = focus {
+        let pending = if let Some((hwnd, _)) = focus {
             // SAFETY: no process ID output is requested.
             let thread = unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) };
             let before = selection(hwnd, EDIT_TIMEOUT_MS)?;
             let delete_length = (key == ControlKey::Delete)
-                .then(|| text_length(hwnd, EDIT_TIMEOUT_MS))
+                .then(|| edit_count(hwnd, WM_GETTEXTLENGTH, EDIT_TIMEOUT_MS))
                 .transpose()?;
             if thread == 0 || foreground_focus() != hwnd {
                 return Err(blocked(0));
@@ -441,8 +483,9 @@ mod tests {
 
     #[test]
     fn only_known_unicode_edit_classes_use_replace() {
-        for name in ["EDIT", "RichEdit20W", "RICHEDIT50W", "RichEditD2DPT"] {
-            assert!(supports_replace(name));
+        assert_eq!(edit_kind("EDIT"), Some(EditKind::Standard));
+        for name in ["RichEdit20W", "RICHEDIT50W", "RichEditD2D", "RichEditD2DPT"] {
+            assert_eq!(edit_kind(name), Some(EditKind::Rich));
         }
         for name in [
             "",
@@ -451,7 +494,7 @@ mod tests {
             "ComboBox",
             "UnityWndClass",
         ] {
-            assert!(!supports_replace(name));
+            assert_eq!(edit_kind(name), None);
         }
     }
 
@@ -491,6 +534,45 @@ mod tests {
             n as usize
         };
         (result, String::from_utf16(&buf[..len]).unwrap())
+    }
+
+    #[test]
+    fn an_unknown_limit_or_inconsistent_selection_never_permits_a_replacement() {
+        assert!(!replacement_fits(0, (0, 0), 0, 1));
+        assert!(!replacement_fits(usize::MAX, (1, 2), 4, 2));
+        assert!(replacement_fits(3, (1, 2), u32::MAX as usize, 2));
+        assert!(!replacement_fits(3, (2, 1), 4, 1));
+        assert!(!replacement_fits(3, (1, 4), 4, 1));
+        assert!(!replacement_fits(3, (1, 2), 4, usize::MAX));
+        assert!(replacement_fits(70_000, (1, 69_999), 4, 2));
+        assert!(!replacement_fits(70_000, (1, 69_999), 4, 3));
+    }
+
+    #[test]
+    fn standard_edit_counts_only_the_text_outside_the_selection() {
+        use windows_sys::Win32::UI::{
+            Controls::{EM_SETLIMITTEXT, EM_SETSEL},
+            WindowsAndMessaging::{ES_MULTILINE, SendMessageW},
+        };
+
+        for style in [0, ES_MULTILINE as u32] {
+            let (range, text) = with_hidden_edit("a😀b", style, |hwnd| {
+                // SAFETY: only this thread's hidden EDIT receives these numeric messages.
+                unsafe {
+                    SendMessageW(hwnd, EM_SETLIMITTEXT, 4, 0);
+                    SendMessageW(hwnd, EM_SETSEL, 1, 3);
+                }
+                check_capacity(hwnd, 2).unwrap();
+                assert_eq!(check_capacity(hwnd, 3), Err(blocked(0)));
+                // Resetting the limit returns different maxima for the two styles.
+                // SAFETY: this is the same live EDIT.
+                unsafe { SendMessageW(hwnd, EM_SETLIMITTEXT, 0, 0) };
+                check_capacity(hwnd, 3).unwrap();
+                selection(hwnd, EDIT_TIMEOUT_MS).unwrap()
+            });
+            assert_eq!(text, "a😀b");
+            assert_eq!(range, (1, 3));
+        }
     }
 
     #[test]

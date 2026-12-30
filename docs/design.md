@@ -361,6 +361,8 @@ Fields marked `?` are optional.
 
 In Generic mode, TRIMASEL sends committed text to the focused Windows control. For Unicode Edit and supported Rich Edit controls, it sends one undoable UTF-16 string with `EM_REPLACESEL`. If the call fails, it reports the failure without automatically sending the text again. Other targets use `SendInput`.
 
+For a standard Unicode EDIT, TRIMASEL first checks whether the whole run of text fits after replacing the selection. It queries only the limit, text length and selection offsets. If the run would exceed the limit or the check fails, the selection stays intact and the unsent text waits for a manual retry. This check does not apply to Rich Edit.
+
 For controls that accept direct text, TRIMASEL checks the selection before each editing key. Before the next input it checks that the same field still has focus and that the caret or selection changed as expected. Delete can leave the caret in place, so it also checks that the text length decreased. If it cannot confirm the change, only the unsent part of the commit waits for retry. It never repeats an injected key. See [editing key order](m4-generic-delivery.md#decision-628).
 
 - **SendInput path**
@@ -1126,6 +1128,10 @@ ASTAROT（および将来対応する他VRアプリ）が薄い受信側だけ�
 ### 4.6 汎用モード（Unicodeキー入力）
 
 汎用モードでは、フォーカスのあるWindowsの入力欄へ確定文を送ります。Unicode版のEditと対応するRich Editには、`EM_REPLACESEL`でUTF-16文字列を一度に渡します。入力は元に戻せます。失敗した場合は自動で送り直さず、失敗を通知します。ほかの入力先には`SendInput`を使います。
+
+標準の Unicode 版 EDIT では選択範囲を置き換えた後に文が収まるかを送信前に調べます。問い合わせるのは文字数の上限と現在の長さ、選択範囲の位置だけです。
+
+上限を超える場合や確認できない場合は選択範囲を残し、未送信の文を再送待ちにします。Rich Edit はこの確認の対象外です。
 
 文字を直接渡す欄では、編集キーを送る前に選択範囲を調べます。次の入力を渡す前に、同じ欄にフォーカスがあり、カーソル位置や選択範囲が想定どおりであることを確かめます。Deleteではカーソルが動かないことがあるため、本文が短くなったことも確認します。確認できなければ、確定文のうち未送信の部分だけを再送待ちにします。送ったキーは繰り返しません。詳しくは[編集キーの処理順](m4-generic-delivery.md#判断セット628)を参照してください。
 

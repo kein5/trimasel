@@ -79,6 +79,7 @@ cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test fallback_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_order -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_limit -- --ignored --nocapture
+cargo test -p trimasel-overlay --test edit_limit_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 ```
@@ -144,13 +145,19 @@ The full SteamVR matrix remains unverified. If a major target, such as VRChat, d
 
 ### Text limits in a standard EDIT (2026-12-31)
 
-A successful call to send text can leave a standard Windows EDIT with only part of the text. Check what remains in the field before retyping the missing part. Repeating the whole entry can duplicate the part already inserted.
+Before each text run, TRIMASEL queries the [limit](https://learn.microsoft.com/en-us/windows/win32/controls/em-getlimittext), current length and selection offsets of a standard Unicode EDIT. These queries share a 200 ms budget. TRIMASEL subtracts the selected length and adds the incoming UTF-16 units, excluding the terminating NUL. It does not read the field contents.
+
+An exact fit is allowed. If the result exceeds the limit or the measurements are unavailable or inconsistent, TRIMASEL skips the replacement and leaves the selection intact. A single run waits in full. After a line break or Tab, only the unsent remainder waits. Make room and retry. Another edit between the check and replacement can still change the available space.
 
 The `edit_limit` test uses a multiline Unicode EDIT with its IME detached. It sets the limit in UTF-16 code units with [EM_SETLIMITTEXT](https://learn.microsoft.com/en-us/windows/win32/controls/em-limittext) and checks the entire text and caret after each commit.
 
 All six exact fits matched on both runs on Windows 11 build 26320.9877.
 
 Replacing a selection frees the space it occupied. An emoji such as `U+1F600` takes two units.
+
+The test also checks eight overflows with and without a target token. It compares the original text and selection, then clears the field and retries when the entry fits in an empty field. The `edit_limit_live` test checks the retry notice for one line, a line following Enter and text following Tab. Only the conversion engine and VR controllers are simulated.
+
+#### Before the limit check
 
 A separate diagnostic read the raw UTF-16 units from a focused multiline EDIT after [EM_REPLACESEL](https://learn.microsoft.com/en-us/windows/win32/controls/em-replacesel).
 
@@ -342,7 +349,7 @@ The pause was a comparison condition and cannot guarantee delivery order. These 
 
 ### Decision 657
 
-The same 200 ms confirmation window applies to Home, End, Right, Tab and Delete. Home must move before the original selection or collapse it to its start. End and Right must move past the original selection or collapse it to its end. Tab must advance past the original start. Delete must leave the caret at the original start and shorten the text. Only Delete queries the length with `WM_GETTEXTLENGTH`. No text is retrieved.
+The same 200 ms confirmation window applies to Home, End, Right, Tab and Delete. Home must move before the original selection or collapse it to its start. End and Right must move past the original selection or collapse it to its end. Tab must advance past the original start. Delete must leave the caret at the original start and shorten the text. Of these editing keys, only Delete queries the length with `WM_GETTEXTLENGTH`. No text is retrieved.
 
 The test sends each key immediately followed by `X` in `ab`. It expects `Xab` after Home from the end, `abX` after End from the start, `aXb` after Right from the start and `\tXab` after Tab from the start. Delete must produce `Xb` both from the start and with `a` selected.
 
@@ -512,6 +519,7 @@ cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test fallback_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_order -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_limit -- --ignored --nocapture
+cargo test -p trimasel-overlay --test edit_limit_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 ```
@@ -585,13 +593,29 @@ SteamVR を通した表の検証は全行とも未完了です。VRChat など�
 
 ### 標準EDITの文字数制限（2026-12-31）
 
-Windowsの標準EDITでは送信処理が成功を返しても文の一部しか入らないことがあります。全文を入力し直すと、すでに入った部分が重複します。入力欄を確認して、足りない文字を補ってください。
+標準の Unicode 版 EDIT では送信前に[文字数の上限](https://learn.microsoft.com/en-us/windows/win32/controls/em-getlimittext)を調べます。
+
+現在の長さと選択範囲の位置も調べます。3つの問い合わせに使う時間は合わせて200ミリ秒です。
+
+現在の長さから選択部分の長さを引き、送る文の長さを足します。末尾の NUL は数えません。入力欄の本文は読み取りません。
+
+上限ぴったりなら送信します。上限を超える場合や値が取得できない場合、値が矛盾する場合は選択部分を置き換えません。
+
+1行の文は全文が再送待ちになります。改行やタブを送った後は未送信の部分だけが残ります。空きを作ってから再送してください。
+
+確認後に別の編集が入ると、送信時の空きが変わることがあります。
 
 `edit_limit` 試験ではIMEを切り離した複数行のUnicode版EDITを使います。文字数の基準はUTF-16のコード単位です。[EM_SETLIMITTEXT](https://learn.microsoft.com/en-us/windows/win32/controls/em-limittext)で上限を指定します。
 
 確定ごとに全文とカーソル位置を照合します。Windows 11のビルド26320.9877で2回試し、上限ぴったりの6例は毎回一致しました。
 
 選択範囲を置き換えると、その分の空きができます。絵文字の `U+1F600` は2単位を使います。
+
+上限を超える8例は送信先の照合ありとなしで試します。合格の条件は本文と選択範囲が変わらないことです。文自体が上限を超えなければ、欄を空にして再送します。
+
+`edit_limit_live` では1行の文と改行後の文、タブに続く文で再送の通知を確認します。変換エンジンと VR コントローラーだけを模擬します。
+
+#### 上限の確認を導入する前の結果
 
 上限を超える試験では複数行のEDITにフォーカスを合わせます。[EM_REPLACESEL](https://learn.microsoft.com/en-us/windows/win32/controls/em-replacesel)で送信し、UTF-16の値を直接読み取りました。
 
@@ -817,7 +841,7 @@ Windows 11 ビルド26320.9877で、`dce7a0f`の送出処理をデバッグ設�
 
 ### 判断セット657
 
-Home、End、右矢印、Tab、Deleteも同じく最長200ミリ秒で処理を確認します。Homeでは元の選択範囲より前への移動か、先頭での選択解除を確認します。Endと右矢印では元の範囲より後ろへの移動か、末尾での選択解除を確認します。Tabでは元の先頭より後ろに進むことが条件です。Deleteでは元の先頭にカーソルがあり、本文が短くなったことを確認します。Deleteのときだけ`WM_GETTEXTLENGTH`で長さを調べます。本文は取得しません。
+Home、End、右矢印、Tab、Deleteも同じく最長200ミリ秒で処理を確認します。Homeでは元の選択範囲より前への移動か、先頭での選択解除を確認します。Endと右矢印では元の範囲より後ろへの移動か、末尾での選択解除を確認します。Tabでは元の先頭より後ろに進むことが条件です。Deleteでは元の先頭にカーソルがあり、本文が短くなったことを確認します。編集キーの処理を確かめるときに `WM_GETTEXTLENGTH` で長さを調べるのは Delete だけです。本文は取得しません。
 
 試験では`ab`に対して各キーと`X`を間隔なしで送ります。末尾からHomeなら`Xab`、先頭からEndなら`abX`、先頭から右矢印なら`aXb`、先頭からTabなら`\tXab`になることを確認します。Deleteでは先頭に置いた場合と`a`を選択した場合の両方で`Xb`になることを確認します。
 
