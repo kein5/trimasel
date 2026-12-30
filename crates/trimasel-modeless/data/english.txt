@@ -36,6 +36,7 @@ always
 am
 ?an
 and
+anew
 another
 any
 +anyone
@@ -158,6 +159,7 @@ should
 since
 ?so
 +some
+somehow
 +someone
 something
 sometimes
@@ -411,6 +413,7 @@ read
 remaining
 remove
 +rename
+renew
 repeat
 repeated
 replace
@@ -601,6 +604,7 @@ machines
 majority
 ?man
 map
+meadow
 material
 meat
 +media
@@ -669,6 +673,7 @@ question
 quick
 +radio
 +rage
+rainbow
 +range
 ?rate
 +ratio
@@ -701,6 +706,7 @@ sensitive
 separately
 serious
 +session
+shadow
 +shape
 short
 +side

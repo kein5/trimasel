@@ -247,15 +247,32 @@ const MAX_WORD: usize = 32;
 /// Longest piece segmented; longer pieces are judged as a whole.
 const MAX_SEGMENTED: usize = 64;
 
-fn with_emoticon(raw: &str, ctx: &Context<'_>) -> Option<Decision> {
+/// A literal ending on a complete romaji word. Keep the keys in the
+/// token: another vowel may still turn the last `w` into a syllable.
+fn chat_suffix<'a>(raw: &'a str, ctx: &Context<'_>) -> Option<(&'a str, &'a str)> {
+    if raw.ends_with('w') {
+        let stem = raw.trim_end_matches('w');
+        // As in the composer's live split, wait for two morae. A shorter
+        // stem can belong to an English word (saw, bow, awww).
+        if !stem.bytes().any(|b| b.is_ascii_lowercase())
+            || romaji::read(stem, Completion::Complete)?.morae < 2
+        {
+            return None;
+        }
+        // Include the first ASCII w so "rainbow" and "rainbowww" both
+        // keep the known word, even though "rainbo" reads as romaji.
+        if is_known_english(&raw[..stem.len() + 1], ctx) {
+            return None;
+        }
+        return Some(raw.split_at(stem.len()));
+    }
+
     let (prefix, face) = ["<3", "(^o^)"]
         .into_iter()
         .find_map(|face| raw.strip_suffix(face).map(|prefix| (prefix, face)))?;
     if face == "<3" && prefix.len() == 1 {
         return None;
     }
-    // The face ends the word even while typing. Complete romaji cannot
-    // itself contain a face, so classification stops at the prefix.
     let word = prefix.strip_suffix('~').unwrap_or(prefix);
     for part in word.split('~') {
         if !part.bytes().any(|b| b.is_ascii_lowercase()) {
@@ -263,6 +280,13 @@ fn with_emoticon(raw: &str, ctx: &Context<'_>) -> Option<Decision> {
         }
         romaji::read(part, Completion::Complete)?;
     }
+    Some((prefix, face))
+}
+
+fn with_chat_suffix(raw: &str, ctx: &Context<'_>) -> Option<Decision> {
+    let (prefix, suffix) = chat_suffix(raw, ctx)?;
+    // Each prefix is a complete reading, so this call cannot peel off
+    // another suffix.
     let mut decision = classify(
         prefix,
         &Context {
@@ -275,7 +299,7 @@ fn with_emoticon(raw: &str, ctx: &Context<'_>) -> Option<Decision> {
     }
     decision.language = TokenLanguage::Mixed;
     decision.runs.push(Run {
-        text: face.to_owned(),
+        text: suffix.to_owned(),
         language: Language::English,
     });
     Some(decision)
@@ -307,7 +331,7 @@ pub fn classify(raw: &str, ctx: &Context<'_>) -> Decision {
     if ctx.hint == FieldHint::AsciiPreferred {
         return Decision::whole(raw, Language::English, Reason::FieldHint);
     }
-    if let Some(decision) = with_emoticon(raw, ctx) {
+    if let Some(decision) = with_chat_suffix(raw, ctx) {
         return decision;
     }
     if let Some((language, reason)) = numbered_reading(core, completion_for(ctx.stage), ctx) {
@@ -1678,6 +1702,48 @@ mod tests {
         assert_eq!(summary(&classify("hai,3j", &typing)), "ja:hai,3j");
         assert_eq!(summary(&classify("3j,ikou", &typing)), "en:3j,ikou");
         assert_eq!(summary(&classify("1nen.pd", &typing)), "en:1nen.pd");
+    }
+
+    #[test]
+    fn laughter_requires_a_complete_japanese_stem_and_respects_english_words() {
+        for stage in [Stage::Typing, Stage::Final] {
+            let ctx = Context::new(stage);
+            for (raw, expected) in [
+                ("sugoiw", "ja:sugoi|en:w"),
+                ("sugoiwww", "ja:sugoi|en:www"),
+                ("arigatouww", "ja:arigatou|en:ww"),
+                ("sugoiwa", "ja:sugoiwa"),
+                ("sugoiW", "en:sugoiW"),
+                ("www", "en:www"),
+                ("rainbowww", "en:rainbowww"),
+                ("www.example.com", "en:www.example.com"),
+                ("@sugoiwww", "en:@sugoiwww"),
+                (
+                    "https://example.com/sugoiw",
+                    "en:https://example.com/sugoiw",
+                ),
+            ] {
+                assert_eq!(summary(&classify(raw, &ctx)), expected, "{raw} {stage:?}");
+            }
+            for raw in [
+                "now", "how", "wow", "rainbow", "anew", "renew", "shadow", "meadow", "somehow",
+            ] {
+                assert_eq!(
+                    summary(&classify(raw, &ctx)),
+                    format!("en:{raw}"),
+                    "{raw} {stage:?}"
+                );
+            }
+            for hint in [FieldHint::AsciiPreferred, FieldHint::Password] {
+                assert_eq!(
+                    summary(&classify("sugoiwww", &ctx.with_hint(hint))),
+                    "en:sugoiwww"
+                );
+            }
+        }
+        for raw in ["w", "saw", "bow", "awww", "helloaww", "gamew", "sugoiwwk"] {
+            assert_eq!(summary(&final_of(raw, None)), format!("en:{raw}"), "{raw}");
+        }
     }
 
     #[test]
