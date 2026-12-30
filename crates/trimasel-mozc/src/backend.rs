@@ -571,7 +571,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         let Some(model) = self.config.zenz_model.as_deref() else {
             return Ok(None);
         };
-        let Some(text) = rank.poll(&self.config.server_dir, model) else {
+        let Some(text) = rank.poll(&self.supervisor, &self.config.server_dir, model) else {
             self.session(handle)?.ranking = Some(rank);
             return Ok(None);
         };

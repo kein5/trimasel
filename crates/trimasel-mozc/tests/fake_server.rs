@@ -27,6 +27,7 @@ const SERVER_PID: u32 = 4242;
 struct FakeSupervisor {
     members: Arc<Mutex<Vec<u32>>>,
     deny_profile: bool,
+    deny_helper: bool,
 }
 
 impl ProcessSupervisor for FakeSupervisor {
@@ -45,6 +46,15 @@ impl ProcessSupervisor for FakeSupervisor {
         Ok(Launched {
             main_pid: SERVER_PID,
         })
+    }
+    fn spawn_helper(
+        &self,
+        mut command: std::process::Command,
+    ) -> std::io::Result<std::process::Child> {
+        if self.deny_helper {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        command.spawn()
     }
     fn main_pid(&self) -> Option<u32> {
         self.is_main_alive().then_some(SERVER_PID)
@@ -1503,6 +1513,14 @@ mod local_ranking {
     }
 
     fn start_script(name: &str, output: &str) -> (Backend, FakeTransport, SessionHandle) {
+        start_with_supervisor(name, output, FakeSupervisor::default())
+    }
+
+    fn start_with_supervisor(
+        name: &str,
+        output: &str,
+        supervisor: FakeSupervisor,
+    ) -> (Backend, FakeTransport, SessionHandle) {
         let profile = profile_dir(&format!("local-ranking-{name}"));
         let dir = profile.parent().unwrap().to_owned();
         let script = dir.join(trimasel_mozc::LOCAL_ZENZ_SCORER);
@@ -1513,7 +1531,7 @@ mod local_ranking {
         config.zenz.enabled = true;
         config.zenz.debounce = Some(Duration::ZERO);
         let t = FakeTransport::default();
-        let mut e = MozcIpcBackend::new(config, FakeSupervisor::default(), t.clone());
+        let mut e = MozcIpcBackend::new(config, supervisor, t.clone());
         e.start().unwrap();
         t.reply(Output {
             id: Some(19),
@@ -1825,6 +1843,30 @@ mod local_ranking {
         );
         assert_eq!(t.take().len(), 1);
         assert!(e.next_async_delay(h).is_none());
+    }
+
+    #[test]
+    fn refused_helper_keeps_the_original_choice_and_server() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let supervisor = FakeSupervisor {
+            deny_helper: true,
+            ..Default::default()
+        };
+        // A valid scorer is present. The supervisor alone rejects the launch.
+        let (mut e, t, h) = start_with_supervisor("denied", "printf '熱い'", supervisor);
+        t.reply(converted());
+        assert!(
+            e.send_action(h, EngineAction::Convert)
+                .unwrap()
+                .async_pending
+        );
+        t.take();
+        let original = e.poll_async(h).unwrap().expect("immediate fallback");
+        assert_eq!(original.preedit.text(), "暑い");
+        assert!(original.committed.is_none() && !original.zenz_applied && !original.async_pending);
+        assert!(e.next_async_delay(h).is_none());
+        assert!(t.take().is_empty());
+        assert_eq!(e.server_pid(), Some(SERVER_PID));
     }
 
     #[test]
