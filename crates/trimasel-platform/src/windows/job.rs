@@ -11,7 +11,7 @@
 
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use windows_sys::Win32::Foundation::{HANDLE, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -160,11 +160,6 @@ impl JobObjectSupervisor {
         for (k, v) in &spec.env_set {
             cmd.env(k, v);
         }
-        let mut flags = CREATE_SUSPENDED | CREATE_NO_WINDOW;
-        if spec.below_normal_priority {
-            flags |= BELOW_NORMAL_PRIORITY_CLASS;
-        }
-        cmd.creation_flags(flags);
         cmd.stdin(Stdio::null()).stderr(Stdio::null());
         cmd.stdout(match spec.mode {
             LaunchMode::Launcher => Stdio::piped(),
@@ -172,13 +167,18 @@ impl JobObjectSupervisor {
         });
         cmd
     }
-}
 
-impl ProcessSupervisor for JobObjectSupervisor {
-    fn launch(&mut self, spec: &LaunchSpec) -> Result<Launched, SupervisorError> {
-        self.shutdown();
-        let job = Self::create_job()?;
-        let mut child = Self::build_command(spec)
+    fn spawn_in_job(
+        job: &OwnedHandle,
+        mut command: Command,
+        below_normal_priority: bool,
+    ) -> Result<Child, SupervisorError> {
+        let mut flags = CREATE_SUSPENDED | CREATE_NO_WINDOW;
+        if below_normal_priority {
+            flags |= BELOW_NORMAL_PRIORITY_CLASS;
+        }
+        let mut child = command
+            .creation_flags(flags)
             .spawn()
             .map_err(|e| SupervisorError::Os {
                 code: e.raw_os_error().unwrap_or(-1),
@@ -186,13 +186,28 @@ impl ProcessSupervisor for JobObjectSupervisor {
             })?;
         let child_handle = child.as_raw_handle() as HANDLE;
         // SAFETY: both handles are valid; the child is still suspended.
-        if unsafe { AssignProcessToJobObject(job.raw(), child_handle) } == 0 {
-            let err = os("AssignProcessToJobObject");
-            let _ = child.kill();
+        let started = if unsafe { AssignProcessToJobObject(job.raw(), child_handle) } == 0 {
+            Err(os("AssignProcessToJobObject"))
+        } else {
+            Self::resume_main_thread(child.id())
+        };
+        if let Err(err) = started {
+            // A helper shares the running server's job. End just this child.
+            if child.kill().is_ok() {
+                let _ = child.wait();
+            }
             return Err(err);
         }
-        // From here on, dropping `job` ends the child.
-        Self::resume_main_thread(child.id())?;
+        Ok(child)
+    }
+}
+
+impl ProcessSupervisor for JobObjectSupervisor {
+    fn launch(&mut self, spec: &LaunchSpec) -> Result<Launched, SupervisorError> {
+        self.shutdown();
+        let job = Self::create_job()?;
+        let child =
+            Self::spawn_in_job(&job, Self::build_command(spec), spec.below_normal_priority)?;
 
         let main_pid = match spec.mode {
             LaunchMode::Direct => child.id(),
@@ -217,6 +232,15 @@ impl ProcessSupervisor for JobObjectSupervisor {
             main_pid,
         });
         Ok(Launched { main_pid })
+    }
+
+    fn spawn_helper(&self, command: Command) -> std::io::Result<Child> {
+        let group = self
+            .group
+            .as_ref()
+            .filter(|_| self.is_main_alive())
+            .ok_or(std::io::ErrorKind::NotConnected)?;
+        Self::spawn_in_job(&group.job, command, false).map_err(std::io::Error::other)
     }
 
     fn main_pid(&self) -> Option<u32> {
@@ -325,6 +349,47 @@ mod tests {
     }
 
     #[test]
+    fn helper_shares_the_active_job_and_ends_on_shutdown() {
+        const STAGE: &str = "TRIMASEL_TEST_JOB_CHILD";
+        const FILTER: &str = "helper_shares_the_active_job_and_ends_on_shutdown";
+        if std::env::var_os(STAGE).is_some() {
+            std::thread::sleep(Duration::from_secs(15));
+            return;
+        }
+        let exe = std::env::current_exe().unwrap();
+        let helper = || {
+            let mut command = Command::new(&exe);
+            command.arg(FILTER).env(STAGE, "helper");
+            command.stdout(Stdio::null());
+            command
+        };
+        let mut sup = JobObjectSupervisor::new();
+        assert_eq!(
+            sup.spawn_helper(helper()).unwrap_err().kind(),
+            std::io::ErrorKind::NotConnected
+        );
+        let mut spec = LaunchSpec::new(&exe, LaunchMode::Direct);
+        spec.args.push(FILTER.into());
+        spec.env_set.push((STAGE.into(), "main".into()));
+        let main = sup.launch(&spec).unwrap();
+        assert!(
+            sup.spawn_helper(Command::new(exe.join("absent.exe")))
+                .is_err()
+        );
+        assert!(sup.is_main_alive());
+        let mut child = sup.spawn_helper(helper()).unwrap();
+        let members = sup.member_pids();
+        assert_eq!(sup.main_pid(), Some(main.main_pid));
+        assert!(members.contains(&main.main_pid) && members.contains(&child.id()));
+        assert!(child.try_wait().unwrap().is_none());
+        sup.shutdown();
+        assert_eq!(
+            child.wait().unwrap().code(),
+            Some(SHUTDOWN_EXIT_CODE as i32)
+        );
+    }
+
+    #[test]
     fn env_prefix_removal_and_set() {
         // Set inherited values only in a separate test process. Never dump
         // the caller's environment to a file or change it for parallel tests.
@@ -342,7 +407,6 @@ mod tests {
                 spec.env_remove_prefixes = vec!["llama_".into(), "mozc_zenz_".into()];
                 spec.env_set = vec![("MOZC_ZENZ_THREADS".into(), "2".into())];
                 let mut probe = JobObjectSupervisor::build_command(&spec);
-                // Run the prepared command without suspending it for job assignment.
                 probe.creation_flags(CREATE_NO_WINDOW).env(STAGE, "probe");
                 probe.stdout(Stdio::piped()).stderr(Stdio::piped());
                 probe

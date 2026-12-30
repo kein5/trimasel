@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use trimasel_conversion::{CandidateId, CandidateList, ConversionState};
+use trimasel_platform::ProcessSupervisor;
 
 pub const SCORER: &str = "trimasel_zenz.exe";
 
@@ -50,21 +51,19 @@ impl Drop for Scorer {
 }
 
 impl Scorer {
-    fn start(dir: &Path, model: &Path, text: &str) -> std::io::Result<Self> {
+    fn start(
+        supervisor: &dyn ProcessSupervisor,
+        dir: &Path,
+        model: &Path,
+        text: &str,
+    ) -> std::io::Result<Self> {
         let mut command = Command::new(dir.join(SCORER));
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
-        let mut child = Self(
-            command
-                .arg(model)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()?,
-        );
+        command
+            .arg(model)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = Self(supervisor.spawn_helper(command)?);
         child.0.stdin.take().unwrap().write_all(text.as_bytes())?;
         Ok(child)
     }
@@ -172,7 +171,12 @@ impl Ranking {
     }
 
     // None means still running. Empty or failed responses preserve the original state.
-    pub fn poll(&mut self, dir: &Path, model: &Path) -> Option<String> {
+    pub fn poll(
+        &mut self,
+        supervisor: &dyn ProcessSupervisor,
+        dir: &Path,
+        model: &Path,
+    ) -> Option<String> {
         if Instant::now() < self.due {
             return None;
         }
@@ -182,7 +186,7 @@ impl Ranking {
             }
             return child.result().unwrap_or_else(|_| Some(String::new()));
         }
-        match Scorer::start(dir, model, &self.prompt) {
+        match Scorer::start(supervisor, dir, model, &self.prompt) {
             Ok(child) => {
                 self.child = Some(child);
                 self.due = Instant::now();

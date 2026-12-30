@@ -123,8 +123,9 @@ fn launcher_must_report_one_nonzero_server_pid() {
 
 /// Owns a group of child processes that never outlive TRIMASEL.
 ///
-/// Contract: every process started through [`ProcessSupervisor::launch`],
-/// and every process those processes start, belongs to one group. Ending the
+/// Every process started through [`ProcessSupervisor::launch`] or
+/// [`ProcessSupervisor::spawn_helper`] belongs to the same group as
+/// the main process. Their descendants inherit that group. Ending the
 /// group (by [`ProcessSupervisor::shutdown`], by dropping the supervisor, or
 /// by TRIMASEL exiting or crashing) ends every process in it. On Windows the
 /// group is a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
@@ -140,6 +141,15 @@ pub trait ProcessSupervisor: Send {
 
     /// Ends any previous group, creates a fresh one, and starts `spec` in it.
     fn launch(&mut self, spec: &LaunchSpec) -> Result<Launched, SupervisorError>;
+
+    /// Start a helper in the active group without replacing the main process.
+    /// Preserve the configured pipes. Refuse to run outside the group.
+    fn spawn_helper(
+        &self,
+        _command: std::process::Command,
+    ) -> std::io::Result<std::process::Child> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 
     /// PID of the main process of the current group.
     fn main_pid(&self) -> Option<u32>;
