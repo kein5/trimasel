@@ -175,6 +175,26 @@ With the test conversion engine on Linux x86_64 and Rust 1.100.1, 62 of 64 commi
 
 `pinkno` and `ticketno` stayed in ASCII instead of becoming `pinkの` and `ticketの`. The test allows those two unchanged inputs or their intended results. A new miss fails even if one of those two improves. The sample measures these specific sequences with a simulated engine. It cannot predict accuracy in everyday conversation or kanji conversion with Mozc.
 
+### 7.2 Laughter, a following vowel and English words ending in w
+
+The 24 inputs in [w_endings.tsv](../crates/trimasel-mozc/tests/data/w_endings.tsv) and their expected results were fixed before the first run. Each example starts with an empty field and no remembered language choices. History learning is off. The tests do not use a Zenz model.
+
+| Input | Checks |
+|---|---|
+| Eight Japanese stems with one to three trailing `w` characters | Both the preedit and the text committed by selecting the reading retain the exact number of `w` characters. |
+| The same stems followed by `wa` | The preedit ends in `w` before typing `a` and in `わ` afterwards. |
+| Eight English words ending in `w` | Enter commits the original spelling. Record any differences in the preedit separately. |
+
+On Windows, set `TRIMASEL_TEST_MOZKEY_DIR` and `TRIMASEL_TEST_UPSTREAM_MOZC_DIR` to the respective [conversion bundles](../crates/trimasel-mozc/tests/common/mod.rs). Run the following command from the repository root.
+
+```text
+cargo test --locked -p trimasel-mozc --test modeless -- --ignored --nocapture --test-threads=1
+```
+
+On Windows 11, Mozkey and upstream Mozc each matched all eight laughter cases, all eight `wa` cases and seven of eight English spellings. For `allow`, both displayed `allおw` and committed `allow`. For `seesaw`, both displayed `せえさw` and committed `背餌w`.
+
+The test counts that last result as a miss. It accepts that specific mismatch or a correct spelling and fails on other commit errors. A separate check selects `英 / あ` to correct `seesaw`, then enters it again with the same in-memory choices. Both attempts committed `seesaw`. These examples do not measure accuracy across everyday conversations.
+
 ## 8. English lexicon: provenance and license
 
 `data/english.txt` was written for TRIMASEL by topic (function words, chat, everyday words, social VR, games, technology, services) and is distributed under TRIMASEL's MIT License. It is not copied or derived from any third-party word list, so it needs no separate notice (`NOTICE.md` Section 7 says so) and adds no dependency subject to the 14-day rule. A test (`builtin_lexicon_is_consistent`) checks that every word is lowercase ASCII, appears once, and carries a `+` (English in practice) or `?` (ambiguous) marker exactly when its letters read as natural romaji.
@@ -207,7 +227,7 @@ A word is worth adding when it comes out partly in kana although no Japanese wor
 
 ## 10. Not verified
 
-- The composer has not run against a real Mozc or Mozkey server; all composer tests use a fake engine. Windows and a conversion bundle were not available in this work. Behavior to confirm on Windows: Mozc's handling of the mirrored lowercase keys, the revert-and-retype path (latency of `Backspace` and of the in-typing split), `CLEAR_USER_HISTORY` and `CLEAR_USER_PREDICTION` on the isolated profile, and Zenz callbacks during a mixed token.
+- Section 7.2 covers a small set of lowercase inputs on Windows with Mozkey and upstream Mozc. It does not measure the latency of reverting and retyping a word after `Backspace` or a split. It does not exercise `CLEAR_USER_HISTORY`, `CLEAR_USER_PREDICTION` or Zenz callbacks in a mixed token.
 - The keyboard overlay (`trimasel.exe`) uses this layer since 2026-12-09 (design Section 4.1). The candidate strip order and the `英 / あ` key have been checked in headless tests and preview images only, not in a headset.
 
 ---
@@ -401,6 +421,34 @@ Linux x86_64とRust 1.100.1で模擬変換器を使い、64回中62回が完全�
 
 この2例のどちらかが改善しても、別の入力で誤れば試験は失敗します。模擬変換器で特定の文を調べたため、普段の会話やMozcの漢字変換の正解率は推定できません。
 
+### 7.2 笑いの w、続けて打つ母音、語末が w の英単語
+
+[24例の入力と期待する結果](../crates/trimasel-mozc/tests/data/w_endings.tsv)は初回の試験前に固定しました。各例は空の入力欄で始め、言語の切り替えを記憶したデータは使いません。履歴の学習を切り、Zenzのモデルを使わずに試します。
+
+| 入力 | 確かめること |
+|---|---|
+| 日本語8語に `w` を1～3個 | 入力中も読みの候補で確定した後も、打った数だけ `w` が残る |
+| 同じ8語に `wa` | `a` を打つ前は `w`、打った後は「わ」と表示される |
+| 語末が `w` の英単語8語 | Enterで確定したつづりが元の入力と一致する。入力中の表示に差があれば別に記録する |
+
+Windowsで[試験用の変換プログラム](../crates/trimasel-mozc/tests/common/mod.rs)を用意してください。
+
+Mozkeyのフォルダーは `TRIMASEL_TEST_MOZKEY_DIR` に、上流版Mozcのフォルダーは `TRIMASEL_TEST_UPSTREAM_MOZC_DIR` に指定します。
+
+リポジトリの直下で次のコマンドを実行してください。
+
+```text
+cargo test --locked -p trimasel-mozc --test modeless -- --ignored --nocapture --test-threads=1
+```
+
+Windows 11でMozkeyと上流版Mozcを試しました。どちらも笑いの `w` は8例すべて、`wa` も8例すべてが期待どおりでした。英単語は8語のうち7語が元のつづりで確定しました。
+
+`allow` は「allおw」と表示され、Enterで `allow` に戻りました。`seesaw` は「せえさw」と表示され、Enterで「背餌w」になりました。
+
+「背餌w」は不正解として数えます。試験ではこの表示と確定結果の組み合わせに限って誤りを許容し、ほかの確定結果に誤りがあれば失敗とします。
+
+別の試験では「英 / あ」で `seesaw` に直しました。切り替えを記憶したままもう一度入力し、2回とも `seesaw` で確定しました。この24例から日常の会話全体の正解率は推定できません。
+
 ## 8. 英単語リストの出典とライセンス
 
 `data/english.txt` は TRIMASEL のために話題ごと（機能語、チャット、日常語、ソーシャル VR、ゲーム、技術、サービス名）に書いたもので、TRIMASEL の MIT ライセンスで配布します。サードパーティの単語リストを複製も改変もしていないため、個別の表記は不要で（`NOTICE.md` の7節に記載）、14日ルールの対象となる依存も増えません。試験（`builtin_lexicon_is_consistent`）で、すべての語が小文字の ASCII であること、重複がないこと、自然なローマ字として読める語にだけ `+`（実際には英語）または `?`（曖昧）の印があることを確かめます。
@@ -433,5 +481,5 @@ Linux x86_64とRust 1.100.1で模擬変換器を使い、64回中62回が完全�
 
 ## 10. 未検証の事項
 
-- コンポーザーは実際の Mozc／Mozkey サーバーとは組み合わせて動かしていません。コンポーザーの試験はすべて模擬エンジンを使っています。この作業では Windows と変換バンドルを使えませんでした。Windows で確かめる事項: 小文字で送るキーに対する Mozc の扱い、取り消してから打ち直す処理（`Backspace` と入力中の切り分けの遅延）、隔離したプロファイルでの `CLEAR_USER_HISTORY` と `CLEAR_USER_PREDICTION`、混在トークンの入力中に届く Zenz のコールバック。
+- 7.2節の試験はWindows上のMozkeyと上流版Mozcで小文字を打つ例に限ります。`Backspace` や入力中の切り分けで語を取り消して打ち直すときの遅延は測りません。`CLEAR_USER_HISTORY` と `CLEAR_USER_PREDICTION` の処理や、日英が混ざる語の入力中にZenzから届く応答も対象外です。
 - キーボードオーバーレイ（`trimasel.exe`）は 2026-12-09 からこの層を使っています（設計書 4.1節）。候補バーの並びと `英 / あ` キーの表示は、画面なしの試験とプレビュー画像で確かめただけで、ヘッドセットでは確かめていません。
