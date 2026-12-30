@@ -78,6 +78,7 @@ set TRIMASEL_TEST_SENDINPUT=1
 cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test fallback_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_order -- --ignored --nocapture
+cargo test -p trimasel-platform --test edit_limit -- --ignored --nocapture
 cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 ```
@@ -140,6 +141,34 @@ cargo test -p trimasel-overlay --test integration -- --exact phrases::browser_ch
 | A window running as administrator (UIPI) | Windows 11 build 26320.9877, standard EDIT | Blocked | Blocked | Left, Backspace and Enter blocked | Retry left the field unchanged | Partial |
 
 The full SteamVR matrix remains unverified. If a major target, such as VRChat, drops `KEYEVENTF_UNICODE` input, record it here so D7 (no clipboard fallback) can be revisited.
+
+### Text limits in a standard EDIT (2026-12-31)
+
+A successful call to send text can leave a standard Windows EDIT with only part of the text. Check what remains in the field before retyping the missing part. Repeating the whole entry can duplicate the part already inserted.
+
+The `edit_limit` test uses a multiline Unicode EDIT with its IME detached. It sets the limit in UTF-16 code units with [EM_SETLIMITTEXT](https://learn.microsoft.com/en-us/windows/win32/controls/em-limittext) and checks the entire text and caret after each commit.
+
+All six exact fits matched on both runs on Windows 11 build 26320.9877.
+
+Replacing a selection frees the space it occupied. An emoji such as `U+1F600` takes two units.
+
+A separate diagnostic read the raw UTF-16 units from a focused multiline EDIT after [EM_REPLACESEL](https://learn.microsoft.com/en-us/windows/win32/controls/em-replacesel).
+
+Both the ordinary and target-checked calls reported success in all of the cases below. The offsets start at zero and exclude the end of the selection.
+
+| Initial text | Selection | Text sent | Limit | Text read back |
+|---|---|---|---|---|
+| `abc` | 3–3 | `XY` | 4 | `abcX` |
+| `abc` | 3–3 | `XY` | 3 | `abc` |
+| `abc` | 1–2 | `U+1F600` | 3 | `abc` |
+| `abc` | 1–2 | `文𠮷` | 4 | `a文c` |
+| `abc` | 1–2 | `文𠮷` | 2 | `ac` |
+
+In the last row, the test seeded the field with `WM_SETTEXT` so that it already exceeded the limit. Only the selected character was deleted.
+
+A separate Python test sent the message directly. The replacements at limits 3 and 4 left an unpaired `D83D` and `D842`, respectively. A direct call in the Rust test matched the table. The reason for this difference is unknown.
+
+These results cover only the test control. The diagnostic did not run through SteamVR or test Rich Edit or browser fields.
 
 ### Administrator window desktop check (2026-12-28)
 
@@ -482,6 +511,7 @@ set TRIMASEL_TEST_SENDINPUT=1
 cargo test -p trimasel-platform --test send_input_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test fallback_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_order -- --ignored --nocapture
+cargo test -p trimasel-platform --test edit_limit -- --ignored --nocapture
 cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 ```
@@ -552,6 +582,34 @@ cargo test -p trimasel-overlay --test integration -- --exact phrases::browser_ch
 | 管理者として動くウィンドウ（UIPI） | Windows 11 ビルド26320.9877の標準編集欄 | 届かず | 届かず | 左矢印、Backspace、Enterも届かず | 再送後も欄は変わらず | 一部確認 |
 
 SteamVR を通した表の検証は全行とも未完了です。VRChat などの主要な送り先が `KEYEVENTF_UNICODE` の入力を受け付けない場合は、D7（クリップボードを使う代替手段を持たない）を見直す材料として、この表に記録します。
+
+### 標準EDITの文字数制限（2026-12-31）
+
+Windowsの標準EDITでは送信処理が成功を返しても文の一部しか入らないことがあります。全文を入力し直すと、すでに入った部分が重複します。入力欄を確認して、足りない文字を補ってください。
+
+`edit_limit` 試験ではIMEを切り離した複数行のUnicode版EDITを使います。文字数の基準はUTF-16のコード単位です。[EM_SETLIMITTEXT](https://learn.microsoft.com/en-us/windows/win32/controls/em-limittext)で上限を指定します。
+
+確定ごとに全文とカーソル位置を照合します。Windows 11のビルド26320.9877で2回試し、上限ぴったりの6例は毎回一致しました。
+
+選択範囲を置き換えると、その分の空きができます。絵文字の `U+1F600` は2単位を使います。
+
+上限を超える試験では複数行のEDITにフォーカスを合わせます。[EM_REPLACESEL](https://learn.microsoft.com/en-us/windows/win32/controls/em-replacesel)で送信し、UTF-16の値を直接読み取りました。
+
+表の5例は通常の送信と送信先を照合した場合の両方で成功を返しました。選択範囲は先頭を0とし、終点を含みません。
+
+| 元の文 | 選択範囲 | 送った文字 | 上限 | 読み取った内容 |
+|---|---|---|---|---|
+| `abc` | 3–3 | `XY` | 4 | `abcX` |
+| `abc` | 3–3 | `XY` | 3 | `abc` |
+| `abc` | 1–2 | `U+1F600` | 3 | `abc` |
+| `abc` | 1–2 | `文𠮷` | 4 | `a文c` |
+| `abc` | 1–2 | `文𠮷` | 2 | `ac` |
+
+最後の例では`WM_SETTEXT` で上限を超える文をあらかじめ入れました。選択した文字だけが消えています。
+
+別のPython試験で同じメッセージを直接送ったときは、上限3の置換で `D83D`、上限4の置換で `D842` が対の後半を欠いたまま残りました。Rustの試験で直接送ったときの結果は表と一致しました。差が生じた理由は不明です。
+
+この結果は試験用の欄に限ります。SteamVRを経由した送信と、Rich Editやブラウザーの入力欄での挙動はこの試験では未検証です。
 
 ### 管理者権限のウィンドウを使ったデスクトップ試験（2026-12-28）
 
