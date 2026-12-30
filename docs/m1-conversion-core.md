@@ -51,6 +51,9 @@ rem optional, for the D14 switch test:
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<upstream bundle folder>
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
 
+rem optional, with the upstream scorer and a verified model
+cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --ignored --exact upstream_zenz_recovers_when_scorer_becomes_available --nocapture
+
 rem optional comparisons with both bundles, the upstream scorer and the model
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey
 cargo test --release --locked -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_focus_after_two_spaces --nocapture
@@ -74,6 +77,10 @@ The trace prints selected codes only. It omits free-form diagnostics. Read the c
 - `server_loading` means the [scorer](https://github.com/kein5/mozkey/blob/5381ecda2234b27063d72a2b02a5ddd1fb9fa1d1/src/zenz_scorer/main.cc#L1500-L1561) stopped waiting for the local model server to become ready. `server_start_failed` and `server_exited` indicate a launch failure and a server exit, respectively.
 - `zenz_async_timeout` and `zenz_async_poll_exhausted` indicate that Mozkey reached its time or poll limit while waiting for a result. `zenz_deferred_presentation_timeout` indicates that the wait to display a result expired.
 - `same_as_mozc` means the scorer returned the same text as Mozc.
+
+The upstream Mozc recovery test uses an isolated copy of the upstream bundle, its [local scorer](../tools/local-zenz/README.md) and a verified model. It copies the server and launcher to a temporary directory and leaves the supplied files in place.
+
+The test types `atsui` after `淹れたてのお茶が`. With the scorer missing from that directory, the preview must stay on `暑い` until Enter commits it. The test copies `trimasel_zenz.exe` into the directory and types the same reading after the same text. It must then commit `熱い` with Zenz in the same session and server process.
 
 Use a clean copy of `kein5/mozkey` at `5381ecda`. Apply the tokenizer and dual_liveness patches in its `src/zenz_runtime/llama_runtime.lock.json` to llama.cpp `620d222`. Run from the TRIMASEL root in an x64 MSVC shell with fresh output directories. The preparation step sets the server's `static_crt` flag because its Bazel transition otherwise cancels the global feature. The CMake cache selects /MT and disables UI assets and TLS. Cargo selects the static CRT for x64 MSVC.
 
@@ -219,6 +226,9 @@ rem D14 の切り替え試験を行う場合:
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<上流版バンドルのフォルダー>
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
 
+rem 上流版の補正プログラムと検証済みのモデルを使う復帰試験
+cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --ignored --exact upstream_zenz_recovers_when_scorer_becomes_available --nocapture
+
 rem 両方のバンドル、上流版用の補正プログラム、モデルを使う比較試験
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey
 cargo test --release --locked -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_focus_after_two_spaces --nocapture
@@ -242,6 +252,14 @@ cargo test --release --locked -p trimasel-mozc --test conversion -- --ignored --
 - `server_loading`は、[スコアラー](https://github.com/kein5/mozkey/blob/5381ecda2234b27063d72a2b02a5ddd1fb9fa1d1/src/zenz_scorer/main.cc#L1500-L1561)がローカルのモデルサーバーの準備を待つ時間を使い切ったことを示します。`server_start_failed`は起動の失敗、`server_exited`はサーバーの終了を示します。
 - `zenz_async_timeout`と`zenz_async_poll_exhausted`は、Mozkeyが結果を待つ時間か問い合わせ回数の上限に達したことを示します。`zenz_deferred_presentation_timeout`は結果の表示を待つ時間が切れたことを示します。
 - `same_as_mozc`ならスコアラーが返した文字列はMozcの結果と同じです。
+
+上流版Mozcの復帰試験には分離した上流版サーバーと[端末内で動く補正プログラム](../tools/local-zenz/README.md)、検証済みのモデルを使います。
+
+試験用のフォルダーにサーバーと起動補助プログラムだけをコピーします。元のフォルダーのファイルは移動しません。
+
+「淹れたてのお茶が」に続けて `atsui` と入力します。補正プログラムがないときは「暑い」の表示が続き、Enterで「暑い」と確定することを確認します。
+
+試験用のフォルダーに `trimasel_zenz.exe` をコピーし、同じ文の後に同じ読みを打ちます。同じセッションとサーバープロセスでZenzが補正し、「熱い」と確定すれば成功です。
 
 `kein5/mozkey` の `5381ecda` の未変更のコピーを使います。`src/zenz_runtime/llama_runtime.lock.json` の tokenizer と dual_liveness のパッチを llama.cpp `620d222` に適用します。x64 MSVC のシェルで TRIMASEL のルートから実行し、新しい出力先を使います。サーバーの Bazel 設定が全体の静的リンク指定を取り消すため、準備時に `static_crt` も有効にします。CMake の初期設定で /MT を選び、UI 資産と TLS を無効にします。Cargo も x64 MSVC で CRT を静的リンクします。
 
