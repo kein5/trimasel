@@ -62,7 +62,11 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 | View (`視線`) | Follows your heading and position smoothly (time constant 0.25 s), ignoring head pitch and roll. | Same as above |
 | Hand (`手元`) | Rides above the anchor controller, tilted toward you. | Width 0.36 m, flat |
 
-The `配置` button cycles the modes and saves the choice. Gripping while pointing at the drag bar moves and rotates the keyboard with the controller; in view and hand modes the new offset is kept. Opening the dashboard or entering standby cancels the drag. After returning, release the grip and squeeze it again to start a new drag. `正面に戻す` puts the keyboard back at the default spot in front of you.
+Each press of `配置` changes the placement mode and tries to save your choice. If the save fails, the new mode still works but may be lost on restart.
+
+TRIMASEL shows this warning at most once per run. If another panel is open, the warning waits until you return to the keyboard. A successful save in the meantime cancels the warning.
+
+Gripping while pointing at the drag bar moves and rotates the keyboard with the controller; in view and hand modes the new offset is kept. Opening the dashboard or entering standby cancels the drag. After returning, release the grip and squeeze it again to start a new drag. `正面に戻す` puts the keyboard back at the default spot in front of you.
 
 To resize, point at the bar and squeeze both grips with the controllers at least 5 cm apart. In hand mode, grab the bar with your free hand first. Then point the anchor controller at the bar and squeeze its grip.
 
@@ -437,7 +441,11 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 | 視線（`視線`） | 頭の向きと位置に滑らかに追従します（時定数 0.25 秒）。頭の上下の傾きと左右の傾きは無視します。 | 上と同じ |
 | 手元（`手元`） | 基準のコントローラーの上に、こちらへ傾けて付きます。 | 幅 0.36 m、平面 |
 
-`配置` ボタンでモードを順に切り替え、選んだモードを保存します。移動バーを指してグリップを握ると、コントローラーと一緒にキーボードを移動・回転できます。視線モードと手元モードでは新しい位置関係を保ちます。ダッシュボードを開いたときやスタンバイに入ったときは移動を中断します。復帰後に移動を再開するには、グリップをいったん離して握り直してください。`正面に戻す` はキーボードを正面の既定位置へ戻します。
+`配置` ボタンを押すたびにモードが切り替わり、TRIMASELが設定の保存を試みます。保存に失敗しても選んだモードは使えますが、再起動すると元に戻ることがあります。
+
+配置の保存に失敗したときのお知らせは、起動ごとに一度だけです。別の画面を開いているときは、キーボードに戻ってからお知らせします。それまでに保存できれば、お知らせは表示しません。
+
+移動バーを指してグリップを握ると、コントローラーと一緒にキーボードを移動・回転できます。視線モードと手元モードでは新しい位置関係を保ちます。ダッシュボードを開いたときやスタンバイに入ったときは移動を中断します。復帰後に移動を再開するには、グリップをいったん離して握り直してください。`正面に戻す` はキーボードを正面の既定位置へ戻します。
 
 拡縮を始めるにはコントローラー同士を5 cm以上離し、移動バーを指して両手のグリップを握ります。手元モードでは先に空いている手でバーをつかんでください。次に基準のコントローラーでバーを指してグリップを握ります。
 

@@ -90,6 +90,15 @@ fn beam_pose(ray: &Ray, length: f32, eye: Option<Vec3>) -> Pose {
     Pose::from_axes(x, y, z, center)
 }
 
+/// Show at most one placement save warning per run. A pending warning
+/// must not replace another panel, such as a data removal confirmation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlacementWarning {
+    Ready,
+    Pending,
+    Shown,
+}
+
 /// The keyboard overlay application.
 pub struct OverlayApp<B: VrBackend> {
     backend: B,
@@ -99,6 +108,7 @@ pub struct OverlayApp<B: VrBackend> {
     renderer: Renderer,
     settings: Settings,
     settings_file: Option<SettingsFile>,
+    placement_warning: PlacementWarning,
     keyboard: OverlayId,
     pointers: [OverlayId; 2],
     beams: [OverlayId; 2],
@@ -228,6 +238,7 @@ impl<B: VrBackend> OverlayApp<B> {
             shown_for_remote: false,
             exit_requested: false,
             settings_error: None,
+            placement_warning: PlacementWarning::Ready,
         };
         let launcher_image = app.launcher_image();
         upload(&mut app.backend, app.launcher, &launcher_image)?;
@@ -394,6 +405,11 @@ impl<B: VrBackend> OverlayApp<B> {
     fn save_settings(&mut self) {
         if let Some(file) = &mut self.settings_file {
             self.settings_error = file.save(&self.settings).err().map(|e| e.to_string());
+            // Each save writes the whole file, including the placement.
+            if self.settings_error.is_none() && self.placement_warning == PlacementWarning::Pending
+            {
+                self.placement_warning = PlacementWarning::Ready;
+            }
         }
     }
 
@@ -417,6 +433,11 @@ impl<B: VrBackend> OverlayApp<B> {
                     .set_mode(next, input, &self.settings.placement);
                 self.settings.placement.mode = next;
                 self.save_settings();
+                if self.settings_error.is_some()
+                    && self.placement_warning == PlacementWarning::Ready
+                {
+                    self.placement_warning = PlacementWarning::Pending;
+                }
             }
             AppCommand::Show => {
                 if !self.visible {
@@ -552,6 +573,13 @@ impl<B: VrBackend> OverlayApp<B> {
             return Ok(TickOutcome::Exit);
         }
         if self.visible {
+            if !suspended
+                && self.placement_warning == PlacementWarning::Pending
+                && !self.controller.panel_open()
+            {
+                self.controller.menu.save_failed();
+                self.placement_warning = PlacementWarning::Shown;
+            }
             self.render_if_changed()?;
         }
         let anchor = input.controller(self.placement.anchor());

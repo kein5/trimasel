@@ -162,6 +162,101 @@ fn conversion_choices_survive_overlay_restart_and_placement_changes() {
     std::fs::remove_file(path).unwrap();
 }
 
+// Aim from in front of the keyboard when it is attached to the other hand.
+fn face_controller_keyboard(rig: &mut Rig) {
+    use trimasel_vr::{Pose, Vec3};
+    rig.backend().frame.controllers[1].aim = Some(Pose::translation(Vec3::new(0.2, 1.1, 0.0)));
+}
+
+// A directory in place of config.json makes saves fail even for an administrator.
+fn blocked_placement_save(name: &str) -> (Rig, std::path::PathBuf) {
+    let path = std::env::temp_dir().join(format!("trimasel-{name}-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let rig = Rig::with(
+        Settings::default(),
+        Some(path.clone()),
+        common::FakeEngine::new(),
+    );
+    (rig, path)
+}
+
+#[test]
+fn placement_warns_once_but_attempts_every_save() {
+    use trimasel_overlay::PlacementMode;
+    let (mut rig, path) = blocked_placement_save("placement-once");
+    rig.click(Hand::Right, Target::Placement);
+    assert_eq!(rig.app.placement().mode(), PlacementMode::Head);
+    assert!(rig.app.settings_error.is_some());
+    let panel = rig.app.shown_view().unwrap().panel.as_ref().unwrap();
+    assert_eq!(panel.title, "設定を保存できませんでした");
+    rig.click(Hand::Right, Target::Menu);
+    rig.click(Hand::Right, Target::Placement);
+    assert!(rig.app.settings_error.is_some());
+    assert_eq!(rig.app.placement().mode(), PlacementMode::Controller);
+    assert!(rig.app.shown_view().unwrap().panel.is_none());
+
+    std::fs::remove_dir(&path).unwrap();
+    face_controller_keyboard(&mut rig);
+    rig.click(Hand::Right, Target::Placement);
+    assert!(rig.app.settings_error.is_none());
+    assert_eq!(
+        Settings::load(&path).unwrap().placement.mode,
+        PlacementMode::Playspace
+    );
+
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    rig.click(Hand::Right, Target::Placement);
+    std::fs::remove_dir(&path).unwrap();
+    assert!(rig.app.settings_error.is_some());
+    assert!(rig.app.shown_view().unwrap().panel.is_none());
+}
+
+#[test]
+fn a_placement_warning_waits_until_the_confirmation_and_menu_close() {
+    let (mut rig, path) = blocked_placement_save("placement-confirm");
+    let removed = Rc::new(Cell::new(0));
+    rig.app.controller_mut().set_services(Box::new(Services {
+        downloads: None,
+        conversion: None,
+        removed: removed.clone(),
+    }));
+    rig.click(Hand::Right, Target::Menu);
+    rig.click(Hand::Right, Target::MenuItem(4));
+    let before = rig.app.shown_view().unwrap().panel.clone().unwrap();
+    assert_eq!(before.title, "保存データをすべて消して終了しますか？");
+    rig.click(Hand::Right, Target::Placement);
+    std::fs::remove_dir(&path).unwrap();
+    assert!(rig.app.settings_error.is_some());
+    assert_eq!(rig.app.shown_view().unwrap().panel.as_ref(), Some(&before));
+    rig.click(Hand::Right, Target::PanelButton(1));
+    assert_eq!(removed.get(), 0);
+    assert_eq!(
+        rig.app.shown_view().unwrap().panel.as_ref().unwrap().title,
+        "メニュー"
+    );
+    rig.click(Hand::Right, Target::Menu);
+    assert_eq!(
+        rig.app.shown_view().unwrap().panel.as_ref().unwrap().title,
+        "設定を保存できませんでした"
+    );
+}
+
+#[test]
+fn a_successful_save_clears_a_deferred_placement_warning() {
+    let (mut rig, path) = blocked_placement_save("placement-recovered");
+    rig.click(Hand::Right, Target::Menu);
+    rig.click(Hand::Right, Target::Placement);
+    assert!(rig.app.settings_error.is_some());
+    std::fs::remove_dir(&path).unwrap();
+    rig.click(Hand::Right, Target::Placement);
+    std::fs::remove_file(path).unwrap();
+    assert!(rig.app.settings_error.is_none());
+    face_controller_keyboard(&mut rig);
+    rig.click(Hand::Right, Target::Menu);
+    assert!(rig.app.shown_view().unwrap().panel.is_none());
+}
+
 #[test]
 fn failed_save_warns_that_the_change_is_only_in_memory() {
     let dir = std::env::temp_dir().join(format!("trimasel-save-failure-{}", std::process::id()));
