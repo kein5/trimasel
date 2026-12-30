@@ -80,6 +80,7 @@ cargo test -p trimasel-platform --test fallback_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_order -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_limit -- --ignored --nocapture
 cargo test -p trimasel-overlay --test edit_limit_live -- --ignored --nocapture
+cargo test -p trimasel-overlay --test phrases_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 ```
@@ -95,6 +96,12 @@ The same test then types `ab` in the parent EDIT and presses Left. Once the care
 The focus check moves focus to a second EDIT in the same foreground window after Left moves the caret between `a` and `b`. The second field has the same caret offset in `cd`. The test repeats the switch separately for `X`, Backspace and Delete. Each operation must report no delivery. Both fields must retain their text and caret positions while the test processes queued messages for at least 100 ms. Pressing Backspace or Delete again must leave only `d` or `c`, respectively, in the second field and leave the first field unchanged.
 
 A separate check uses two single-line EDIT controls in the same window. After Tab moves focus from the first field to the second, sending `X` must report no delivery. Both texts (`ab` and `cd`) and the selection in the second field must remain unchanged. The test then places the caret between `c` and `d` and retries only `X` with the same emitter. It expects `ab` and `cXd`, with the caret after `X`.
+
+The `phrases_live` test moves focus to a different standard EDIT while the user holds Insert, then in separate trials while the sender queries the selection after release. Neither field receives the phrase and the retry queue stays empty.
+
+For the selection queries the test selects the emoji in `a😀b`. It checks an exact fit and a replacement one UTF-16 code unit over the limit. The original text and selection stay intact.
+
+Selecting the phrase again inserts it once in the new field only. The test uses simulated controllers and a simulated conversion engine.
 
 The `tab_retry_live` test connects virtual controllers and a simulated conversion engine to the Windows emitter. It commits `ab\t日😀` in one action. After Tab moves focus, the first field must contain `ab`, the second must still contain `cd` and only `日😀` may be pending. The test places the caret between `c` and `d` and presses Retry. It expects `c日😀d` with the caret at UTF-16 offset 4, an empty retry queue and no notice.
 
@@ -532,6 +539,7 @@ cargo test -p trimasel-platform --test fallback_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_order -- --ignored --nocapture
 cargo test -p trimasel-platform --test edit_limit -- --ignored --nocapture
 cargo test -p trimasel-overlay --test edit_limit_live -- --ignored --nocapture
+cargo test -p trimasel-overlay --test phrases_live -- --ignored --nocapture
 cargo test -p trimasel-platform --test recovery_edit -- --ignored --nocapture
 cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 ```
@@ -547,6 +555,12 @@ cargo test -p trimasel-overlay --test tab_retry_live -- --ignored --nocapture
 左矢印でカーソルが`a`と`b`の間に移った後、同じウィンドウ内の別の編集欄にフォーカスを移します。移動先でもカーソルを`c`と`d`の間に置きます。`X`、Backspace、Deleteをそれぞれ試すたびに、この切り替えを繰り返します。どの操作も未送出と判定され、少なくとも100ミリ秒間メッセージを処理しても両方の欄で本文とカーソル位置が変わらないことを確認します。移動先でBackspaceを押し直すと`d`だけが、Deleteを押し直すと`c`だけが残り、元の欄は変わりません。
 
 別の試験では同じウィンドウ内に1行の編集欄を2つ用意します。Tabで最初の欄から次の欄へ移った後に`X`を送ると、未送出となることを確認します。両方の本文（`ab`と`cd`）と移動先の選択範囲は変わりません。次に`c`と`d`の間にカーソルを置き、同じ送出処理で`X`だけを再送します。本文が`ab`と`cXd`になり、カーソルが`X`の直後にあることを確認します。
+
+`phrases_live` では定型文の「入力する」を押している間に、入力先を別の標準 EDIT へ切り替えます。ボタンを離した後に選択範囲を調べている間も同じ操作を試します。どちらの欄にも定型文は入らず、再送待ちにも残りません。
+
+選択範囲の試験では `a😀b` の絵文字を選びます。置き換えた後の文字数は上限ちょうどか、UTF-16 で1単位多いかのどちらかです。元の欄には本文と選択範囲が残ります。
+
+新しい欄で定型文を選び直すと、その欄にだけ1回入ります。コントローラーと変換エンジンは試験用です。
 
 `tab_retry_live`では仮想コントローラーと試験用の変換エンジンからWindowsの送出処理を呼び、`ab\t日😀`を一度に確定します。Tabで欄が移った後、最初の欄が`ab`、次の欄が`cd`のままで、`日😀`だけが再送待ちになることを確認します。`c`と`d`の間にカーソルを置いて再送を押すと、本文は`c日😀d`になり、カーソル位置はUTF-16で4になります。再送待ちが空になり、通知が閉じることも確認します。
 
