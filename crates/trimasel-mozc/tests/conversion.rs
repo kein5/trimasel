@@ -517,7 +517,7 @@ fn upstream_mozc_switch_needs_no_caller_change() {
     engine.stop();
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Selection {
     Initial,
     TwoSpaces,
@@ -565,7 +565,14 @@ fn compare_cases<'a>(
     let mut engine = comparison_engine(flavor, enabled, &profile);
     let mut rows = Vec::new();
     let mut applied = false;
-    for &line in cases {
+    for (index, &line) in cases.iter().enumerate() {
+        // A stalled conversion may never reach the result or browse line.
+        let label = format!(
+            "{flavor:?} Zenz={enabled} {selection:?} case={}/{}",
+            index + 1,
+            cases.len()
+        );
+        eprintln!("comparison-start\t{label}");
         let mut case = line.split('\t');
         let romaji = case.next().unwrap();
         let reading = case.next().unwrap();
@@ -579,10 +586,16 @@ fn compare_cases<'a>(
         if !enabled && selection == Selection::Initial {
             state = engine.send_action(s, EngineAction::Convert).unwrap();
         }
-        if let Some(update) = engine.settle_async(s, Duration::from_secs(10)).unwrap() {
+        if let Some(update) = engine
+            .settle_async(s, Duration::from_secs(10))
+            .unwrap_or_else(|e| panic!("waiting before selection: {label}: {e}"))
+        {
             state = update;
         }
-        assert!(engine.next_async_delay(s).is_none());
+        assert!(
+            engine.next_async_delay(s).is_none(),
+            "pending before selection: {label}"
+        );
         applied |= state.zenz_applied;
         assert!(state.committed.is_none(), "{line}");
         let position = if selection == Selection::TwoSpaces {
@@ -592,7 +605,10 @@ fn compare_cases<'a>(
             assert!(first.consumed && first.committed.is_none(), "{line}");
             state = engine.send_key(s, Key::Space.into()).unwrap();
             assert!(state.consumed && state.committed.is_none(), "{line}");
-            assert!(engine.next_async_delay(s).is_none(), "{line}");
+            assert!(
+                engine.next_async_delay(s).is_none(),
+                "pending after second Space: {label}"
+            );
             let page = state.candidates.as_ref().expect("list after second Space");
             let focus = page.focused.expect("selection after second Space");
             let segment = state.preedit.focused_segment().expect("focused segment");
