@@ -6,14 +6,15 @@ mod common;
 #[path = "common/homophones.rs"]
 mod homophones;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use trimasel_conversion::{
     ConversionEngine, ConversionState, EngineAction, EngineFlavor, EngineHealth, Key,
     SegmentDirection, SessionHandle, ZenzSettings,
 };
+use trimasel_mozc::proto::mozc::commands::Output;
 
 fn type_text(e: &mut dyn ConversionEngine, s: SessionHandle, text: &str) -> ConversionState {
     let mut last = ConversionState::default();
@@ -119,12 +120,66 @@ fn mozkey_conversion_flow() {
     engine.stop();
 }
 
-// Keep the normal PID check and report only known status codes. The server's
-// free-form diagnostic and the rest of the response stay out of the log.
+// The comparison only needs status from the current reading. Never keep
+// the server's free-form diagnostic or the rest of a response in this record.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct MozkeyPreview {
+    saw_pending: bool,
+    last_code: Option<&'static str>,
+}
+
 #[derive(Clone, Default)]
 struct ScorerTrace {
     pending: Arc<AtomicBool>,
     pipe_open_error: Arc<AtomicBool>,
+    preview: Option<Arc<Mutex<MozkeyPreview>>>,
+}
+
+impl ScorerTrace {
+    fn comparison() -> Self {
+        Self {
+            preview: Some(Arc::default()),
+            ..Self::default()
+        }
+    }
+
+    fn take_preview(&self) -> MozkeyPreview {
+        let preview = self.preview.as_ref().expect("comparison trace");
+        std::mem::take(&mut *preview.lock().unwrap())
+    }
+
+    fn record(&self, output: &Output) {
+        let pending = output.zenz_live_correction_pending();
+        self.pending.store(pending, Ordering::Relaxed);
+        const CODES: &[&str] = &[
+            "pipe_open_failed",
+            "pipe_open_timeout",
+            "pipe_write_timeout",
+            "pipe_read_header_timeout",
+            "pipe_read_payload_timeout",
+            "server_loading",
+            "server_start_failed",
+            "server_exited",
+            "zenz_async_timeout",
+            "zenz_async_poll_exhausted",
+            "zenz_deferred_presentation_timeout",
+            "same_as_mozc",
+        ];
+        let code = CODES
+            .iter()
+            .copied()
+            .find(|&known| output.zenz_live_correction_debug.as_deref() == Some(known));
+        if matches!(code, Some("pipe_open_failed" | "pipe_open_timeout")) {
+            self.pipe_open_error.store(true, Ordering::Relaxed);
+        }
+        if let Some(preview) = &self.preview {
+            let mut preview = preview.lock().unwrap();
+            preview.saw_pending |= pending;
+            preview.last_code = code.or(preview.last_code);
+        } else if let Some(code) = code {
+            eprintln!("Zenz scorer: {code}");
+        }
+    }
 }
 
 impl trimasel_platform::IpcTransport for ScorerTrace {
@@ -136,34 +191,12 @@ impl trimasel_platform::IpcTransport for ScorerTrace {
         timeout: Duration,
     ) -> Result<Vec<u8>, trimasel_platform::TransportError> {
         use prost::Message;
-        use trimasel_mozc::proto::mozc::commands::Output;
         use trimasel_platform::windows::NamedPipeTransport;
 
         let bytes =
             NamedPipeTransport.round_trip(endpoint, request, expected_server_pid, timeout)?;
         if let Ok(output) = Output::decode(bytes.as_slice()) {
-            self.pending
-                .store(output.zenz_live_correction_pending(), Ordering::Relaxed);
-            match output.zenz_live_correction_debug.as_deref() {
-                Some(code @ ("pipe_open_failed" | "pipe_open_timeout")) => {
-                    self.pipe_open_error.store(true, Ordering::Relaxed);
-                    eprintln!("Zenz scorer: {code}");
-                }
-                // Keep transport and server readiness separate from open errors.
-                Some(
-                    code @ ("pipe_write_timeout"
-                    | "pipe_read_header_timeout"
-                    | "pipe_read_payload_timeout"
-                    | "server_loading"
-                    | "server_start_failed"
-                    | "server_exited"
-                    | "zenz_async_timeout"
-                    | "zenz_async_poll_exhausted"
-                    | "zenz_deferred_presentation_timeout"
-                    | "same_as_mozc"),
-                ) => eprintln!("Zenz scorer: {code}"),
-                _ => {}
-            }
+            self.record(&output);
         }
         Ok(bytes)
     }
@@ -527,7 +560,8 @@ fn comparison_engine(
     flavor: EngineFlavor,
     enabled: bool,
     profile: &common::TestProfile,
-) -> trimasel_mozc::WindowsMozcBackend {
+    trace: ScorerTrace,
+) -> trimasel_mozc::MozcIpcBackend<trimasel_platform::windows::JobObjectSupervisor, ScorerTrace> {
     let dir = if flavor == EngineFlavor::Mozkey {
         common::mozkey_bundle()
     } else {
@@ -537,7 +571,11 @@ fn comparison_engine(
     if enabled {
         enable_test_model(&mut cfg);
     }
-    let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
+    let mut engine = trimasel_mozc::MozcIpcBackend::new(
+        cfg,
+        trimasel_platform::windows::JobObjectSupervisor::new(),
+        trace,
+    );
     engine.start().unwrap();
     if enabled && flavor == EngineFlavor::Mozkey {
         // Exclude initial model loading from the baseline, as in the V3 test.
@@ -562,7 +600,8 @@ fn compare_cases<'a>(
     selection: Selection,
 ) -> Vec<homophones::Observation<'a>> {
     let profile = common::TestProfile::new("homophones");
-    let mut engine = comparison_engine(flavor, enabled, &profile);
+    let trace = ScorerTrace::comparison();
+    let mut engine = comparison_engine(flavor, enabled, &profile, trace.clone());
     let mut rows = Vec::new();
     let mut applied = false;
     for &line in cases {
@@ -572,6 +611,8 @@ fn compare_cases<'a>(
         let left = case.next().unwrap();
         let s = engine.create_session().unwrap();
         engine.set_context(s, left, "").unwrap();
+        // Discard responses to warm-up, the previous commit and session setup.
+        trace.take_preview();
         let mut state = type_text(&mut engine, s, romaji);
         if !enabled {
             assert_eq!(state.preedit.text(), reading);
@@ -585,6 +626,15 @@ fn compare_cases<'a>(
         assert!(engine.next_async_delay(s).is_none());
         applied |= state.zenz_applied;
         assert!(state.committed.is_none(), "{line}");
+        if enabled && flavor == EngineFlavor::Mozkey {
+            let preview = trace.take_preview();
+            eprintln!(
+                "mozkey-preview\tpending_seen={}\tapplied={}\tlast_code={}",
+                preview.saw_pending,
+                state.zenz_applied,
+                preview.last_code.unwrap_or("none"),
+            );
+        }
         let position = if selection == Selection::TwoSpaces {
             let preview = state.preedit.text();
             let corrected = state.zenz_applied;
@@ -691,4 +741,45 @@ fn upstream_candidate_focus_after_two_spaces() {
         );
         eprint!("{}", homophones::space_report(enabled, &old, &new));
     }
+}
+
+fn scorer_reply(pending: bool, code: &str) -> Output {
+    Output {
+        zenz_live_correction_pending: Some(pending),
+        zenz_live_correction_debug: Some(code.to_owned()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn mozkey_preview_keeps_the_last_known_reason_until_the_case_ends() {
+    let trace = ScorerTrace::comparison();
+    let transport = trace.clone();
+    transport.record(&scorer_reply(false, "pipe_open_failed"));
+    assert!(trace.pipe_open_error.load(Ordering::Relaxed));
+    trace.take_preview(); // Discard the warm-up failure.
+    assert_eq!(trace.take_preview(), MozkeyPreview::default());
+
+    transport.record(&scorer_reply(true, "server_loading"));
+    transport.record(&scorer_reply(false, "zenz_async_timeout"));
+    transport.record(&Output::default());
+    let preview = trace.take_preview();
+    assert!(preview.saw_pending);
+    assert!(!trace.pending.load(Ordering::Relaxed));
+    assert_eq!(preview.last_code, Some("zenz_async_timeout"));
+    assert_eq!(trace.take_preview(), MozkeyPreview::default());
+}
+
+#[test]
+fn mozkey_preview_omits_free_form_diagnostics_and_keeps_status_codes_distinct() {
+    let trace = ScorerTrace::comparison();
+    for message in ["unknown", "same_as_mozc\t文脈", "pipe_open_failed\n"] {
+        trace.record(&scorer_reply(false, message));
+        assert_eq!(trace.take_preview(), MozkeyPreview::default());
+    }
+    trace.record(&scorer_reply(false, "same_as_mozc"));
+    let preview = trace.take_preview();
+    assert!(!preview.saw_pending);
+    assert_eq!(preview.last_code, Some("same_as_mozc"));
+    assert!(!trace.pipe_open_error.load(Ordering::Relaxed));
 }
