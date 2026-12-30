@@ -117,6 +117,12 @@ For 「淹れたてのお茶が」 followed by `atsui`, Mozkey selected 「熱�
 
 We ran the test twice on its own and once as part of the Windows bundle suite. The same 12 cases showed different selections in all three runs. For 「神社にまつられた」 followed by `kami`, Mozkey showed 「神」 with a correction in the two standalone runs and 「上」 without a correction in the suite. In that case the previews already differed before the first Space.
 
+Before changing the default, pair the `browse` records for Mozkey and upstream Mozc by input, preceding text and Zenz setting. For each pair, compare `position` after the second Space and the text committed by Enter. The line following each `browse` record contains the committed text.
+
+If the servers disagree, check the previews and `corrected` to see whether the difference was already present before Space.
+
+Under [ADR 0003](adr/0003-mozc-space-selection.md), keep Mozkey as the default until the selection differences are resolved and the comparison passes on a repeat run. All [ADR 0002](adr/0002-mozc-zenz.md) checks still apply.
+
 ### 3.3 Typing with the upstream server in SteamVR
 
 In SteamVR (build 27305959), a test build of TRIMASEL at `8e0207e` used the upstream server with virtual controllers. We opened a test field twice per launch, entered `atsui` after 「淹れたてのお茶が」 and pressed Enter without first pressing Space. The 4 trials with correction off inserted 「あつい」 and the 4 with correction on inserted 「熱い」. Each insertion was acknowledged once. The original Mozkey profile's test marker stayed intact. The test did not assess physical controller tracking.
@@ -298,6 +304,12 @@ Windows 11（ビルド26320.9877）で同じ試験用ビルドを使い、品質
 試験を単独で2回実行し、ほかの試験と続けてもう1回実行しました。3回とも選択位置に差が出たのは同じ12例です。
 
 ただし「神社にまつられた」の例では、Mozkeyが単独実行で補正した「神」を表示し、続けて実行したときは補正せずに「上」を表示しました。この場合はSpaceを押す前から違いがあります。
+
+既定の切り替え前に、入力と前の文が同じ `browse` の行をMozkeyと上流版で照合します。比べるのは2回目のSpaceを押した後の `position` とEnterで確定した文字です。Zenzの有効時と無効時を分けて記録します。
+
+確定した文字は `browse` の次の行にあります。両者に差があれば、各段階の表示と `corrected` からSpaceを押す前に違いがあったかを調べます。
+
+[設計判断0003](adr/0003-mozc-space-selection.md)に従い、選択位置の差を解消して再試験で一致を確認するまで、既定のサーバーはMozkeyのままです。[設計判断0002](adr/0002-mozc-zenz.md)の検査もすべて行います。
 
 ### 3.3 SteamVRで上流版を使った入力
 

@@ -267,7 +267,9 @@ TRIMASEL communicates with `mozc_server.exe` using Mozc's native Protocol Buffer
 
 ### 4.4 Engine boundary (keeping upstream Mozc swappable)
 
-[ADR 0002](adr/0002-mozc-zenz.md) specifies an isolated upstream Mozc server with a fresh profile and local Zenz reordering of existing candidates only. Keep the old profile and the current default below until quality checks pass.
+[ADR 0002](adr/0002-mozc-zenz.md) specifies an isolated upstream Mozc server with a fresh profile and local Zenz reordering of existing candidates only. Preserve the old profile on upgrade.
+
+[ADR 0003](adr/0003-mozc-space-selection.md) adds the candidate position selected after Space to the comparison in ADR 0002. Keep Mozkey as the default until the existing checks pass and a repeat comparison confirms that the same keystrokes select the same position on both servers.
 
 To ensure TRIMASEL can swap cleanly between Mozkey and upstream `google/mozc` (or another future local engine) without rewriting the UI, UX controller, or delivery layers, all conversion calls pass through an internal `ConversionEngine` interface:
 
@@ -304,7 +306,7 @@ Fallible calls return `EngineResult<T>`; the diagram leaves that out.
 - **Keys the field received**: a key the engine leaves unused goes to the target field, for example `Backspace` with nothing composed. In Generic mode the keyboard then calls `key_delivered`, and the no-mode-switch layer updates its record of the text before the cursor ([m3-modeless-romaji.md](m3-modeless-romaji.md) Section 3). When you discard text the field refused, the keyboard calls `text_discarded`, and the layer takes that text out of the record. Conversion backends ignore both calls (the default implementations return `Ok`). The local protocol server makes neither, because it passes the field's real text to `set_context`.
 - **One engine for two callers**: `SharedEngine` is a handle that the keyboard (UI thread) and the local protocol server (its own thread) both hold; each call takes a lock for its duration. `SharedEngine::start_in_background` starts the conversion server on a worker thread, and until it is ready the handle answers like `AsciiFallbackEngine`, so the overlay opens at once ([Section 3.7](#37-error-and-empty-states)). Two calls are answered differently while the conversion server is still starting: `health()` reports `Starting`, and `clear_user_history()` returns `Unavailable` instead of `AsciiFallbackEngine`'s `Ok`, so that it does not report a deletion that did not happen. If a caller stops the shared engine or installs a replacement during startup, the worker finishes starting its engine and stops it without installing it. `ModelessEngine` wraps such a handle and is itself a `ConversionEngine`: `TransliterateHalfAscii` flips the current word between English and Japanese, and `clear_user_history()` deletes the override store and then Mozc's learning data.
 - **Shared IPC adapter**: `MozcIpcBackend` (`crates/trimasel-mozc`) implements the `commands.proto` Named Pipe client and maps Mozc's `Output` into TRIMASEL's normalized `ConversionState`.
-- **Mozkey vs upstream Mozc difference**: both servers speak the same core `commands.proto` session protocol. Mozkey-specific knobs (Zenz scorer launch, Zenz config fields, scorer health monitoring) live behind an optional `ZenzExtension` capability in the Mozc adapter. Falling back to upstream `google/mozc` requires only replacing the bundled `mozc_server.exe` binary and disabling `ZenzExtension`; the UI, no-mode-switch layer, ASTAROT protocol, and generic delivery remain unchanged.
+- **Mozkey vs upstream Mozc difference**: both servers speak the same core `commands.proto` session protocol. Mozkey-specific knobs (Zenz scorer launch, Zenz config fields, scorer health monitoring) live behind an optional `ZenzExtension` capability in the Mozc adapter. To test the upstream `google/mozc` fallback, replace the bundled `mozc_server.exe` and disable `ZenzExtension`. The UI, no-mode-switch layer, ASTAROT protocol and generic delivery remain unchanged.
 
 ### 4.5 ASTAROT protocol (local IPC)
 
@@ -1031,7 +1033,9 @@ TRIMASELはWindowsの名前付きパイプ越しにMozcのProtocol Buffersセッ
 
 ### 4.4 エンジン境界（上流Mozcへの差し替え可能性の確保）
 
-[ADR 0002](adr/0002-mozc-zenz.md)に従い、上流Mozcの専用サーバーには新しいプロファイルを使います。Zenzで既存候補だけを並べ替えます。旧履歴を残し、品質比較に合格するまでは以下の現行構成を既定とします。
+[ADR 0002](adr/0002-mozc-zenz.md)に従い、上流Mozcの専用サーバーには新しいプロファイルを使います。Zenzが並べ替えるのは既存の候補だけです。更新時には旧プロファイルを残します。
+
+[ADR 0003](adr/0003-mozc-space-selection.md)で、ADR 0002の比較項目にSpaceを押した後の候補の選択位置を加えました。従来の条件を満たしたうえで、同じキー操作で両サーバーの選択位置が一致することを再試験で確認します。それまではMozkeyを既定とします。
 
 Mozkeyから上流`google/mozc`（あるいは将来の別エンジン）へ差し替えても、UI、モード切替なし制御、出力経路を書き直さずに済むよう、内部に`ConversionEngine`境界を設けます。
 
@@ -1068,7 +1072,7 @@ ConversionEngine（内部インターフェース、crates/trimasel-conversion�
 - **入力欄に届いたキー**: 変換中の文字がないときの`Backspace`のように、エンジンが使わなかったキーは入力先へ送ります。汎用モードではその後でキーボードが`key_delivered`を呼び、モード切替なしの判定層がカーソル前の文字の記録を更新します（[m3-modeless-romaji.md](m3-modeless-romaji.md)の3節）。入力先が受け付けなかった文字を捨てたときは`text_discarded`を呼び、判定層がその文字を記録から取り除きます。変換バックエンドはどちらの呼び出しも無視します（既定の実装は`Ok`を返します）。ローカルプロトコルのサーバーは入力欄の実際の文字を`set_context`へ渡すため、どちらも使いません。
 - **2つの呼び出し元が1つのエンジンを使う**: `SharedEngine`は、キーボード（UIスレッド）とローカルプロトコルのサーバー（専用スレッド）が両方とも持つハンドルです。呼び出しのたびに、その間だけロックを取ります。`SharedEngine::start_in_background`は変換サーバーを別スレッドで起動し、準備が整うまでは`AsciiFallbackEngine`と同じ応答を返すため、オーバーレイはすぐに開きます（[3.7節](#37-エラー状態と空状態)）。ただし変換サーバーの起動中は、2つの呼び出しだけ応答が違い、`health()`は`Starting`を返し、`clear_user_history()`は、行っていない削除を行ったと伝えないように、`AsciiFallbackEngine`の`Ok`ではなく`Unavailable`を返します。起動中に呼び出し元が共有エンジンを停止したり別のエンジンに差し替えたりした場合、起動用スレッドは起動完了後にそのエンジンを組み込まずに停止します。`ModelessEngine`はこのハンドルを包み、自身も`ConversionEngine`として振る舞います。`TransliterateHalfAscii`は入力中の語を英語と日本語の間で切り替え、`clear_user_history()`は切替学習ストアを消去してからMozcの学習データを消去します。
 - **共通IPCアダプター**: `MozcIpcBackend`（`crates/trimasel-mozc`）が`commands.proto`の名前付きパイプ通信を担い、Mozcの`Output`をTRIMASEL内部の`ConversionState`へ変換します。
-- **Mozkeyと上流Mozcの差分隔離**: 両者とも中核の`commands.proto`セッションプロトコルを共有します。Mozkey固有の機能（Zenzスコアラー管理、Zenz設定項目、スコアラー監視）はアダプター内の任意拡張（`ZenzExtension`）に閉じ込めます。上流`google/mozc`へ切り替える際は、同梱する`mozc_server.exe`を差し替えて`ZenzExtension`をオフにするだけで済みます。
+- **Mozkeyと上流Mozcの差分隔離**: 両者がセッションの操作に使うのは共通の`commands.proto`プロトコルです。Mozkey固有の機能（Zenzスコアラー管理、Zenz設定項目、スコアラー監視）はアダプター内の任意拡張（`ZenzExtension`）に閉じ込めます。上流版`google/mozc`への切り替え試験では同梱の`mozc_server.exe`を差し替え、`ZenzExtension`をオフにします。UIやモード切替なし制御、ASTAROTプロトコルや汎用送出の仕組みは変わりません。
 
 ### 4.5 ASTAROTプロトコル（ローカルIPC）
 

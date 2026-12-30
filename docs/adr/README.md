@@ -69,6 +69,7 @@ Authoritative language: English; the Japanese edition follows ([日本語](#日�
 |---|---|---|---|
 | [0001](0001-reject-unknown-field-hint.md) | Reject unknown `field_hint` values at the protocol boundary | Accepted | 2026-12-09 |
 | [0002](0002-mozc-zenz.md) | Run upstream Mozc and apply Zenz corrections in TRIMASEL | Accepted | 2026-12-27 |
+| [0003](0003-mozc-space-selection.md) | Compare candidate positions after Space before switching to upstream Mozc | Accepted | 2026-12-30 |
 
 ---
 
@@ -143,3 +144,4 @@ Authoritative language: English; the Japanese edition follows ([日本語](#日�
 |---|---|---|---|
 | [0001](0001-reject-unknown-field-hint.md) | プロトコルの境界で未知の`field_hint`の値を拒否する | Accepted | 2026-12-09 |
 | [0002](0002-mozc-zenz.md) | 上流Mozcを使いTRIMASELでZenzの補正を適用する | Accepted | 2026-12-27 |
+| [0003](0003-mozc-space-selection.md) | Spaceで選ぶ候補の位置を上流版Mozcへの移行条件に加える | Accepted | 2026-12-30 |

@@ -1,6 +1,6 @@
 # 0002. Run upstream Mozc and apply Zenz corrections in TRIMASEL
 
-Status: Accepted (2026-12-27, [PR #326](https://github.com/kein5/trimasel/pull/326))
+Status: Accepted (2026-12-27, [PR #326](https://github.com/kein5/trimasel/pull/326)). [ADR 0003](0003-mozc-space-selection.md) extends the pre-switch comparison.
 
 Authoritative language: English. The Japanese edition follows ([日本語](#日本語)).
 
