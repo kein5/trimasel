@@ -132,6 +132,28 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
   - The startup check must leave the model inactive without another request. This test uses no network connection.
 - Windows only, never by default: `trimasel-models/tests/network.rs` downloads the real model through WinHTTP and verifies it. Run it with `set TRIMASEL_TEST_ALLOW_NETWORK=1` and `cargo test -p trimasel-models --test network -- --ignored`. Without permission the explicit test fails before downloading. It uses a fresh folder under Cargo’s test directory and refuses to replace existing files.
 
+### 5.1 Checking an update between two portable builds (2026-12-30)
+
+We tested the ZIPs built from [c36bdb3](https://github.com/kein5/trimasel/commit/c36bdb3c7c55e4437c673e3cf2622b44103c9462) and [8e0207e](https://github.com/kein5/trimasel/commit/8e0207e748f7a23b909c9ed8511b9a4eb2ce76bc) on Windows 11 Home Insider Preview 26320.9877. Both were test packages without a model. Only the program, user guide and manifest changed. The other six files were identical.
+
+Each launch used the same private data folder and a new SteamVR session with virtual controllers. The program folder was separate. The test client accepted text only in its own field and never submitted a message.
+
+With the first build, we set the Zenz delay to 800 ms and switched `make` from 「まけ」 to English before committing. We added one phrase to the data folder after closing the application. On restart, the saved delay and phrase remained, and `make` appeared in English without another switch.
+
+After removing the old program folder and unpacking the new ZIP, we checked all 12 entries in the data folder. The directory structure and file contents were unchanged. The delay remained at 800 ms, the phrase was intact and `make` still appeared in English.
+
+In the new build we changed the delay to 900 ms and saved an English preference for `kyouha`.
+
+After another restart, `make` and `kyouha` both appeared in English without switching. The new delay and the saved phrase remained.
+
+We also entered `ame`. In the first build we chose 「天」 after 「雨」. After restarting, selecting the first conversion with Space produced 「天」 in both builds. We checked this reading only. The test cannot establish whether all Mozc learning transfers.
+
+### 5.2 Removing test data
+
+On the last launch, we cancelled the deletion prompt and checked that the settings, phrase and language choices remained. We reopened the prompt and verified that it named the private test folder. After we confirmed deletion, the application exited and the data folder was gone. All nine program files and a test file in the neighbouring Mozc folder were intact.
+
+We compared the Windows keyboard layout entries and Mozc registry values before and after each run. They did not change. The original `%LOCALAPPDATA%\Mozc` folder remained absent, and the metadata under `LocalLow\Mozc` was unchanged. We did not read any existing desktop profile files.
+
 ## 6. Open items and decisions
 
 The ZIP builder compares every embedded copy of `LICENSE` and `NOTICE.md` byte for byte with the corresponding file, including line endings. Rebuild older executables that lack the document markers. The builder checks required attributions even for test packages. Each remaining pending marker blocks release.
@@ -148,7 +170,7 @@ Decisions for the maintainer:
 1. **Package format for the first beta.** (a) Portable ZIP only (implemented; no new tool, no administrator rights). (b) Add an installer (WiX or Inno Setup), which needs a 14-day and license check of the tool and a Windows test of install, upgrade, and uninstall. Recommendation: (a) for the first beta.
 2. **Model location.** The build step in Section 3.4 keeps the model outside the program folder.
 
-The keyboard menu includes consent, licenses and data removal (Section 3.5). The ZIP includes the [user guide](user-guide.md). Installation, upgrade and removal of a real Windows package remain unverified because testing used stand-in files on Linux.
+The keyboard menu includes consent, licenses and data removal (Section 3.5). The ZIP includes the [user guide](user-guide.md). Sections 5.1 and 5.2 cover two test builds on Windows. A first launch with the network disabled on a clean Windows installation remains unverified.
 
 ---
 
@@ -286,6 +308,36 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <作業フォルダー>
   - 起動時の再確認ではモデルを使わず、再取得もしません。外部には接続しません。
 - Windows だけで、既定では実行しない試験: `trimasel-models/tests/network.rs` は WinHTTP で本物のモデルをダウンロードして照合します。`set TRIMASEL_TEST_ALLOW_NETWORK=1` のうえで `cargo test -p trimasel-models --test network -- --ignored` を実行します。明示実行時に許可がなければ取得前に失敗します。Cargo の試験用フォルダーの下に新しい保存先を作り、既存のフォルダーは上書きしません。
 
+### 5.1 ポータブル版の更新試験（2026-12-30）
+
+Windows 11 Home Insider Preview 26320.9877でポータブル版の更新を試しました。最初に使ったのは[c36bdb3](https://github.com/kein5/trimasel/commit/c36bdb3c7c55e4437c673e3cf2622b44103c9462)から作成したZIPです。
+
+更新先には[8e0207e](https://github.com/kein5/trimasel/commit/8e0207e748f7a23b909c9ed8511b9a4eb2ce76bc)から作成したZIPを使いました。
+
+どちらもモデルを含まない試験用のZIPです。違いはアプリ本体、利用ガイド、同梱ファイルの一覧の3点です。残りの6ファイルは一致しました。
+
+保存データはプログラムから分け、更新前後で同じ試験用フォルダーを使いました。
+
+アプリを開くたびにSteamVRを起動し、仮想コントローラーで操作しました。確定した文字は試験用の入力欄だけで受け取り、メッセージは送信していません。
+
+旧版ではZenzの待ち時間を800ミリ秒に設定し、`make` を「まけ」から英字に切り替えて確定しました。定型文を1件加えたのはアプリの終了後です。再起動すると設定と定型文が残り、切り替えを押さずに `make` が入りました。
+
+旧版のプログラムを削除して新版を展開する前後で、保存先にある12項目の構成とファイルの内容が一致しました。設定は800ミリ秒のままで、定型文もそのままです。新版でも `make` が英字になりました。
+
+新版では待ち時間を900ミリ秒に変更し、`kyouha` も英字で確定しました。
+
+新版を開き直すと `make` と `kyouha` はどちらも切り替えなしで英字になり、変更後の設定と定型文もそのままです。
+
+旧版で初めて `ame` を入力したときは「雨」から「天」に移って確定しました。再起動後は新旧どちらでも、Spaceを1回押すと「天」が出ました。この読みだけでMozcの学習全体が引き継がれるかは判定できません。
+
+### 5.2 試験用の保存データの消去
+
+最後の起動では消去をいったん取り消し、設定と定型文、日英の選択が残っていることを確かめました。もう一度確認画面を開き、表示された保存先が試験専用のフォルダーと一致することを確認しました。
+
+消去を選ぶとアプリが終了し、保存先のフォルダーが消えました。本体の9ファイルと隣のMozcフォルダーに置いた試験用のファイルはそのままです。
+
+各試験の前後でWindowsのキーボード配列とMozcのレジストリ値に変化はありません。試験前になかった `%LOCALAPPDATA%\Mozc` は作られず、`LocalLow\Mozc` のファイル情報も同じでした。既存のプロファイルの中身は読み取っていません。
+
 ## 6. 残件と判断事項
 
 ZIP 作成時に、アプリに埋め込まれた `LICENSE` と `NOTICE.md` のすべてのコピーを、改行も含めて同梱ファイルとバイト単位で照合します。文書の開始と終了を示す印がない古い実行ファイルはビルドし直してください。試験用でも必須の帰属表示を確認します。確認待ちの印が1つでも残ると公開できません。
@@ -302,4 +354,4 @@ ZIP 作成時に、アプリに埋め込まれた `LICENSE` と `NOTICE.md` の�
 1. **最初のベータの配布形式**: (a) ポータブル ZIP のみ（実装済み。新しいツールも管理者権限も不要）。(b) インストーラー（WiX または Inno Setup）を加える。ツールの14日ルールとライセンスの確認、Windows でのインストール・更新・アンインストールの試験が必要です。推奨は最初のベータでは (a) です。
 2. **モデルの場所**。3.4節のビルド手順で、モデルをプログラムのフォルダー外に保ちます。
 
-同意、ライセンス、保存データの削除はキーボードのメニューにあります（3.5節）。ZIP には[利用者ガイド](user-guide.md#日本語)を同梱します。Linux 上で代用ファイルを使って試験したため、実際の配布物を使った Windows での導入、更新、削除は未検証です。
+同意、ライセンス、保存データの削除はキーボードのメニューにあります（3.5節）。ZIP には[利用者ガイド](user-guide.md#日本語)を同梱します。Windowsで試験用の2つのビルドを使った結果は5.1節と5.2節に記載します。新しいWindows環境で回線を切ってから初めて起動する試験は未検証です。
