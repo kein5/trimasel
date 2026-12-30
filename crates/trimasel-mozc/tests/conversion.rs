@@ -170,6 +170,7 @@ impl ScorerTrace {
             "pipe_write_timeout",
             "pipe_read_header_timeout",
             "pipe_read_payload_timeout",
+            "winhttp_receive_response_failed_12002",
             "server_loading",
             "server_start_failed",
             "server_exited",
@@ -666,8 +667,8 @@ fn compare_cases<'a>(
                 preview.after_wait(),
             );
         }
-        let position = if selection == Selection::Initial {
-            None
+        let (position, steps) = if selection == Selection::Initial {
+            (None, None)
         } else {
             let preview = state.preedit.text();
             let corrected = state.zenz_applied;
@@ -682,6 +683,7 @@ fn compare_cases<'a>(
             let mut position;
             (state, position) = press_space(1);
             let first = state.preedit.text();
+            let first_position = position;
             if selection == Selection::TwoSpaces {
                 (state, position) = press_space(2);
             }
@@ -701,7 +703,12 @@ fn compare_cases<'a>(
                     "first-space\t{flavor:?}\t{enabled}\t{line}\t{preview}\t{first}\tposition={rank}\tcorrected={corrected}"
                 );
             }
-            position
+            let steps = homophones::SpaceSteps {
+                before: preview,
+                first,
+                first_position,
+            };
+            (position, Some(steps))
         };
         let result = engine.send_key(s, Key::Enter.into()).unwrap();
         assert!(result.is_idle(), "{line}");
@@ -727,6 +734,7 @@ fn compare_cases<'a>(
             committed,
             top,
             position,
+            steps,
         });
         engine.delete_session(s).unwrap();
     }
@@ -799,6 +807,10 @@ fn compare_space_commits(selection: Selection) {
         eprint!(
             "{}",
             homophones::space_report(selection, enabled, &old, &new)
+        );
+        eprint!(
+            "{}",
+            homophones::step_report(selection, enabled, &old, &new)
         );
     }
 }
@@ -885,4 +897,27 @@ fn mozkey_preview_describes_only_the_last_wait_before_selection() {
     let preview = trace.take_preview();
     assert_eq!(preview.after_wait(), "zenz_async_timeout");
     assert_eq!(preview.last_code, Some("pipe_open_failed"));
+}
+
+#[test]
+fn recognize_only_the_exact_local_response_timeout_code() {
+    let trace = ScorerTrace::comparison();
+    let code = "winhttp_receive_response_failed_12002";
+    trace.record(&scorer_reply(true, "server_loading"));
+    trace.record(&scorer_reply(false, code));
+    let preview = trace.take_preview();
+    assert_eq!(preview.after_wait(), code);
+    assert_eq!(preview.last_code, Some(code));
+
+    for message in [
+        format!("{code}0"),
+        format!("{code}\tprivate"),
+        format!(" {code}"),
+    ] {
+        trace.record(&scorer_reply(true, ""));
+        trace.record(&scorer_reply(false, &message));
+        let preview = trace.take_preview();
+        assert_eq!(preview.after_wait(), "unrecognized");
+        assert_eq!(preview.last_code, None);
+    }
 }

@@ -75,10 +75,57 @@ pub fn rank(position: Option<usize>) -> String {
 pub struct Observation<'a> {
     pub case: &'a str,
     pub committed: String,
+    pub steps: Option<SpaceSteps>,
     /// First five entries on the returned page, in order. Empty if none were returned.
     pub top: Vec<String>,
     /// One-based position on the visible page when the server reports a selection.
     pub position: Option<usize>,
+}
+
+/// What the caller saw before Space and after the first press in this trial.
+pub struct SpaceSteps {
+    pub before: String,
+    pub first: String,
+    pub first_position: Option<usize>,
+}
+
+fn compare_positions(a: Option<usize>, b: Option<usize>) -> &'static str {
+    match (a, b) {
+        (Some(a), Some(b)) if a == b => "same",
+        (Some(_), Some(_)) => "different",
+        _ => "unknown",
+    }
+}
+
+// Compare within one trial. The first press of a two-press sequence may
+// start with a different preview than a separate one-press trial.
+pub fn step_report(
+    selection: Selection,
+    enabled: bool,
+    mozkey: &[Observation<'_>],
+    upstream: &[Observation<'_>],
+) -> String {
+    assert_ne!(selection, Selection::Initial);
+    assert_eq!(mozkey.len(), upstream.len(), "different case counts");
+    let mut report = String::new();
+    for (index, (old, new)) in mozkey.iter().zip(upstream).enumerate() {
+        assert_eq!(old.case, new.case, "different cases");
+        let a = old.steps.as_ref().expect("missing Mozkey steps");
+        let b = new.steps.as_ref().expect("missing upstream steps");
+        writeln!(
+            report,
+            "space-steps\t{selection:?}\t{enabled}\tcase={}/{}\tbefore_equal={}\tfirst_equal={}\tfirst_position={}\tcommit_equal={}\tfinal_position={}",
+            index + 1,
+            mozkey.len(),
+            a.before == b.before,
+            a.first == b.first,
+            compare_positions(a.first_position, b.first_position),
+            old.committed == new.committed,
+            compare_positions(old.position, new.position),
+        )
+        .unwrap();
+    }
+    report
 }
 
 // The comparison is diagnostic. Passing the per-server checks alone does

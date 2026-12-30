@@ -43,6 +43,7 @@ fn an_extra_column_cannot_silently_replace_the_expected_commit() {
 fn after_space<'a>(case: &'a str, position: usize, committed: &str) -> homophones::Observation<'a> {
     homophones::Observation {
         case,
+        steps: None,
         position: Some(position),
         committed: committed.to_owned(),
         top: Vec::new(),
@@ -200,6 +201,7 @@ fn space_report_needs_an_explicit_position_on_both_servers() {
 fn initial_page<'a>(case: &'a str, entries: &[&str]) -> homophones::Observation<'a> {
     homophones::Observation {
         case,
+        steps: None,
         position: None,
         committed: "雨".to_owned(),
         top: entries.iter().map(|item| (*item).to_owned()).collect(),
@@ -265,4 +267,63 @@ fn page_comparison_rejects_different_contexts() {
 fn page_comparison_rejects_incomplete_results() {
     let left = [initial_page("rain", &["雨"])];
     homophones::page_report(homophones::Selection::Initial, false, &left, &[]);
+}
+
+fn two_presses<'a>(
+    case: &'a str,
+    before: &str,
+    first: &str,
+    first_position: Option<usize>,
+    committed: &str,
+    position: usize,
+) -> homophones::Observation<'a> {
+    let mut row = after_space(case, position, committed);
+    row.steps = Some(homophones::SpaceSteps {
+        before: before.to_owned(),
+        first: first.to_owned(),
+        first_position,
+    });
+    row
+}
+
+#[test]
+fn compare_space_steps_even_if_a_difference_disappears_before_commit() {
+    let old = [
+        two_presses("preview", "朝", "麻", None, "朝", 2),
+        two_presses("first", "音", "音", Some(1), "音", 2),
+        two_presses("second", "川", "川", Some(1), "川", 2),
+        two_presses("position", "雨", "雨", Some(6), "飴", 3),
+    ];
+    let new = [
+        two_presses("preview", "麻", "麻", None, "朝", 2),
+        two_presses("first", "音", "おと", None, "音", 2),
+        two_presses("second", "川", "川", Some(1), "皮", 2),
+        two_presses("position", "雨", "雨", Some(1), "飴", 2),
+    ];
+    assert_eq!(
+        homophones::step_report(homophones::Selection::TwoSpaces, true, &old, &new),
+        "space-steps\tTwoSpaces\ttrue\tcase=1/4\tbefore_equal=false\tfirst_equal=true\tfirst_position=unknown\tcommit_equal=true\tfinal_position=same\n\
+         space-steps\tTwoSpaces\ttrue\tcase=2/4\tbefore_equal=true\tfirst_equal=false\tfirst_position=unknown\tcommit_equal=true\tfinal_position=same\n\
+         space-steps\tTwoSpaces\ttrue\tcase=3/4\tbefore_equal=true\tfirst_equal=true\tfirst_position=same\tcommit_equal=false\tfinal_position=same\n\
+         space-steps\tTwoSpaces\ttrue\tcase=4/4\tbefore_equal=true\tfirst_equal=true\tfirst_position=different\tcommit_equal=true\tfinal_position=different\n"
+    );
+}
+
+#[test]
+fn matching_first_commits_do_not_imply_matching_positions() {
+    let mut a = two_presses("one", "よる", "夜", None, "夜", 1);
+    a.position = None;
+    let b = two_presses("one", "よる", "夜", Some(1), "夜", 1);
+    assert_eq!(
+        homophones::step_report(homophones::Selection::OneSpace, false, &[a], &[b]),
+        "space-steps\tOneSpace\tfalse\tcase=1/1\tbefore_equal=true\tfirst_equal=true\tfirst_position=unknown\tcommit_equal=true\tfinal_position=unknown\n"
+    );
+}
+
+#[test]
+#[should_panic(expected = "different cases")]
+fn step_comparison_checks_the_case_before_comparing_the_text() {
+    let a = two_presses("one", "よる", "夜", None, "夜", 1);
+    let b = two_presses("two", "よる", "夜", None, "夜", 1);
+    homophones::step_report(homophones::Selection::TwoSpaces, true, &[a], &[b]);
 }
