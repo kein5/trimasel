@@ -115,6 +115,8 @@ All four use the text in `crates/trimasel-models/src/catalog.rs`. Unit tests che
 
 The Rust workflow runs the assembly checks on Windows and Linux with stand-in files in a new scratch folder. It passes the extracted test package to the model-free consent check. These checks cannot verify a first launch from a real ZIP. Each run prints the new subfolder it creates under `-WorkDir`. You can remove that subfolder after inspecting the files.
 
+The assembly tests remove pending items only from the copy of `NOTICE.md` used to simulate a release. The consent test uses the original text. If it contains pending items, `-PassThru` returns the folder extracted from the `-not-for-release` ZIP.
+
 The ZIP test checks each extracted file against its source and verifies its path, byte count and SHA-256 digest in `MANIFEST.txt`. The manifest excludes itself. On Windows the test marks the stand-in `trimasel_mozc_launcher.exe` as hidden to check that the manifest still lists it.
 
 ```bat
@@ -293,6 +295,10 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 ## 5. 試験
 
 Rust の CI は Windows と Linux で毎回新しい作業フォルダーに模擬ファイルを用意し、配布物の組み立てを検査します。展開した模擬配布物でモデル入手前の同意文も検査します。実際の ZIP からの初回起動は別に確認します。実行するたびに `-WorkDir` の下に新しいフォルダーを作り、その場所を表示します。ファイルを確認したら、そのフォルダーを削除できます。
+
+公開用の構成を試すときだけ、`NOTICE.md` のコピーから未確認の項目を除きます。同意画面の試験に使うのは元の本文です。
+
+未確認の項目がある場合、`-PassThru` は `-not-for-release` の付いた ZIP を展開したフォルダーを返します。
 
 ZIP の試験では展開した各ファイルを元のファイルと照合します。`MANIFEST.txt` 自体を除き、一覧にあるパスとバイト数、SHA-256 も確認します。
 
