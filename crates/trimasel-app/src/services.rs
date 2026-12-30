@@ -976,6 +976,33 @@ mod tests {
         let _ = std::fs::remove_dir(paths.root.parent().unwrap());
     }
 
+    fn check_rejected_checksum(app: &AppServices, requests: &AtomicU32, actual: String) {
+        let expected = app.inner.spec.sha256.to_owned();
+        assert_ne!(actual, expected);
+        let error = InstallError::Mismatch(trimasel_models::Mismatch::Sha256 { expected, actual });
+        app.wait_idle();
+        assert_eq!(app.model_status(), ModelStatus::Failed(error.to_string()));
+        // Check before startup can remove a leftover partial file.
+        let models = &app.inner.paths.models;
+        if models.try_exists().unwrap() {
+            assert!(std::fs::read_dir(models).unwrap().next().is_none());
+        }
+        assert!(app.check_at_startup().is_none());
+        assert_eq!(app.model_status(), ModelStatus::Missing);
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_corrupt_last_byte_is_rejected_despite_the_expected_size() {
+        let mut damaged = BODY.to_vec();
+        *damaged.last_mut().unwrap() ^= 1;
+        let s = setup("checksum", &damaged, false, None);
+        s.services.check_at_startup();
+        s.services.accept_model_download();
+        check_rejected_checksum(&s.services, &s.requests, sha256_hex(&damaged));
+        drop(s.handle.lock().unwrap().take());
+    }
+
     /// Replay the pinned payload through the same worker as the menu. The
     /// extracted package and the separately obtained model stay read-only.
     #[test]
@@ -1004,8 +1031,19 @@ mod tests {
             );
         }
         assert_eq!(requests.load(Ordering::SeqCst), 1);
+        // Use the verified test copy. Never edit the supplied model or package.
+        let mut damaged = std::fs::read(model.path()).unwrap();
         app.remove_user_data().unwrap();
         assert!(!paths.root.exists());
+        std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
+        drop(app);
+
+        *damaged.last_mut().unwrap() ^= 1;
+        let actual = sha256_hex(&damaged);
+        let (app, paths, requests) = check_packaged_consent(|| damaged);
+        read_consent_pages(&app, UiLanguage::English, true);
+        check_rejected_checksum(&app, &requests, actual);
+        app.remove_user_data().unwrap();
         std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
     }
 
