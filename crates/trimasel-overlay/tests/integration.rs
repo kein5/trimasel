@@ -1185,6 +1185,58 @@ fn releasing_back_cannot_confirm_erasure_on_a_new_screen() {
 }
 
 #[test]
+fn simultaneous_erase_and_cancel_wait_for_a_fresh_choice() {
+    for item in [1, 4] {
+        for erase in Hand::ALL {
+            for next in [erase, erase.other()] {
+                let mut w = Wired::new();
+                w.store.record("make", Language::English).unwrap();
+                w.click(Target::Menu);
+                w.click(Target::MenuItem(item));
+                let question = w.panel();
+
+                for (hand, button) in [(erase, 0), (erase.other(), 1)] {
+                    w.rig.aim(hand, Target::PanelButton(button));
+                    w.rig.trigger(hand, 1.0);
+                }
+                for hand in Hand::ALL {
+                    w.rig.backend().set_trigger(hand, 0.0);
+                }
+                // An idle frame must not replay either release.
+                for _ in 0..2 {
+                    assert_eq!(w.rig.tick(), TickOutcome::Continue);
+                    assert_eq!(w.removed.get(), 0);
+                    assert_eq!(w.engine.log.lock().unwrap().clears, 0);
+                    assert!(!w.store.is_empty());
+                    assert_eq!(w.panel(), question);
+                }
+
+                // Both lasers are still pointing at the original buttons.
+                w.rig.trigger(next, 1.0);
+                w.rig.backend().set_trigger(next, 0.0);
+                let outcome = w.rig.tick();
+                if next != erase {
+                    assert_eq!(outcome, TickOutcome::Continue);
+                    assert_eq!(w.panel().title, "メニュー");
+                    assert_eq!(w.removed.get(), 0);
+                    assert_eq!(w.engine.log.lock().unwrap().clears, 0);
+                    assert!(!w.store.is_empty());
+                } else if item == 4 {
+                    assert_eq!(outcome, TickOutcome::Exit);
+                    assert_eq!(w.removed.get(), 1);
+                } else {
+                    assert_eq!(outcome, TickOutcome::Continue);
+                    assert_eq!(w.panel().title, "変換の学習を消しました");
+                    assert_eq!(w.engine.log.lock().unwrap().clears, 1);
+                    assert!(w.store.is_empty());
+                    assert_eq!(w.removed.get(), 0);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn erasing_saved_data_asks_first_and_then_quits() {
     let mut w = Wired::new();
     w.click(Target::Menu);

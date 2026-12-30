@@ -19,6 +19,7 @@ use trimasel_vr::{
 
 use crate::controller::{AppCommand, KeyboardController, RetryNotice};
 use crate::laser::{LaserConfig, LaserEvent, LaserPoint, LaserPointer};
+use crate::menu::Confirmation;
 use crate::one_euro::{OneEuroParams, PointFilter};
 use crate::placement::Placement;
 use crate::settings::{PlacementMode, Settings, SettingsFile, UiLanguage};
@@ -590,7 +591,12 @@ impl<B: VrBackend> OverlayApp<B> {
         let confirmation = self.controller.confirmation();
         let mut notice_buttons = [None; 2];
         let choosing_phrase = self.controller.phrase_screen().is_some();
-        let mut phrase_actions = [None; 2];
+        let confirming_erasure = notice.is_none()
+            && matches!(
+                confirmation,
+                Some(Confirmation::ClearLearning | Confirmation::RemoveData)
+            );
+        let mut choices = [None; 2];
         for hand in Hand::ALL {
             let i = hand.index();
             let sample = *input.controller(hand);
@@ -650,8 +656,11 @@ impl<B: VrBackend> OverlayApp<B> {
                             let (us, amp) = (h.press_us, h.press_amplitude);
                             self.haptic(hand, us, amp);
                         }
-                        LaserEvent::Activate(t) if choosing_phrase => {
-                            phrase_actions[i] = Some(t);
+                        LaserEvent::Activate(t)
+                            if choosing_phrase
+                                || (confirming_erasure && matches!(t, Target::PanelButton(_))) =>
+                        {
+                            choices[i] = Some(t);
                         }
                         LaserEvent::Activate(Target::PanelButton(button)) if notice.is_some() => {
                             // Wait for both hands before sending or discarding any text.
@@ -734,9 +743,11 @@ impl<B: VrBackend> OverlayApp<B> {
                 None => self.backend.set_visible(self.beams[i], false)?,
             }
         }
-        // A preview or deletion requires a fresh, unambiguous press on its own page.
-        let [left, right] = phrase_actions;
+        // Wait for both hands before acting on a phrase or erasing data.
+        // Conflicting choices leave the question open. Identical choices fire once.
+        let [left, right] = choices;
         if let Some(action) = left.or(right)
+            && confirmation == self.controller.confirmation()
             && (left.is_none() || right.is_none() || left == right)
             && let Some(command) = self.controller.activate(&self.layout, action, now)
         {
