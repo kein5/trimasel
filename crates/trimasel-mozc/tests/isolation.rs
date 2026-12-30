@@ -8,8 +8,7 @@ mod snapshot;
 use snapshot::snapshot;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use trimasel_conversion::{ConversionEngine, EngineAction, EngineFlavor, Key, ZenzSettings};
@@ -356,73 +355,140 @@ fn is_local_only(e: &Endpoint) -> bool {
 #[test]
 #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn conversion_makes_no_outbound_connections() {
-    let _g = common::serial();
-    let dir = common::mozkey_bundle();
-    let watched: Arc<Mutex<Vec<u32>>> = Arc::default();
-    let seen: Arc<Mutex<Vec<Endpoint>>> = Arc::default();
-    let stop = Arc::new(AtomicBool::new(false));
-    let polls = Arc::new(Mutex::new(0u64));
-    let watcher = {
-        let (watched, seen, stop, polls) =
-            (watched.clone(), seen.clone(), stop.clone(), polls.clone());
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::SeqCst) {
-                let pids = watched.lock().unwrap().clone();
-                for e in tcp_udp_endpoints() {
-                    if pids.contains(&e.pid) {
-                        let mut s = seen.lock().unwrap();
-                        if !s.contains(&e) {
-                            s.push(e);
-                        }
-                    }
-                }
-                if !pids.is_empty() {
-                    *polls.lock().unwrap() += 1;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        })
-    };
+    check_conversion_network(EngineFlavor::Mozkey, common::mozkey_bundle());
+}
 
+#[test]
+#[ignore = "requires TRIMASEL_TEST_UPSTREAM_MOZC_DIR"]
+fn upstream_conversion_makes_no_outbound_connections() {
+    check_conversion_network(EngineFlavor::UpstreamMozc, common::upstream_bundle());
+}
+
+fn record_job_endpoints(server: u32, pids: &[u32], rows: Vec<Endpoint>, seen: &mut Vec<Endpoint>) {
+    assert!(
+        pids.contains(&server),
+        "job does not contain the conversion server"
+    );
+    for endpoint in rows {
+        if pids.contains(&endpoint.pid) && !seen.contains(&endpoint) {
+            seen.push(endpoint);
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "job does not contain the conversion server")]
+fn a_launcher_alone_cannot_prove_network_coverage() {
+    record_job_endpoints(11, &[10], vec![], &mut Vec::new());
+}
+
+#[test]
+fn network_check_includes_job_children_but_ignores_unrelated_processes() {
+    let local = Endpoint {
+        pid: 11,
+        proto: "tcp",
+        local: Ipv4Addr::LOCALHOST.into(),
+        remote: Some(Ipv4Addr::LOCALHOST.into()),
+    };
+    let child = Endpoint {
+        pid: 12,
+        proto: "udp6",
+        local: Ipv6Addr::LOCALHOST.into(),
+        remote: None,
+    };
+    let mut seen = Vec::new();
+    record_job_endpoints(
+        11,
+        &[11, 12],
+        vec![
+            local.clone(),
+            child.clone(),
+            Endpoint {
+                pid: 13,
+                ..child.clone()
+            },
+        ],
+        &mut seen,
+    );
+    record_job_endpoints(11, &[11, 12], vec![local.clone()], &mut seen);
+    assert!(is_local_only(&local));
+    assert!(!is_local_only(&child));
+    assert_eq!(seen, [local, child]);
+}
+
+fn check_conversion_network(flavor: EngineFlavor, dir: PathBuf) {
+    let _g = common::serial();
     let profile = common::TestProfile::new("network");
-    let mut cfg = common::config(EngineFlavor::Mozkey, dir, &profile);
+    let mut cfg = common::config(flavor, dir, &profile);
+    let with_model = cfg.zenz_model.is_some();
     cfg.zenz = ZenzSettings {
-        enabled: cfg.zenz_model.is_some(),
+        enabled: with_model,
         ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
     engine.start().expect("start");
-    let s = engine.create_session().unwrap();
-    for (pre, text) in [("今日は", "tenkidesu"), ("淹れたてのお茶が", "atsui")] {
-        *watched.lock().unwrap() = engine.supervised_pids();
-        engine.set_context(s, pre, "").unwrap();
-        for c in text.chars() {
-            engine.send_key(s, c.into()).unwrap();
-            *watched.lock().unwrap() = engine.supervised_pids();
-        }
-        let t0 = std::time::Instant::now();
-        while engine.next_async_delay(s).is_some() && t0.elapsed() < Duration::from_secs(8) {
-            *watched.lock().unwrap() = engine.supervised_pids();
-            engine.settle_async(s, Duration::from_millis(100)).unwrap();
-            std::thread::sleep(Duration::from_millis(30));
-        }
-        engine
-            .send_key(s, trimasel_conversion::Key::Enter.into())
-            .unwrap();
-    }
-    std::thread::sleep(Duration::from_millis(200));
-    engine.stop();
-    stop.store(true, Ordering::SeqCst);
-    watcher.join().unwrap();
+    let server = engine.server_pid().expect("running server");
+    let watched = Mutex::new(engine.supervised_pids());
+    let seen = Mutex::new(Vec::new());
+    let sample = |job: &[u32]| {
+        let rows = tcp_udp_endpoints();
+        record_job_endpoints(server, job, rows, &mut seen.lock().unwrap());
+    };
 
-    assert!(
-        *polls.lock().unwrap() > 0,
-        "no endpoint poll covered a job process"
-    );
-    let seen = seen.lock().unwrap();
+    // Dropping the sender also stops the observer if a conversion assertion fails.
+    let polls = std::thread::scope(|scope| {
+        let (stop, done) = mpsc::channel::<()>();
+        let pids = &watched;
+        let watcher = scope.spawn(move || {
+            let mut polls = 0u64;
+            loop {
+                let job = pids.lock().unwrap().clone();
+                sample(&job);
+                polls += 1;
+                if done.recv_timeout(Duration::from_millis(20))
+                    != Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    return polls;
+                }
+            }
+        });
+        let s = engine.create_session().unwrap();
+        for (pre, text) in [("今日は", "tenkidesu"), ("淹れたてのお茶が", "atsui")] {
+            *watched.lock().unwrap() = engine.supervised_pids();
+            engine.set_context(s, pre, "").unwrap();
+            for c in text.chars() {
+                engine.send_key(s, c.into()).unwrap();
+                *watched.lock().unwrap() = engine.supervised_pids();
+            }
+            if !with_model {
+                let state = engine
+                    .send_action(s, trimasel_conversion::EngineAction::Convert)
+                    .unwrap();
+                assert!(state.preedit.focused_segment().is_some());
+            }
+            let t0 = std::time::Instant::now();
+            while engine.next_async_delay(s).is_some() && t0.elapsed() < Duration::from_secs(8) {
+                *watched.lock().unwrap() = engine.supervised_pids();
+                engine.settle_async(s, Duration::from_millis(100)).unwrap();
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            // Fast conversions can fall entirely between two background polls.
+            sample(&engine.supervised_pids());
+            let state = engine
+                .send_key(s, trimasel_conversion::Key::Enter.into())
+                .unwrap();
+            assert!(state.committed.is_some_and(|s| !s.is_empty()));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        drop(stop);
+        watcher.join().unwrap()
+    });
+    engine.stop();
+
+    let seen = seen.into_inner().unwrap();
     eprintln!(
-        "polls: {}, endpoints of job processes: {seen:#?}",
-        polls.lock().unwrap()
+        "background server polls: {polls}, distinct endpoints of job processes: {}",
+        seen.len()
     );
     let external: Vec<_> = seen.iter().filter(|e| !is_local_only(e)).collect();
     assert!(external.is_empty(), "non-loopback endpoints: {external:?}");
