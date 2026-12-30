@@ -125,7 +125,7 @@ For the two browser rows, open the same [local input check](fixtures/generic-inp
 | Target | Version | ASCII, kana, kanji | 😀, 𠮷 | Editing keys | Limits found | Status |
 |---|---|---|---|---|---|---|
 | Notepad | | | | | | Not verified |
-| Chromium-based browser (Chrome or Edge) | | | | | | Not verified |
+| Chromium-based browser (Chrome or Edge) | Edge 160.0.4443.35 | Matched | Matched | Left, Right, Backspace | Both fields share one Windows control | Partial |
 | Firefox | | | | | | Not verified |
 | Discord (desktop app) | | | | | | Not verified |
 | VRChat (chatbox and in-world text fields, in VR) | | | | | | Not verified |
@@ -168,7 +168,49 @@ On Windows 11 build 26320.9877, the Generic mode emitter from `a928ea9` ran agai
 | Switch to B and edit | `かな漢字abc` | `xz` |
 | Return to A and append | `かな漢字abc😀𠮷` | `xz` |
 
-Edge matched both values at every step. Neither field lost focus unexpectedly. The target IME state was unavailable. The check compared text, not glyph rendering or rapid input. In Firefox 161.0.1 the first-run screen required consent before the page was accessible. The probe stopped without accepting or sending text. Repeat with an approved test profile. Both SteamVR rows remain unverified.
+Edge matched both values at every step. Neither field lost focus unexpectedly. The target IME state was unavailable. The check compared text, not glyph rendering or rapid input. In Firefox 161.0.1 the first-run screen required consent before the page was accessible. The probe stopped without accepting or sending text. Repeat with an approved test profile. The 2026-12-28 browser check did not use SteamVR.
+
+### Edge through SteamVR (2026-12-30)
+
+The tests used TRIMASEL in Generic mode at `820b8c3` and `78bb3b9` on Windows 11 build 26320.9877 with SteamVR build 27305959 and Microsoft Edge 160.0.4443.35. Each run used the local page in a new test profile. The keyboard layout was Japanese (0411). The probe could not read the IME state directly from the focused control.
+
+#### Typing in the intended field
+
+In three completed desktop runs at `820b8c3`, the emitter followed the local page instructions with Home and End. The probe waited 350 ms after each call. Both fields matched the table above. A screenshot of field A in the second run showed glyphs for both `😀` and `𠮷`.
+
+A separate desktop run at `78bb3b9` grouped the same ten calls by field (A, B, A), with no deliberate pause between calls in each group. After each group the probe waited 350 ms and checked both fields, the focused field and the caret. All three results matched. This run did not check the text between calls in a group.
+
+The SteamVR runs used a virtual headset and two virtual controllers. [Save each text fragment as a separate phrase](user-guide.md#add-a-phrase). The overlay has no Home or End key, so use the arrows to reach the same positions.
+
+1. In A, insert `ac`, press Left and insert `b`. Press Left twice, then insert `かな漢字`.
+
+2. In B, insert `xy`, press Backspace and insert `z`.
+
+3. Return to A, press Right three times and insert `😀𠮷`.
+
+Each of the six phrases took three presses to open the list, choose a phrase and insert it. Six arrow presses and one Backspace brought the total to 25 presses.
+
+The probe used Windows UI Automation to check both field values, the focused field and the caret position. It checked once at the start, 500 ms after each of 25 trigger releases and after each of two field switches.
+
+All 28 checks matched in each of three runs, two at `820b8c3` and one at `78bb3b9`. A contained `かな漢字abc😀𠮷` and B contained `xz`. The clipboard sequence number stayed unchanged. Rapid input through SteamVR and physical controller tracking remain unverified.
+
+The probe recorded the Windows IME indicator during the third desktop run and the last two SteamVR runs of this sequence. It showed `A` at the start, on switching to B, on returning to A and after the last insertion each time.
+
+#### Switching fields before inserting a phrase
+
+Both text areas shared the same focused Windows control and thread. Generic mode uses that pair to identify the destination of a saved phrase. The SteamVR results matched before and after the addition of flick input. Each phrase was chosen while A had focus. A stayed empty in all three cases.
+
+| Action after choosing a phrase in A | B before the action | B after the action |
+|---|---|---|
+| Move focus to B and choose **Close** | Empty | Empty |
+| Move focus to B and choose **Insert** for `ac` | Empty | `ac` |
+| Hold **Insert** for `b`, move focus to B and release | `ac` | `acb` |
+
+In the last case, B still contained only `ac` while the trigger was held. The field change did not cancel insertion.
+
+Both builds also passed a cancellation check. The probe moved focus from A to B while holding **Insert** with the left trigger, then from B to A in a separate press with the right trigger.
+
+In each case, the probe aimed that controller off the keyboard and waited for the button highlight to disappear before releasing. Both fields stayed empty. Closing the preview, choosing `ac` again and pressing **Insert** put it in A once.
 
 ### Notepad delivery probe (2026-12-28)
 
@@ -455,7 +497,7 @@ SteamVR が動く Windows の PC で記入します。Windows のビルド、Ste
 | 送り先 | 版 | ASCII、かな、漢字 | 😀、𠮷 | 編集キー | 見つかった制約 | 状態 |
 |---|---|---|---|---|---|---|
 | メモ帳 | | | | | | 未検証 |
-| Chromium 系ブラウザー（Chrome または Edge） | | | | | | 未検証 |
+| Chromium 系ブラウザー（Chrome または Edge） | Edge 160.0.4443.35 | 一致 | 一致 | 左右の矢印とBackspace | 2つの欄がWindowsの同じコントロールを使う | 一部確認 |
 | Firefox | | | | | | 未検証 |
 | Discord（デスクトップアプリ） | | | | | | 未検証 |
 | VRChat（VR でのチャットボックスとワールド内の入力欄） | | | | | | 未検証 |
@@ -498,7 +540,61 @@ Windows 11 ビルド26320.9877で、Microsoft Edge 160.0.4443.35の新しいプ�
 | Bに移動して編集 | `かな漢字abc` | `xz` |
 | Aに戻って追記 | `かな漢字abc😀𠮷` | `xz` |
 
-Edgeでは毎回両方の欄が一致し、意図しないフォーカス移動もありませんでした。送信先のIMEの状態は取得できませんでした。字形の表示と間隔を空けない連続入力は未検証です。Firefox 161.0.1は初回画面で同意を求められたため、同意も文字送信もせずに終了しました。同意済みの試験用プロファイルで再確認が必要です。SteamVR経由ではどちらも未検証です。
+Edgeでは毎回両方の欄が一致し、意図しないフォーカス移動もありませんでした。送信先のIMEの状態は取得できませんでした。字形の表示と間隔を空けない連続入力は未検証です。Firefox 161.0.1は初回画面で同意を求められたため、同意も文字送信もせずに終了しました。同意済みの試験用プロファイルで再確認が必要です。2026-12-28のブラウザー試験ではSteamVRを使っていません。
+
+### SteamVR経由のEdge入力試験（2026-12-30）
+
+Windows 11 ビルド26320.9877でTRIMASELの`820b8c3`と`78bb3b9`を汎用モードで使いました。SteamVRはビルド27305959、Microsoft Edgeは160.0.4443.35です。
+
+各試験で新しいプロファイルを用意し、上の試験ページをローカルで開きました。キーボードは日本語配列（0411）です。送信先の入力欄からIMEの状態を直接取得することはできませんでした。
+
+#### 選んだ欄に入力する場合
+
+デスクトップでは`820b8c3`で送出処理を直接呼び、HomeとEndも含めて試験ページの手順に従いました。呼び出すたびに350ミリ秒待ちました。
+
+最後まで実行した3回とも両欄の値は上の表と一致しました。2回目のA欄の画像には`😀`と`𠮷`の字形がどちらも写っています。
+
+`78bb3b9`では同じ10回の呼び出しを入力先ごとにA、B、Aの3回に分けて試しました。同じ欄へ送る間に待ち時間は設けていません。
+
+各回の最後に350ミリ秒待って両欄の値と入力先、カーソル位置を照合し、3回とも一致しました。続けて送っている途中の値は照合していません。
+
+SteamVRの試験には仮想のヘッドセットと左右のコントローラーを使いました。[定型文の一覧](user-guide.md#追加する)に下の文字列を1件ずつ登録します。オーバーレイにHomeとEndはないため、左右の矢印で同じ位置に移ります。
+
+1. Aに`ac`を入力し、左矢印を押して`b`を挿入します。次に左矢印を2回押し、先頭に`かな漢字`を入れます。
+
+2. Bに`xy`を入力し、Backspaceで`y`を消してから`z`を追加します。
+
+3. Aに戻り、右矢印を3回押して`😀𠮷`を入れます。
+
+定型文は一覧を開き、文を選び、「入力する」を押すまでに1件あたり3回操作しました。定型文6件の18回に矢印の6回とBackspaceの1回を加えると計25回です。
+
+トリガーを離すたびに500ミリ秒待ちました。Windows UI Automationで両方の欄の全文と入力先、カーソル位置を照合しました。
+
+開始時に1回、トリガーを離した後に25回、欄を切り替えた後に2回照合しました。`820b8c3`で2回、`78bb3b9`で1回試し、いずれも28回すべてが一致しました。
+
+最後の値はAが`かな漢字abc😀𠮷`でBが`xz`です。クリップボードのシーケンス番号は変わりませんでした。SteamVRで間隔を空けない入力と実物のコントローラーの追跡は未検証です。
+
+デスクトップの3回目とSteamVRで上の手順を試した2回目と3回目に、WindowsのIME表示を確認しました。開始時とBに移ったとき、Aに戻ったとき、最後の入力後のいずれも表示は「A」でした。
+
+#### 定型文を入力する前に欄を切り替えた場合
+
+AとBはWindowsの同じコントロールとスレッドを使っていました。汎用モードではこの組み合わせで定型文の入力先を見分けます。
+
+SteamVRの別の試験でAにカーソルを置いて定型文を選ぶと、次の3例ともAは空のままでした。フリック入力を加える前後で結果は同じです。
+
+| Aで定型文を選んだ後の操作 | 操作前のB | 操作後のB |
+|---|---|---|
+| Bに移って「閉じる」を押す | 空 | 空 |
+| Bに移って`ac`の「入力する」を押す | 空 | `ac` |
+| `b`の「入力する」を押したままBに移って離す | `ac` | `acb` |
+
+最後の例でトリガーを離す直前のBは`ac`でした。欄を切り替えても入力は取り消されませんでした。
+
+フリック入力を加える前後で取り消しも試しました。左のトリガーで「入力する」を押したままAからBへ移り、別の操作で右のトリガーを使ってBからAへ移りました。
+
+どちらも押している手でキーボードの外を指し、ボタンの強調表示が消えてからトリガーを離すと両欄は空のままでした。
+
+確認画面を閉じて`ac`を選び直し、「入力する」を押すとAに1回だけ入りました。
 
 ### メモ帳への送出試験（2026-12-28）
 

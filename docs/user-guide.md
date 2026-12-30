@@ -98,7 +98,11 @@ Focus the destination and finish or cancel any composition. On the letter keyboa
 
 Private typing hides phrases. Connected password and ASCII-only fields also hide them. In Generic mode, turn on private typing before entering a secret.
 
-If the focused Windows control or the connected field changes, reopen the list and choose again. Windows applications can share a single control between several fields. Check the destination before inserting.
+Check the destination before choosing **Insert**. In Generic mode, Windows can report several fields as one control. On a test page in Edge, switching fields while holding **Insert** put the phrase in the second field on release.
+
+If the destination changes while you hold the trigger, **point that controller away from the keyboard**. Wait for the button highlight to disappear, then release the trigger to cancel.
+
+If the preview is still open, choose **Close**. Whenever the destination changes, focus the intended field, reopen the list and choose the phrase again.
 
 #### Delete a phrase
 
@@ -234,7 +238,13 @@ Linux では確認と破棄だけができます。終了すると確認待ち�
 
 プライベート入力中は定型文を表示しません。連携先のパスワード欄やASCII限定欄でも同様です。汎用モードで秘密の文字を打つ前に、プライベート入力をオンにしてください。
 
-Windowsの入力先や連携先の欄が切り替わったら、一覧を開き直して文を選びます。アプリによっては複数の欄がWindowsから同じ入力先に見えます。入力前に宛先を確かめてください。
+「入力する」を押す前に入力先を確かめてください。汎用モードでは複数の欄がWindowsから同じ入力先に見えることがあります。
+
+Edgeの試験ページでは「入力する」を押したまま別の欄に移ると、離したときに移動先の欄に文が入りました。
+
+トリガーを押している間に入力先が変わったら、**押したまま同じ手でキーボードの外を指します**。ボタンの強調表示が消えてからトリガーを離すと、入力を取り消せます。
+
+確認画面が残っていれば「閉じる」を押します。入力先や連携先の欄が変わったときは、入力したい欄に戻って一覧を開き直し、文を選んでください。
 
 #### 1件削除する
 
