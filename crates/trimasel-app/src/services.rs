@@ -358,6 +358,18 @@ fn consent_body(dialog: &trimasel_models::ConsentDialog, language: UiLanguage) -
 }
 
 impl MenuServices for AppServices {
+    fn needs_conversion_restart(&self) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(trimasel_conversion::ConversionEngine::needs_manual_restart)
+    }
+
+    fn restart_conversion(&self) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|engine| engine.restart_if_needed())
+    }
+
     fn apply_conversion(&self, preferences: trimasel_overlay::ConversionPreferences) -> bool {
         let verified = matches!(self.model_status(), ModelStatus::Ready { active: true });
         self.engine.as_ref().is_some_and(|shared| {

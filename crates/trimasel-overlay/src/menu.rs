@@ -42,6 +42,12 @@ pub enum ModelStatus {
     Failed(String),
 }
 
+impl ModelStatus {
+    fn can_edit_conversion(&self) -> bool {
+        !matches!(self, Self::Unavailable | Self::Checking)
+    }
+}
+
 /// What the download consent screen shows, in one language.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConsentText {
@@ -67,6 +73,15 @@ pub struct LicenseText {
 pub trait MenuServices {
     /// Apply all changes in one server request before saving them.
     fn apply_conversion(&self, _preferences: ConversionPreferences) -> bool {
+        false
+    }
+    /// The conversion server stopped and automatic retries are exhausted.
+    fn needs_conversion_restart(&self) -> bool {
+        false
+    }
+    /// Check again on release. A successful request starts recovery without
+    /// changing any conversion preferences.
+    fn restart_conversion(&self) -> bool {
         false
     }
     /// Current state of the optional model.
@@ -833,6 +848,44 @@ impl Menu {
     fn conversion_panel(&self, p: ConversionPreferences) -> PanelView {
         let words = |ja, en| self.words(ja, en);
         let status = self.services.model_status();
+        let mut panel = PanelView {
+            title: words("変換の設定", "Conversion settings").into(),
+            buttons: vec![PanelButton::default(), PanelButton::new(self.text.cancel)],
+            ..PanelView::default()
+        };
+        let restart = self.services.needs_conversion_restart();
+        if restart {
+            panel.note = words("変換停止中", "Conversion stopped").into();
+            panel
+                .buttons
+                .push(PanelButton::new(words("変換を再起動", "Restart")));
+        }
+        // A server without the optional model controls can still be restarted.
+        // Keep each action in the same button slot on both screens.
+        if !status.can_edit_conversion() {
+            if restart {
+                panel.lines = wrap_lines(
+                    &[
+                        words(
+                            "日本語変換を自動で再起動できませんでした。",
+                            "Japanese conversion could not restart automatically.",
+                        ),
+                        words(
+                            "「変換を再起動」を押して、もう一度試してください。",
+                            "Select Restart to try again.",
+                        ),
+                        words(
+                            "起動中も英字を入力できます。",
+                            "You can still type in English while it starts.",
+                        ),
+                    ],
+                    &[],
+                );
+            }
+            panel.buttons[1] = PanelButton::new(self.text.back_to_menu);
+            return panel;
+        }
+        panel.buttons[0] = PanelButton::new(words("保存", "Save")).look(ButtonLook::Primary);
         let ready = matches!(status, ModelStatus::Ready { active: true });
         let zenz = p.effective(ready).enabled;
         let switch = |label, on| {
@@ -882,7 +935,6 @@ impl Menu {
             .to_owned(),
         };
         PanelView {
-            title: words("変換の設定", "Conversion settings").into(),
             items: vec![
                 live,
                 correction,
@@ -907,11 +959,7 @@ impl Menu {
                 .detail(detail)
                 .enabled(delay < 5000),
             ],
-            buttons: vec![
-                PanelButton::new(words("保存", "Save")).look(ButtonLook::Primary),
-                PanelButton::new(self.text.cancel),
-            ],
-            ..PanelView::default()
+            ..panel
         }
     }
 
@@ -939,17 +987,17 @@ impl Menu {
                     .enabled(status != ModelStatus::Checking);
                 items[ITEM_LICENSE] = PanelButton::new(t.license_label).detail(t.license_detail);
                 items[ITEM_REMOVE] = PanelButton::new(t.remove_label).detail(t.remove_detail);
+                let restart = self.services.needs_conversion_restart();
                 items[ITEM_CONVERSION] =
                     PanelButton::new(self.words("変換の設定", "Conversion settings"))
-                        .detail(if status == ModelStatus::Unavailable {
+                        .detail(if restart {
+                            self.words("変換を再起動できます", "Restart conversion")
+                        } else if status == ModelStatus::Unavailable {
                             t.model_unavailable
                         } else {
                             self.words("入力中の変換と学習", "Live conversion and learning")
                         })
-                        .enabled(!matches!(
-                            status,
-                            ModelStatus::Unavailable | ModelStatus::Checking
-                        ));
+                        .enabled(restart || status.can_edit_conversion());
                 PanelView {
                     title: t.menu_title.to_owned(),
                     note: format!("TRIMASEL {}", env!("CARGO_PKG_VERSION")),
@@ -1159,10 +1207,8 @@ impl Menu {
                 ITEM_LICENSE => self.open_licenses(),
                 ITEM_REMOVE => self.screen = Some(Screen::ConfirmRemove),
                 ITEM_CONVERSION
-                    if !matches!(
-                        self.services.model_status(),
-                        ModelStatus::Unavailable | ModelStatus::Checking
-                    ) =>
+                    if self.services.model_status().can_edit_conversion()
+                        || self.services.needs_conversion_restart() =>
                 {
                     self.screen = Some(Screen::Conversion(self.conversion))
                 }
@@ -1170,10 +1216,11 @@ impl Menu {
             },
             (Screen::Menu, Target::PanelButton(0)) => self.screen = None,
             (Screen::Conversion(p), Target::MenuItem(i)) => {
-                let ready = matches!(
-                    self.services.model_status(),
-                    ModelStatus::Ready { active: true }
-                );
+                let status = self.services.model_status();
+                if !status.can_edit_conversion() {
+                    return MenuRequest::None;
+                }
+                let ready = matches!(status, ModelStatus::Ready { active: true });
                 let delay = p.delay_ms.unwrap_or(700);
                 match i {
                     0 if !p.effective(ready).enabled => p.live_conversion = !p.live_conversion,
@@ -1192,7 +1239,16 @@ impl Menu {
                 }
             }
             (Screen::Conversion(_), Target::PanelButton(1)) => self.screen = Some(Screen::Menu),
-            (Screen::Conversion(p), Target::PanelButton(0)) => {
+            (Screen::Conversion(_), Target::PanelButton(2)) => {
+                if self.services.restart_conversion()
+                    && !self.services.model_status().can_edit_conversion()
+                {
+                    self.screen = Some(Screen::Menu);
+                }
+            }
+            (Screen::Conversion(p), Target::PanelButton(0))
+                if self.services.model_status().can_edit_conversion() =>
+            {
                 let next = *p;
                 if self.services.apply_conversion(next) {
                     self.conversion = next;
@@ -1366,6 +1422,8 @@ mod tests {
         cancelled: Cell<u32>,
         file_checks: Cell<u32>,
         removed: Cell<u32>,
+        needs_restart: Cell<bool>,
+        restarts: Cell<u32>,
         remove_fails: Cell<bool>,
     }
 
@@ -1373,6 +1431,16 @@ mod tests {
     struct Fake(Rc<State>);
 
     impl MenuServices for Fake {
+        fn needs_conversion_restart(&self) -> bool {
+            self.0.needs_restart.get()
+        }
+        fn restart_conversion(&self) -> bool {
+            if !self.0.needs_restart.replace(false) {
+                return false;
+            }
+            self.0.restarts.set(self.0.restarts.get() + 1);
+            true
+        }
         fn model_status(&self) -> ModelStatus {
             self.0
                 .status
@@ -1473,6 +1541,63 @@ mod tests {
             assert_eq!(lines[2], "model.gguf");
             assert_eq!(lines[3], "end");
         }
+    }
+
+    #[test]
+    fn restart_is_separate_from_saving_or_cancelling_conversion_edits() {
+        let (mut m, fake) = menu();
+        m.toggle();
+        m.click(Target::MenuItem(ITEM_CONVERSION));
+        m.click(Target::MenuItem(3));
+        let edited = panel(&m);
+        assert_eq!(edited.items[3].detail, "過去の履歴だけ使う");
+        assert_eq!(edited.buttons.len(), 2);
+        m.click(Target::PanelButton(2));
+        assert_eq!(fake.0.restarts.get(), 0);
+
+        fake.0.needs_restart.set(true);
+        let stopped = panel(&m);
+        assert_eq!(stopped.buttons[2].label, "変換を再起動");
+        assert!(stopped.lines.is_empty());
+        assert!(!m.repeats(Target::PanelButton(2)));
+        assert_eq!(m.click(Target::PanelButton(2)), MenuRequest::None);
+        assert_eq!(fake.0.restarts.get(), 1);
+        assert_eq!(panel(&m), edited);
+        assert_eq!(m.conversion, ConversionPreferences::default());
+        m.click(Target::PanelButton(2));
+        assert_eq!(fake.0.restarts.get(), 1);
+        m.click(Target::PanelButton(1));
+        m.click(Target::MenuItem(ITEM_CONVERSION));
+        assert_eq!(panel(&m).items[3].detail, "覚えて使う");
+    }
+
+    #[test]
+    fn restart_is_reachable_without_model_settings_only_after_retries_end() {
+        let fake = Fake::default();
+        fake.0.status.replace(Some(ModelStatus::Unavailable));
+        let mut m = Menu::new(UiLanguage::English, 510.0);
+        m.set_services(Box::new(fake.clone()));
+        m.toggle();
+        assert!(!panel(&m).items[ITEM_CONVERSION].enabled);
+        m.click(Target::MenuItem(ITEM_CONVERSION));
+        assert_eq!(panel(&m).title, "Menu");
+        fake.0.needs_restart.set(true);
+        assert!(panel(&m).items[ITEM_CONVERSION].enabled);
+        m.click(Target::MenuItem(ITEM_CONVERSION));
+        let view = panel(&m);
+        assert_eq!(view.title, "Conversion settings");
+        assert!(view.items.is_empty());
+        assert!(view.buttons[0].label.is_empty());
+        assert_eq!(view.buttons[2].label, "Restart");
+        assert!(view.lines.join(" ").contains("Restart"));
+        assert!(view.lines.join(" ").contains("English"));
+        assert!(view.lines.len() <= m.review_page_size());
+        m.click(Target::MenuItem(3));
+        m.click(Target::PanelButton(0));
+        assert_eq!(panel(&m), view);
+        m.click(Target::PanelButton(2));
+        assert_eq!(fake.0.restarts.get(), 1);
+        assert!(!panel(&m).items[ITEM_CONVERSION].enabled);
     }
 
     #[test]

@@ -13,6 +13,12 @@ This guide covers the Windows x64 portable release. First launch, offline Japane
 
 TRIMASEL reads trigger and grip directly. There is no separate SteamVR binding to install.
 
+### Restart Japanese conversion (after 0.1.0)
+
+If all three automatic restarts fail, open **Menu → Conversion settings** and choose **Restart**. This button appears only when the server has stopped trying to recover. Restarting does not save changes to your settings.
+
+You can keep typing directly while the server starts. Wait for `Japanese conversion on` (`日本語変換オン`) before typing text you want to convert.
+
 ### Resize the keyboard (after 0.1.0)
 
 Start with your controllers at least 5 cm apart. Point both lasers at the top bar and squeeze both grips. Spread your hands to enlarge the keyboard or bring them closer to shrink it.
@@ -152,6 +158,12 @@ Windows x64 向けポータブル版の利用ガイドです。Windows 上での
 4. 上部のバーをグリップでつかんで移動します。`正面に戻す` で目の前に戻せます。汎用モードでは `閉じる ×` で下書きを残してキーボードを隠せます。手首（初期設定は左手）の `あ` を反対の手で選ぶと再び開きます。
 
 TRIMASEL はトリガーとグリップを直接読み取るため、SteamVR に専用のバインディングを追加する必要はありません。
+
+### 日本語変換を再起動する（0.1.0より後の機能）
+
+自動再起動が3回とも失敗したときだけ、「メニュー」→「変換の設定」に「変換を再起動」ボタンが出ます。押しても変更途中の設定は保存されません。
+
+起動中も文字を直接入力できます。日本語に変換したいときは `日本語変換オン`（英語表示では `Japanese conversion on`）の表示を待ってください。
 
 ### キーボードの大きさを変える（0.1.0より後の機能）
 

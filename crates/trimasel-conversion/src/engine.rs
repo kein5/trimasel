@@ -27,6 +27,12 @@ pub trait ConversionEngine: Send {
     /// Current health for the status indicator.
     fn health(&self) -> EngineHealth;
 
+    /// A server failed and no further automatic restart is scheduled.
+    /// Direct input alone, warm-up and an intentional stop do not qualify.
+    fn needs_manual_restart(&self) -> bool {
+        false
+    }
+
     /// What this engine can do.
     fn capabilities(&self) -> EngineCapabilities;
 

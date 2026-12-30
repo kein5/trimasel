@@ -76,6 +76,8 @@ If the headset or either controller loses tracking, the previous width returns. 
 
 The conversion engine starts on a background thread. Until it is ready, keys go to the M1 `AsciiFallbackEngine` and are committed as typed, and the status shows `日本語変換を起動中…`. The status then shows `日本語変換オン`, or `変換停止中・英字で入力` when Japanese conversion is not available.
 
+After automatic retries run out, **Conversion settings** offers **Restart** even if model settings are unavailable. The keyboard and local protocol share the new server. Both can accept direct input while it starts. Restarting preserves unsaved edits on the settings screen. If the server still fails to start, typing triggers another bounded series of retries.
+
 ### 3.6 Settings file
 
 `config.json` in TRIMASEL's data folder (`%LOCALAPPDATA%\trimasel\config.json` on Windows). Fields: `version` (the file format, now 1), `placement` (`mode`, `distance_m`, `below_eye_deg`, `width_m`, `curvature`, `follow_time_s`, `anchor_hand`, `anchored_width_m`), `laser` (thresholds, `cancel_margin`, `hover_margin_px`, smoothing parameters, `ray_pitch_deg`, `dismiss_on_outside_click`), `key_repeat`, `haptics`, `language` (`japanese` or `english`), `font_family`, and `conversion` (`live_conversion`, `zenz`, `feedback_learning`, `delay_ms`, `history`).
@@ -225,7 +227,6 @@ Not in M2 (design items left for later work):
 
 - Candidate pages beyond the engine's current page, and thumbstick scrolling (Section 3.4).
 - Choosing a segment by pointing at the preview bar, and the segment shrink and extend buttons (Sections 3.4 and 3.5).
-- The `[Restart]` action when conversion stopped (Section 3.7); only the status is shown.
 - The optional click sound (Section 3.3).
 - Summoning by a SteamVR binding, tray, or hotkey (Section 3.1); the wrist button is the only way to reopen.
 - Text delivery (M4, M5) and the two-way `英 / あ` override (M3). Both were connected on 2026-12-09 (Section 8).
@@ -451,6 +452,10 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 
 変換エンジンは別スレッドで起動します。準備ができるまでは、キーを M1 の `AsciiFallbackEngine` へ送り、打ったとおりに確定します。状態表示は `日本語変換を起動中…` です。準備ができると `日本語変換オン`、日本語変換が使えないときは `変換停止中・英字で入力` を表示します。
 
+自動再起動を打ち切ると、モデルの設定が使えない場合でも「変換の設定」に「変換を再起動」が出ます。キーボードとローカルプロトコルが共有するサーバーの起動中も、どちらからでも直接入力が可能です。設定画面で変更中の内容はそのまま残ります。
+
+手動でも起動できなかった場合は、入力に合わせて再び回数を限って自動再起動を試みます。
+
 ### 3.6 設定ファイル
 
 TRIMASEL のデータフォルダーの `config.json`（Windows では `%LOCALAPPDATA%\trimasel\config.json`）です。項目: `version`（ファイル形式の番号で、いまは1）、`placement`（`mode`、`distance_m`、`below_eye_deg`、`width_m`、`curvature`、`follow_time_s`、`anchor_hand`、`anchored_width_m`）、`laser`（しきい値、`cancel_margin`、`hover_margin_px`、平滑化の係数、`ray_pitch_deg`、`dismiss_on_outside_click`）、`key_repeat`、`haptics`、`language`（`japanese` または `english`）、`font_family`、`conversion`（`live_conversion`、`zenz`、`feedback_learning`、`delay_ms`、`history`）。
@@ -602,7 +607,6 @@ M2 に含めなかったこと（後の作業に残した設計項目）:
 
 - エンジンの現在のページより先の候補ページと、スティックでのスクロール（3.4節）。
 - プレビューバーを指して文節を選ぶ操作と、文節の縮小・拡大ボタン（3.4節、3.5節）。
-- 変換停止時の `[再起動]` 操作（3.7節）。今は状態の表示だけです。
 - 任意のクリック音（3.3節）。
 - SteamVR の割り当て、タスクトレイ、ホットキーからの呼び出し（3.1節）。再表示の手段は手元のボタンだけです。
 - 文字の送り先（M4、M5）と、双方向の `英 / あ` 切り替え（M3）。どちらも 2026-12-09 に接続しました（8節）。
