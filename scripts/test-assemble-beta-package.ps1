@@ -7,7 +7,8 @@
   Builds fake inputs (minimal PE images) in a new folder under -WorkDir, runs the
   packaging script for each rule, and prints PASS or FAIL per case. Exits
   with 1 when a case fails. Runs on Windows and, with PowerShell 7, on
-  Linux. Use -PassThru to return the extracted package path on success.
+  Linux. Use -PassThru to return the extracted package with the checkout's
+  notices. Pending items select the not-for-release test package.
 
 .EXAMPLE
   pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
@@ -83,9 +84,23 @@ function New-Repo([string]$Name, [string]$Notice) {
     $dir
 }
 
+function Read-Notice([string]$Folder) {
+    # Keep an initial UTF-8 BOM in the executable and the packaged file.
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $Folder 'NOTICE.md'))
+    [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+}
+
+function Get-ReleaseFixtureNotice([string]$Text) {
+    # Keep the separators so filtering lines never rewrites the other bytes.
+    $parts = $Text -split '(\A\uFEFF|[\r\n])'
+    ($parts -notmatch '^\s*(-\s+)?\[PENDING:') -join ''
+}
+
 $exe = Join-Path $WorkDir 'trimasel.exe'
 New-Exe $exe
-$clean = (Get-Content -Raw -Encoding utf8 (Join-Path $repo 'NOTICE.md')) -replace '(?m)^\[PENDING:.*$', ''
+$sourceNotice = Read-Notice $repo
+$clean = Get-ReleaseFixtureNotice $sourceNotice
+$hasPending = !$clean.Equals($sourceNotice, [StringComparison]::Ordinal)
 # Model the release state even while Windows verification is pending.
 if (!$clean.Contains('The Windows build selects the static Microsoft runtime.')) {
     $clean = $clean.Replace('## 5. Microsoft Visual C++ runtime',
@@ -97,13 +112,16 @@ $pendingRepo = New-Repo 'repo-pending' ($clean + "`n[PENDING: something to confi
 function Add-Notice([string]$Path, [string]$Fixture) {
     $terms = [IO.File]::ReadAllText((Join-Path $Fixture 'LICENSE'))
     [IO.File]::AppendAllText($Path, "TRIMASEL_LICENSE_BEGIN`0${terms}`0TRIMASEL_LICENSE_END")
-    $body = [IO.File]::ReadAllText((Join-Path $Fixture 'NOTICE.md'))
+    $body = Read-Notice $Fixture
     [IO.File]::AppendAllText($Path, "TRIMASEL_NOTICE_BEGIN`0${body}`0TRIMASEL_NOTICE_END")
 }
 Add-Notice $exe $cleanRepo
-$pendingExe = Join-Path $pendingRepo trimasel.exe
+
+# The consent test compares NOTICE.md with the checkout, including pending items.
+$testRepo = if ($hasPending) { $repo } else { $pendingRepo }
+$pendingExe = Join-Path $WorkDir 'pending.exe'
 New-Exe $pendingExe
-Add-Notice $pendingExe $pendingRepo
+Add-Notice $pendingExe $testRepo
 
 function Invoke-Case([string]$Title, [scriptblock]$Body) {
     try {
@@ -135,6 +153,15 @@ function Base-Args([string]$OutName, [string]$Bundle, [string]$Repo = $cleanRepo
         Version          = '0.1.0-beta.1'
         Out              = (Join-Path $WorkDir $OutName)
         RepoRoot         = $Repo
+    }
+}
+
+Invoke-Case 'clears only pending items in the release fixture and keeps line endings' {
+    $text = "`u{FEFF}[PENDING: first]`r`n  -`t[PENDING: second]`r-  [PENDING: third]`n" +
+        "See [PENDING: example]`r`n-[PENDING: no space]`n  [PENDING: last]"
+    $expected = "`u{FEFF}`r`n`r`nSee [PENDING: example]`r`n-[PENDING: no space]`n"
+    if (!(Get-ReleaseFixtureNotice $text).Equals($expected, [StringComparison]::Ordinal)) {
+        throw 'unexpected text in the release fixture'
     }
 }
 
@@ -191,7 +218,8 @@ Invoke-Case 'rejects a second conflicting embedded notice' {
 
 Invoke-Case 'rejects a prefix of the embedded notice' {
     $bundle = New-Bundle 'bundle-prefix'
-    $prefix = New-Repo 'repo-prefix' ($clean.Substring(0, $clean.LastIndexOf("`n")).TrimEnd())
+    $lastBreak = $clean.LastIndexOfAny([char[]]"`r`n")
+    $prefix = New-Repo 'repo-prefix' ($clean.Substring(0, $lastBreak).TrimEnd())
     Assert-Refused (Base-Args 'out-prefix' $bundle $prefix) 'Rebuild trimasel.exe'
 }
 
@@ -341,13 +369,20 @@ Invoke-Case 'refuses while NOTICE.md has pending items' {
 
 Invoke-Case 'builds a not-for-release test package with -AllowPendingNotices' {
     $bundle = New-Bundle 'bundle-test'
-    $a = Base-Args 'out-test' $bundle $pendingRepo
+    $a = Base-Args 'out-test' $bundle $testRepo
     $a.TrimaselExe = $pendingExe
     $result = & $script @a -AllowPendingNotices
     if ($result.Releasable) { throw 'marked releasable' }
     if ((Split-Path $result.Package -Leaf) -ne 'TRIMASEL-0.1.0-beta.1-windows-x64-not-for-release') { throw "name: $($result.Package)" }
     if (-not (Select-String -LiteralPath (Join-Path $result.Package 'MANIFEST.txt') -Pattern 'NOT FOR RELEASE' -Quiet)) {
         throw 'manifest lacks the not-for-release line'
+    }
+    $unpacked = Join-Path $WorkDir 'extracted test package'
+    Expand-Archive -LiteralPath $result.Zip -DestinationPath $unpacked
+    $script:pendingPackage = Join-Path $unpacked (Split-Path $result.Package -Leaf)
+    $notice = Read-Notice $pendingPackage
+    if (!$notice.Equals((Read-Notice $testRepo), [StringComparison]::Ordinal)) {
+        throw 'the test ZIP lost pending notices'
     }
 }
 
@@ -456,4 +491,6 @@ if ($failures -gt 0) {
     exit 1
 }
 Write-Host 'All cases passed.'
-if ($PassThru) { $extractedPackage }
+if ($PassThru) {
+    if ($hasPending) { $pendingPackage } else { $extractedPackage }
+}
