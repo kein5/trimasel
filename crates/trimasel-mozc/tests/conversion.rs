@@ -446,6 +446,12 @@ fn upstream_mozc_switch_needs_no_caller_change() {
     assert!(!engine.capabilities().zenz_rescoring);
     assert!(engine.zenz().is_none());
     exercise(&mut engine);
+    profile
+        .check_session(
+            engine.server_pid().expect("running server"),
+            engine.endpoint().expect("active pipe"),
+        )
+        .unwrap();
     engine.stop();
 }
 
