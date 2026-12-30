@@ -92,6 +92,26 @@ Use a new or empty `-Out` folder for each build. The script refuses a nonempty f
 
 The ZIP excludes models (D2). Set `TRIMASEL_TEST_GGUF` to the separately obtained model file to test the extracted bundle. The test verifies it in a temporary profile. A local `-ModelForTests` model also works if the variable is unset.
 
+### 3.1 Checking which server uses a test profile (2026-12-30)
+
+TRIMASEL prepares a profile folder before it starts the server. The Mozkey isolation test and the upstream switch test now read `session.ipc` after conversion, while the server is running. The recorded process ID must match the live server. The protocol version must match the client, and the nonempty key must identify the exact pipe the client used under TRIMASEL's prefix.
+
+On Windows 11 Home Insider Preview 26320.9877 (Core i7-1255U, 31.8 GB RAM), both Mozkey v1.4.0 and a local build of google/mozc 3.35.6354 passed the live profile check. The same caller exercised conversion, segment resizing, commit and cancellation with each server. The [upstream build instructions](../tools/upstream-mozc/README.md) set a separate profile for the dictionary generators. This build also needed a local Windows SDK lookup override and an explicit path to Bash for Git. We have not verified a build using only the default tool locations.
+
+### 3.2 Comparing the same readings and preceding text
+
+The [18 test cases](../crates/trimasel-mozc/tests/data/homophones.tsv) used separate profiles for each server and setting. On both servers, 6 commits matched the expected text with correction off. With the same Zenz v3.2 small Q5_K_M model, 17 matched. In the remaining case, both produced 「アツい」 for 「この辞書はとても」 followed by `atsui`, where the test expects 「厚い」. The upstream setup used the [local scorer](../tools/local-zenz/README.md).
+
+When we pressed Enter without pressing Space, the two servers returned the same committed text and segment boundaries in each case. For all 18 cases, the lists captured before Enter differed between servers with correction both off and on. In particular, some states had no visible list. A commit alone does not establish the order of the top 5 candidates required by [ADR 0002](adr/0002-mozc-zenz.md).
+
+We ran a second test with Space. After waiting for correction, we requested conversion and pressed Space to show the list. The first 5 candidates appeared in the same order on both servers for all 18 cases, with and without correction.
+
+We repeated the test by sending Space twice and then Enter. With correction off, all 18 commits matched across servers. With correction on, the servers committed different text in 12 cases. For example, after 「淹れたてのお茶が」 and `atsui`, Mozkey committed 「熱い」 and upstream committed 「アツい」. Each server committed the text it showed immediately before Enter. Matching lists alone do not tell us which candidate Space selects.
+
+### 3.3 Typing with the upstream server in SteamVR
+
+In SteamVR (build 27305959), a test build of TRIMASEL at `8e0207e` used the upstream server with virtual controllers. We opened a test field twice per launch, entered `atsui` after 「淹れたてのお茶が」 and pressed Enter without first pressing Space. The 4 trials with correction off inserted 「あつい」 and the 4 with correction on inserted 「熱い」. Each insertion was acknowledged once. The original Mozkey profile's test marker stayed intact. The test did not assess physical controller tracking.
+
 ## 4. TRIMASEL's Mozkey fork
 
 Branch `trimasel/v1.4.0` in `kein5/mozkey` starts at Mozkey tag `v1.4.0` (`1e1e7e4`, 2026-12-13) with the changes below in `5381ecda`. Upstream `ff8dd848` already uses `SystemUtil::GetUserProfileDirectory()` for Windows feedback, so patch `0004` is retired. The maintainer approved a 14-day exception on 2026-12-18 to migrate directly to the latest stable Mozkey.
@@ -222,6 +242,42 @@ pwsh scripts/assemble-mozc-bundle.ps1 -BazelOut <bazel-out> -ForkSource <フォ�
 毎回、`-Out` に新しいフォルダーか空のフォルダーを指定します。試験用モデルや古い実行ファイルが残らないよう、中身のあるフォルダーは受け付けません。
 
 ZIP にモデルは含めません（D2）。展開したバンドルの試験には、別途入手したモデルファイルを `TRIMASEL_TEST_GGUF` に指定します。試験用の一時プロファイルで照合します。環境変数を指定しない場合はローカルの `-ModelForTests` 用モデルも使えます。
+
+### 3.1 試験用プロファイルを使っているサーバーの確認（2026-12-30）
+
+TRIMASELは変換サーバーの起動前にプロファイルのフォルダーを用意します。Mozkeyの分離試験と上流版への切り替え試験では、変換を済ませてサーバーを止める前に`session.ipc`を読みます。
+
+記録されたプロセスIDを稼働中のサーバーと照合し、通信のバージョンがクライアントと一致するかを調べます。接続用のキーが空の場合や、キーから組み立てたTRIMASEL専用のパイプ名が実際の接続先と異なる場合も試験は失敗します。
+
+Windows 11 Home Insider Preview 26320.9877（Core i7-1255U、メモリ31.8 GB）で試験しました。対象はMozkey v1.4.0と手元でビルドしたgoogle/mozc 3.35.6354です。
+
+両方とも稼働中のプロファイルの照合に合格しました。同じ呼び出し元から変換、文節の伸縮、確定と取り消しを試しました。
+
+[上流版のビルド手順](../tools/upstream-mozc/README.md)では辞書の生成に専用のプロファイルを指定します。試験環境ではWindows SDKの探索先とGitに付属するBashの場所も指定しました。標準の探索先だけでのビルドは未検証です。
+
+### 3.2 同じ読みと前の文を使った比較
+
+サーバーと補正の設定ごとに別のプロファイルを使い、[同じ18例](../crates/trimasel-mozc/tests/data/homophones.tsv)を変換しました。どちらのサーバーでも確定した文字が期待どおりだったのは補正なしで6例です。同じZenz v3.2 small Q5_K_Mで補正すると17例が一致しました。
+
+残る1例は「この辞書はとても」に続けて `atsui` と入力した場合です。期待した「厚い」に対し、どちらも「アツい」と確定しました。上流版には[端末内で動く補正プログラム](../tools/local-zenz/README.md)を組み合わせました。
+
+Spaceを押さずにEnterで確定すると、文字と文節の境界は両サーバーですべて一致しました。Enterを押す直前に取得した候補の一覧は、補正の有無にかかわらず18例すべてで異なりました。
+
+一覧が空の例もあります。[設計判断0002](adr/0002-mozc-zenz.md)で求める上位5件の順序は、確定結果だけでは分かりません。
+
+別の試験では補正の終了を待ち、変換してからSpaceで一覧を開きました。補正の有無にかかわらず、18例すべてで上位5件の文字と順序が一致しました。
+
+改めてSpaceを2回押してからEnterを押すと、補正なしでは18例すべてで両方が同じ文字を確定しました。補正ありでは12例で確定した文字が異なります。
+
+「淹れたてのお茶が」に続けて `atsui` と入力した例では、Mozkeyが「熱い」、上流版が「アツい」を確定しました。どちらもEnterを押す直前の表示どおりです。一覧が同じでも、Spaceで選ぶ候補が同じとは限りません。
+
+### 3.3 SteamVRで上流版を使った入力
+
+SteamVR（ビルド27305959）でTRIMASELの試験用ビルド `8e0207e` を上流版につなぎました。操作には仮想コントローラーを使いました。実物のコントローラーの追跡は仮想機器で確認できません。
+
+起動ごとに試験用の入力欄を開き、閉じてからもう一度開きました。「淹れたてのお茶が」に続けて `atsui` と入力し、Spaceを押さずにEnterで確定しました。
+
+補正なしの4回は「あつい」、補正ありの4回は「熱い」が入りました。入力欄から受け取りの応答があったのは操作ごとに1回です。Mozkey用の保存先に置いた試験ファイルは変わりませんでした。
 
 ## 4. TRIMASEL の Mozkey フォーク
 

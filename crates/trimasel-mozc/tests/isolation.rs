@@ -137,16 +137,19 @@ fn desktop_ime_profiles_and_pipes_are_untouched() {
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
     engine.start().expect("start");
-    let endpoint = engine.endpoint().unwrap().to_owned();
-    assert!(
-        endpoint.starts_with(r"\\.\pipe\trimasel.mozc."),
-        "{endpoint}"
-    );
     let s = engine.create_session().unwrap();
     for c in "kyouhaiitenkidesu".chars() {
         engine.send_key(s, c.into()).unwrap();
     }
     engine.settle_async(s, Duration::from_secs(8)).unwrap();
+    let endpoint = engine.endpoint().unwrap().to_owned();
+    assert!(
+        endpoint.starts_with(r"\\.\pipe\trimasel.mozc."),
+        "{endpoint}"
+    );
+    profile
+        .check_session(engine.server_pid().expect("running server"), &endpoint)
+        .unwrap();
     let pipes_during = pipe_names();
     engine.stop();
 
@@ -164,8 +167,6 @@ fn desktop_ime_profiles_and_pipes_are_untouched() {
     for p in &new_pipes {
         assert!(p.starts_with("trimasel"), "non-isolated pipe {p}");
     }
-    // The isolated profile was used.
-    assert!(profile.0.join("session.ipc").exists() || profile.0.exists());
 
     // Desktop IME profiles: unchanged (or still absent).
     for (d, b) in dirs.iter().zip(before) {
