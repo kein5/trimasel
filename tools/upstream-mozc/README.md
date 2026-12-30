@@ -46,6 +46,19 @@ The launcher starts the low-integrity server under the parent job. A missing pro
 
 For manual validation with [the local scorer](https://github.com/kein5/trimasel/pull/334), place `trimasel_zenz.exe` in the upstream bundle and set `TRIMASEL_MOZC_DIR` to that directory for the test process only. The app checks the model through its existing consent and verification flow. The packaged default ignores the validation scorer.
 
+## Check the conversion server's network activity
+
+Set `$bundle` to the upstream server and launcher folder. This Windows test needs no model or local scorer. Run it from the repository root after Cargo has cached the dependencies.
+
+```powershell
+$env:TRIMASEL_TEST_UPSTREAM_MOZC_DIR = $bundle
+cargo test --release --locked --offline -p trimasel-mozc --test isolation -- --ignored --exact upstream_conversion_makes_no_outbound_connections --nocapture
+```
+
+The test reads the Windows TCP and UDP tables during conversion and before each Enter. It checks that the supervised process group includes the server. For that group, the test rejects UDP sockets and TCP endpoints outside the loopback interface.
+
+A short connection can open and close between samples. The test covers the upstream server without a model. It does not exercise the separate scorer or a first launch with the network disconnected.
+
 ## Candidate order after a restart and history removal
 
 Set `$mozkey` to the absolute path of a Mozkey bundle and keep `$bundle` from the build above. Run this test from the TRIMASEL root on Windows after Cargo has cached the locked dependencies. The test uses a separate temporary profile for each server. It enables history and disables Zenz. It needs no model.
@@ -72,6 +85,19 @@ Bazelにはツールとサーバーの両方をビルドするときに保存先
 
 
 [ローカル補正](https://github.com/kein5/trimasel/pull/334)を手動で検証する場合は上流版のフォルダーに`trimasel_zenz.exe`を置きます。試験用プロセスだけで`TRIMASEL_MOZC_DIR`にそのフォルダーを指定します。モデルには既存の同意と検証の仕組みを使います。配布版の既定構成では検証用の補正プログラムを使いません。
+
+## 変換サーバーの通信を調べる
+
+Windowsで `$bundle` に上流版のサーバーと起動用プログラムがあるフォルダーを指定します。モデルと補正プログラムは不要です。Cargoが依存パッケージを取得済みの状態で、リポジトリのルートから実行してください。
+
+```powershell
+$env:TRIMASEL_TEST_UPSTREAM_MOZC_DIR = $bundle
+cargo test --release --locked --offline -p trimasel-mozc --test isolation -- --ignored --exact upstream_conversion_makes_no_outbound_connections --nocapture
+```
+
+変換中とEnterを押す直前にWindowsのTCPとUDPの一覧を読み、監視対象に変換サーバーが含まれることを確認します。監視対象のプロセスがUDPのソケットを開いているか、TCPでループバック以外のアドレスを使っていると試験は失敗します。
+
+観測の合間に始まって終わる短い通信は見逃すことがあります。対象はモデルなしの上流版です。別のプロセスで動く補正プログラムの通信や、回線を切った状態での初回起動はこの試験では確認できません。
 
 ## 再起動と履歴消去後の候補順
 
