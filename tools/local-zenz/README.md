@@ -21,6 +21,22 @@ Each run uses a fresh profile with learning off. The [18 cases](../../crates/tri
 
 The scorer reads one UTF-8 prompt on stdin and exits after one completion. The tokenizer override applies only in memory. No port is opened. Only the focused segment may change. All other segments must match, and Mozc must already have supplied the replacement ID. Test live editing, history, process cleanup, offline operation and VR responsiveness separately before changing the default. Do not distribute the validation binary.
 
+## Compare the selection after two presses of Space
+
+Use the same bundles and model on Windows. From the TRIMASEL root, run the [Space test](../../docs/m1-conversion-core.md#32-comparing-the-same-readings-and-preceding-text) after Cargo has cached the locked dependencies.
+
+```powershell
+cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_focus_after_two_spaces --nocapture
+```
+
+The test pairs the two servers' results for each input and preceding text. Each `space-diff` line lists the Zenz setting, the four test fields, the two positions and the two commits. Both pairs give Mozkey first and upstream Mozc second. Positions start at 1 on the visible page.
+
+Read the `space-summary` lines separately for Zenz off (`false`) and on (`true`). Check the case count.
+
+`position_diffs` counts cases with different positions and `commit_diffs` counts cases with different committed text. A case can count toward both.
+
+A passing test can still report differences. Resolve all position differences and rerun the comparison before changing the default.
+
 # 日本語
 
 検証には既存の[llama.cpp v0.7.0](https://github.com/ggml-org/llama.cpp/tree/620d2225cc436ab0b001e3200e590e3b286ef9ab)を無改変で使います。Ninjaが使えるx64 MSVC環境のPowerShellで上記のコマンドを実行します。`$llama`には未変更のソース、`$build`には新しいビルド先を指定します。次の環境変数には絶対パスを設定します。
@@ -32,3 +48,21 @@ The scorer reads one UTF-8 prompt on stdin and exits after one completion. The t
 各試験は新しいプロファイルで学習を無効にして実行します。[18例](../../crates/trimasel-mozc/tests/data/homophones.tsv)にはローマ字、読み、直前の文、期待する確定結果を記載しました。確定結果と表示候補の先頭5件まで、文節情報を記録します。Zenz無効時は両方とも明示的に変換します。有効時は両方に同じ文脈とローマ字を渡し、入力中の補正を待ってEnterで確定します。テストからはどちらにも変換キーを送りません。お茶は「熱い」、気温は「暑い」と両方で確定できることが有効時の条件です。現行版で正解した例が不正解になるとテストは失敗します。
 
 補正プログラムは標準入力からUTF-8で1件を受け取り、結果を返して終了します。トークナイザーの設定はメモリ内だけで変更します。通信ポートは開きません。変更できるのは選択中の文節だけです。他の文節がすべて一致し、置き換える語のIDをMozcが提示済みの場合に限ります。既定の切り替え前に入力中の編集と学習履歴、プロセスの終了、オフライン動作、VRでの応答性を別途検証します。検証用のバイナリは配布しません。
+
+## Spaceを2回押したときの選択位置を比べる
+
+Windowsで上の試験と同じサーバーとモデルを使います。依存パッケージを取得済みの状態で、TRIMASELのルートから[Spaceの試験](../../docs/m1-conversion-core.md#32-同じ読みと前の文を使った比較)を実行してください。
+
+```powershell
+cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_focus_after_two_spaces --nocapture
+```
+
+入力と直前の文が同じ例を両サーバーで照合します。差があると `space-diff` の行にZenzの設定と試験データの4項目、両者の選択位置と確定した語が並びます。
+
+位置も語もMozkeyが先で、上流版Mozcが後です。表示中のページの先頭を1と数えます。
+
+`space-summary` の行でZenzの無効時（`false`）と有効時（`true`）の例数をそれぞれ確認してください。
+
+`position_diffs` は選択位置が違う例の数で、`commit_diffs` は確定した語が違う例の数です。同じ例で位置も語も異なるときは、それぞれに1件ずつ加えます。
+
+試験に合格しても選択位置に差が残る場合があります。選択位置の差をすべて解消し、再試験で一致を確認してから既定を切り替えます。
