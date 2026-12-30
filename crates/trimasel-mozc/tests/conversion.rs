@@ -339,15 +339,19 @@ fn mozkey_zenz_revert_discards_pending_correction() {
     engine.stop();
 }
 
-// Inspect every update: settle_async returns only the last one and could
-// hide an extra commit while the scorer starts.
-fn commit_recovery_reading(engine: &mut dyn ConversionEngine, s: SessionHandle) -> bool {
+fn type_recovery_reading(engine: &mut dyn ConversionEngine, s: SessionHandle) {
     engine.set_context(s, "淹れたてのお茶が", "").unwrap();
     for c in "atsui".chars() {
         let state = engine.send_key(s, c.into()).unwrap();
         assert!(state.consumed);
         assert!(state.committed.is_none());
     }
+}
+
+// Inspect every update: settle_async returns only the last one and could
+// hide an extra commit while the scorer starts.
+fn commit_recovery_reading(engine: &mut dyn ConversionEngine, s: SessionHandle) -> bool {
+    type_recovery_reading(engine, s);
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
     let mut applied = false;
     while let Some(delay) = engine.next_async_delay(s) {
@@ -433,6 +437,64 @@ fn mozkey_zenz_recovers_when_scorer_becomes_available() {
     engine.stop();
 }
 
+fn enable_test_model(cfg: &mut trimasel_mozc::MozcBackendConfig) {
+    use trimasel_models::{ModelStore, ZENZ_V3_2_SMALL};
+    let file = std::env::var_os("TRIMASEL_TEST_GGUF").expect("provide the consented test model");
+    let store = ModelStore::new(cfg.profile_dir.parent().unwrap().join("models"));
+    let model = store
+        .install_from_file(&ZENZ_V3_2_SMALL, std::path::Path::new(&file))
+        .unwrap();
+    cfg.zenz_model = Some(model.path().to_owned());
+    cfg.zenz.enabled = true;
+}
+
+#[test]
+#[ignore = "requires the upstream bundle with its local scorer and TRIMASEL_TEST_GGUF"]
+fn upstream_zenz_recovers_when_scorer_becomes_available() {
+    let _guard = common::serial();
+    let source = common::upstream_bundle();
+    let profile = common::TestProfile::new("upstream-recovery");
+    // Keep the supplied bundle intact. Only the private copy lacks a scorer.
+    let staged = profile.0.parent().unwrap().join("bundle");
+    std::fs::create_dir_all(&staged).unwrap();
+    for name in [trimasel_mozc::LAUNCHER_EXE, "mozc_server.exe"] {
+        std::fs::copy(source.join(name), staged.join(name)).unwrap();
+    }
+    let scorer = trimasel_mozc::LOCAL_ZENZ_SCORER;
+    let mut cfg =
+        common::config_without_model(EngineFlavor::UpstreamMozc, staged.clone(), &profile);
+    enable_test_model(&mut cfg);
+    cfg.zenz.debounce = Some(Duration::ZERO);
+    let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
+    engine.start().unwrap();
+    let pid = engine.server_pid().unwrap();
+    let session = engine.create_session().unwrap();
+
+    // The first update is Mozc's own selection. After the failed launch
+    // the same selection must still be visible and ready to commit.
+    type_recovery_reading(&mut engine, session);
+    let mut original = engine.poll_async(session).unwrap().expect("live preview");
+    assert!(original.async_pending && !original.zenz_applied);
+    assert!(original.committed.is_none());
+    assert_eq!(original.preedit.text(), "暑い");
+    original.async_pending = false;
+    assert_eq!(engine.poll_async(session).unwrap(), Some(original));
+    assert!(engine.next_async_delay(session).is_none());
+    let result = engine.send_key(session, Key::Enter.into()).unwrap();
+    assert_eq!(result.committed.as_deref(), Some("暑い"));
+    assert!(result.is_idle());
+    assert!(engine.next_async_delay(session).is_none());
+
+    std::fs::copy(source.join(scorer), staged.join(scorer)).unwrap();
+    assert!(commit_recovery_reading(&mut engine, session));
+    assert_eq!(engine.server_pid(), Some(pid));
+    profile
+        .check_session(pid, engine.endpoint().unwrap())
+        .unwrap();
+    engine.delete_session(session).unwrap();
+    engine.stop();
+}
+
 #[test]
 #[ignore = "requires TRIMASEL_TEST_UPSTREAM_MOZC_DIR"]
 fn upstream_mozc_switch_needs_no_caller_change() {
@@ -473,15 +535,7 @@ fn comparison_engine(
     };
     let mut cfg = common::config_without_model(flavor, dir, profile);
     if enabled {
-        use trimasel_models::{ModelStore, ZENZ_V3_2_SMALL};
-        let file =
-            std::env::var_os("TRIMASEL_TEST_GGUF").expect("provide the consented test model");
-        let store = ModelStore::new(profile.0.parent().unwrap().join("models"));
-        let model = store
-            .install_from_file(&ZENZ_V3_2_SMALL, std::path::Path::new(&file))
-            .unwrap();
-        cfg.zenz_model = Some(model.path().to_owned());
-        cfg.zenz.enabled = true;
+        enable_test_model(&mut cfg);
     }
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
     engine.start().unwrap();
