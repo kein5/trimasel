@@ -134,6 +134,29 @@ For 「淹れたてのお茶が」 followed by `atsui`, Mozkey selected 「熱�
 
 We ran the test twice on its own and once as part of the Windows bundle suite. The same 12 cases showed different selections in all three runs. For 「神社にまつられた」 followed by `kami`, Mozkey showed 「神」 with a correction in the two standalone runs and 「上」 without a correction in the suite. In that case the previews already differed before the first Space.
 
+#### Results after restoring the original candidate
+
+On 2026-12-30 we compared the same 18 cases with and without the change in [#508](https://github.com/kein5/trimasel/pull/508). For each version we ran the test twice on its own and twice as part of the suite. Only complete runs count.
+
+We used Windows 11 (build 26320.9877, Core i7-1255U), Mozkey v1.4.0 and upstream Mozc 3.35.6354.100. Both servers used the same Zenz v3.2 small Q5_K_M model when correction was on.
+
+The table counts cases where the servers disagreed, out of 18 per run. The word committed by Enter differed exactly when the selected position after the second Space differed.
+
+| Build | Zenz | Standalone 1 | Standalone 2 | Suite 1 | Suite 2 |
+|---|---|---|---|---|---|
+| Before #508 | Off | 0 | 0 | 0 | 0 |
+| Before #508 | On | 12 | 12 | 12 | 12 |
+| After #508 | Off | 0 | 0 | 0 | 0 |
+| After #508 | On | 0 | 0 | 1 | 0 |
+
+The remaining difference appeared after 「神社にまつられた」 followed by `kami`. Before the first Space, Mozkey showed 「上」 and upstream Mozc showed 「神」. Both listed the same first five candidates in the same order. After two presses of Space, Enter committed 「髪」 in position 3 on Mozkey and 「神」 in position 2 on upstream Mozc.
+
+We do not know why the initial previews differed. Agreement in the second suite run alone does not establish that the difference is resolved.
+
+#### Checking the results before switching servers
+
+Check the case count in each `space-summary` line. The [comparison guide](../tools/local-zenz/README.md) explains how to read the `space-diff` lines.
+
 Before changing the default, pair the `browse` records for Mozkey and upstream Mozc by input, preceding text and Zenz setting. For each pair, compare `position` after the second Space and the text committed by Enter. The line following each `browse` record contains the committed text.
 
 If the servers disagree, check the previews and `corrected` to see whether the difference was already present before Space.
@@ -348,6 +371,31 @@ ShiftとSpaceを一緒に押したときや、候補を直接選んだときの�
 試験を単独で2回実行し、ほかの試験と続けてもう1回実行しました。3回とも選択位置に差が出たのは同じ12例です。
 
 ただし「神社にまつられた」の例では、Mozkeyが単独実行で補正した「神」を表示し、続けて実行したときは補正せずに「上」を表示しました。この場合はSpaceを押す前から違いがあります。
+
+#### 補正前の候補に戻す処理を加えた後の結果
+
+2026-12-30に [#508](https://github.com/kein5/trimasel/pull/508) の変更前後で同じ18例を比較しました。集計の対象は最後まで実行できた試験です。変更前と変更後にそれぞれ単独で2回、ほかの試験と一緒に2回実行しました。
+
+試験環境はWindows 11（ビルド26320.9877、Core i7-1255U）です。Mozkey v1.4.0と上流版Mozc 3.35.6354.100を使いました。補正を有効にしたときのモデルはどちらもZenz v3.2 small Q5_K_Mです。
+
+表は18例のうち両サーバーで結果が異なった例の数を示します。各回で2回目のSpaceの後に選択位置が異なった例と、Enterで確定した語が異なった例は一致しました。
+
+| 試験対象 | Zenz | 単独1回目 | 単独2回目 | 一括1回目 | 一括2回目 |
+|---|---|---|---|---|---|
+| 変更前 | 無効 | 0 | 0 | 0 | 0 |
+| 変更前 | 有効 | 12 | 12 | 12 | 12 |
+| 変更後 | 無効 | 0 | 0 | 0 | 0 |
+| 変更後 | 有効 | 0 | 0 | 1 | 0 |
+
+変更後も差が出たのは「神社にまつられた」に続けて `kami` と入力した例です。最初のSpaceを押す前にMozkeyは「上」を表示し、上流版は「神」を表示しました。
+
+上位5件の候補と順序は同じでした。Spaceを2回押してEnterで確定すると、Mozkeyでは3番目の「髪」が入りました。上流版では2番目の「神」が入りました。
+
+最初の表示が違った原因は分かっていません。一括試験の2回目で全例が一致しただけでは、差が解消したと判断できません。
+
+#### 切り替え前の結果の確認
+
+`space-summary` の行で例数を確認します。差が出た例は[比較手順](../tools/local-zenz/README.md)に沿って `space-diff` の行で調べます。
 
 既定の切り替え前に、入力と前の文が同じ `browse` の行をMozkeyと上流版で照合します。比べるのは2回目のSpaceを押した後の `position` とEnterで確定した文字です。Zenzの有効時と無効時を分けて記録します。
 
