@@ -5,11 +5,13 @@ mod common;
 
 #[path = "common/crash.rs"]
 mod crash;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use trimasel_conversion::{
-    ConversionEngine, EngineFlavor, EngineHealth, Key, ResilientEngine, RestartPolicy, ZenzSettings,
+    ConversionEngine, EngineAction, EngineFlavor, EngineHealth, Key, ResilientEngine,
+    RestartPolicy, ZenzSettings,
 };
 
 #[test]
@@ -30,14 +32,16 @@ fn an_invalid_pid_cannot_prove_cleanup() {
     common::alive(0);
 }
 
-/// Starts Zenz once so the scorer and llama-server join the job.
-fn start_with_zenz(
-    dir: std::path::PathBuf,
+/// Exercise conversion before shutdown, including Zenz when a model is present.
+fn start_conversion(
+    flavor: EngineFlavor,
+    dir: PathBuf,
     profile: &common::TestProfile,
 ) -> trimasel_mozc::WindowsMozcBackend {
-    let mut cfg = common::config(EngineFlavor::Mozkey, dir, profile);
+    let mut cfg = common::config(flavor, dir, profile);
+    let with_model = cfg.zenz_model.is_some();
     cfg.zenz = ZenzSettings {
-        enabled: cfg.zenz_model.is_some(),
+        enabled: with_model,
         ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
@@ -48,16 +52,29 @@ fn start_with_zenz(
         engine.send_key(s, c.into()).unwrap();
     }
     engine.settle_async(s, Duration::from_secs(8)).unwrap();
+    if !with_model {
+        let state = engine.send_action(s, EngineAction::Convert).unwrap();
+        assert!(state.preedit.focused_segment().is_some());
+    }
     engine
 }
 
 #[test]
 #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn no_orphans_after_normal_stop() {
+    check_normal_stop(EngineFlavor::Mozkey, common::mozkey_bundle());
+}
+
+#[test]
+#[ignore = "requires TRIMASEL_TEST_UPSTREAM_MOZC_DIR"]
+fn upstream_no_orphans_after_normal_stop() {
+    check_normal_stop(EngineFlavor::UpstreamMozc, common::upstream_bundle());
+}
+
+fn check_normal_stop(flavor: EngineFlavor, dir: PathBuf) {
     let _g = common::serial();
-    let dir = common::mozkey_bundle();
     let profile = common::TestProfile::new("stop");
-    let mut engine = start_with_zenz(dir, &profile);
+    let mut engine = start_conversion(flavor, dir, &profile);
     let pids = engine.supervised_pids();
     eprintln!("job members before stop: {pids:?}");
     assert!(pids.contains(&engine.server_pid().unwrap()));
@@ -66,11 +83,10 @@ fn no_orphans_after_normal_stop() {
     assert!(left.is_empty(), "orphans after stop: {left:?}");
 }
 
-/// Helper run in a child process by `no_orphans_after_host_crash`: starts
-/// the backend, prints the job members, and waits to be killed.
-fn helper_host_process(profile_path: std::ffi::OsString) -> ! {
+/// The parent stops this test process after it reports its own job members.
+fn helper_host_process(flavor: EngineFlavor, dir: PathBuf, profile_path: std::ffi::OsString) -> ! {
     let profile = common::TestProfile::borrowed(profile_path.into());
-    let engine = start_with_zenz(common::mozkey_bundle(), &profile);
+    let engine = start_conversion(flavor, dir, &profile);
     let members = engine.supervised_pids();
     assert!(members.contains(&engine.server_pid().expect("running server")));
     let pids: Vec<String> = members.iter().map(u32::to_string).collect();
@@ -82,16 +98,33 @@ fn helper_host_process(profile_path: std::ffi::OsString) -> ! {
 #[test]
 #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn no_orphans_after_host_crash() {
+    check_host_crash(
+        EngineFlavor::Mozkey,
+        common::mozkey_bundle(),
+        "no_orphans_after_host_crash",
+    );
+}
+
+#[test]
+#[ignore = "requires TRIMASEL_TEST_UPSTREAM_MOZC_DIR"]
+fn upstream_no_orphans_after_host_crash() {
+    check_host_crash(
+        EngineFlavor::UpstreamMozc,
+        common::upstream_bundle(),
+        "upstream_no_orphans_after_host_crash",
+    );
+}
+
+fn check_host_crash(flavor: EngineFlavor, dir: PathBuf, test_name: &str) {
     let _g = common::serial();
     if let Some(path) = std::env::var_os("TRIMASEL_TEST_HELPER_PROFILE") {
-        helper_host_process(path);
+        helper_host_process(flavor, dir, path);
     }
-    common::mozkey_bundle();
     let profile = common::TestProfile::new("crash");
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "no_orphans_after_host_crash",
+            test_name,
             "--ignored",
             "--nocapture",
             "--test-threads=1",
@@ -108,12 +141,21 @@ fn no_orphans_after_host_crash() {
 
 #[test]
 fn startup_failure_degrades_to_ascii() {
+    check_startup_failure(EngineFlavor::Mozkey);
+}
+
+#[test]
+fn upstream_startup_failure_degrades_to_ascii() {
+    check_startup_failure(EngineFlavor::UpstreamMozc);
+}
+
+fn check_startup_failure(flavor: EngineFlavor) {
     let _g = common::serial();
     let profile = common::TestProfile::new("nostart");
     let empty = profile.0.with_file_name("empty");
     std::fs::create_dir_all(&empty).unwrap();
     // The missing server must be the only failure, even with a stale GGUF path.
-    let config = common::config_without_model(EngineFlavor::Mozkey, empty, &profile);
+    let config = common::config_without_model(flavor, empty, &profile);
     let backend = trimasel_mozc::WindowsMozcBackend::windows(config);
     let mut engine = ResilientEngine::new(Box::new(backend), RestartPolicy::default());
     engine.start().unwrap();
@@ -130,12 +172,21 @@ fn startup_failure_degrades_to_ascii() {
 #[test]
 #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn server_crash_falls_back_then_restarts() {
+    check_server_restart(EngineFlavor::Mozkey, common::mozkey_bundle());
+}
+
+#[test]
+#[ignore = "requires TRIMASEL_TEST_UPSTREAM_MOZC_DIR"]
+fn upstream_server_crash_falls_back_then_restarts() {
+    check_server_restart(EngineFlavor::UpstreamMozc, common::upstream_bundle());
+}
+
+fn check_server_restart(flavor: EngineFlavor, dir: PathBuf) {
     let _g = common::serial();
-    let dir = common::mozkey_bundle();
     let profile = common::TestProfile::new("restart");
     // Keep a handle to this test's server before moving the running backend
     // into the wrapper. Starting a healthy backend again reuses the server.
-    let mut backend = common::backend(EngineFlavor::Mozkey, dir, &profile);
+    let mut backend = common::backend(flavor, dir, &profile);
     backend.start().unwrap();
     let pid = backend.server_pid().expect("running server");
     assert!(backend.supervised_pids().contains(&pid));
@@ -162,6 +213,11 @@ fn server_crash_falls_back_then_restarts() {
     let st = engine.send_key(s, 'k'.into()).unwrap();
     assert!(engine.is_primary_active());
     assert_eq!(st.preedit.text(), "ｋ");
+    let st = engine.send_key(s, 'a'.into()).unwrap();
+    assert_eq!(st.preedit.text(), "か");
+    let st = engine.send_key(s, Key::Enter.into()).unwrap();
+    assert_eq!(st.committed.as_deref(), Some("か"));
+    assert!(st.is_idle());
     engine.stop();
 }
 
