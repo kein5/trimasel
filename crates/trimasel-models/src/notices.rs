@@ -76,21 +76,33 @@ pub fn license_screen(lang: Lang, installed: &[&ModelSpec]) -> LicenseScreen {
     LicenseScreen { sections }
 }
 
-/// Marker that starts an unconfirmed item in `NOTICE.md`, at the start of a
-/// line or after a list bullet. `scripts/assemble-beta-package.ps1` uses
-/// the same rule.
+/// Write this marker at the start of a line or after a hyphen and whitespace
+/// so both this check and the ZIP builder recognize it in `NOTICE.md`.
 pub const PENDING_MARKER: &str = "[PENDING:";
 
 fn is_pending_line(line: &str) -> bool {
     let line = line.trim_start();
-    let line = line.strip_prefix("- ").unwrap_or(line);
+    let line = match line.strip_prefix('-') {
+        Some(rest) if rest.starts_with(char::is_whitespace) => rest.trim_start(),
+        _ => line,
+    };
     line.starts_with(PENDING_MARKER)
 }
 
 /// Lines of `NOTICE.md` that still carry a pending marker. A release
 /// package must not be built while any remain.
 pub fn pending_notice_lines() -> Vec<&'static str> {
-    NOTICE_MD.lines().filter(|l| is_pending_line(l)).collect()
+    pending_lines_in(NOTICE_MD)
+}
+
+fn pending_lines_in(notice: &str) -> Vec<&str> {
+    // Like Get-Content, skip one initial UTF-8 BOM and accept CR, LF and CRLF.
+    notice
+        .strip_prefix('\u{feff}')
+        .unwrap_or(notice)
+        .split(['\r', '\n'])
+        .filter(|line| is_pending_line(line))
+        .collect()
 }
 
 #[cfg(test)]
@@ -237,6 +249,30 @@ mod tests {
         );
         assert_eq!(with.sections[1].body, ZENZ_V3_2_SMALL.attribution_ja);
         assert!(with.sections[1].title.contains(ZENZ_V3_2_SMALL.name_ja));
+    }
+
+    #[test]
+    fn pending_items_keep_their_indentation_and_order() {
+        let notice = "  -  [PENDING: first]  \n-\t[PENDING: second]\r\n\t-\u{3000}[PENDING: third]\n\
+                      -[PENDING: no space]\n- - [PENDING: nested]\n";
+        assert_eq!(
+            pending_lines_in(notice),
+            [
+                "  -  [PENDING: first]  ",
+                "-\t[PENDING: second]",
+                "\t-\u{3000}[PENDING: third]",
+            ]
+        );
+    }
+
+    #[test]
+    fn pending_items_follow_file_and_line_boundaries() {
+        let notice = "\u{feff}[PENDING: first]\rtext\r[PENDING: second]\r\n\
+                      \u{feff}[PENDING: not at file start]\n[PENDING: last]";
+        assert_eq!(
+            pending_lines_in(notice),
+            ["[PENDING: first]", "[PENDING: second]", "[PENDING: last]"]
+        );
     }
 
     #[test]
