@@ -46,6 +46,20 @@ The launcher starts the low-integrity server under the parent job. A missing pro
 
 For manual validation with [the local scorer](https://github.com/kein5/trimasel/pull/334), place `trimasel_zenz.exe` in the upstream bundle and set `TRIMASEL_MOZC_DIR` to that directory for the test process only. The app checks the model through its existing consent and verification flow. The packaged default ignores the validation scorer.
 
+## Candidate order after a restart and history removal
+
+Set `$mozkey` to the absolute path of a Mozkey bundle and keep `$bundle` from the build above. Run this test from the TRIMASEL root on Windows after Cargo has cached the locked dependencies. The test uses a separate temporary profile for each server. It enables history and disables Zenz. It needs no model.
+
+```powershell
+$env:TRIMASEL_TEST_MOZKEY_DIR = $mozkey
+$env:TRIMASEL_TEST_UPSTREAM_MOZC_DIR = $bundle
+cargo test -p trimasel-mozc --release --locked --offline --test history -- --ignored --exact upstream_and_mozkey_order_after_restart_and_history_clear --nocapture
+```
+
+The test types `kisha`, previews the second candidate and cancels it. The first 5 entries must keep their order. It then commits the second candidate once. The choice must move to the top and the new order must survive a server restart. Clearing history must restore the original order immediately and after another restart.
+
+On Windows 11 (build 26320.9877), both Mozkey v1.4.0 and upstream Mozc 3.35.6354 started with 「記者」 first. Committing 「貴社」 once moved it to the top. After the test cleared history, 「記者」 returned to first place. The test checks the visible order for one reading. It cannot establish that every stored record was deleted.
+
 # 日本語
 
 [google/mozc 3.35.6354](https://github.com/google/mozc/tree/0136c35782536cb43d710575c311cd4185982738)（タグの日付は2026-10-27）の作業用コピーを用意します。Bazeliskを使えるx64 MSVC環境でTRIMASELのルートから上記のPowerShellコマンドを実行します。`$checkout`はコピーのルート、`$bundle`は新規フォルダーの絶対パスです。スクリプトはコピーを書き換えます。未コミットの変更がある場合は中止します。
@@ -58,3 +72,25 @@ Bazelにはツールとサーバーの両方をビルドするときに保存先
 
 
 [ローカル補正](https://github.com/kein5/trimasel/pull/334)を手動で検証する場合は上流版のフォルダーに`trimasel_zenz.exe`を置きます。試験用プロセスだけで`TRIMASEL_MOZC_DIR`にそのフォルダーを指定します。モデルには既存の同意と検証の仕組みを使います。配布版の既定構成では検証用の補正プログラムを使いません。
+
+## 再起動と履歴消去後の候補順
+
+Windowsで `$mozkey` にMozkeyのフォルダーの絶対パスを指定します。`$bundle` には上のビルドで指定した保存先を使います。
+
+Cargoが必要な依存パッケージを取得済みの状態で、TRIMASELのルートから次の試験を実行してください。
+
+サーバーごとに試験用の一時プロファイルを用意し、学習を有効にしてZenzを無効にします。モデルは不要です。
+
+```powershell
+$env:TRIMASEL_TEST_MOZKEY_DIR = $mozkey
+$env:TRIMASEL_TEST_UPSTREAM_MOZC_DIR = $bundle
+cargo test -p trimasel-mozc --release --locked --offline --test history -- --ignored --exact upstream_and_mozkey_order_after_restart_and_history_clear --nocapture
+```
+
+試験では `kisha` と入力して2番目の候補を選び、確定せずに取り消します。上位5件の順序が変わっていないことを確かめてから、2番目の候補を1回だけ確定します。
+
+確定した語が先頭に移り、サーバーの再起動後も並びが変わらないかを調べます。履歴を消した直後と再び起動した後は元の順序に戻っているかを確認します。
+
+Windows 11（ビルド26320.9877）でMozkey v1.4.0と上流版Mozc 3.35.6354を試しました。どちらも最初の候補は「記者」です。「貴社」を1回確定すると先頭に移り、履歴を消すと「記者」に戻りました。
+
+この試験で分かるのは1つの読みに対する候補順です。保存したすべての記録が消えたかどうかは分かりません。
