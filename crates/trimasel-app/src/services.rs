@@ -634,13 +634,23 @@ mod tests {
     }
 
     fn setup(name: &str, body: &[u8], cancel: bool, fail: Option<DownloadError>) -> Setup {
+        setup_for(spec(), name, body, cancel, fail)
+    }
+
+    fn setup_for(
+        model: &'static ModelSpec,
+        name: &str,
+        body: &[u8],
+        cancel: bool,
+        fail: Option<DownloadError>,
+    ) -> Setup {
         let paths = StoragePaths::under(scratch(name));
         let requests = Arc::new(AtomicU32::new(0));
         let stops = Arc::new(AtomicU32::new(0));
         let handle: AppServicesHandle = Arc::default();
         let stop_count = stops.clone();
         let services = AppServices::new(
-            spec(),
+            model,
             paths.clone(),
             Box::new(FakeDownloader {
                 body: body.to_vec(),
@@ -1142,6 +1152,97 @@ mod tests {
         shared.stop();
         app.remove_user_data().unwrap();
         std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR, TRIMASEL_TEST_GGUF and no running Mozkey"]
+    fn mozkey_starts_with_a_damaged_model_and_uses_the_offline_repair() {
+        use trimasel_conversion::{EngineFlavor, EngineHealth, HistoryMode, Key};
+
+        let dir = PathBuf::from(std::env::var_os("TRIMASEL_TEST_MOZKEY_DIR").unwrap());
+        assert!(dir.is_absolute());
+        let bundle = crate::Bundle::detect(dir, false);
+        assert!(bundle.zenz_capable && bundle.mozkey);
+        let spec = &trimasel_models::ZENZ_V3_2_SMALL;
+        let source = std::env::var_os("TRIMASEL_TEST_GGUF").unwrap();
+        let mut bytes = std::fs::read(source).unwrap();
+        assert_eq!(bytes.len() as u64, spec.size);
+        assert_eq!(sha256_hex(&bytes), spec.sha256);
+
+        let s = setup_for(spec, "repair", &[], false, Some(DownloadError::Timeout));
+        std::fs::create_dir_all(&s.paths.models).unwrap();
+        let path = s.paths.models.join(spec.local_file_name);
+        // Change only the copy. Keep its size and the user's choice fixed.
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+        let start = || {
+            let preferences = trimasel_overlay::ConversionPreferences {
+                zenz: Some(true),
+                history: HistoryMode::Off,
+                ..Default::default()
+            };
+            let mut engine =
+                crate::make_engine(&s.paths, Some(bundle.clone()), &s.services, preferences);
+            engine.start().unwrap();
+            assert_eq!(engine.health(), EngineHealth::Ready);
+            assert_eq!(engine.flavor(), EngineFlavor::Mozkey);
+            engine
+        };
+
+        let mut engine = start();
+        assert!(matches!(s.services.model_status(), ModelStatus::Invalid(_)));
+        assert!(!engine.zenz().unwrap().zenz_settings().enabled);
+        let session = engine.create_session().unwrap();
+        for c in "nihongo".chars() {
+            engine.send_key(session, c.into()).unwrap();
+        }
+        let state = engine.send_key(session, Key::Space.into()).unwrap();
+        assert!(!state.zenz_applied);
+        let result = engine.send_key(session, Key::Enter.into()).unwrap();
+        assert_eq!(result.committed.as_deref(), Some("日本語"));
+        engine.delete_session(session).unwrap();
+        engine.stop();
+        drop(engine);
+        s.services.wait_idle();
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        assert!(std::fs::read(&path).unwrap() == bytes);
+
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+        drop(bytes);
+        let mut engine = start();
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Ready { active: true }
+        );
+        assert!(engine.zenz().unwrap().zenz_settings().enabled);
+        // The first correction may time out while the scorer loads the model.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let session = engine.create_session().unwrap();
+            engine.set_context(session, "淹れたてのお茶が", "").unwrap();
+            for c in "atsui".chars() {
+                engine.send_key(session, c.into()).unwrap();
+            }
+            let settled = engine
+                .settle_async(session, Duration::from_secs(8))
+                .unwrap();
+            let result = engine.send_key(session, Key::Enter.into()).unwrap();
+            engine.delete_session(session).unwrap();
+            if settled.is_some_and(|state| state.zenz_applied) {
+                assert_eq!(result.committed.as_deref(), Some("熱い"));
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no correction after local repair"
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        engine.stop();
+        s.services.wait_idle();
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
     }
 
     fn assert_no_model_files(paths: &StoragePaths) {
