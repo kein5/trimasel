@@ -132,6 +132,10 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
 - `trimasel-app/tests/upgrade.rs`: runs the same test executable from two successive folders with an isolated user data directory. After removing the first folder, the second process reads the saved font and language choice, edits the font and adds a choice. Both choices and the edited font must survive deletion of the second folder until explicit data removal. This checks folder replacement without running two different app versions.
 - `trimasel-platform`: URL parsing (HTTPS only), `remove_user_data` (deletes only the `trimasel` folder, keeps a neighbouring `Mozc` folder, refuses unexpected roots).
 - `trimasel-mozc`: the model path reaches the Mozkey server environment only.
+- Sign in to Windows and close TRIMASEL. Set `TRIMASEL_TEST_MOZKEY_DIR` to the absolute path of the `mozc` folder in a verified package without a model.
+  - In a terminal on the same desktop, run `cargo test --release -p trimasel-app mozkey_converts_after_declining_the_model -- --ignored`. This starts Mozkey with a fresh test profile.
+  - The test declines the model download and commits 日本語. It then accepts the download, simulates a timeout, declines at the retry prompt and commits 東京.
+  - The test downloader must receive just one request, on acceptance. The test records the commits internally. Check first launch without a network connection and delivery to an external field separately.
 - Before obtaining a model, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe`. Run `cargo test -p trimasel-app packaged_consent_without_model -- --ignored`. Both offline tests compare each extracted file except `MANIFEST.txt` against the paths, sizes and SHA-256 values in that manifest. Check the ZIP checksum separately. The model-free test checks notices and consent text in both languages with a simulated downloader. It expects zero requests and no model folder. First launch on a disconnected Windows PC still needs a separate check.
 - For an offline check, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe` and `TRIMASEL_TEST_GGUF` to a separately obtained pinned model. Run `cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored`. It first checks that the extracted folder contains exactly the files and folders in Section 2. It then replays the file through the download worker and checks all four attributions.
   - The same test flips a bit in the last byte of a verified copy of the model. The supplied file stays unchanged.
@@ -324,6 +328,10 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <作業フォルダー>
 - `trimasel-app/tests/upgrade.rs` は、利用者データの保存先を試験用に分け、同じ試験用実行ファイルを2つのフォルダーから順に起動します。最初のフォルダーを削除した後、次のプロセスでフォント設定と単語の言語指定を読み込みます。フォントを変更し、別の単語の言語を指定します。2つ目のフォルダーを削除しても、明示的にデータを削除するまで変更後のフォント設定と両方の単語の指定が残ることを確認します。異なる版のアプリを使った更新は対象外です。
 - `trimasel-platform`: URL の解析（HTTPS のみ）、`remove_user_data`（`trimasel` フォルダーだけを削除し、隣の `Mozc` フォルダーを残し、想定外の場所を拒否する）。
 - `trimasel-mozc`: モデルの場所が Mozkey のサーバーの環境にだけ渡ること。
+- Windows にサインインし、TRIMASEL を終了します。同梱の `mozc` フォルダーの絶対パスを `TRIMASEL_TEST_MOZKEY_DIR` に指定します。モデルを含まない検証済みの配布物を使います。
+  - 同じデスクトップの端末で `cargo test --release -p trimasel-app mozkey_converts_after_declining_the_model -- --ignored` を実行します。試験専用の保存先で Mozkey を起動します。
+  - モデルの取得を断った後に「日本語」を確定します。取得に同意すると試験用の処理がタイムアウトを返します。再試行の画面で取得を断った後に「東京」を確定します。
+  - 試験用のダウンローダーに届く要求は同意したときの1回だけです。確定した文字は試験内で記録します。回線を切った状態での初回起動や外部の入力欄への送信は別に確認します。
 - モデルの入手前に、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE` に指定します。`cargo test -p trimasel-app packaged_consent_without_model -- --ignored` で権利表記と日英の同意文を確認します。どちらのオフライン試験でも、展開した各ファイル（`MANIFEST.txt` 自身を除く）のパスとサイズ、SHA-256 を同ファイルの一覧と照合します。ZIP 自体のチェックサムは別に確認します。模擬ダウンローダーへの要求が0件で、モデルフォルダーがないことも確かめます。回線を切った Windows での初回起動は別に確認します。
 - オフライン試験では、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE`、別途入手した固定版モデルのファイルを `TRIMASEL_TEST_GGUF` に指定します。`cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored` で、展開先のファイルとフォルダーが2節の一覧と一致するか確認します。次にダウンロード処理にファイルを渡して帰属表示4か所を確認します。
   - 同じ試験で、照合済みのモデルを複製し、末尾の1ビットだけを反転します。元のファイルは変更しません。

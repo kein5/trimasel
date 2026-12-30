@@ -1005,6 +1005,114 @@ mod tests {
         let _ = std::fs::remove_dir(paths.root.parent().unwrap());
     }
 
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR and no other TRIMASEL conversion server"]
+    fn mozkey_converts_after_declining_the_model() {
+        use trimasel_conversion::{ConversionEngine, EngineFlavor, EngineHealth, SharedEngine};
+        use trimasel_modeless::{ModelessControl, ModelessEngine, OverrideStore};
+        use trimasel_overlay::{EngineHost, KeyboardController, RecordingSink, SinkEvent};
+        use trimasel_ui::{KeyKind, Layer, Layout};
+
+        let dir = PathBuf::from(
+            std::env::var_os("TRIMASEL_TEST_MOZKEY_DIR").expect("set TRIMASEL_TEST_MOZKEY_DIR"),
+        );
+        assert!(dir.is_absolute());
+        let bundle = crate::Bundle::detect(dir, false);
+        assert!(bundle.zenz_capable);
+        let paths = StoragePaths::under(scratch("decline"));
+        let requests = Arc::new(AtomicU32::new(0));
+        let app = AppServices::new(
+            &trimasel_models::ZENZ_V3_2_SMALL,
+            paths.clone(),
+            Box::new(FakeDownloader {
+                body: Vec::new(),
+                requests: requests.clone(),
+                cancel: None,
+                fail: Some(DownloadError::Timeout),
+            }),
+            bundle.zenz_capable,
+            Box::new(|| Ok(())),
+        );
+        let mut shared = SharedEngine::new(crate::make_engine(
+            &paths,
+            Some(bundle),
+            &app,
+            Default::default(),
+        ));
+        shared.start().unwrap();
+        assert_eq!(shared.health(), EngineHealth::Ready);
+        assert_eq!(shared.flavor(), EngineFlavor::Mozkey);
+        let app = app.with_engine(shared.clone());
+        assert_eq!(app.model_status(), ModelStatus::Missing);
+        let control = ModelessControl::new();
+        let engine = ModelessEngine::with_control(
+            shared.clone(),
+            OverrideStore::open(&paths.overrides_file).unwrap(),
+            control.clone(),
+        );
+        let sink = RecordingSink::new();
+        let sent = sink.handle();
+        let mut keyboard =
+            KeyboardController::new(EngineHost::ready(Box::new(engine)), Box::new(sink));
+        keyboard.set_modeless_control(control);
+        keyboard.set_services(Box::new(app.clone()));
+        let layout = Layout::standard();
+        let language = UiLanguage::Japanese;
+        keyboard.configure(language, &layout);
+        let consent = app.model_consent(language);
+        for (accept, keys, reading, result) in [
+            (false, "nihongo", "にほんご", "日本語"),
+            (true, "toukyou", "とうきょう", "東京"),
+        ] {
+            let mut press = |target| {
+                keyboard.activate(&layout, target, Instant::now());
+                app.wait_idle();
+                keyboard.poll(Instant::now(), false);
+                keyboard.view().panel.unwrap()
+            };
+            let menu = press(Target::Menu);
+            let first = press(Target::MenuItem(2));
+            assert_eq!(first.title, consent.title);
+            if accept {
+                read_to_end(&mut press, first.clone(), &consent);
+                assert_eq!(requests.load(Ordering::SeqCst), 0);
+                press(Target::PanelButton(0));
+                assert_eq!(
+                    app.model_status(),
+                    ModelStatus::Failed(InstallError::Download(DownloadError::Timeout).to_string())
+                );
+                // Retry returns to the consent screen without a second request.
+                assert_eq!(press(Target::PanelButton(0)), first);
+            }
+            assert_eq!(press(Target::PanelButton(2)).title, menu.title);
+            keyboard.activate(&layout, Target::Menu, Instant::now());
+            assert!(!keyboard.panel_open());
+
+            for ch in keys.chars() {
+                let key = layout.find_char(Layer::Letters, ch).unwrap();
+                keyboard.activate(&layout, Target::Key(key), Instant::now());
+            }
+            assert_eq!(keyboard.state().preedit.text(), reading);
+            for kind in [KeyKind::Space, KeyKind::Enter] {
+                let key = layout.find_key(Layer::Letters, kind).unwrap();
+                keyboard.activate(&layout, Target::Key(key), Instant::now());
+            }
+            assert_eq!(
+                std::mem::take(&mut *sent.lock().unwrap()),
+                [SinkEvent::Text(result.into())]
+            );
+            app.wait_idle();
+            assert_eq!(requests.load(Ordering::SeqCst), u32::from(accept));
+            assert_no_model_files(&paths);
+            assert_eq!(shared.health(), EngineHealth::Ready);
+        }
+        drop(keyboard);
+        shared.stop();
+        app.remove_user_data().unwrap();
+        std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
+    }
+
     fn assert_no_model_files(paths: &StoragePaths) {
         if paths.models.try_exists().unwrap() {
             assert!(std::fs::read_dir(&paths.models).unwrap().next().is_none());
