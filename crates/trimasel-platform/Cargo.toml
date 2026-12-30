@@ -34,6 +34,7 @@ windows-sys = { workspace = true, features = [
 windows-sys = { workspace = true, features = [
     "Win32_System_DataExchange",
     "Win32_UI_Input_Ime",
+    "Win32_UI_Shell",
 ] }
 
 [lints]

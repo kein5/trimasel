@@ -157,7 +157,17 @@ Replacing a selection frees the space it occupied. An emoji such as `U+1F600` ta
 
 The test also checks eight overflows with and without a target token. It compares the original text and selection, then clears the field and retries when the entry fits in an empty field. The `edit_limit_live` test checks the retry notice for one line, a line following Enter and text following Tab. Only the conversion engine and VR controllers are simulated.
 
-The same test starts a separate sender process for three selections. One starts at offset 65,537 and another spans 65,538 UTF-16 units. At one unit short, both the text and selection must stay intact. The test raises the limit by one without restoring the selection, retries `文𠮷` and checks the full text and caret.
+The `edit_limit` test starts a separate sender process for three selections. One starts at offset 65,537 and another spans 65,538 UTF-16 units. At one unit short, both the text and selection must stay intact. The test raises the limit by one without restoring the selection, retries `文𠮷` and checks the full text and caret.
+
+Even with room to spare, the sender must stop if it cannot verify the limit, text length or selection. The `edit_limit` test selects the emoji in `a😀b` and changes one reply at a time.
+
+The test checks a zero limit, a length of -1 and a selection reply that arrives after the sender times out.
+
+Two more cases check the [EM_GETSEL](https://learn.microsoft.com/en-us/windows/win32/controls/em-getsel) reply. For positions up to 65,535, the packed return value must agree with both offsets. The test field returns -1 without writing the offsets in one case and reports a different end position in the other. For larger positions, TRIMASEL continues to use the full offsets.
+
+In all five cases the EDIT must receive no replacement request. Its text and selection must stay intact. Once the EDIT replies normally, retrying `文𠮷` in the same field must yield `a文𠮷b` with the caret just before `b`.
+
+A reply with all three values set to zero can also mean the caret is at the start. TRIMASEL accepts that reply. The test checks that inserting text before the first character still works.
 
 #### Before the limit check
 
@@ -617,9 +627,21 @@ SteamVR を通した表の検証は全行とも未完了です。VRChat など�
 
 `edit_limit_live` では1行の文と改行後の文、タブに続く文で再送の通知を確認します。変換エンジンと VR コントローラーだけを模擬します。
 
-同じ試験で送信側を別のプロセスで起動し、3通りの選択範囲を試します。開始位置が65,537の例と選択範囲が65,538単位に及ぶ例も対象です。
+`edit_limit` では送信側を別のプロセスで起動し、3通りの選択範囲を試します。開始位置が65,537の例と選択範囲が65,538単位に及ぶ例も対象です。
 
 空きが1単位足りないときの合格条件は、本文と選択範囲が変わらないことです。選択し直さずに上限だけを1単位増やします。続いて「文𠮷」を再送し、全文とカーソル位置を照合します。
+
+空きが十分でも、上限や本文の長さ、選択範囲が分からないときは置き換えを止めます。`edit_limit` では `a😀b` の絵文字を選び、入力欄の応答を1つずつ変えます。
+
+文字数の上限を尋ねると0を返す場合と、本文の長さを尋ねると -1 を返す場合を試します。選択範囲は待ち時間を過ぎてから返すようにします。
+
+選択範囲を調べる [EM_GETSEL](https://learn.microsoft.com/en-us/windows/win32/controls/em-getsel) は開始位置と終了位置を返します。どちらも65,535以下なら、両方の位置をまとめて表した戻り値とも照合します。
+
+照合の試験では位置を返さずに -1 を返す場合と、終了位置が食い違う場合を試します。位置が65,535を超えるときは、従来どおり個別に受け取った位置を使います。
+
+5通りとも合格の条件は、入力欄に置き換えの要求が届かず、本文と選択範囲が保たれることです。応答を元に戻して「文𠮷」を再送すると、同じ欄に `a文𠮷b` が入ります。カーソルは `b` の直前に移ります。
+
+開始位置と終了位置、戻り値が全て0なら、カーソルが先頭にあるときと区別できません。この応答は受け付けます。先頭に文字を挿入できることも確かめます。
 
 #### 上限の確認を導入する前の結果
 

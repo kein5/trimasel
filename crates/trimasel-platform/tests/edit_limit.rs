@@ -11,8 +11,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use trimasel_platform::windows::Win32SendInputEmitter;
 use trimasel_platform::{EmitError, TextEmitter};
-use windows_sys::Win32::UI::Controls::{EM_GETLIMITTEXT, EM_SETLIMITTEXT, EM_SETSEL};
-use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_SETTEXT};
+use windows_sys::Win32::UI::Controls::{EM_GETLIMITTEXT, EM_GETSEL, EM_SETLIMITTEXT, EM_SETSEL};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_GETTEXTLENGTH, WM_SETTEXT};
 
 fn set_limit(window: &TestWindow, limit: usize) {
     let hwnd = window.hwnd;
@@ -146,6 +146,99 @@ fn a_commit_must_fit_in_full_before_replacing_a_selection() {
         let caret = (limit - 1) as u32;
         assert_eq!(selection(window.hwnd), (caret, caret));
     }
+
+    // An all-zero reply is valid when the caret is at the start.
+    prepare(&window, "b", (0, 0), 4);
+    send_across_processes(&window, true);
+    assert_eq!(window_text(window.hwnd), "文𠮷b");
+    assert_eq!(selection(window.hwnd), (3, 3));
+
+    for (query, reply) in [
+        (EM_GETLIMITTEXT, 0),
+        (WM_GETTEXTLENGTH, -1),
+        (EM_GETSEL, 0),           // delayed reply
+        (EM_GETSEL, -1),          // no output offsets
+        (EM_GETSEL, 0x0002_0001), // packed end disagrees with the actual end
+    ] {
+        check_unavailable_query(&window, query, reply);
+    }
+}
+
+fn check_unavailable_query(window: &TestWindow, query: u32, reply: isize) {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::Controls::EM_REPLACESEL;
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+
+    // The parent dispatches all messages on the thread that owns this EDIT.
+    static CHECKING: AtomicBool = AtomicBool::new(false);
+    static QUERIED: AtomicBool = AtomicBool::new(false);
+    static REPLACED: AtomicBool = AtomicBool::new(false);
+    unsafe extern "system" fn intercept(
+        hwnd: HWND,
+        msg: u32,
+        w: usize,
+        l: isize,
+        query: usize,
+        reply: usize,
+    ) -> isize {
+        if msg == EM_REPLACESEL {
+            REPLACED.store(true, Relaxed);
+        }
+        // The desktop may ask about the selection before the child runs.
+        // Delaying that request would time out the child's limit query.
+        if msg == EM_GETLIMITTEXT {
+            CHECKING.store(true, Relaxed);
+        }
+        if msg as usize == query && CHECKING.load(Relaxed) {
+            QUERIED.store(true, Relaxed);
+            if msg == EM_GETSEL && reply == 0 {
+                // Exceed the sender's 200 ms budget, then let the EDIT reply.
+                std::thread::sleep(Duration::from_millis(400));
+            } else {
+                if msg == EM_GETSEL && reply == 0x0002_0001 {
+                    // SAFETY: let the EDIT fill the real offsets. Override only
+                    // the packed value returned to the sender.
+                    unsafe { DefSubclassProc(hwnd, msg, w, l) };
+                }
+                return reply as isize;
+            }
+        }
+        // SAFETY: forward the original message on the window's owner thread.
+        unsafe { DefSubclassProc(hwnd, msg, w, l) }
+    }
+
+    // Leave room even if the sender mistakenly assumes an empty selection.
+    prepare(window, "a😀b", (1, 3), 8);
+    CHECKING.store(false, Relaxed);
+    QUERIED.store(false, Relaxed);
+    REPLACED.store(false, Relaxed);
+    let id = query as usize;
+    // SAFETY: the parent owns the disposable EDIT. The callback only uses
+    // static storage and remains valid if a failed assertion drops the window.
+    unsafe {
+        assert_ne!(
+            SetWindowSubclass(window.hwnd, Some(intercept), id, reply as usize),
+            0
+        );
+    }
+    // Reading the selection before the capacity check must still work.
+    assert_eq!(selection(window.hwnd), (1, 3));
+    assert!(!QUERIED.load(Relaxed));
+    eprintln!("cross-process EDIT query {query:#x}, reply {reply}");
+    send_across_processes(window, false);
+    // SAFETY: remove the same callback and ID on the creating thread.
+    unsafe {
+        assert_ne!(RemoveWindowSubclass(window.hwnd, Some(intercept), id), 0);
+    }
+    assert!(QUERIED.load(Relaxed), "query {query:#x} never reached EDIT");
+    assert!(!REPLACED.load(Relaxed), "replacement sent after {query:#x}");
+    assert_eq!(window_text(window.hwnd), "a😀b");
+    assert_eq!(selection(window.hwnd), (1, 3));
+    send_across_processes(window, true);
+    assert_eq!(window_text(window.hwnd), "a文𠮷b");
+    assert_eq!(selection(window.hwnd), (4, 4));
+    eprintln!("cross-process EDIT blocked on {query:#x}, retry matched");
 }
 
 const SENDER: &str = "TRIMASEL_TEST_EDIT_LIMIT_SENDER";
