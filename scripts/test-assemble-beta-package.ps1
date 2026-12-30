@@ -333,6 +333,13 @@ Invoke-Case 'refuses while NOTICE.md has pending items' {
     if (Test-Path -LiteralPath (Join-Path $WorkDir 'out-pending')) { throw 'output folder was created' }
 }
 
+Invoke-Case 'counts pending items after a BOM, a CR and indented bullets' {
+    $text = "`u{FEFF}[PENDING: first]`r  -`t[PENDING: second]`r`n-  [PENDING: third]`n-[PENDING: no space]"
+    $fixture = New-Repo 'repo-marker-layout' $text
+    $bundle = New-Bundle 'bundle-marker-layout'
+    Assert-Refused (Base-Args 'out-marker-layout' $bundle $fixture) '3 pending item'
+}
+
 Invoke-Case 'builds a not-for-release test package with -AllowPendingNotices' {
     $bundle = New-Bundle 'bundle-test'
     $a = Base-Args 'out-test' $bundle $pendingRepo

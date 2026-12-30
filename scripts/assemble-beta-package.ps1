@@ -27,8 +27,9 @@
     - the conversion bundle holds anything but the files above, including a
       Zenz model (*.gguf or a models folder; D2: the model is downloaded
       only after you agree) or a Qt library (LGPL-3.0, excluded by V1);
-    - NOTICE.md still has a pending marker (a line starting with
-      "[PENDING:"). -AllowPendingNotices builds a test package named
+    - NOTICE.md still has a pending marker. Write "[PENDING:" in uppercase
+      at the start of a line or after a hyphen and whitespace.
+      -AllowPendingNotices builds a test package named
       "...-not-for-release" instead;
     - the embedded LICENSE or NOTICE.md is missing or differs from the packaged file;
     - the output folder already exists.
@@ -78,7 +79,7 @@ foreach ($f in $license, $notice, $guide) {
         throw "Empty document: $f."
     }
 }
-# Same rule as trimasel_models::pending_notice_lines.
+# Unlike the Rust check, -match also folds case using the current culture.
 $pending = @(Get-Content -LiteralPath $notice -Encoding utf8 |
         Where-Object { $_ -match '^\s*(-\s+)?\[PENDING:' })
 $releasable = $pending.Count -eq 0

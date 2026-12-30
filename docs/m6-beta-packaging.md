@@ -8,7 +8,7 @@ This package adds the parts of Issue #11 that do not depend on M2–M5: the pack
 
 | Path | Role |
 |---|---|
-| `NOTICE.md` | Third-party notices for everything in the package and for the optional Zenz model, with license texts taken from the upstream sources. Open items carry a `[PENDING: …]` marker at the start of the line. |
+| `NOTICE.md` | Third-party notices for everything in the package and for the optional Zenz model, with license texts taken from the upstream sources. Start each unconfirmed item with `[PENDING: …]` in uppercase. You can indent the line. For a list item, leave at least one space or tab between `-` and the marker. |
 | `crates/trimasel-models` | OS-independent model handling: the pinned catalog (`ZENZ_V3_2_SMALL`), the consent dialog contents and `Consent` token, `ModelStore` (check, download, add from file, remove), SHA-256, and the license screen contents. Depends only on `trimasel-platform`. |
 | `crates/trimasel-platform/src/download.rs` | `Downloader` boundary (one HTTPS `GET`, streamed to a sink) and `parse_https_url`. |
 | `crates/trimasel-platform/src/windows/download.rs` | `WinHttpDownloader`: WinHTTP with the system proxy and certificate store, TLS 1.2/1.3, redirects only from HTTPS to HTTPS. |
@@ -185,7 +185,7 @@ The keyboard menu includes consent, licenses and data removal (Section 3.5). The
 
 | パス | 役割 |
 |---|---|
-| `NOTICE.md` | 配布物に含まれるすべての部品と、任意の Zenz モデルについてのサードパーティ表記。ライセンス本文は上流のソースから取得しました。未確認の事項には行頭に `[PENDING: …]` の印を付けています。 |
+| `NOTICE.md` | 配布物に含まれるすべての部品と、任意の Zenz モデルについてのサードパーティ表記。ライセンス本文は上流のソースから取得しました。未確認の項目は行頭に大文字で `[PENDING: …]` と書きます。字下げは任意です。箇条書きでは `-` と印の間に空白かタブを1つ以上入れます。 |
 | `crates/trimasel-models` | OS に依存しないモデルの扱い: 固定したモデルの一覧（`ZENZ_V3_2_SMALL`）、同意ダイアログの内容と `Consent` トークン、`ModelStore`（確認、ダウンロード、ファイルからの追加、削除）、SHA-256、ライセンス画面の内容。依存先は `trimasel-platform` だけです。 |
 | `crates/trimasel-platform/src/download.rs` | `Downloader` の境界（HTTPS の `GET` を1回行い、受け取り側へ順に渡す）と `parse_https_url`。 |
 | `crates/trimasel-platform/src/windows/download.rs` | `WinHttpDownloader`: WinHTTP を使い、システムのプロキシ設定と証明書ストア、TLS 1.2/1.3 を利用します。リダイレクトは HTTPS から HTTPS へのものだけ従います。 |
