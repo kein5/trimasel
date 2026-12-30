@@ -91,9 +91,10 @@ function Read-Notice([string]$Folder) {
 }
 
 function Get-ReleaseFixtureNotice([string]$Text) {
-    # Keep the separators so filtering lines never rewrites the other bytes.
+    # Match the same spellings as assemble-beta-package.ps1. Keep the
+    # separators so filtering lines never rewrites the other bytes.
     $parts = $Text -split '(\A\uFEFF|[\r\n])'
-    ($parts -notmatch '^\s*(-\s+)?\[PENDING:') -join ''
+    ($parts -cnotmatch '^\s*(-\s+)?\[[Pp][Ee][Nn][Dd][Ii\u0130\u0131][Nn][Gg]:') -join ''
 }
 
 $exe = Join-Path $WorkDir 'trimasel.exe'

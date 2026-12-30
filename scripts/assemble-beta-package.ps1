@@ -28,7 +28,8 @@
       Zenz model (*.gguf or a models folder; D2: the model is downloaded
       only after you agree) or a Qt library (LGPL-3.0, excluded by V1);
     - NOTICE.md still has a pending marker. Write "[PENDING:" in uppercase
-      at the start of a line or after a hyphen and whitespace.
+      at the start of a line or after a hyphen and whitespace. Mixed case
+      and Turkish variants of I also prevent release.
       -AllowPendingNotices builds a test package named
       "...-not-for-release" instead;
     - the embedded LICENSE or NOTICE.md is missing or differs from the packaged file;
@@ -79,9 +80,10 @@ foreach ($f in $license, $notice, $guide) {
         throw "Empty document: $f."
     }
 }
-# Unlike the Rust check, -match also folds case using the current culture.
+# Use explicit pairs and a case-sensitive match. The I position accepts
+# both ASCII forms, dotted capital I and dotless small i in every culture.
 $pending = @(Get-Content -LiteralPath $notice -Encoding utf8 |
-        Where-Object { $_ -match '^\s*(-\s+)?\[PENDING:' })
+        Where-Object { $_ -cmatch '^\s*(-\s+)?\[[Pp][Ee][Nn][Dd][Ii\u0130\u0131][Nn][Gg]:' })
 $releasable = $pending.Count -eq 0
 if (-not $releasable -and -not $AllowPendingNotices) {
     $list = ($pending | ForEach-Object { "  $($_.Trim())" }) -join "`n"

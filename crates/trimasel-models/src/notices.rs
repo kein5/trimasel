@@ -86,7 +86,14 @@ fn is_pending_line(line: &str) -> bool {
         Some(rest) if rest.starts_with(char::is_whitespace) => rest.trim_start(),
         _ => line,
     };
-    line.starts_with(PENDING_MARKER)
+    // Fold ASCII only. Accept dotted and dotless I explicitly so the
+    // release check has the same meaning in every locale.
+    [PENDING_MARKER, "[PENDİNG:", "[PENDıNG:"]
+        .iter()
+        .any(|marker| {
+            line.get(..marker.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(marker))
+        })
 }
 
 /// Lines of `NOTICE.md` that still carry a pending marker. A release
