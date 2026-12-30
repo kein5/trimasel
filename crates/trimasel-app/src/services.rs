@@ -506,6 +506,7 @@ mod tests {
     use std::sync::atomic::AtomicU32;
     use trimasel_models::sha256_hex;
     use trimasel_platform::{DownloadError, DownloadRequest, DownloadSink, UnsupportedDownloader};
+    use trimasel_ui::{PanelView, Target};
 
     const BODY: &[u8] = b"a small stand-in for a model file";
 
@@ -860,10 +861,13 @@ mod tests {
         }
     }
 
-    fn read_consent_pages(app: &AppServices, language: UiLanguage, accept: bool) {
+    fn menu_actions(
+        app: &AppServices,
+        language: UiLanguage,
+    ) -> impl FnMut(Target) -> PanelView + '_ {
         use trimasel_conversion::AsciiFallbackEngine;
         use trimasel_overlay::{EngineHost, KeyboardController, RecordingSink};
-        use trimasel_ui::{Layout, Target};
+        use trimasel_ui::Layout;
 
         let layout = Layout::standard();
         let mut keyboard = KeyboardController::new(
@@ -872,13 +876,19 @@ mod tests {
         );
         keyboard.set_services(Box::new(app.clone()));
         keyboard.configure(language, &layout);
-        let mut press = |target| {
+        move |target| {
             keyboard.activate(&layout, target, Instant::now());
+            app.wait_idle();
+            keyboard.poll(Instant::now(), false);
             keyboard.view().panel.unwrap()
-        };
-        let menu = press(Target::Menu);
-        let mut panel = press(Target::MenuItem(2));
-        let consent = app.model_consent(language);
+        }
+    }
+
+    fn read_to_end(
+        press: &mut impl FnMut(Target) -> PanelView,
+        mut panel: PanelView,
+        consent: &ConsentText,
+    ) {
         let mut visible = String::new();
         assert!(panel.buttons[4].enabled);
         while panel.buttons[4].enabled {
@@ -894,6 +904,13 @@ mod tests {
         let compact = |s: &str| s.split_whitespace().collect::<String>();
         assert_eq!(compact(&visible), compact(&consent.body));
         assert!(panel.buttons[0].enabled);
+    }
+
+    fn read_consent_pages(app: &AppServices, language: UiLanguage, accept: bool) {
+        let mut press = menu_actions(app, language);
+        let menu = press(Target::Menu);
+        let first = press(Target::MenuItem(2));
+        read_to_end(&mut press, first, &app.model_consent(language));
         if accept {
             press(Target::PanelButton(0));
         } else {
@@ -976,6 +993,12 @@ mod tests {
         let _ = std::fs::remove_dir(paths.root.parent().unwrap());
     }
 
+    fn assert_no_model_files(paths: &StoragePaths) {
+        if paths.models.try_exists().unwrap() {
+            assert!(std::fs::read_dir(&paths.models).unwrap().next().is_none());
+        }
+    }
+
     fn check_rejected_checksum(app: &AppServices, requests: &AtomicU32, actual: String) {
         let expected = app.inner.spec.sha256.to_owned();
         assert_ne!(actual, expected);
@@ -983,10 +1006,7 @@ mod tests {
         app.wait_idle();
         assert_eq!(app.model_status(), ModelStatus::Failed(error.to_string()));
         // Check before startup can remove a leftover partial file.
-        let models = &app.inner.paths.models;
-        if models.try_exists().unwrap() {
-            assert!(std::fs::read_dir(models).unwrap().next().is_none());
-        }
+        assert_no_model_files(&app.inner.paths);
         assert!(app.check_at_startup().is_none());
         assert_eq!(app.model_status(), ModelStatus::Missing);
         assert_eq!(requests.load(Ordering::SeqCst), 1);
@@ -1298,6 +1318,73 @@ mod tests {
             ModelStatus::Failed("download failed: download timed out".into())
         );
         drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn retry_after_an_interrupted_download_requires_fresh_consent() {
+        struct InterruptedOnce(Arc<AtomicU32>);
+        impl Downloader for InterruptedOnce {
+            fn download(
+                &self,
+                _: &DownloadRequest<'_>,
+                sink: &mut dyn DownloadSink,
+            ) -> Result<(), DownloadError> {
+                let attempt = self.0.fetch_add(1, Ordering::SeqCst);
+                assert!(sink.on_response(Some(BODY.len() as u64)).is_continue());
+                let (start, end) = BODY.split_at(BODY.len() / 2);
+                assert!(sink.on_data(start).is_continue());
+                if attempt == 0 {
+                    return Err(DownloadError::Timeout);
+                }
+                assert!(sink.on_data(end).is_continue());
+                Ok(())
+            }
+        }
+
+        for language in [UiLanguage::Japanese, UiLanguage::English] {
+            let paths = StoragePaths::under(scratch("retry"));
+            let requests = Arc::new(AtomicU32::new(0));
+            let app = AppServices::new(
+                spec(),
+                paths.clone(),
+                Box::new(InterruptedOnce(requests.clone())),
+                true,
+                Box::new(|| Ok(())),
+            );
+            assert!(app.check_at_startup().is_none());
+            let mut press = menu_actions(&app, language);
+            let menu = press(Target::Menu);
+            let first = press(Target::MenuItem(2));
+            let consent = app.model_consent(language);
+            read_to_end(&mut press, first.clone(), &consent);
+            assert_eq!(requests.load(Ordering::SeqCst), 0);
+            let failure = press(Target::PanelButton(0));
+            assert_eq!(
+                app.model_status(),
+                ModelStatus::Failed(InstallError::Download(DownloadError::Timeout).to_string())
+            );
+            assert_no_model_files(&paths);
+            assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+            // Retry must return to page one. Declining leaves the failure visible.
+            assert_eq!(press(Target::PanelButton(0)), first);
+            let back = press(Target::PanelButton(2));
+            assert_eq!(back.title, menu.title);
+            assert_ne!(back.items[2].detail, menu.items[2].detail);
+            assert_eq!(press(Target::MenuItem(2)), failure);
+            assert_eq!(requests.load(Ordering::SeqCst), 1);
+            let retry = press(Target::PanelButton(0));
+            assert_eq!(retry, first);
+            read_to_end(&mut press, retry, &consent);
+            assert_eq!(requests.load(Ordering::SeqCst), 1);
+            press(Target::PanelButton(0));
+            assert_eq!(app.model_status(), ModelStatus::Ready { active: false });
+            let model = app.check_at_startup().unwrap();
+            assert_eq!(std::fs::read(model.path()).unwrap(), BODY);
+            assert_eq!(requests.load(Ordering::SeqCst), 2);
+            app.remove_user_data().unwrap();
+            std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
+        }
     }
 
     #[test]

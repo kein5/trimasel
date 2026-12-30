@@ -122,6 +122,7 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
 
 - `trimasel-models` unit tests: SHA-256 vectors; catalog and attribution consistency; dialog contents; `NOTICE.md` contains the required upstream notices and every crate in `Cargo.lock`; the license screen shows the model attribution only while installed.
 - `trimasel-models/tests/store.rs`: download with consent, checksum mismatch, oversize and truncated bodies, wrong announced length, cancel, network failure keeping the previous model, the pinned HTTPS URL, damaged files, adoption of a placed file, attribution restore, manual install (copy and rename), and removal. A fake downloader is used; no network.
+- `trimasel-app/src/services.rs` tests an interrupted model download through the English and Japanese menus. A simulated server times out after sending 16 of 33 bytes. The test checks for leftover files before another startup check. Retry must show the first consent page again. Declining or reading the pages must leave the request count at one. Accepting again starts the second request. The startup check must then return the complete test file.
 - `trimasel-app/tests/upgrade.rs`: runs the same test executable from two successive folders with an isolated user data directory. After removing the first folder, the second process reads the saved font and language choice, edits the font and adds a choice. Both choices and the edited font must survive deletion of the second folder until explicit data removal. This checks folder replacement without running two different app versions.
 - `trimasel-platform`: URL parsing (HTTPS only), `remove_user_data` (deletes only the `trimasel` folder, keeps a neighbouring `Mozc` folder, refuses unexpected roots).
 - `trimasel-mozc`: the model path reaches the Mozkey server environment only.
@@ -298,6 +299,10 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <作業フォルダー>
 
 - `trimasel-models` の単体試験: SHA-256 の例示値、モデル一覧と帰属表示の整合、ダイアログの内容、`NOTICE.md` が必要な上流の表記と `Cargo.lock` の全クレートを含むこと、ライセンス画面がモデル導入中だけ帰属表示を出すこと。
 - `trimasel-models/tests/store.rs`: 同意付きのダウンロード、チェックサムの不一致、長すぎる本文と途中で切れた本文、告げられたサイズの違い、取り消し、通信失敗時に前のモデルが残ること、固定した HTTPS の URL、壊れたファイル、置かれたファイルの取り込み、帰属表示の書き直し、手動導入（コピーと名前の変更）、削除。偽のダウンローダーを使い、ネットワークは使いません。
+- `trimasel-app/src/services.rs` では英語と日本語のメニューからモデルの取得を試します。模擬サーバーは33バイトのうち16バイトを送った後にタイムアウトします。
+  - 起動時の検査をやり直す前に、保存先に一時ファイルが残っていないかを調べます。
+  - 再試行を選ぶと同意画面の最初のページに戻ります。取得を辞退したり説明を最後まで読み直したりしても、要求は1回のままです。
+  - 再び同意すると2回目の取得が始まります。起動時の検査で試験用のファイルを読み出し、内容がすべて一致することを確かめます。
 - `trimasel-app/tests/upgrade.rs` は、利用者データの保存先を試験用に分け、同じ試験用実行ファイルを2つのフォルダーから順に起動します。最初のフォルダーを削除した後、次のプロセスでフォント設定と単語の言語指定を読み込みます。フォントを変更し、別の単語の言語を指定します。2つ目のフォルダーを削除しても、明示的にデータを削除するまで変更後のフォント設定と両方の単語の指定が残ることを確認します。異なる版のアプリを使った更新は対象外です。
 - `trimasel-platform`: URL の解析（HTTPS のみ）、`remove_user_data`（`trimasel` フォルダーだけを削除し、隣の `Mozc` フォルダーを残し、想定外の場所を拒否する）。
 - `trimasel-mozc`: モデルの場所が Mozkey のサーバーの環境にだけ渡ること。
