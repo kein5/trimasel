@@ -153,7 +153,7 @@ function Assert-PortableExecutable([string]$Path) {
                 $name = $pe.GetSectionData($rva).GetReader()
                 $dll = ''
                 while (($byte = $name.ReadByte()) -ne 0) { $dll += [char]$byte }
-                if ($dll -match '^(msvcp|msvcr|vcruntime|concrt|vcomp|vccorlib)\d.*\.dll$') {
+                if ($dll.ToLowerInvariant() -cmatch '^(msvcp|msvcr|vcruntime|concrt|vcomp|vccorlib)\d.*\.dll$') {
                     throw "Dynamic Visual C++ runtime import $dll. Rebuild with static CRT."
                 }
             }
