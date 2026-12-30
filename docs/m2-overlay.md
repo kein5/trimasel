@@ -104,19 +104,27 @@ Issue #7 asked four questions to settle during M2. The table also records two ch
 ## 5. Build and test
 
 ```bat
-cargo test --workspace
+cargo test --workspace --locked
+```
+
+List the tests available for your target with `cargo test --workspace --locked -- --list`. The following commands exercise the overlay without a headset. The last command runs only the flick input cases in the integration suite.
+
+```bat
+cargo test --locked -p trimasel-overlay --test headless_vr --test grip_resize --test integration
+cargo test --locked -p trimasel-overlay --test integration -- flick::
 ```
 
 | Tests | What they check |
 |---|---|
-| `trimasel-vr` (22) | You can run `cargo test --locked -p trimasel-vr` without a headset. The tests cover direction normalization, poses including inverse transforms halfway through a half turn, and UV round trips on flat and curved surfaces, including edges at shallow curvature. Rays must miss from behind and when overlay dimensions are invalid. Mock backend tests check controller aim and confirm that destroyed handles stay invalid and rejected uploads leave the previous texture intact. |
-| `trimasel-ui` unit (14) | Layout: permanent number row, no overlapping keys, every required key, all 32 ASCII symbols on the `記号` layer, hit priority, an open panel taking every hit below the top bar, UV mapping; disabled panel buttons; wrapping indented text; font folders; PNG checksums; pixel coordinate bounds. |
-| `trimasel-ui` snapshots (11) | One test compares 14 scene snapshots (idle, hover by both hands, press-locked, multi-segment preedit with the candidate strip, expanded grid, symbol layer, caps lock, kept draft with direct input, warm-up with context, a word on the English side, private typing, the menu, a text panel, a notice) against `tests/snapshots/*.scene.txt`. The fontless raster test compares pixel fingerprints against reference values generated on x86_64. Debug and release builds give the same values. Other tests check key states, candidate text, caret position, word underlines, and repeatable rendering. With system fonts, the suite also checks that the space key label is visible. The laser test checks that opacity scales the gradient and edge alpha without changing RGB. |
-| `trimasel-overlay` unit (58) | Laser state machine, repeat deadlines beyond the clock range, One Euro Filter, placement modes and grip drag, settings load, clamp, atomic save, and the copy of a file with unreadable parts or unknown fields, the menu screens, and delivery through a `TextEmitter`. |
-| `trimasel-overlay` headless (39) | The full loop over `MockVrBackend` with a scripted engine: dual-hand typing and haptics, cancel on drift, repeat after a stalled frame, placement cycling and saved settings, the copy of an unreadable settings file, grip drag and recenter, close and reopen with the draft kept, outside clicks, dashboard and standby release, a partial trigger pull on resume, held triggers on reconnect, hover-lock, cancelled presses after reordering or opening the grid, candidate selection when an asynchronous delay exceeds the clock range, digit selection, the grid, Shift, Enter pass-through, render-on-change, quit, and warm-up. |
-| `trimasel-overlay` integration (30) | The loop over `MockVrBackend` with the real `ModelessEngine`, `SharedEngine`, and `ServerRuntime` (Section 8): word-by-word language choice and `英 / あ` with learning, the preview text and the conversion context after editing keys, delivery failures with send-again and drop, late acceptance after reopening a field, private typing, clearing learning, licenses, erasing saved data, and typing into an application's field over the local protocol. |
-| `trimasel-app` (18; 14 unit plus 1 ignored, 4 CLI) | The Zenz model services with a fake downloader, the license sections, erasing saved data, startup font checks, CLI option handling, and the preview images of every menu screen. |
-| `trimasel-openvr` (15 on Windows, 16 on Linux) | Function-table positions, null entries, the search order for `openvr_api`, tracking matrix conversion, and failed controller reads. |
+| `trimasel-vr` | You can run `cargo test --locked -p trimasel-vr` without a headset. The tests cover direction normalization, poses including inverse transforms halfway through a half turn, and UV round trips on flat and curved surfaces, including edges at shallow curvature. Rays must miss from behind and when overlay dimensions are invalid. Mock backend tests check controller aim and confirm that destroyed handles stay invalid and rejected uploads leave the previous texture intact. |
+| `trimasel-ui` unit | Layout: permanent number row, no overlapping keys, every required key, all 32 ASCII symbols on the `記号` layer, hit priority, an open panel taking every hit below the top bar, UV mapping; disabled panel buttons; wrapping indented text; font folders; PNG checksums; pixel coordinate bounds. |
+| `trimasel-ui` snapshots | One test compares 14 scene snapshots (idle, hover by both hands, press-locked, multi-segment preedit with the candidate strip, expanded grid, symbol layer, caps lock, kept draft with direct input, warm-up with context, a word on the English side, private typing, the menu, a text panel, a notice) against `tests/snapshots/*.scene.txt`. The fontless raster test compares pixel fingerprints against reference values generated on x86_64. Debug and release builds give the same values. Other tests check key states, candidate text, caret position, word underlines, and repeatable rendering. With system fonts, the suite also checks that the space key label is visible. The laser test checks that opacity scales the gradient and edge alpha without changing RGB. |
+| `trimasel-overlay` unit | Laser state machine, repeat deadlines beyond the clock range, One Euro Filter, placement modes and grip drag, settings load, clamp, atomic save, and the copy of a file with unreadable parts or unknown fields, the menu screens, and delivery through a `TextEmitter`. |
+| `trimasel-overlay` headless | The full loop over `MockVrBackend` with a scripted engine: dual-hand typing and haptics, cancel on drift, repeat after a stalled frame, placement cycling and saved settings, the copy of an unreadable settings file, grip drag and recenter, close and reopen with the draft kept, outside clicks, dashboard and standby release, a partial trigger pull on resume, held triggers on reconnect, hover-lock, cancelled presses after reordering or opening the grid, candidate selection when an asynchronous delay exceeds the clock range, digit selection, the grid, Shift, Enter pass-through, render-on-change, quit, and warm-up. |
+| `trimasel-overlay` grip resize | The `grip_resize` tests cover resizing with two grips, width limits and cancellation on tracking loss or dashboard activation. |
+| `trimasel-overlay` integration | The loop over `MockVrBackend` with the real `ModelessEngine`, `SharedEngine`, and `ServerRuntime` (Section 8): word-by-word language choice and `英 / あ` with learning, the preview text and the conversion context after editing keys, delivery failures with send-again and drop, late acceptance after reopening a field, private typing, clearing learning, licenses, erasing saved data, and typing into an application's field over the local protocol. |
+| `trimasel-app` | The Zenz model services with a fake downloader, the license sections, erasing saved data, startup font checks, CLI option handling, and the preview images of every menu screen. |
+| `trimasel-openvr` | Function-table positions, null entries, the search order for `openvr_api`, tracking matrix conversion, and failed controller reads. |
 
 To run just the UI snapshot tests, use `cargo test --locked -p trimasel-ui --test snapshots`.
 
@@ -271,6 +279,53 @@ All 32 trials committed once without a chat submission. With Zenz off, all 16 re
 
 The CPU time of `llama-server` increased in all 16 trials with Zenz on. This covers the whole trial and does not identify which correction ran during a given frame. The virtual headset reported 90 Hz, but the scene typically sent images about 16.7 ms apart. Frame indices sometimes repeated. A physical headset and a game under load remain untested.
 
+### 7.3 Two virtual controllers on Windows (2026-12-30)
+
+For [Issue #7](https://github.com/kein5/trimasel/issues/7), the tests used the Windows hardware, SteamVR build, virtual devices and TRIMASEL build in Section 7.2. Each of the three tests used a new keyboard process and a fresh test profile. Zenz, live conversion, history and feedback learning were off. No VR scene was running.
+
+Build the [test client](../crates/trimasel-protocol-tools/src/bin/trimasel-protocol-client.rs) with `cargo build --locked --release -p trimasel-protocol-tools --bin trimasel-protocol-client`. Start TRIMASEL and run this command from the client's directory to open an empty local field.
+
+```powershell
+.\trimasel-protocol-client.exe demo --field m2-synthetic --name m2-local-check --timeout 120 --close-after 1
+```
+
+Start each test by typing `a` with the left hand on QWERTY. Check that the first `composition_update` contains `あ` with the cursor at 1. Finish with Enter. Each test produced one accepted insertion with `submit_field` set to `false`.
+
+#### Cancelling a press, repeating keys and restoring a draft
+
+Hold the trigger on `q`, move to `r`, return to `q` and release. Try each hand. Neither press changed the text or cursor.
+
+Type nine more `a` characters, alternating hands. Hold Left, Right and Backspace in turn for 710 ms each. Check for repeated single steps.
+
+In this run, each hold produced five updates. The cursor moved from 10 to 5, back to 10 and then to 5. Five `あ` characters remained.
+
+Dismiss the keyboard. The client received `has_draft: true` without a commit. Run the same command again while keeping TRIMASEL open. The new connection received the five characters and cursor position 5 before the next key press. Enter inserted them once.
+
+#### Moving and recentering
+
+Use the right grip on the drag bar to move the keyboard 11.5 cm to the right. Press **Recenter** with the left hand. The keyboard returned to its starting position.
+
+Use **Place** to switch to view mode. The initial position remained the same. The headset stayed still.
+
+Switch to hand mode. Raising the left controller 8.5 cm raised the keyboard by the same amount.
+
+Switching to play space restored the width from 36 cm to 62 cm. Lowering the hand left the keyboard in place. Recentering restored its starting position. Type `a` again and confirm `ああ`.
+
+#### Releasing a trigger across a dashboard change
+
+- Hold `q` with the left hand. Open the SteamVR dashboard with the right system button. Point the left ray away from the panel and release while the dashboard is visible. Check whether it has already closed before pressing the system button again.
+- Keep the right trigger down on `q` while the left system button opens and closes the dashboard. Release on `q` after the dashboard closes.
+
+Both releases left the original `あ` and cursor position 1 unchanged. The next `a` registered, and Enter inserted `ああ`.
+
+#### Scope of the checks
+
+Each test completed once. We excluded three interrupted attempts.
+
+The test required an optional field on one attempt and failed to encode a log message on another. In the third, the test expected the dashboard to stay open after a release outside it.
+
+Reading kanji and kana in a headset, comfort on the curved keyboard and stutter while typing alongside a VR scene still need a physical headset.
+
 ## 8. Connections added on 2026-12-09
 
 On 2026-12-09 the keyboard was connected to the M3 to M6 crates. Design Section 3.9 describes the screens and design Section 4.1 the wiring. This section lists what changed in the M2 crates.
@@ -424,19 +479,29 @@ Issue #7 で M2 中に確認するとされた4項目と、実装に必要だっ
 ## 5. ビルドと試験
 
 ```bat
-cargo test --workspace
+cargo test --workspace --locked
+```
+
+現在の環境での試験一覧は `cargo test --workspace --locked -- --list` で確認できます。
+
+次のコマンドにヘッドセットは不要です。2行目は結合試験のうちフリック入力だけを試す場合に使います。
+
+```bat
+cargo test --locked -p trimasel-overlay --test headless_vr --test grip_resize --test integration
+cargo test --locked -p trimasel-overlay --test integration -- flick::
 ```
 
 | 試験 | 確かめること |
 |---|---|
-| `trimasel-vr`（22件） | `cargo test --locked -p trimasel-vr` はヘッドセットなしで実行できます。方向ベクトルの正規化、姿勢の計算（180度回転の中間点での逆変換を含む）、平面と湾曲面での UV 座標の往復を検証します。曲率が小さい場合の端も対象です。裏側からのレーザーや寸法が不正なオーバーレイでは、交点が返らないことを確認します。モックバックエンドではコントローラーの照準、破棄したハンドルが無効なままであること、アップロードを拒否しても前のテクスチャが残ることを検証します。 |
-| `trimasel-ui` 単体（14件） | 配列（常設の数字行、キーの重なりなし、必須キーの存在、`記号` レイヤーに ASCII 記号32種、当たり判定の優先順位、開いたパネルが上部バーより下の当たりをすべて受けること、UV 変換）、押せないパネルのボタン、字下げした文章の折り返し、フォントの探索先、PNG のチェックサム、画素座標の範囲チェック。 |
-| `trimasel-ui` スナップショット（11件） | 1件のテストで14状態（待機、両手のホバー、押下ロック、複数文節の変換中文字列と候補バー、展開グリッド、記号レイヤー、Shift 固定、直接入力中の保持した下書き、文脈付きの起動待ち、英語側の語、プライベート入力、メニュー、文章のパネル、通知）の表示リストを `tests/snapshots/*.scene.txt` と比較します。フォントなしの描画結果の指紋を x86_64 で作成した基準値と照合します。debug と release のビルドで同じ値になります。キーの状態、候補の文字、カーソル位置、語の下線も確認します。繰り返し描画した結果が一致することを確認します。システムフォントがある場合は、スペースキーの文字が描かれることも確認します。レーザーのテストでは、不透明度に応じてグラデーションと両端のアルファ値が変わり、RGB 値が変わらないことを確認します。 |
-| `trimasel-overlay` 単体（58件） | レーザーの状態機械、時計で表せる範囲を超えるリピート時刻、One Euro Filter、配置モードとグリップ移動、設定の読み込み・丸め・原子的な保存、読めない部分や知らない項目がある設定ファイルのコピー、メニューの各画面、`TextEmitter` への送出。 |
-| `trimasel-overlay` ヘッドレス（39件） | `MockVrBackend` と台本どおりに動くエンジンで、全体の流れを確かめます。両手の入力と触覚振動、ずれによる取り消し、フレーム停止後のリピート、配置モードの切り替えと設定の保存、読めない設定ファイルのコピー、グリップ移動と正面復帰、下書きを残した閉じる・再表示、領域外の押下、ダッシュボードとスタンバイでの解除、復帰時のトリガーの半押し、トリガーを引いたままの再接続、ホバーロック、並べ替えや一覧への切り替えに伴う押下の取り消し、非同期更新の時刻が時計の範囲を超えた場合の候補選択、数字キーでの候補選択、グリッド、Shift、Enter の素通し、変化時だけの再描画、終了、起動待ち。 |
-| `trimasel-overlay` 結合（30件） | `MockVrBackend` の上で、実際の `ModelessEngine`、`SharedEngine`、`ServerRuntime` を使って全体の流れを確かめます（8節）。語ごとの言語の判定と学習付きの `英 / あ`、編集キーを送った後のプレビューの文字と変換の文脈、送出の失敗と送り直し・破棄、入力欄の再表示後に届く承認、プライベート入力、学習の消去、ライセンス、保存データの削除、ローカルプロトコル経由でのアプリの入力欄への入力。 |
-| `trimasel-app`（18件：単体14件＋無視1件、CLI 4件） | 模擬のダウンローダーを使った Zenz モデルの機能、ライセンスの項目、保存データの削除、起動時のフォント確認、CLI オプションの処理、メニュー全画面のプレビュー画像。 |
-| `trimasel-openvr`（Windows で15件、Linux で16件） | 関数テーブルの位置、空の項目、`openvr_api` の探索順、追跡行列の変換、コントローラー状態の取得失敗。 |
+| `trimasel-vr` | `cargo test --locked -p trimasel-vr` はヘッドセットなしで実行できます。方向ベクトルの正規化、姿勢の計算（180度回転の中間点での逆変換を含む）、平面と湾曲面での UV 座標の往復を検証します。曲率が小さい場合の端も対象です。裏側からのレーザーや寸法が不正なオーバーレイでは、交点が返らないことを確認します。モックバックエンドではコントローラーの照準、破棄したハンドルが無効なままであること、アップロードを拒否しても前のテクスチャが残ることを検証します。 |
+| `trimasel-ui` 単体 | 配列（常設の数字行、キーの重なりなし、必須キーの存在、`記号` レイヤーに ASCII 記号32種、当たり判定の優先順位、開いたパネルが上部バーより下の当たりをすべて受けること、UV 変換）、押せないパネルのボタン、字下げした文章の折り返し、フォントの探索先、PNG のチェックサム、画素座標の範囲チェック。 |
+| `trimasel-ui` スナップショット | 1件のテストで14状態（待機、両手のホバー、押下ロック、複数文節の変換中文字列と候補バー、展開グリッド、記号レイヤー、Shift 固定、直接入力中の保持した下書き、文脈付きの起動待ち、英語側の語、プライベート入力、メニュー、文章のパネル、通知）の表示リストを `tests/snapshots/*.scene.txt` と比較します。フォントなしの描画結果の指紋を x86_64 で作成した基準値と照合します。debug と release のビルドで同じ値になります。キーの状態、候補の文字、カーソル位置、語の下線も確認します。繰り返し描画した結果が一致することを確認します。システムフォントがある場合は、スペースキーの文字が描かれることも確認します。レーザーのテストでは、不透明度に応じてグラデーションと両端のアルファ値が変わり、RGB 値が変わらないことを確認します。 |
+| `trimasel-overlay` 単体 | レーザーの状態機械、時計で表せる範囲を超えるリピート時刻、One Euro Filter、配置モードとグリップ移動、設定の読み込み・丸め・原子的な保存、読めない部分や知らない項目がある設定ファイルのコピー、メニューの各画面、`TextEmitter` への送出。 |
+| `trimasel-overlay` ヘッドレス | `MockVrBackend` と台本どおりに動くエンジンで、全体の流れを確かめます。両手の入力と触覚振動、ずれによる取り消し、フレーム停止後のリピート、配置モードの切り替えと設定の保存、読めない設定ファイルのコピー、グリップ移動と正面復帰、下書きを残した閉じる・再表示、領域外の押下、ダッシュボードとスタンバイでの解除、復帰時のトリガーの半押し、トリガーを引いたままの再接続、ホバーロック、並べ替えや一覧への切り替えに伴う押下の取り消し、非同期更新の時刻が時計の範囲を超えた場合の候補選択、数字キーでの候補選択、グリッド、Shift、Enter の素通し、変化時だけの再描画、終了、起動待ち。 |
+| `trimasel-overlay` 拡縮 | `grip_resize` では両手での拡縮と幅の上限・下限を確認します。追跡が途切れたときやダッシュボードを開いたときに拡縮を取り消す動作も試します。 |
+| `trimasel-overlay` 結合 | `MockVrBackend` の上で、実際の `ModelessEngine`、`SharedEngine`、`ServerRuntime` を使って全体の流れを確かめます（8節）。語ごとの言語の判定と学習付きの `英 / あ`、編集キーを送った後のプレビューの文字と変換の文脈、送出の失敗と送り直し・破棄、入力欄の再表示後に届く承認、プライベート入力、学習の消去、ライセンス、保存データの削除、ローカルプロトコル経由でのアプリの入力欄への入力。 |
+| `trimasel-app` | 模擬のダウンローダーを使った Zenz モデルの機能、ライセンスの項目、保存データの削除、起動時のフォント確認、CLI オプションの処理、メニュー全画面のプレビュー画像。 |
+| `trimasel-openvr` | 関数テーブルの位置、空の項目、`openvr_api` の探索順、追跡行列の変換、コントローラー状態の取得失敗。 |
 
 UI のスナップショットテストだけを実行するには、`cargo test --locked -p trimasel-ui --test snapshots` を使います。
 
@@ -616,6 +681,62 @@ Enterを指す動作は区間に含めません。両端が同じ区間内にあ
 有効にした16試行すべてで`llama-server`のCPU時間が増えました。試行全体の値なので、どのフレームでどの補正が走ったかまでは分かりません。
 
 仮想ヘッドセットが返す周波数は90 Hzですが、試験シーンが画像を送る間隔はおおむね16.7ミリ秒でした。フレーム番号が繰り返されることもあります。実機を装着した場合や負荷のかかるゲームでの挙動は未検証です。
+
+### 7.3 Windowsで仮想コントローラー2台を使った入力試験（2026-12-30）
+
+[Issue #7](https://github.com/kein5/trimasel/issues/7)の試験には7.2節と同じWindows環境と仮想機器を使いました。SteamVRとTRIMASELのビルドも同じです。
+
+3つの試験では毎回新しい保存先でキーボードを起動します。
+
+Zenzとライブ変換を無効にし、履歴の保存と補正結果の学習も止めます。VRシーンは起動しません。
+
+[試験用クライアント](../crates/trimasel-protocol-tools/src/bin/trimasel-protocol-client.rs)を `cargo build --locked --release -p trimasel-protocol-tools --bin trimasel-protocol-client` でビルドします。
+
+TRIMASELが起動したら、クライアントのフォルダーで次のコマンドを実行して端末内の空の入力欄を開きます。
+
+```powershell
+.\trimasel-protocol-client.exe demo --field m2-synthetic --name m2-local-check --timeout 120 --close-after 1
+```
+
+各試験の初めにQWERTYの `a` を左手で押します。最初の `composition_update` で「あ」とカーソル位置1を確認します。
+
+各試験の終わりにEnterで確定します。どの試験でも入力欄が挿入を受け付けたのは1回で、`submit_field` は `false` でした。
+
+#### 取り消しと長押し、下書きの復元
+
+`q` でトリガーを引いたまま `r` に移り、`q` に戻って離します。左右の手で試すと、どちらも文字とカーソル位置は変わりませんでした。
+
+左右交互に `a` をあと9回押します。左矢印と右矢印、Backspaceの順に各710ミリ秒押し続けます。確認するのはカーソルの移動や削除が1文字ずつ繰り返されることです。
+
+各キーで観測した更新は5回です。カーソル位置は10から5に戻り、10に進んでから再び5になりました。「あ」が5文字残りました。
+
+キーボードを閉じたときに届いたのは `has_draft: true` で、文字の確定はありません。TRIMASELを終了せずに同じコマンドで接続し直すと、何も押す前に5文字とカーソル位置5が戻りました。Enterで5文字が1回だけ入りました。
+
+#### キーボードの移動と正面への復帰
+
+移動バーを指して右手のグリップを握り、キーボードを右へ11.5 cm動かします。左手で「正面に戻す」を押します。元の位置に戻ることを確認してから「配置」で「視線」に切り替えました。
+
+「視線」に切り替えた直後も同じ位置でした。ヘッドセットは動かしていません。
+
+「手元」に切り替えます。左手を8.5 cm上げるとキーボードも同じだけ上がりました。
+
+「固定」にすると幅が36 cmから62 cmに戻り、手を下げてもキーボードはその位置に残りました。「正面に戻す」を押すと元の位置に戻りました。もう一度 `a` を押して「ああ」を確定します。
+
+#### ダッシュボードの開閉とトリガーを離すタイミング
+
+- 左手で `q` を押したまま、右手のシステムボタンでSteamVRのダッシュボードを開きます。ダッシュボードの表示中に左手でパネルの外を指してトリガーを離します。システムボタンをもう一度押す前に、すでに閉じていないか確認します。
+
+- 右手で `q` を押し続けながら左手のシステムボタンでダッシュボードを開閉します。閉じてから `q` の上でトリガーを離します。
+
+どちらの操作でも「あ」の1文字とカーソル位置1がそのまま残りました。続けて `a` を押すと入力を受け付け、Enterで「ああ」が入りました。
+
+#### 試験の範囲
+
+各試験を1回ずつ最後まで実施しました。試験の途中で止まった3回は除外しました。
+
+試験側で任意の項目を必須として扱ったために1回、記録時の文字コードのエラーで1回中断しました。残る1回はすでに閉じたダッシュボードを表示中と想定したためです。
+
+ヘッドセット内での漢字やかなの読みやすさと曲面を使ったときの疲れは未検証です。VRシーンを動かしながら入力したときに表示が引っかかるかも装着して確認する必要があります。
 
 ## 8. 2026-12-09 に追加した接続
 
