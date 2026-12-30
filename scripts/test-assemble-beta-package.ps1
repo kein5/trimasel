@@ -84,9 +84,9 @@ function New-Repo([string]$Name, [string]$Notice) {
     $dir
 }
 
-function Read-Notice([string]$Folder) {
-    # Keep an initial UTF-8 BOM in the executable and the packaged file.
-    $bytes = [IO.File]::ReadAllBytes((Join-Path $Folder 'NOTICE.md'))
+function Read-FixtureText([string]$Folder, [string]$Name) {
+    # Like Rust's include_str!, keep the initial UTF-8 BOM.
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $Folder $Name))
     [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
 }
 
@@ -98,7 +98,7 @@ function Get-ReleaseFixtureNotice([string]$Text) {
 
 $exe = Join-Path $WorkDir 'trimasel.exe'
 New-Exe $exe
-$sourceNotice = Read-Notice $repo
+$sourceNotice = Read-FixtureText $repo 'NOTICE.md'
 $clean = Get-ReleaseFixtureNotice $sourceNotice
 $hasPending = !$clean.Equals($sourceNotice, [StringComparison]::Ordinal)
 # Model the release state even while Windows verification is pending.
@@ -110,9 +110,9 @@ $cleanRepo = New-Repo 'repo-clean' $clean
 $pendingRepo = New-Repo 'repo-pending' ($clean + "`n[PENDING: something to confirm.]`n- [PENDING: another item.]`n")
 
 function Add-Notice([string]$Path, [string]$Fixture) {
-    $terms = [IO.File]::ReadAllText((Join-Path $Fixture 'LICENSE'))
+    $terms = Read-FixtureText $Fixture 'LICENSE'
     [IO.File]::AppendAllText($Path, "TRIMASEL_LICENSE_BEGIN`0${terms}`0TRIMASEL_LICENSE_END")
-    $body = Read-Notice $Fixture
+    $body = Read-FixtureText $Fixture 'NOTICE.md'
     [IO.File]::AppendAllText($Path, "TRIMASEL_NOTICE_BEGIN`0${body}`0TRIMASEL_NOTICE_END")
 }
 Add-Notice $exe $cleanRepo
@@ -207,7 +207,7 @@ Invoke-Case 'preserves the UTF-8 BOM in the embedded and extracted license' {
 Invoke-Case 'rejects a shortened package license' {
     $fixture = New-Repo 'repo-short-license' $clean
     $path = Join-Path $fixture 'LICENSE'
-    [IO.File]::WriteAllText($path, [IO.File]::ReadAllText($path).Substring(0, 10))
+    [IO.File]::WriteAllText($path, (Read-FixtureText $fixture 'LICENSE').Substring(0, 10))
     Assert-Refused (Base-Args 'out-short-license' (New-Bundle 'bundle-short-license') $fixture) 'Rebuild trimasel.exe with the packaged LICENSE'
 }
 
@@ -397,8 +397,8 @@ Invoke-Case 'builds a not-for-release test package with -AllowPendingNotices' {
     $unpacked = Join-Path $WorkDir 'extracted test package'
     Expand-Archive -LiteralPath $result.Zip -DestinationPath $unpacked
     $script:pendingPackage = Join-Path $unpacked (Split-Path $result.Package -Leaf)
-    $notice = Read-Notice $pendingPackage
-    if (!$notice.Equals((Read-Notice $testRepo), [StringComparison]::Ordinal)) {
+    $notice = Read-FixtureText $pendingPackage 'NOTICE.md'
+    if (!$notice.Equals((Read-FixtureText $testRepo 'NOTICE.md'), [StringComparison]::Ordinal)) {
         throw 'the test ZIP lost pending notices'
     }
 }
