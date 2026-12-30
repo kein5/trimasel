@@ -374,6 +374,36 @@ Invoke-Case 'counts pending items after a BOM, a CR and indented bullets' {
     Assert-Refused (Base-Args 'out-marker-layout' $bundle $fixture) '3 pending item'
 }
 
+Invoke-Case 'refuses all ASCII and Turkish case variants regardless of culture' {
+    $labels = @('')
+    foreach ($choices in 'Pp', 'Ee', 'Nn', 'Dd', 'Iiİı', 'Nn', 'Gg') {
+        $labels = foreach ($prefix in $labels) {
+            foreach ($letter in $choices.ToCharArray()) { $prefix + $letter }
+        }
+    }
+    if ($labels.Count -ne 256) { throw 'missing case variants' }
+    $items = $labels | ForEach-Object { "  -`t[${_}: check]" }
+    $examples = "[PENDiNG]`nSee [pending:`n-[pendıng:`n[PENDİNGS:`n[PENDI`u{307}NG:`n[PENDあNG:"
+    $text = ($items -join "`n") + "`n" + $examples
+    $fixture = New-Repo 'repo-marker-case' $text
+    $bundle = New-Bundle 'bundle-marker-case'
+    $original = [Globalization.CultureInfo]::CurrentCulture
+    try {
+        foreach ($locale in 'en-US', 'tr-TR') {
+            [Globalization.CultureInfo]::CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo($locale)
+            $a = Base-Args "out-marker-$locale" $bundle $fixture
+            Assert-Refused $a '^NOTICE\.md has 256 pending item'
+            if (Test-Path -LiteralPath $a.Out) { throw "created output under $locale" }
+            $expected = ("`n" * 256) + $examples
+            if (!(Get-ReleaseFixtureNotice $text).Equals($expected, [StringComparison]::Ordinal)) {
+                throw "incorrect release fixture under $locale"
+            }
+        }
+    } finally {
+        [Globalization.CultureInfo]::CurrentCulture = $original
+    }
+}
+
 Invoke-Case 'builds a not-for-release test package with -AllowPendingNotices' {
     $bundle = New-Bundle 'bundle-test'
     $a = Base-Args 'out-test' $bundle $testRepo

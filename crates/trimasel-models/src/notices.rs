@@ -276,6 +276,32 @@ mod tests {
     }
 
     #[test]
+    fn all_ascii_and_turkish_case_variants_block_release() {
+        let mut labels = vec![String::new()];
+        for choices in ["Pp", "Ee", "Nn", "Dd", "Iiİı", "Nn", "Gg"] {
+            labels = labels
+                .iter()
+                .flat_map(|prefix| choices.chars().map(move |c| format!("{prefix}{c}")))
+                .collect();
+        }
+        assert_eq!(labels.len(), 256);
+        for label in labels {
+            let line = format!("  -\t[{label}: check]");
+            assert_eq!(pending_lines_in(&line), [line.as_str()]);
+        }
+        for text in [
+            "[PENDiNG]",
+            "See [pending:",
+            "-[pendıng:",
+            "[PENDİNGS:",
+            "[PENDI\u{307}NG:",
+            "[PENDあNG:",
+        ] {
+            assert!(!is_pending_line(text), "{text}");
+        }
+    }
+
+    #[test]
     fn pending_markers_are_recognized_only_at_line_start() {
         assert!(is_pending_line("[PENDING: x]"));
         assert!(is_pending_line("  - [PENDING: x]"));
