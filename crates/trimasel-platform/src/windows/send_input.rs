@@ -46,7 +46,25 @@ fn blocked(os_code: i32) -> EmitError {
     }
 }
 
+struct SelectionReply {
+    range: (u32, u32),
+    packed: u32,
+}
+
+impl SelectionReply {
+    fn contradicts_range(&self) -> bool {
+        let (start, end) = self.range;
+        // EM_GETSEL packs two 16-bit positions into its return value. For
+        // longer ranges only the two full DWORD outputs can give the offsets.
+        end <= u32::from(u16::MAX) && self.packed != (start | (end << 16))
+    }
+}
+
 fn selection(hwnd: HWND, timeout_ms: u32) -> Result<(u32, u32), EmitError> {
+    Ok(selection_reply(hwnd, timeout_ms)?.range)
+}
+
+fn selection_reply(hwnd: HWND, timeout_ms: u32) -> Result<SelectionReply, EmitError> {
     let (mut start, mut end) = (u32::MAX, u32::MAX);
     let mut process = 0;
     // SAFETY: process points to a writable DWORD for this call.
@@ -90,7 +108,10 @@ fn selection(hwnd: HWND, timeout_ms: u32) -> Result<(u32, u32), EmitError> {
     if start > end || end == u32::MAX {
         return Err(blocked(0));
     }
-    Ok((start, end))
+    Ok(SelectionReply {
+        range: (start, end),
+        packed: packed as u32,
+    })
 }
 
 // Both WM_GETTEXTLENGTH and EM_GETLIMITTEXT return counts, never field contents.
@@ -144,8 +165,10 @@ fn check_capacity(hwnd: HWND, units: usize) -> Result<(), EmitError> {
     let deadline = Instant::now() + Duration::from_millis(EDIT_TIMEOUT_MS.into());
     let limit = edit_count(hwnd, EM_GETLIMITTEXT, remaining(deadline)?)?;
     let length = edit_count(hwnd, WM_GETTEXTLENGTH, remaining(deadline)?)?;
-    let range = selection(hwnd, remaining(deadline)?)?;
-    if !replacement_fits(length, range, limit, units) {
+    // Across processes a receiver that omits both offsets can leave two
+    // zeros. Reject detectable conflicts before replacing any selected text.
+    let reply = selection_reply(hwnd, remaining(deadline)?)?;
+    if reply.contradicts_range() || !replacement_fits(length, reply.range, limit, units) {
         return Err(blocked(0));
     }
     Ok(())
@@ -534,6 +557,21 @@ mod tests {
             n as usize
         };
         (result, String::from_utf16(&buf[..len]).unwrap())
+    }
+
+    #[test]
+    fn compare_selection_offsets_only_when_both_fit_in_the_packed_reply() {
+        let conflict = |range, packed| SelectionReply { range, packed }.contradicts_range();
+        assert!(conflict((0, 0), u32::MAX));
+        assert!(conflict((1, 3), 0x0002_0001));
+        assert!(conflict((1, 3), 0x0003_0000));
+        assert!(!conflict((0, 0), 0));
+        assert!(!conflict((1, 3), 0x0003_0001));
+        assert!(conflict((1, 65_535), u32::MAX));
+        assert!(!conflict((65_535, 65_535), u32::MAX));
+        // A standard EDIT may return truncated words for a long selection.
+        assert!(!conflict((1, 65_536), 1));
+        assert!(!conflict((65_537, 65_539), u32::MAX));
     }
 
     #[test]
