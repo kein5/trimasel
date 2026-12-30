@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use trimasel_platform::windows::Win32SendInputEmitter;
 use trimasel_platform::{ControlKey, TextEmitter};
+use windows_sys::Win32::Foundation::{ERROR_INVALID_WINDOW_HANDLE, SetLastError};
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows_sys::Win32::UI::Controls::{EM_SETREADONLY, EM_SETSEL, EM_UNDO};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
@@ -37,8 +38,8 @@ mod fallback;
 #[path = "common/order.rs"]
 mod order;
 use edit::{
-    focused_edit, ime_detached, owns_input, pump, pump_until, read_selection, selection, wide,
-    window_text,
+    focused_edit, ime_detached, owns_input, pump, pump_until, read_selection, read_text, selection,
+    wide, window_text,
 };
 
 /// One action and the full window text expected after it.
@@ -179,6 +180,54 @@ fn matching_readings_bracket_the_test() {
         || assert_eq!(reads.get(), 1),
     );
     assert_eq!(reads.get(), 2);
+}
+
+fn failed_text_query() -> i32 {
+    // SAFETY: set the error for this test thread only.
+    unsafe { SetLastError(ERROR_INVALID_WINDOW_HANDLE) };
+    0
+}
+
+#[test]
+fn empty_text_ignores_stale_errors() {
+    failed_text_query();
+    assert_eq!(read_text(|| 0, |_| 0), "");
+}
+
+#[test]
+#[should_panic(expected = "could not read the test window text")]
+fn failed_length_is_not_an_empty_field() {
+    read_text(failed_text_query, |_| 0);
+}
+
+#[test]
+#[should_panic(expected = "could not read the test window text")]
+fn failed_copy_is_not_an_empty_field() {
+    read_text(|| 0, |_| failed_text_query());
+}
+
+#[test]
+fn copied_text_preserves_a_literal_replacement_character() {
+    let text = read_text(
+        || 4,
+        |buf| {
+            buf[..3].copy_from_slice(&[0xfffd, 0xd842, 0xdfb7]);
+            3
+        },
+    );
+    assert_eq!(text, "\u{fffd}𠮷");
+}
+
+#[test]
+#[should_panic(expected = "invalid UTF-16 in the test window")]
+fn a_cut_surrogate_pair_cannot_pass_as_a_replacement_character() {
+    read_text(
+        || 1,
+        |buf| {
+            buf[0] = 0xd83d;
+            1
+        },
+    );
 }
 
 #[test]
