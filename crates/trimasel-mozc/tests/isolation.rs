@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use trimasel_conversion::{ConversionEngine, EngineFlavor, ZenzSettings};
+use trimasel_conversion::{ConversionEngine, EngineAction, EngineFlavor, Key, ZenzSettings};
 
 fn pipe_names() -> Vec<String> {
     std::fs::read_dir(r"\\.\pipe\")
@@ -118,8 +118,17 @@ fn registry_observation_rejects_access_errors() {
 #[test]
 #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn desktop_ime_profiles_and_pipes_are_untouched() {
+    check_ime_isolation(EngineFlavor::Mozkey, common::mozkey_bundle());
+}
+
+#[test]
+#[ignore = "requires TRIMASEL_TEST_UPSTREAM_MOZC_DIR"]
+fn upstream_desktop_ime_profiles_and_pipes_are_untouched() {
+    check_ime_isolation(EngineFlavor::UpstreamMozc, common::upstream_bundle());
+}
+
+fn check_ime_isolation(flavor: EngineFlavor, dir: PathBuf) {
     let _g = common::serial();
-    let dir = common::mozkey_bundle();
     let dirs = desktop_mozc_dirs();
     let before: Vec<_> = dirs
         .iter()
@@ -130,9 +139,10 @@ fn desktop_ime_profiles_and_pipes_are_untouched() {
     let pipes_before = pipe_names();
 
     let profile = common::TestProfile::new("isolation");
-    let mut cfg = common::config(EngineFlavor::Mozkey, dir, &profile);
+    let mut cfg = common::config(flavor, dir, &profile);
+    let with_model = cfg.zenz_model.is_some();
     cfg.zenz = ZenzSettings {
-        enabled: cfg.zenz_model.is_some(),
+        enabled: with_model,
         ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
@@ -142,6 +152,16 @@ fn desktop_ime_profiles_and_pipes_are_untouched() {
         engine.send_key(s, c.into()).unwrap();
     }
     engine.settle_async(s, Duration::from_secs(8)).unwrap();
+    // Without live correction, typing alone may leave only a kana composition.
+    if !with_model {
+        let converted = engine.send_action(s, EngineAction::Convert).unwrap();
+        assert!(converted.preedit.focused_segment().is_some());
+        let expected = converted.preedit.text();
+        assert!(!expected.is_empty());
+        let committed = engine.send_key(s, Key::Enter.into()).unwrap();
+        assert_eq!(committed.committed.as_deref(), Some(expected.as_str()));
+        assert!(committed.is_idle());
+    }
     let endpoint = engine.endpoint().unwrap().to_owned();
     assert!(
         endpoint.starts_with(r"\\.\pipe\trimasel.mozc."),

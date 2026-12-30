@@ -47,9 +47,10 @@ rem Zenz context, cancellation, and scorer recovery checks
 set TRIMASEL_TEST_GGUF=<model file>
 cargo test -p trimasel-mozc --test conversion -- --ignored --test-threads=1 mozkey_zenz_ --nocapture
 
-rem optional, for the D14 switch test:
+rem optional D14 switch and profile isolation checks
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<upstream bundle folder>
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
+cargo test --release --locked --offline -p trimasel-mozc --test isolation -- --ignored --exact upstream_desktop_ime_profiles_and_pipes_are_untouched --nocapture
 
 rem optional, with the upstream scorer and a verified model
 cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --ignored --exact upstream_zenz_recovers_when_scorer_becomes_available --nocapture
@@ -102,7 +103,11 @@ The ZIP excludes models (D2). Set `TRIMASEL_TEST_GGUF` to the separately obtaine
 
 ### 3.1 Checking which server uses a test profile (2026-12-30)
 
-TRIMASEL prepares a profile folder before it starts the server. The Mozkey isolation test and the upstream switch test now read `session.ipc` after conversion, while the server is running. The recorded process ID must match the live server. The protocol version must match the client, and the nonempty key must identify the exact pipe the client used under TRIMASEL's prefix.
+The isolation tests run separately for Mozkey and upstream Mozc. The upstream test needs only the isolated server and its launcher. Without a model, the test converts a reading and checks that Enter commits the conversion result shown before the keypress.
+
+While the server is running, the test looks for its active pipe among the Windows named pipes. Before startup and after shutdown, it compares file paths, sizes and modification times in the desktop IME profiles and checks whether the Mozc registry key exists. It does not compare file contents or registry values.
+
+TRIMASEL prepares a profile folder before it starts the server. The isolation tests and the upstream switch test read `session.ipc` after conversion, while the server is running. The recorded process ID must match the live server. The protocol version must match the client, and the nonempty key must identify the exact pipe the client used under TRIMASEL's prefix.
 
 On Windows 11 Home Insider Preview 26320.9877 (Core i7-1255U, 31.8 GB RAM), both Mozkey v1.4.0 and a local build of google/mozc 3.35.6354 passed the live profile check. The same caller exercised conversion, segment resizing, commit and cancellation with each server. The [upstream build instructions](../tools/upstream-mozc/README.md) set a separate profile for the dictionary generators. This build also needed a local Windows SDK lookup override and an explicit path to Bash for Git. We have not verified a build using only the default tool locations.
 
@@ -255,9 +260,10 @@ rem Zenz の文脈試験、取り消し試験、スコアラーの復帰試験
 set TRIMASEL_TEST_GGUF=<モデルファイル>
 cargo test -p trimasel-mozc --test conversion -- --ignored --test-threads=1 mozkey_zenz_ --nocapture
 
-rem D14 の切り替え試験を行う場合:
+rem D14 の切り替え試験とプロファイルの分離試験
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<上流版バンドルのフォルダー>
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
+cargo test --release --locked --offline -p trimasel-mozc --test isolation -- --ignored --exact upstream_desktop_ime_profiles_and_pipes_are_untouched --nocapture
 
 rem 上流版の補正プログラムと検証済みのモデルを使う復帰試験
 cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --ignored --exact upstream_zenz_recovers_when_scorer_becomes_available --nocapture
@@ -314,7 +320,13 @@ ZIP にモデルは含めません（D2）。展開したバンドルの試験�
 
 ### 3.1 試験用プロファイルを使っているサーバーの確認（2026-12-30）
 
-TRIMASELは変換サーバーの起動前にプロファイルのフォルダーを用意します。Mozkeyの分離試験と上流版への切り替え試験では、変換を済ませてサーバーを止める前に`session.ipc`を読みます。
+Mozkeyと上流版Mozcの分離試験は個別に実行できます。上流版で必要なのは専用の変換サーバーと起動用プログラムだけです。モデルを使わないときは読みを変換し、Enterで確定した文字が確定直前の変換結果と一致するかを調べます。
+
+変換サーバーの稼働中に、Windowsの名前付きパイプの一覧から接続先を探します。起動前と終了後にはデスクトップ用IMEのプロファイルにあるファイルのパス、サイズ、更新日時を比べます。
+
+Mozcのレジストリキーの有無も確認します。ファイルの内容とレジストリの値は比較しません。
+
+TRIMASELは変換サーバーの起動前にプロファイルのフォルダーを用意します。両サーバーの分離試験と上流版への切り替え試験では、変換を済ませてサーバーを止める前に`session.ipc`を読みます。
 
 記録されたプロセスIDを稼働中のサーバーと照合し、通信のバージョンがクライアントと一致するかを調べます。接続用のキーが空の場合や、キーから組み立てたTRIMASEL専用のパイプ名が実際の接続先と異なる場合も試験は失敗します。
 
