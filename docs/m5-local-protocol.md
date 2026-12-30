@@ -134,6 +134,8 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 
    The overlay sends `HostCommand::AnswerNotice` with the retry revision from `SessionInfo`, `CommitRefused` or `RestoredCommitAccepted`. The runtime checks the revision before acting and reports `RetryListCleared` when it clears the list. The host script commands `{resend}` and `{discard}` still act directly on the current list. Discard keeps the composition and the session.
 
+   If the client refuses the same text again after a retry, the new notice may look identical. An action on the previous notice cannot resend or discard that text. The `transport` test queues opposite choices for the old and new notices. It checks the commits, the number of times the notice clears and the draft when the field reopens.
+
 ## 5. Differences from design Section 4.5
 
 Issue #10 (2026-11-29) is newer than Section 4.5 (last changed 2026-11-28) and lists different fields for some messages. Where they conflict, this package follows Issue #10. Where the issue adds nothing, it keeps the Section 4.5 field.
@@ -464,6 +466,10 @@ Rust クライアントの `send` と `send_frame` は、1 MiB を超えるフ�
    アプリが確定を拒否して `updated_text` を返さなかった場合は、プレビューでカーソルより前の文字を隠します。未確定の文字と再送の通知は隠しません。再送の成否にかかわらず、新しい応答の本文を入力欄に反映できた時点で表示を戻します。
 
    オーバーレイは `SessionInfo`、`CommitRefused` または `RestoredCommitAccepted` から得た一覧の識別子を `HostCommand::AnswerNotice` に添えます。サーバーは操作の直前に識別子を照合し、一覧を空にしたら `RetryListCleared` を通知します。
+
+   再送した文をアプリがもう一度拒否すると、新しい通知が前と同じに見えることがあります。前の通知への操作でその文を再送したり、破棄したりすることはできません。
+
+   `transport` 試験では新旧の通知に逆の操作を指定します。確定した文と通知を消す回数に加え、同じ欄を開き直したときの下書きも確認します。
 
    ホストのスクリプトの `{resend}` と `{discard}` は引き続き現在の一覧を直接操作します。破棄しても変換中の文字とセッションは残ります。
 
