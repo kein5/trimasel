@@ -49,6 +49,70 @@ fn after_space<'a>(case: &'a str, position: usize, committed: &str) -> homophone
     }
 }
 
+fn with_page() -> trimasel_conversion::ConversionState {
+    use trimasel_conversion::{
+        Candidate, CandidateId, CandidateList, ConversionState, PreeditSegment, SegmentStyle,
+    };
+
+    let mut state = ConversionState::default();
+    state.preedit.segments.push(PreeditSegment {
+        text: "雨".into(),
+        reading: None,
+        style: SegmentStyle::Highlight,
+    });
+    // Neither the text nor the first five entries identify the selection.
+    state.candidates = Some(CandidateList {
+        total: 12,
+        candidates: (0..6)
+            .map(|i| Candidate {
+                id: CandidateId(20 + i),
+                text: "雨".into(),
+                annotation: None,
+            })
+            .collect(),
+        focused: None,
+    });
+    state
+}
+
+#[test]
+fn space_distinguishes_a_missing_page_from_a_missing_selection() {
+    let mut state = with_page();
+    assert_eq!(homophones::space_page(&state), ("unfocused", None));
+    state.candidates.as_mut().unwrap().focused = Some(5);
+    assert_eq!(homophones::space_page(&state), ("focused", Some(6)));
+    state.candidates.as_mut().unwrap().focused = Some(0);
+    assert_eq!(homophones::space_page(&state), ("focused", Some(1)));
+
+    let page = state.candidates.as_mut().unwrap();
+    page.focused = None;
+    page.candidates.clear();
+    assert_eq!(homophones::space_page(&state), ("empty", None));
+    state.candidates = None;
+    assert_eq!(homophones::space_page(&state), ("missing", None));
+}
+
+#[test]
+#[should_panic(expected = "selection differs from the focused segment")]
+fn space_still_checks_the_selected_text() {
+    let mut state = with_page();
+    state.candidates.as_mut().unwrap().focused = Some(0);
+    state.preedit.segments[0].text = "飴".into();
+    homophones::space_page(&state);
+}
+
+#[test]
+#[should_panic(expected = "selection outside the returned page")]
+fn space_rejects_a_selection_outside_the_page() {
+    homophones::space_page(&trimasel_conversion::ConversionState {
+        candidates: Some(trimasel_conversion::CandidateList {
+            focused: Some(0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+}
+
 #[test]
 fn space_report_distinguishes_position_changes_from_commit_changes() {
     let old = [

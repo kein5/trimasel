@@ -671,26 +671,24 @@ fn compare_cases<'a>(
         } else {
             let preview = state.preedit.text();
             let corrected = state.zenz_applied;
-            state = engine.send_key(s, Key::Space.into()).unwrap();
-            assert!(state.consumed && state.committed.is_none(), "{line}");
+            let mut press_space = |press| {
+                let state = engine.send_key(s, Key::Space.into()).unwrap();
+                assert!(state.consumed && state.committed.is_none(), "{label}");
+                let (page, position) = homophones::space_page(&state);
+                let rank = homophones::rank(position);
+                eprintln!("space-page\t{label}\tpress={press}\tpage={page}\tposition={rank}");
+                (state, position)
+            };
+            let mut position;
+            (state, position) = press_space(1);
             let first = state.preedit.text();
             if selection == Selection::TwoSpaces {
-                state = engine.send_key(s, Key::Space.into()).unwrap();
-                assert!(state.consumed && state.committed.is_none(), "{line}");
+                (state, position) = press_space(2);
             }
             assert!(
                 engine.next_async_delay(s).is_none(),
                 "pending after Space: {label}"
             );
-            let position = state.candidates.as_ref().and_then(|page| {
-                let focus = page.focused?;
-                let segment = state.preedit.focused_segment().expect("focused segment");
-                assert_eq!(
-                    page.candidates[focus].text, state.preedit.segments[segment].text,
-                    "{label} {line}"
-                );
-                Some(focus + 1)
-            });
             if selection == Selection::TwoSpaces {
                 let position = position.expect("selection after second Space");
                 eprintln!(
@@ -698,7 +696,7 @@ fn compare_cases<'a>(
                     state.preedit.text(),
                 );
             } else {
-                let rank = position.map_or_else(|| "-".to_owned(), |n| n.to_string());
+                let rank = homophones::rank(position);
                 eprintln!(
                     "first-space\t{flavor:?}\t{enabled}\t{line}\t{preview}\t{first}\tposition={rank}\tcorrected={corrected}"
                 );

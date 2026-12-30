@@ -1,6 +1,7 @@
 //! Validate the synthetic inputs and compare the two servers on the same cases.
 use std::collections::HashSet;
 use std::fmt::Write;
+use trimasel_conversion::ConversionState;
 
 const CONTROLS: [&str; 2] = [
     "atsui\tあつい\t淹れたてのお茶が\t熱い",
@@ -40,6 +41,35 @@ pub enum Selection {
     Initial,
     OneSpace,
     TwoSpaces,
+}
+
+/// Describe the page TRIMASEL returns after a press of Space. The first five
+/// candidates alone cannot distinguish an absent page from an empty one.
+pub fn space_page(state: &ConversionState) -> (&'static str, Option<usize>) {
+    let Some(page) = &state.candidates else {
+        return ("missing", None);
+    };
+    let Some(focus) = page.focused else {
+        return if page.candidates.is_empty() {
+            ("empty", None)
+        } else {
+            ("unfocused", None)
+        };
+    };
+    let selected = page
+        .candidates
+        .get(focus)
+        .expect("selection outside the returned page");
+    let segment = state.preedit.focused_segment().expect("focused segment");
+    assert!(
+        selected.text == state.preedit.segments[segment].text,
+        "selection differs from the focused segment"
+    );
+    ("focused", Some(focus + 1))
+}
+
+pub fn rank(position: Option<usize>) -> String {
+    position.map_or_else(|| "-".to_owned(), |n| n.to_string())
 }
 
 pub struct Observation<'a> {
@@ -86,7 +116,6 @@ pub fn space_report(
             continue;
         }
         commit_diffs += usize::from(old.committed != new.committed);
-        let rank = |p: Option<usize>| p.map_or_else(|| "-".to_owned(), |n| n.to_string());
         writeln!(
             report,
             "{tag}-diff\t{enabled}\t{}\t{}\t{}\t{}\t{}",

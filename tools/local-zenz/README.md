@@ -43,6 +43,19 @@ Each `page-diff` line gives the key sequence, Zenz setting and four fields from 
 
 Two empty lists count as a match. Check the empty counts before drawing conclusions about ranking. Even when the lists match, the selected position and committed text can differ. Check `first-space-summary` and `space-summary` separately.
 
+## Check the candidate page after each press of Space
+
+With `--nocapture`, each press of Space produces a `space-page` line. In the `TwoSpaces` test, compare `press=1` and `press=2` for the same case.
+
+The `page` field describes the candidates TRIMASEL returns to the caller.
+
+- `missing` means there is no page.
+- `empty` means the page has no candidates.
+- `unfocused` means the page has candidates but no selected position.
+- `focused` means the selected position is known. Positions count from 1 on the page. Even though the comparison lists only the first five candidates, selecting the sixth gives `position=6`.
+
+The test prints `position=-` when the position is unknown. It never infers a position from the committed text, even if that text appears on the page.
+
 ## Compare the commit after one press of Space
 
 On Windows, prepare both bundles and the model. Once Cargo has cached the dependencies, run this command from the TRIMASEL root.
@@ -131,6 +144,19 @@ For example, `same_as_mozc` means the scorer returned the same text. An `applied
 両方の一覧が空の場合も一致と数えます。候補の順位を評価する前に、一覧が空だった例数を確認してください。
 
 一覧が同じでも選択位置や確定する語が異なる場合があります。`first-space-summary` と `space-summary` も確認してください。
+
+## Spaceを押すたびに候補の一覧と選択位置を確認する
+
+`--nocapture` を付けると、Spaceを押すたびに `space-page` の行が出ます。`TwoSpaces` の試験では同じ例の `press=1` と `press=2` を見比べてください。
+
+`page` はTRIMASELが呼び出し元に返した候補の状態を示します。
+
+- 一覧が返らなければ `missing` です。
+- 一覧があっても候補が0件なら `empty` です。
+- 候補があっても選択位置が分からなければ `unfocused` です。
+- 選択位置が分かれば `focused` です。`position` はページの先頭を1として数えます。先頭5件の外でも、6番目なら `position=6` と表示します。
+
+選択位置が分からないときは `position=-` と表示します。確定した語が候補にあっても、そこから位置を推定しません。
 
 ## Spaceを1回押して確定した語を比べる
 
