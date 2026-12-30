@@ -66,7 +66,7 @@ fn space_report_distinguishes_position_changes_from_commit_changes() {
         after_space("same rank", 2, "飴"),
     ];
     assert_eq!(
-        homophones::space_report(true, &old, &new),
+        homophones::space_report(homophones::Selection::TwoSpaces, true, &old, &new),
         "space-diff\ttrue\tmoved\t2\t6\t音\t音\n\
          space-diff\ttrue\tchanged\t3\t3\t川\t皮\n\
          space-diff\ttrue\tboth\t2\t4\t熱い\tアツい\n\
@@ -74,15 +74,46 @@ fn space_report_distinguishes_position_changes_from_commit_changes() {
          space-summary\ttrue\tcases=5\tposition_diffs=2\tcommit_diffs=3\n"
     );
     assert_eq!(
-        homophones::space_report(false, &old, &old),
+        homophones::space_report(homophones::Selection::TwoSpaces, false, &old, &old),
         "space-summary\tfalse\tcases=5\tposition_diffs=0\tcommit_diffs=0\n"
+    );
+}
+
+#[test]
+fn first_space_compares_commits_even_when_no_selection_is_visible() {
+    let mut old = [
+        after_space("same", 1, "朝"),
+        after_space("hidden", 1, "雨"),
+        after_space("one side", 1, "道"),
+        after_space("both", 1, "会う"),
+    ];
+    let mut new = [
+        after_space("same", 1, "朝"),
+        after_space("hidden", 1, "飴"),
+        after_space("one side", 2, "道"),
+        after_space("both", 3, "合う"),
+    ];
+    old[1].position = None;
+    new[1].position = None;
+    old[2].position = None;
+    assert_eq!(
+        homophones::space_report(homophones::Selection::OneSpace, true, &old, &new),
+        "first-space-diff\ttrue\thidden\t-\t-\t雨\t飴\n\
+         first-space-diff\ttrue\tone side\t-\t2\t道\t道\n\
+         first-space-diff\ttrue\tboth\t1\t3\t会う\t合う\n\
+         first-space-summary\ttrue\tcases=4\tposition_diffs=1\tcommit_diffs=2\tpositions_compared=2\n"
     );
 }
 
 #[test]
 #[should_panic(expected = "different case counts")]
 fn space_report_cannot_skip_a_missing_result() {
-    homophones::space_report(false, &[after_space("one", 1, "朝")], &[]);
+    homophones::space_report(
+        homophones::Selection::TwoSpaces,
+        false,
+        &[after_space("one", 1, "朝")],
+        &[],
+    );
 }
 
 #[test]
@@ -90,7 +121,7 @@ fn space_report_cannot_skip_a_missing_result() {
 fn space_report_cannot_compare_different_contexts() {
     let a = [after_space("ame\tあめ\t空から降る\t雨", 1, "雨")];
     let b = [after_space("ame\tあめ\t口に入れてなめる\t飴", 1, "雨")];
-    homophones::space_report(true, &a, &b);
+    homophones::space_report(homophones::Selection::TwoSpaces, true, &a, &b);
 }
 
 #[test]
@@ -99,7 +130,7 @@ fn space_report_needs_an_explicit_position_on_both_servers() {
     let old = [after_space("one", 1, "朝")];
     let mut new = [after_space("one", 1, "朝")];
     new[0].position = None;
-    homophones::space_report(false, &old, &new);
+    homophones::space_report(homophones::Selection::TwoSpaces, false, &old, &new);
 }
 
 fn initial_page<'a>(case: &'a str, entries: &[&str]) -> homophones::Observation<'a> {

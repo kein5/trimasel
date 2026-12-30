@@ -38,6 +38,7 @@ pub fn cases(data: &str) -> Vec<&str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Selection {
     Initial,
+    OneSpace,
     TwoSpaces,
 }
 
@@ -46,40 +47,65 @@ pub struct Observation<'a> {
     pub committed: String,
     /// First five entries on the returned page, in order. Empty if none were returned.
     pub top: Vec<String>,
-    /// One-based position on the visible page after the second Space.
+    /// One-based position on the visible page when the server reports a selection.
     pub position: Option<usize>,
 }
 
 // The comparison is diagnostic. Passing the per-server checks alone does
 // not establish that the servers select the same position or commit.
 pub fn space_report(
+    selection: Selection,
     enabled: bool,
     mozkey: &[Observation<'_>],
     upstream: &[Observation<'_>],
 ) -> String {
     assert_eq!(mozkey.len(), upstream.len(), "different case counts");
+    let tag = match selection {
+        Selection::OneSpace => "first-space",
+        Selection::TwoSpaces => "space",
+        Selection::Initial => panic!("no Space pressed"),
+    };
     let mut report = String::new();
+    let mut compared = 0;
     let mut position_diffs = 0;
     let mut commit_diffs = 0;
     for (old, new) in mozkey.iter().zip(upstream) {
         assert_eq!(old.case, new.case, "different cases");
-        let left = old.position.expect("missing selection in Mozkey");
-        let right = new.position.expect("missing selection in upstream Mozc");
-        if left == right && old.committed == new.committed {
+        // The first Space can convert without opening a candidate list.
+        if let (Some(left), Some(right)) = (old.position, new.position) {
+            compared += 1;
+            position_diffs += usize::from(left != right);
+        } else {
+            assert_eq!(
+                selection,
+                Selection::OneSpace,
+                "missing selection after second Space"
+            );
+        }
+        if old.position == new.position && old.committed == new.committed {
             continue;
         }
-        position_diffs += usize::from(left != right);
         commit_diffs += usize::from(old.committed != new.committed);
+        let rank = |p: Option<usize>| p.map_or_else(|| "-".to_owned(), |n| n.to_string());
         writeln!(
             report,
-            "space-diff\t{enabled}\t{}\t{left}\t{right}\t{}\t{}",
-            old.case, old.committed, new.committed,
+            "{tag}-diff\t{enabled}\t{}\t{}\t{}\t{}\t{}",
+            old.case,
+            rank(old.position),
+            rank(new.position),
+            old.committed,
+            new.committed,
         )
         .unwrap();
     }
+    let coverage = if selection == Selection::OneSpace {
+        format!("\tpositions_compared={compared}")
+    } else {
+        String::new()
+    };
     writeln!(
         report,
-        "space-summary\t{enabled}\tcases={}\tposition_diffs={position_diffs}\tcommit_diffs={commit_diffs}",
+        "{tag}-summary\t{enabled}\tcases={}\tposition_diffs={position_diffs}\tcommit_diffs={commit_diffs}{coverage}",
         mozkey.len(),
     )
     .unwrap();
