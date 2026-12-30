@@ -127,6 +127,9 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
 - `trimasel-mozc`: the model path reaches the Mozkey server environment only.
 - Before obtaining a model, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe`. Run `cargo test -p trimasel-app packaged_consent_without_model -- --ignored`. Both offline tests compare each extracted file except `MANIFEST.txt` against the paths, sizes and SHA-256 values in that manifest. Check the ZIP checksum separately. The model-free test checks notices and consent text in both languages with a simulated downloader. It expects zero requests and no model folder. First launch on a disconnected Windows PC still needs a separate check.
 - For an offline check, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe` and `TRIMASEL_TEST_GGUF` to a separately obtained pinned model. Run `cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored`. It first checks that the extracted folder contains exactly the files and folders in Section 2. It then replays the file through the download worker and checks all four attributions.
+  - The same test flips a bit in the last byte of a verified copy of the model. The supplied file stays unchanged.
+  - After consent in a fresh test folder, the download worker must reject the copy because its SHA-256 differs. Before the startup check runs again, the test checks that the folder contains no files, including partial downloads.
+  - The startup check must leave the model inactive without another request. This test uses no network connection.
 - Windows only, never by default: `trimasel-models/tests/network.rs` downloads the real model through WinHTTP and verifies it. Run it with `set TRIMASEL_TEST_ALLOW_NETWORK=1` and `cargo test -p trimasel-models --test network -- --ignored`. Without permission the explicit test fails before downloading. It uses a fresh folder under Cargo’s test directory and refuses to replace existing files.
 
 ## 6. Open items and decisions
@@ -278,6 +281,9 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <作業フォルダー>
 - `trimasel-mozc`: モデルの場所が Mozkey のサーバーの環境にだけ渡ること。
 - モデルの入手前に、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE` に指定します。`cargo test -p trimasel-app packaged_consent_without_model -- --ignored` で権利表記と日英の同意文を確認します。どちらのオフライン試験でも、展開した各ファイル（`MANIFEST.txt` 自身を除く）のパスとサイズ、SHA-256 を同ファイルの一覧と照合します。ZIP 自体のチェックサムは別に確認します。模擬ダウンローダーへの要求が0件で、モデルフォルダーがないことも確かめます。回線を切った Windows での初回起動は別に確認します。
 - オフライン試験では、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE`、別途入手した固定版モデルのファイルを `TRIMASEL_TEST_GGUF` に指定します。`cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored` で、展開先のファイルとフォルダーが2節の一覧と一致するか確認します。次にダウンロード処理にファイルを渡して帰属表示4か所を確認します。
+  - 同じ試験で、照合済みのモデルを複製し、末尾の1ビットだけを反転します。元のファイルは変更しません。
+  - 別の保存先で取得に同意した後、SHA-256の不一致でそのコピーが拒否されることを確かめます。起動時の再確認の前に、一時ファイルを含めて保存先が空かどうかも調べます。
+  - 起動時の再確認ではモデルを使わず、再取得もしません。外部には接続しません。
 - Windows だけで、既定では実行しない試験: `trimasel-models/tests/network.rs` は WinHTTP で本物のモデルをダウンロードして照合します。`set TRIMASEL_TEST_ALLOW_NETWORK=1` のうえで `cargo test -p trimasel-models --test network -- --ignored` を実行します。明示実行時に許可がなければ取得前に失敗します。Cargo の試験用フォルダーの下に新しい保存先を作り、既存のフォルダーは上書きしません。
 
 ## 6. 残件と判断事項
