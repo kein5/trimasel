@@ -49,6 +49,8 @@ The script writes the folder, `<name>.zip`, and `<name>.zip.sha256`. It refuses 
 - `NOTICE.md` has a pending marker. `-AllowPendingNotices` builds a test package named `…-not-for-release` instead, and `MANIFEST.txt` says so;
 - the output already exists.
 
+Write `[PENDING:` in uppercase. The Rust check and the ZIP builder recognize all 128 uppercase and lowercase ASCII combinations in any locale. They also recognize `İ` and `ı` in place of `I`. For example, a single line starting with `[pendıng:` blocks release. A reference to the marker in the middle of a sentence does not count.
+
 Install, upgrade, and uninstall follow from the layout:
 
 - **Install**: extract the folder anywhere you can write to; no administrator rights are needed.
@@ -229,6 +231,10 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 - 実行ファイルに x64 PE32+ ヘッダーまたは実行可能フラグがない場合。DLL フラグがある場合や、遅延読み込みを含めて VC ランタイム DLL をインポートする場合も拒否します。
 - `NOTICE.md` に確認待ちの印が残っている場合。`-AllowPendingNotices` を付けると、代わりに `…-not-for-release` という名前の試験用配布物を作り、`MANIFEST.txt` にもその旨を書きます。
 - 出力先がすでにある場合。
+
+未確認の印は大文字で `[PENDING:` と書きます。Rust と配布スクリプトは言語設定にかかわらず大文字と小文字の組み合わせ128通りをすべて検出します。
+
+`I` の位置にトルコ語の `İ` や `ı` がある場合も対象です。たとえば、`[pendıng:` で始まる行が1つでもあれば公開用の配布物は作れません。文中で印に言及しただけの行は数えません。
 
 インストール、更新、アンインストールの動きは、この構成から決まります。
 

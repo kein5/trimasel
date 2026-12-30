@@ -86,7 +86,14 @@ fn is_pending_line(line: &str) -> bool {
         Some(rest) if rest.starts_with(char::is_whitespace) => rest.trim_start(),
         _ => line,
     };
-    line.starts_with(PENDING_MARKER)
+    // Fold ASCII only. Accept dotted and dotless I explicitly so the
+    // release check has the same meaning in every locale.
+    [PENDING_MARKER, "[PENDİNG:", "[PENDıNG:"]
+        .iter()
+        .any(|marker| {
+            line.get(..marker.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(marker))
+        })
 }
 
 /// Lines of `NOTICE.md` that still carry a pending marker. A release
@@ -273,6 +280,32 @@ mod tests {
             pending_lines_in(notice),
             ["[PENDING: first]", "[PENDING: second]", "[PENDING: last]"]
         );
+    }
+
+    #[test]
+    fn all_ascii_and_turkish_case_variants_block_release() {
+        let mut labels = vec![String::new()];
+        for choices in ["Pp", "Ee", "Nn", "Dd", "Iiİı", "Nn", "Gg"] {
+            labels = labels
+                .iter()
+                .flat_map(|prefix| choices.chars().map(move |c| format!("{prefix}{c}")))
+                .collect();
+        }
+        assert_eq!(labels.len(), 256);
+        for label in labels {
+            let line = format!("  -\t[{label}: check]");
+            assert_eq!(pending_lines_in(&line), [line.as_str()]);
+        }
+        for text in [
+            "[PENDiNG]",
+            "See [pending:",
+            "-[pendıng:",
+            "[PENDİNGS:",
+            "[PENDI\u{307}NG:",
+            "[PENDあNG:",
+        ] {
+            assert!(!is_pending_line(text), "{text}");
+        }
     }
 
     #[test]
