@@ -557,3 +557,103 @@ fn backspace_uses_the_acknowledged_scalar_cursor_and_preserves_the_suffix() {
     assert_eq!(edit.cursor_pos, Some(2));
     rt.stop();
 }
+
+#[test]
+fn refusing_the_same_text_again_requires_the_new_notice() {
+    use trimasel_protocol::HostCommand;
+
+    const TEXT: &str = "月🌙";
+    for resend in [false, true] {
+        let (rt, events) = start(ServerConfig::default());
+        let host = rt.host();
+        let client = connect(&rt, true);
+        hello(&client, "astarot-test");
+        open(&client, "repeat", "");
+
+        let next = || client.recv_skipping_pings(WAIT).unwrap();
+        let expect_commit = |id| {
+            assert_eq!(
+                next(),
+                ServerMessage::Commit(Commit {
+                    session_id: "repeat".into(),
+                    commit_id: id,
+                    text: TEXT.into(),
+                    edit_mode: EditMode::InsertAtCursor,
+                    submit_field: false,
+                    cursor_pos: None,
+                })
+            );
+        };
+        let refuse = |id| {
+            expect_commit(id);
+            client
+                .send(&ClientMessage::CommitAck(CommitAck {
+                    session_id: "repeat".into(),
+                    commit_id: id,
+                    accepted: false,
+                    updated_text: Some(String::new()),
+                    updated_cursor_pos: Some(0),
+                }))
+                .unwrap();
+            let HostEvent::CommitRefused {
+                index,
+                text,
+                revision,
+            } = wait_event(&events, |e| matches!(e, HostEvent::CommitRefused { .. }))
+            else {
+                unreachable!()
+            };
+            assert_eq!(index, 0);
+            assert_eq!(text, TEXT);
+            revision
+        };
+
+        let answer = |revision, resend| {
+            assert!(host.send(HostCommand::AnswerNotice { revision, resend }));
+        };
+
+        assert!(host.send(HostCommand::InsertLiteral(TEXT)));
+        let first = refuse(1);
+        answer(first.clone(), true);
+        let second = refuse(2);
+
+        // The field, text and list index are identical. Queue opposite choices
+        // so that acting on the old notice changes what reaches the client.
+        answer(first, !resend);
+        answer(second, resend);
+
+        // Dismiss bounds the stream without a sleep. Only a fresh resend
+        // produces an unacknowledged commit and therefore keeps a draft.
+        assert!(host.dismiss());
+        if resend {
+            expect_commit(3);
+        }
+        assert_eq!(
+            next(),
+            ServerMessage::KeyboardClosed(KeyboardClosed {
+                session_id: "repeat".into(),
+                reason: CloseReason::UserDismissed,
+                has_draft: resend,
+            })
+        );
+        let notice_or_close = || {
+            wait_event(&events, |e| {
+                matches!(e, HostEvent::RetryListCleared | HostEvent::Closed { .. })
+            })
+        };
+        assert_eq!(notice_or_close(), HostEvent::RetryListCleared);
+        assert!(matches!(notice_or_close(), HostEvent::Closed { .. }));
+
+        open(&client, "reopened", "");
+        let HostEvent::Opened(info) = wait_event(&events, |e| matches!(e, HostEvent::Opened(_)))
+        else {
+            unreachable!()
+        };
+        if resend {
+            assert_eq!(info.undelivered, [TEXT]);
+        } else {
+            assert!(info.undelivered.is_empty());
+        }
+        rt.stop();
+    }
+}
