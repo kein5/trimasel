@@ -1,0 +1,26 @@
+# Original chat inputs. Expect the reading as typed, before candidate selection.
+# Group, lowercase keys, expected display or committed English spelling.
+laugh	tasukattaw	たすかったw
+laugh	hayaiw	はやいw
+laugh	nemukunaiw	ねむくないw
+laugh	nigetakunattaw	にげたくなったw
+laugh	tomaranaiww	とまらないww
+laugh	mazuiww	まずいww
+laugh	tanosisugiruwww	たのしすぎるwww
+laugh	okuretawww	おくれたwww
+syllable	tasukattawa	たすかったわ
+syllable	hayaiwa	はやいわ
+syllable	nemukunaiwa	ねむくないわ
+syllable	nigetakunattawa	にげたくなったわ
+syllable	tomaranaiwa	とまらないわ
+syllable	mazuiwa	まずいわ
+syllable	tanosisugiruwa	たのしすぎるわ
+syllable	okuretawa	おくれたわ
+english	review	review
+english	arrow	arrow
+english	elbow	elbow
+english	outlaw	outlaw
+english	allow	allow
+english	sparrow	sparrow
+english	seesaw	seesaw
+english	macaw	macaw
