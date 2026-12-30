@@ -157,6 +157,8 @@ Replacing a selection frees the space it occupied. An emoji such as `U+1F600` ta
 
 The test also checks eight overflows with and without a target token. It compares the original text and selection, then clears the field and retries when the entry fits in an empty field. The `edit_limit_live` test checks the retry notice for one line, a line following Enter and text following Tab. Only the conversion engine and VR controllers are simulated.
 
+The same test starts a separate sender process for three selections. One starts at offset 65,537 and another spans 65,538 UTF-16 units. At one unit short, both the text and selection must stay intact. The test raises the limit by one without restoring the selection, retries `文𠮷` and checks the full text and caret.
+
 #### Before the limit check
 
 A separate diagnostic read the raw UTF-16 units from a focused multiline EDIT after [EM_REPLACESEL](https://learn.microsoft.com/en-us/windows/win32/controls/em-replacesel).
@@ -614,6 +616,10 @@ SteamVR を通した表の検証は全行とも未完了です。VRChat など�
 上限を超える8例は送信先の照合ありとなしで試します。合格の条件は本文と選択範囲が変わらないことです。文自体が上限を超えなければ、欄を空にして再送します。
 
 `edit_limit_live` では1行の文と改行後の文、タブに続く文で再送の通知を確認します。変換エンジンと VR コントローラーだけを模擬します。
+
+同じ試験で送信側を別のプロセスで起動し、3通りの選択範囲を試します。開始位置が65,537の例と選択範囲が65,538単位に及ぶ例も対象です。
+
+空きが1単位足りないときの合格条件は、本文と選択範囲が変わらないことです。選択し直さずに上限だけを1単位増やします。続いて「文𠮷」を再送し、全文とカーソル位置を照合します。
 
 #### 上限の確認を導入する前の結果
 

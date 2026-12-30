@@ -46,7 +46,7 @@ impl Drop for TestWindow {
 }
 
 /// Dispatches this thread's messages until `done` holds or `limit` passes.
-pub(super) fn pump(limit: Duration, guard: impl Fn(), done: impl Fn() -> bool) -> bool {
+pub(super) fn pump(limit: Duration, guard: impl Fn(), done: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + limit;
     pump_until(
         || Instant::now() >= deadline,
@@ -82,7 +82,7 @@ pub(super) fn pump_until(
     expired: impl Fn() -> bool,
     guard: impl Fn(),
     mut dispatch: impl FnMut() -> bool,
-    done: impl Fn() -> bool,
+    mut done: impl FnMut() -> bool,
 ) -> bool {
     // Keep checking the deadline even when the queue never empties.
     while !expired() {
