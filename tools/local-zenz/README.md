@@ -41,6 +41,18 @@ Read the `space-summary` lines separately for Zenz off (`false`) and on (`true`)
 
 A passing test can still report differences. Resolve all position differences and rerun the comparison before changing the default.
 
+## Check the Mozkey preview before selection
+
+With Zenz enabled, both comparisons print one `mozkey-preview` line for each Mozkey case after waiting for updates. Read it with the next `browse` line or, for direct commits, the next result line. The test clears the record before typing each reading, so it excludes warm-up and earlier cases.
+
+| Field | Meaning |
+|---|---|
+| `pending_seen` | Mozkey reported a pending Zenz correction at least once during typing or the wait. |
+| `applied` | Mozkey marked the final preview as corrected before the first Space or Enter. |
+| `last_code` | Last [recognized status code](../../docs/m1-conversion-core.md#3-build-and-test) during that interval, or `none` if no code matched. The test omits free-form diagnostics. |
+
+For example, `same_as_mozc` means the scorer returned the same text. An `applied=false` result alone does not identify a timeout. Upstream Mozc uses a separate local scorer and does not produce this line.
+
 # 日本語
 
 検証には既存の[llama.cpp v0.7.0](https://github.com/ggml-org/llama.cpp/tree/620d2225cc436ab0b001e3200e590e3b286ef9ab)を無改変で使います。Ninjaが使えるx64 MSVC環境のPowerShellで上記のコマンドを実行します。`$llama`には未変更のソース、`$build`には新しいビルド先を指定します。次の環境変数には絶対パスを設定します。
@@ -76,3 +88,17 @@ cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --
 `position_diffs` は選択位置が違う例の数で、`commit_diffs` は確定した語が違う例の数です。同じ例で位置も語も異なるときは、それぞれに1件ずつ加えます。
 
 試験に合格しても選択位置に差が残る場合があります。選択位置の差をすべて解消し、再試験で一致を確認してから既定を切り替えます。
+
+## 選択前のMozkeyの表示を調べる
+
+Zenzを有効にすると、どちらの比較試験でもMozkeyの各例で補正を待ってから `mozkey-preview` を出力します。次の `browse` の行と見比べてください。直接確定する試験では次の結果の行と見比べます。
+
+読みを入力する前に毎回記録を消すため、準備運転や前の例の結果は含みません。
+
+| 項目 | 読み方 |
+|---|---|
+| `pending_seen` | 読みの入力中か補正を待つ間に、Mozkeyが一度でも補正待ちを報告すると `true` になります。 |
+| `applied` | 最初のSpaceかEnterを押す直前の表示をMozkeyが補正済みとした場合に `true` になります。 |
+| `last_code` | その間に受け取った[既知の状態コード](../../docs/m1-conversion-core.md#3-ビルドと試験)のうち最後のものです。既知のコードが届かなければ `none` になります。自由記述は記録しません。 |
+
+たとえば `same_as_mozc` は補正プログラムが同じ語を返したことを示します。`applied=false` だけでは時間切れと判断できません。上流版Mozcでは別の補正プログラムを使うため、この行は出ません。
