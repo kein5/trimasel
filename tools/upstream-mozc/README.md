@@ -73,6 +73,17 @@ The test types `kisha`, previews the second candidate and cancels it. The first 
 
 On Windows 11 (build 26320.9877), both Mozkey v1.4.0 and upstream Mozc 3.35.6354 started with 「記者」 first. Committing 「貴社」 once moved it to the top. After the test cleared history, 「記者」 returned to first place. The test checks the visible order for one reading. It cannot establish that every stored record was deleted.
 
+## Shutdown and recovery after a crash
+
+On Windows, close TRIMASEL before running the tests. Set `$bundle` to the upstream server and launcher folder. Run the command from the repository root with the Cargo dependencies already cached. No model is required.
+
+```powershell
+$env:TRIMASEL_TEST_UPSTREAM_MOZC_DIR = $bundle
+cargo test -p trimasel-mozc --release --locked --offline --test lifecycle -- --ignored --test-threads=1 upstream_ --nocapture
+```
+
+Two tests check that the supervised processes exit after a normal shutdown or when the test host is forcibly stopped. A third test stops its own server during input. The next key must commit `b` as plain text. After the server restarts, typing `ka` and pressing Enter must commit 「か」 in the same session.
+
 # 日本語
 
 [google/mozc 3.35.6354](https://github.com/google/mozc/tree/0136c35782536cb43d710575c311cd4185982738)（タグの日付は2026-10-27）の作業用コピーを用意します。Bazeliskを使えるx64 MSVC環境でTRIMASELのルートから上記のPowerShellコマンドを実行します。`$checkout`はコピーのルート、`$bundle`は新規フォルダーの絶対パスです。スクリプトはコピーを書き換えます。未コミットの変更がある場合は中止します。
@@ -120,3 +131,16 @@ cargo test -p trimasel-mozc --release --locked --offline --test history -- --ign
 Windows 11（ビルド26320.9877）でMozkey v1.4.0と上流版Mozc 3.35.6354を試しました。どちらも最初の候補は「記者」です。「貴社」を1回確定すると先頭に移り、履歴を消すと「記者」に戻りました。
 
 この試験で分かるのは1つの読みに対する候補順です。保存したすべての記録が消えたかどうかは分かりません。
+
+## 終了時の確認と異常終了後の復帰
+
+WindowsでTRIMASELを終了し、上流版のサーバーと起動用プログラムがあるフォルダーを `$bundle` に指定します。Cargoが依存パッケージを取得済みの状態で、リポジトリのルートから実行してください。モデルは不要です。
+
+```powershell
+$env:TRIMASEL_TEST_UPSTREAM_MOZC_DIR = $bundle
+cargo test -p trimasel-mozc --release --locked --offline --test lifecycle -- --ignored --test-threads=1 upstream_ --nocapture
+```
+
+通常どおりに終了したときと、試験用の親プロセスを強制終了したときに、監視していたプロセスが残らないことを確かめます。
+
+もう1つの試験では入力中に試験用のサーバーを停止します。直後に押した `b` が英字のまま確定し、再起動後に同じ入力セッションで `ka` と打ってEnterを押すと「か」が確定すれば合格です。
