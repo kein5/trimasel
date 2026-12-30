@@ -234,6 +234,11 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     foreach ($path in $sources.Keys) {
         $inputHashes[$path] = (Get-FileHash -Algorithm SHA256 -LiteralPath $sources[$path]).Hash
     }
+    if ($IsWindows) {
+        # Copy-Item preserves Hidden, and the ZIP still includes the file.
+        $launcher = $sources['mozc/trimasel_mozc_launcher.exe']
+        [IO.File]::SetAttributes($launcher, [IO.FileAttributes]::Hidden)
+    }
     $result = & $script @a
     if (-not $result.Releasable) { throw 'expected a releasable package' }
     if (Get-ChildItem -LiteralPath $sibling -Force) { throw 'ZIP escaped the literal output folder' }
@@ -255,8 +260,9 @@ Invoke-Case 'builds the documented layout with a manifest and a checksummed zip'
     $manifest = Get-Content -LiteralPath (Join-Path $root 'MANIFEST.txt')
     $listed = @($manifest | Where-Object { $_ -match '^[0-9a-f]{64}  ' })
     if ($listed.Count -ne $expected.Count - 1) { throw "manifest lists $($listed.Count) files" }
+    if ($result.Files -ne $listed.Count) { throw "assembly reported $($result.Files) files" }
     foreach ($path in $expected) {
-        $file = Get-Item -LiteralPath (Join-Path $root $path)
+        $file = Get-Item -LiteralPath (Join-Path $root $path) -Force
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash
         $original = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg $path)).Hash
         if ($hash -ne $original) { throw "ZIP changed $path" }
