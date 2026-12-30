@@ -430,11 +430,13 @@ Invoke-Case 'refuses even a complete set of VC runtime DLLs' {
     Assert-Refused (Base-Args 'out-runtime' $bundle) 'not part of the conversion bundle'
 }
 
-foreach ($delay in $false, $true) {
-    Invoke-Case "rejects VC imports even without bundled DLLs (delay=$delay)" {
-        $bundle = New-Bundle "bundle-import-$delay"
-        New-Exe (Join-Path $bundle 'mozc_server.exe') 'VCRUNTIME140_1.dll' -Delay:$delay
-        Assert-Refused (Base-Args "out-import-$delay" $bundle) 'Dynamic Visual C'
+foreach ($dll in 'VCRUNTIME140_1.dll', 'VCCORLIB140.DLL') {
+    foreach ($delay in $false, $true) {
+        Invoke-Case "rejects an import of $dll even without bundled DLLs (delay=$delay)" {
+            $bundle = New-Bundle "bundle-import-$dll-$delay"
+            New-Exe (Join-Path $bundle 'mozc_server.exe') $dll -Delay:$delay
+            Assert-Refused (Base-Args "out-import-$dll-$delay" $bundle) 'Dynamic Visual C'
+        }
     }
 }
 
