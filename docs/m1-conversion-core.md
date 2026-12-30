@@ -37,7 +37,7 @@ Requirements on your PC: Windows 10 or later x64, Rust as specified in [mise.tom
 cargo test --workspace
 ```
 
-On Windows, Cargo marks the eleven real bundle tests as ignored by default. Run the six base Mozkey checks first. Run the Zenz and upstream checks separately when their files are available. Missing required files fail an explicitly selected check.
+On Windows, Cargo skips the real bundle tests by default. Run the six base Mozkey checks first. Run the Zenz and upstream checks separately when their files are available. Missing required files fail an explicitly selected check.
 
 ```bat
 set TRIMASEL_TEST_MOZKEY_DIR=<bundle folder>
@@ -51,8 +51,9 @@ rem optional, for the D14 switch test:
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<upstream bundle folder>
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
 
-rem optional quality comparison with both bundles and the model
+rem optional comparisons with both bundles, the upstream scorer and the model
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey
+cargo test --release --locked -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_focus_after_two_spaces --nocapture
 ```
 
 The cancellation test waits for Mozkey to report a pending Zenz correction for `atsui` after `淹れたてのお茶が`. It cancels that composition and types `nihongo` in the same session. After the new reading is complete, asynchronous updates must show only `にほんご` or `日本語` and must not commit text. Enter must commit `日本語` with no callback left to run.
@@ -102,11 +103,19 @@ On Windows 11 Home Insider Preview 26320.9877 (Core i7-1255U, 31.8 GB RAM), both
 
 The [18 test cases](../crates/trimasel-mozc/tests/data/homophones.tsv) used separate profiles for each server and setting. On both servers, 6 commits matched the expected text with correction off. With the same Zenz v3.2 small Q5_K_M model, 17 matched. In the remaining case, both produced 「アツい」 for 「この辞書はとても」 followed by `atsui`, where the test expects 「厚い」. The upstream setup used the [local scorer](../tools/local-zenz/README.md).
 
-When we pressed Enter without pressing Space, the two servers returned the same committed text and segment boundaries in each case. For all 18 cases, the lists captured before Enter differed between servers with correction both off and on. In particular, some states had no visible list. A commit alone does not establish the order of the top 5 candidates required by [ADR 0002](adr/0002-mozc-zenz.md).
+The quality test requests conversion once when correction is off. With correction on, it waits for the live correction and presses Enter without sending Space. In the first run, both servers produced the same commits and segment boundaries in each case. The lists visible before Enter differed in all 18 cases with correction off and on. Some lists were empty. A commit alone does not establish the order of the top 5 candidates required by [ADR 0002](adr/0002-mozc-zenz.md).
+
+In two repeats of the quality test on Windows 11 (build 26320.9877), Mozkey matched 16 of 18 expected commits in one run and 17 in the other with correction on. For 「神社にまつられた」 followed by `kami`, the same test build committed 「上」 in one run and 「神」 in the other. The upstream server matched 17 in both runs. The cause of the variation is unknown.
 
 We ran a second test with Space. After waiting for correction, we requested conversion and pressed Space to show the list. The first 5 candidates appeared in the same order on both servers for all 18 cases, with and without correction.
 
-We repeated the test by sending Space twice and then Enter. With correction off, all 18 commits matched across servers. With correction on, the servers committed different text in 12 cases. For example, after 「淹れたてのお茶が」 and `atsui`, Mozkey committed 「熱い」 and upstream committed 「アツい」. Each server committed the text it showed immediately before Enter. Matching lists alone do not tell us which candidate Space selects.
+The `upstream_candidate_focus_after_two_spaces` test waits for pending updates, presses Space twice and then presses Enter. In each `browse` line, the three previews show the text before the first Space, after the first and after the second. `position` counts from 1 on the page after the second Space. `corrected` reports whether the conversion state flagged a correction before the first Space.
+
+With correction off, both servers selected the second candidate in all 18 cases. With correction on, the first 5 candidates still matched in text and order in all 18 cases, but the selection differed in 12. The upstream server selected the sixth candidate in 4 cases.
+
+For 「淹れたてのお茶が」 followed by `atsui`, Mozkey selected 「熱い」 in position 2 and upstream selected 「アツい」 in position 4. In all 72 trials, the selected candidate matched the highlighted segment, and Enter committed the entire preview. The test checks each server against its own preview. It reports the positions so you can compare them across servers.
+
+We ran the test twice on its own and once as part of the Windows bundle suite. The same 12 cases showed different selections in all three runs. For 「神社にまつられた」 followed by `kami`, Mozkey showed 「神」 with a correction in the two standalone runs and 「上」 without a correction in the suite. In that case the previews already differed before the first Space.
 
 ### 3.3 Typing with the upstream server in SteamVR
 
@@ -188,7 +197,9 @@ Mozc は、キーや操作が1時間届かなかったセッションを破棄�
 cargo test --workspace
 ```
 
-Windows では実際のバンドルを使う11件を Cargo が既定で ignored と表示します。まず Mozkey の基本6件を実行します。Zenz と上流版の試験はファイルを用意してから個別に実行してください。明示的に選んだ試験は必要なファイルがなければ失敗します。
+Windowsでは実際のバンドルを使う試験をCargoが既定で除外します。Mozkeyの基本6件を先に実行してください。
+
+Zenzと上流版の試験は必要なファイルを用意してから個別に実行します。ファイルが足りないと指定した試験は失敗します。
 
 ```bat
 set TRIMASEL_TEST_MOZKEY_DIR=<バンドルのフォルダー>
@@ -202,8 +213,9 @@ rem D14 の切り替え試験を行う場合:
 set TRIMASEL_TEST_UPSTREAM_MOZC_DIR=<上流版バンドルのフォルダー>
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_mozc_switch_needs_no_caller_change
 
-rem 両方のバンドルとモデルを使って候補の品質を比較する場合
+rem 両方のバンドル、上流版用の補正プログラム、モデルを使う比較試験
 cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey
+cargo test --release --locked -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_focus_after_two_spaces --nocapture
 ```
 
 取り消し試験では「淹れたてのお茶が」に続けて`atsui`と打ち、MozkeyがZenzの補正待ちを報告するまで待ちます。変換を取り消し、同じセッションで`nihongo`と打ちます。読みを打ち終えた後の非同期更新では「にほんご」か「日本語」だけが表示され、文字が勝手に確定しないことを確かめます。Enterで「日本語」が確定し、次の更新が残っていなければ合格です。
@@ -261,15 +273,31 @@ Windows 11 Home Insider Preview 26320.9877（Core i7-1255U、メモリ31.8 GB）
 
 残る1例は「この辞書はとても」に続けて `atsui` と入力した場合です。期待した「厚い」に対し、どちらも「アツい」と確定しました。上流版には[端末内で動く補正プログラム](../tools/local-zenz/README.md)を組み合わせました。
 
-Spaceを押さずにEnterで確定すると、文字と文節の境界は両サーバーですべて一致しました。Enterを押す直前に取得した候補の一覧は、補正の有無にかかわらず18例すべてで異なりました。
+品質の比較では補正なしのときに1回変換します。補正ありのときは自動補正を待ち、Spaceを押さずにEnterで確定します。
+
+初回は両サーバーで確定した文字と文節の境界がすべて一致しました。Enterを押す直前の候補一覧は、補正の有無にかかわらず18例すべてで異なりました。
 
 一覧が空の例もあります。[設計判断0002](adr/0002-mozc-zenz.md)で求める上位5件の順序は、確定結果だけでは分かりません。
 
+Windows 11（ビルド26320.9877）で同じ試験用ビルドを使い、品質の比較を2回繰り返しました。補正ありで18例のうち期待どおりだったのはMozkeyで16例と17例、上流版では2回とも17例です。
+
+「神社にまつられた」に続けて `kami` と入力すると、Mozkeyは1回目に「上」、2回目に「神」を確定しました。差が出た原因は分かっていません。
+
 別の試験では補正の終了を待ち、変換してからSpaceで一覧を開きました。補正の有無にかかわらず、18例すべてで上位5件の文字と順序が一致しました。
 
-改めてSpaceを2回押してからEnterを押すと、補正なしでは18例すべてで両方が同じ文字を確定しました。補正ありでは12例で確定した文字が異なります。
+`upstream_candidate_focus_after_two_spaces` は更新を待ってからSpaceを2回押し、Enterで確定する試験です。`browse` の行で、Spaceを押す前と1回目を押した後、2回目を押した後の表示を見比べられます。
 
-「淹れたてのお茶が」に続けて `atsui` と入力した例では、Mozkeyが「熱い」、上流版が「アツい」を確定しました。どちらもEnterを押す直前の表示どおりです。一覧が同じでも、Spaceで選ぶ候補が同じとは限りません。
+`position` は2回目の後に選んだ候補の位置です。表示中のページの先頭を1と数えます。最初のSpaceを押す前に補正済みと記録されていれば、`corrected` は `true` です。
+
+補正なしでは18例すべてで両サーバーが2番目の候補を選びました。補正ありでも上位5件の文字と順序は全18例で一致しましたが、12例で選択位置が異なりました。上流版で6番目の候補を選んだのは4例です。
+
+「淹れたてのお茶が」に続けて `atsui` と入力した例では、Mozkeyが2番目の「熱い」を選び、上流版が4番目の「アツい」を選びました。
+
+全72回で選んだ候補と強調表示した文節が一致し、Enterで表示どおりの全文が確定しました。試験ではサーバーごとに表示と確定結果の一致を調べます。サーバー間の選択位置の違いは記録で比較できます。
+
+試験を単独で2回実行し、ほかの試験と続けてもう1回実行しました。3回とも選択位置に差が出たのは同じ12例です。
+
+ただし「神社にまつられた」の例では、Mozkeyが単独実行で補正した「神」を表示し、続けて実行したときは補正せずに「上」を表示しました。この場合はSpaceを押す前から違いがあります。
 
 ### 3.3 SteamVRで上流版を使った入力
 

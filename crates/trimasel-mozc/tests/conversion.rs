@@ -455,16 +455,23 @@ fn upstream_mozc_switch_needs_no_caller_change() {
     engine.stop();
 }
 
-// Use fresh profiles and the same GGUF for each run. Only synthetic test
-// inputs belong here. Use the same keystrokes on both engines.
-fn compare_cases(flavor: EngineFlavor, enabled: bool, cases: &[&str]) -> Vec<String> {
-    let profile = common::TestProfile::new("homophones");
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Initial,
+    TwoSpaces,
+}
+
+fn comparison_engine(
+    flavor: EngineFlavor,
+    enabled: bool,
+    profile: &common::TestProfile,
+) -> trimasel_mozc::WindowsMozcBackend {
     let dir = if flavor == EngineFlavor::Mozkey {
         common::mozkey_bundle()
     } else {
         common::upstream_bundle()
     };
-    let mut cfg = common::config_without_model(flavor, dir, &profile);
+    let mut cfg = common::config_without_model(flavor, dir, profile);
     if enabled {
         use trimasel_models::{ModelStore, ZENZ_V3_2_SMALL};
         let file =
@@ -489,6 +496,19 @@ fn compare_cases(flavor: EngineFlavor, enabled: bool, cases: &[&str]) -> Vec<Str
             std::thread::sleep(Duration::from_millis(500));
         }
     }
+    engine
+}
+
+// Use fresh profiles and the same GGUF for each run. Only synthetic test
+// inputs belong here. Use the same keystrokes on both engines.
+fn compare_cases(
+    flavor: EngineFlavor,
+    enabled: bool,
+    cases: &[&str],
+    selection: Selection,
+) -> Vec<String> {
+    let profile = common::TestProfile::new("homophones");
+    let mut engine = comparison_engine(flavor, enabled, &profile);
     let mut rows = Vec::new();
     let mut applied = false;
     for &line in cases {
@@ -501,6 +521,8 @@ fn compare_cases(flavor: EngineFlavor, enabled: bool, cases: &[&str]) -> Vec<Str
         let mut state = type_text(&mut engine, s, romaji);
         if !enabled {
             assert_eq!(state.preedit.text(), reading);
+        }
+        if !enabled && selection == Selection::Initial {
             state = engine.send_action(s, EngineAction::Convert).unwrap();
         }
         if let Some(update) = engine.settle_async(s, Duration::from_secs(10)).unwrap() {
@@ -508,12 +530,37 @@ fn compare_cases(flavor: EngineFlavor, enabled: bool, cases: &[&str]) -> Vec<Str
         }
         assert!(engine.next_async_delay(s).is_none());
         applied |= state.zenz_applied;
-        let committed = engine
-            .send_key(s, Key::Enter.into())
-            .unwrap()
-            .committed
-            .unwrap();
-        assert_eq!(committed, state.preedit.text());
+        assert!(state.committed.is_none(), "{line}");
+        if selection == Selection::TwoSpaces {
+            let preview = state.preedit.text();
+            let corrected = state.zenz_applied;
+            let first = engine.send_key(s, Key::Space.into()).unwrap();
+            assert!(first.consumed && first.committed.is_none(), "{line}");
+            state = engine.send_key(s, Key::Space.into()).unwrap();
+            assert!(state.consumed && state.committed.is_none(), "{line}");
+            assert!(engine.next_async_delay(s).is_none(), "{line}");
+            let page = state.candidates.as_ref().expect("list after second Space");
+            let focus = page.focused.expect("selection after second Space");
+            let segment = state.preedit.focused_segment().expect("focused segment");
+            assert_eq!(
+                page.candidates[focus].text, state.preedit.segments[segment].text,
+                "{flavor:?} Zenz={enabled} {line}"
+            );
+            eprintln!(
+                "browse\t{flavor:?}\t{enabled}\t{line}\t{preview}\t{}\t{}\tposition={}\tcorrected={corrected}",
+                first.preedit.text(),
+                state.preedit.text(),
+                focus + 1,
+            );
+        }
+        let result = engine.send_key(s, Key::Enter.into()).unwrap();
+        assert!(result.is_idle(), "{line}");
+        let committed = result.committed.unwrap();
+        assert_eq!(
+            committed,
+            state.preedit.text(),
+            "{flavor:?} Zenz={enabled} {line}"
+        );
         let top: Vec<_> = state
             .candidates
             .iter()
@@ -528,6 +575,9 @@ fn compare_cases(flavor: EngineFlavor, enabled: bool, cases: &[&str]) -> Vec<Str
         rows.push(committed);
         engine.delete_session(s).unwrap();
     }
+    profile
+        .check_session(engine.server_pid().unwrap(), engine.endpoint().unwrap())
+        .unwrap();
     engine.stop();
     assert!(
         !enabled || applied,
@@ -543,8 +593,13 @@ fn upstream_candidate_quality_against_mozkey() {
     let cases = homophones::cases(include_str!("data/homophones.tsv"));
     let mut regressions = Vec::new();
     for enabled in [false, true] {
-        let old = compare_cases(EngineFlavor::Mozkey, enabled, &cases);
-        let new = compare_cases(EngineFlavor::UpstreamMozc, enabled, &cases);
+        let old = compare_cases(EngineFlavor::Mozkey, enabled, &cases, Selection::Initial);
+        let new = compare_cases(
+            EngineFlavor::UpstreamMozc,
+            enabled,
+            &cases,
+            Selection::Initial,
+        );
         for (index, &case) in cases.iter().enumerate() {
             let expected = case.rsplit('\t').next().unwrap();
             if enabled && homophones::is_control(case) {
@@ -556,4 +611,16 @@ fn upstream_candidate_quality_against_mozkey() {
         }
     }
     assert!(regressions.is_empty(), "{regressions:?}");
+}
+
+#[test]
+#[ignore = "requires both Windows bundles and TRIMASEL_TEST_GGUF"]
+fn upstream_candidate_focus_after_two_spaces() {
+    let _guard = common::serial();
+    let cases = homophones::cases(include_str!("data/homophones.tsv"));
+    for enabled in [false, true] {
+        for flavor in [EngineFlavor::Mozkey, EngineFlavor::UpstreamMozc] {
+            compare_cases(flavor, enabled, &cases, Selection::TwoSpaces);
+        }
+    }
 }
