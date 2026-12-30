@@ -93,6 +93,7 @@ pub(crate) struct Ranking {
     due: Instant,
     prompt: String,
     choices: Vec<(CandidateId, String)>,
+    pub(crate) original_id: Option<CandidateId>,
     state: ConversionState,
     child: Option<Scorer>,
 }
@@ -125,9 +126,14 @@ impl Ranking {
             .iter()
             .map(|s| s.text.as_str())
             .collect();
-        let choices: Vec<_> = out
-            .all_candidate_words
-            .as_ref()?
+        let words = out.all_candidate_words.as_ref()?;
+        let original_id = words
+            .focused_index
+            .and_then(|index| words.candidates.get(index as usize))
+            .filter(|word| word.value.as_deref() == Some(&segments[pos].text))
+            .and_then(|word| word.id)
+            .map(CandidateId);
+        let choices: Vec<_> = words
             .candidates
             .iter()
             .filter_map(|word| {
@@ -146,6 +152,7 @@ impl Ranking {
             due: Instant::now().checked_add(delay)?,
             prompt,
             choices,
+            original_id,
             state: state.clone(),
             child: None,
         })
@@ -238,6 +245,27 @@ mod tests {
             ..Default::default()
         };
         (state, out)
+    }
+
+    #[test]
+    fn original_selection_requires_the_focused_word_to_match_the_active_segment() {
+        let (state, mut out) = three_segments();
+        out.all_candidate_words
+            .as_mut()
+            .unwrap()
+            .candidates
+            .reverse();
+        let id = |focus| {
+            let mut reply = out.clone();
+            reply.all_candidate_words.as_mut().unwrap().focused_index = focus;
+            Ranking::new(&state, &reply, None, Duration::ZERO)
+                .unwrap()
+                .original_id
+        };
+        assert_eq!(id(Some(1)), Some(CandidateId(7)));
+        assert_eq!(id(None), None);
+        assert_eq!(id(Some(0)), None);
+        assert_eq!(id(Some(2)), None);
     }
 
     #[test]
