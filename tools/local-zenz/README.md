@@ -50,6 +50,11 @@ With Zenz enabled, both comparisons print one `mozkey-preview` line for each Moz
 | `pending_seen` | Mozkey reported a pending Zenz correction at least once during typing or the wait. |
 | `applied` | Mozkey marked the final preview as corrected before the first Space or Enter. |
 | `last_code` | Last [recognized status code](../../docs/m1-conversion-core.md#3-build-and-test) during that interval, or `none` if no code matched. The test omits free-form diagnostics. |
+| `after_wait` | Status on the first reply that no longer reports a pending correction after the last wait. |
+
+If that reply gives a recognized code, `after_wait` shows it. Otherwise, `no_code` means the code was missing or empty and `unrecognized` means the test did not recognize the value. The test never prints that value.
+
+If Mozkey never reported a pending correction, `after_wait` shows `not_seen`. If the last reply still reported one, it shows `pending`. A code in `last_code` may come from an earlier reply. For example, `last_code=server_loading` and `after_wait=no_code` mean the reply that ended the wait gave no reason.
 
 For example, `same_as_mozc` means the scorer returned the same text. An `applied=false` result alone does not identify a timeout. Upstream Mozc uses a separate local scorer and does not produce this line.
 
@@ -100,5 +105,12 @@ Zenzを有効にすると、どちらの比較試験でもMozkeyの各例で補�
 | `pending_seen` | 読みの入力中か補正を待つ間に、Mozkeyが一度でも補正待ちを報告すると `true` になります。 |
 | `applied` | 最初のSpaceかEnterを押す直前の表示をMozkeyが補正済みとした場合に `true` になります。 |
 | `last_code` | その間に受け取った[既知の状態コード](../../docs/m1-conversion-core.md#3-ビルドと試験)のうち最後のものです。既知のコードが届かなければ `none` になります。自由記述は記録しません。 |
+| `after_wait` | 最後の補正待ちが終わったときの応答を示します。 |
+
+この応答に既知のコードがあると、`after_wait` にそのコードが出ます。コードがないか空の場合は `no_code`、未知の値の場合は `unrecognized` と表示します。未知の値そのものは記録しません。
+
+`after_wait` は補正待ちの応答が一度もなければ `not_seen`、最後の応答でも待ちが続いていれば `pending` になります。
+
+`last_code` は以前の応答の値が残ることがあります。例えば `last_code=server_loading` で `after_wait=no_code` の場合、待ちが終わったときの応答に理由はありません。
 
 たとえば `same_as_mozc` は補正プログラムが同じ語を返したことを示します。`applied=false` だけでは時間切れと判断できません。上流版Mozcでは別の補正プログラムを使うため、この行は出ません。
