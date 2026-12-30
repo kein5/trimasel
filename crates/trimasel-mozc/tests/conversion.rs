@@ -126,6 +126,18 @@ fn mozkey_conversion_flow() {
 struct MozkeyPreview {
     saw_pending: bool,
     last_code: Option<&'static str>,
+    /// First non-pending reply after the most recent pending reply.
+    completion: Option<&'static str>,
+}
+
+impl MozkeyPreview {
+    fn after_wait(&self) -> &'static str {
+        if self.saw_pending {
+            self.completion.unwrap_or("pending")
+        } else {
+            "not_seen"
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -174,7 +186,17 @@ impl ScorerTrace {
         }
         if let Some(preview) = &self.preview {
             let mut preview = preview.lock().unwrap();
-            preview.saw_pending |= pending;
+            if pending {
+                preview.saw_pending = true;
+                preview.completion = None;
+            } else if preview.saw_pending && preview.completion.is_none() {
+                // A previous code (e.g. server_loading) is not the outcome.
+                // Store only fixed labels, even for an unknown diagnostic.
+                preview.completion = Some(match output.zenz_live_correction_debug.as_deref() {
+                    None | Some("") => "no_code",
+                    Some(_) => code.unwrap_or("unrecognized"),
+                });
+            }
             preview.last_code = code.or(preview.last_code);
         } else if let Some(code) = code {
             eprintln!("Zenz scorer: {code}");
@@ -642,10 +664,11 @@ fn compare_cases<'a>(
         if enabled && flavor == EngineFlavor::Mozkey {
             let preview = trace.take_preview();
             eprintln!(
-                "mozkey-preview\tpending_seen={}\tapplied={}\tlast_code={}",
+                "mozkey-preview\tpending_seen={}\tapplied={}\tlast_code={}\tafter_wait={}",
                 preview.saw_pending,
                 state.zenz_applied,
                 preview.last_code.unwrap_or("none"),
+                preview.after_wait(),
             );
         }
         let position = if selection == Selection::TwoSpaces {
@@ -798,4 +821,47 @@ fn mozkey_preview_omits_free_form_diagnostics_and_keeps_status_codes_distinct() 
     assert!(!preview.saw_pending);
     assert_eq!(preview.last_code, Some("same_as_mozc"));
     assert!(!trace.pipe_open_error.load(Ordering::Relaxed));
+}
+
+#[test]
+fn mozkey_preview_separates_the_reply_after_waiting_from_an_earlier_code() {
+    let trace = ScorerTrace::comparison();
+    trace.record(&scorer_reply(true, "server_loading"));
+    trace.record(&scorer_reply(false, "same_as_mozc\tprivate context"));
+    trace.record(&Output::default());
+    let preview = trace.take_preview();
+    assert!(preview.saw_pending);
+    assert_eq!(preview.last_code, Some("server_loading"));
+    assert_eq!(preview.after_wait(), "unrecognized");
+    assert!(!format!("{preview:?}").contains("private context"));
+    assert_eq!(trace.take_preview().after_wait(), "not_seen");
+
+    for reply in [Output::default(), scorer_reply(false, "")] {
+        trace.record(&scorer_reply(true, ""));
+        trace.record(&reply);
+        let preview = trace.take_preview();
+        assert_eq!(preview.after_wait(), "no_code");
+        assert_eq!(preview.last_code, None);
+    }
+}
+
+#[test]
+fn mozkey_preview_describes_only_the_last_wait_before_selection() {
+    let trace = ScorerTrace::comparison();
+    trace.record(&scorer_reply(false, "same_as_mozc"));
+    assert_eq!(trace.take_preview().after_wait(), "not_seen");
+
+    trace.record(&scorer_reply(true, ""));
+    trace.record(&scorer_reply(false, "zenz_async_timeout"));
+    trace.record(&scorer_reply(true, ""));
+    assert_eq!(trace.take_preview().after_wait(), "pending");
+
+    trace.record(&scorer_reply(true, ""));
+    trace.record(&scorer_reply(false, "same_as_mozc"));
+    trace.record(&scorer_reply(true, ""));
+    trace.record(&scorer_reply(false, "zenz_async_timeout"));
+    trace.record(&scorer_reply(false, "pipe_open_failed"));
+    let preview = trace.take_preview();
+    assert_eq!(preview.after_wait(), "zenz_async_timeout");
+    assert_eq!(preview.last_code, Some("pipe_open_failed"));
 }
