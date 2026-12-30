@@ -137,6 +137,8 @@ Check focus before retrying. A change of focus can send text to another window. 
 
 If a warning appears, check what arrived, focus the intended field and choose `もう一度送る` to retry the unsent text or `この文字を捨てる` to discard it. For a failed editing key, close the notice and press the key again if needed.
 
+If replacing the selection would exceed the limit in a standard Windows edit field, TRIMASEL leaves the selected text in place. Make room in the field before choosing `もう一度送る`. TRIMASEL skips lines and editing keys it has already sent.
+
 ## 7. Update or remove TRIMASEL
 
 If the program and data folders are the same or one is inside the other, quit TRIMASEL and leave the old folder intact. Extract a fresh copy to a separate folder as described in section 1. Deleting a shared folder can erase your settings and learning history.
@@ -284,6 +286,8 @@ Windows のメモ帳と標準の入力欄では、絵文字や「𠮷」など�
 再送前に入力先を確かめます。フォーカスが移ると別のウィンドウに届くことがあります。TRIMASEL は入力欄の既存の文章や実際の入力結果を読み取れません。管理者権限のウィンドウと Windows の確認画面は対象外です。ゲームによっては Unicode 入力を無視したり、速い入力の一部が抜けたり、絵文字が崩れたりします。Windows IME が干渉するときは、入力先を直接入力にして試してください。クリップボードによる代替入力はありません。
 
 警告が出たら、届いた範囲を確認して入力欄を選び直します。`もう一度送る` で未送信分を再送し、`この文字を捨てる` で破棄できます。編集キーが届かなかったときは通知を閉じ、必要に応じて押し直します。
+
+Windows の標準入力欄で選択部分を置き換えると文字数の上限を超える場合、選んだ文字はそのまま残ります。入力欄に空きを作ってから `もう一度送る` を押してください。送信済みの行や編集キーは繰り返しません。
 
 ## 7. 更新・削除する
 
