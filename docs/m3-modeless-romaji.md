@@ -9,7 +9,7 @@ Status: first M3 work package (Issue #8), 2026-12-01. Authoritative language: En
 | `crates/trimasel-modeless` | OS-independent no-mode-switch layer above `ConversionEngine` (design Section 3.6). Depends only on `trimasel-conversion`; no third-party crates. |
 | `src/classify.rs` | Language decision for one token: signals, segmentation into Japanese and English runs, field hints. |
 | `src/romaji.rs` | Clean-room reader that decides whether letters read as natural romaji. |
-| `src/lexicon.rs`, `data/english.txt` | Compact English lexicon written for TRIMASEL (988 words). |
+| `src/lexicon.rs`, `data/english.txt` | Compact English lexicon written for TRIMASEL (994 words). |
 | `src/syntax.rs` | URL, e-mail, path, mention, tag, identifier, version, number, and contraction detection. |
 | `src/store.rs`, `src/json.rs` | Local override store (`overrides.json`) with a small JSON reader. |
 | `src/composer.rs` | `ModelessComposer`: the input controller that drives a `ConversionEngine` session. |
@@ -43,6 +43,7 @@ Rules that keep the decision predictable:
 - **Pronouns** (`ore`, `kore`, `sore`, `are`, `dore`, `dare`, `kare`) at the start of a token keep their `re` when an English word follows: `orequestda` is `おれquestだ`, although `request` is a lexicon word too.
 - **Plurals in `-s`**: when both a singular English word and its `-s` plural are known (`friend` and `friends`, `setting` and `settings`), the plural yields its `s` before a Japanese run starting with a vowel or `hi`/`hu`/`ho` (`friendsuru` is `friendする`, `settingshita` is `settingした`, `modshokai` is `modしょかい`). Non-plural words (`https`, `thanks`), plurals before `ha` (`は`), `he`-started Japanese words (`settingshenkou` is `settingsへんこう`), or other particles (`friendsga` is `friendsが`), and plurals alone or in English compounds (`friends`, `friends-only`) keep the `s`.
 - **Punctuation only** (`.`, `!`, `~`) follows the previous word's language.
+- **Laughter at the end of a word.** After a complete Japanese romaji reading of at least two morae, a final lowercase `w` or a row of them stays as typed. For example, `sugoiwww` shows as `すごいwww`. The Japanese part still converts, and laughter does not make the next word follow English. Keep typing a vowel and the last `w` can still form a syllable (`sugoiwa` gives `すごいわ`). The rule leaves standalone `www`, known English words such as `rainbow`, and your learned choices alone.
 - **Emoticons at the end of a word.** If a romaji word reads as Japanese, a final `<3` or `(^o^)` stays as typed. You can include one `~` before the emoticon. For example, `suki<3` reads as `すき<3` and `kawaii~(^o^)` as `かわいい～(^o^)`.
 
   A single letter followed directly by `<3` stays as typed (`i<3`). A comparison with a longer variable name can still look like Japanese followed by a heart.
@@ -222,7 +223,7 @@ A word is worth adding when it comes out partly in kana although no Japanese wor
 | `crates/trimasel-modeless` | `ConversionEngine` の上に置く、OS に依存しないモード切替なしの層（設計書 3.6節）。依存は `trimasel-conversion` だけで、サードパーティのクレートは使いません。 |
 | `src/classify.rs` | 1語（トークン）の言語判定。手がかりの評価、日本語と英語の区間への分割、入力欄の種類（field hint）を扱います。 |
 | `src/romaji.rs` | 文字列が自然なローマ字として読めるかを判定する、クリーンルームで書いた読み取り処理。 |
-| `src/lexicon.rs`、`data/english.txt` | TRIMASEL のために書いた小さな英単語リスト（988語）。 |
+| `src/lexicon.rs`、`data/english.txt` | TRIMASEL のために書いた小さな英単語リスト（994語）。 |
 | `src/syntax.rs` | URL、メールアドレス、パス、メンション、タグ、識別子、版番号、数字、短縮形の検出。 |
 | `src/store.rs`、`src/json.rs` | 端末内の上書き記録（`overrides.json`）と、小さな JSON 読み取り処理。 |
 | `src/composer.rs` | `ModelessComposer`。`ConversionEngine` のセッションを操作する入力制御。 |
@@ -258,6 +259,7 @@ A word is worth adding when it comes out partly in kana although no Japanese wor
 - **代名詞**（`ore`、`kore`、`sore`、`are`、`dore`、`dare`、`kare`）がトークンの先頭にあり、その後に英単語が続くときは、代名詞の `re` を英単語に渡しません。`request` もリストの語ですが、`orequestda` は `おれquestだ` になります。
 - **`-s` の複数形**: 単数形と `-s` の複数形が両方知られている英単語（`friend` と `friends` など）では、母音または `hi`／`hu`／`ho` で始まる日本語の区間の前で末尾の `s` を日本語へ渡します。たとえば `friendsuru` は `friendする`、`settingshita` は `settingした`、`modshokai` は `modしょかい` です。複数形ではない語（`https` と `thanks`）では残します。`ha`（は）や `he` で始まる語（`settingsha` は `settingsは`、`settingshenkou` は `settingsへんこう`）と助詞（`friendsga` は `friendsが`）、単独や英語の複合語（`friends` や `friends-only`）でも `s` を残します。
 - **記号だけのトークン**（`.`、`!`、`~`）は直前の語の言語に合わせます。
+- **文末の笑いを表す `w`**。ローマ字で2拍以上の日本語を打ち、末尾に小文字の `w` を1つ以上添えると、`w` の数はそのままで直前の日本語を変換できます。`sugoiwww` の表示は「すごいwww」です。次の語も日本語の後として判定します。`sugoiw` に続けて `a` を打てば「すごいわ」になります。単独の `www` や英単語として登録済みの `rainbow` にはこの規則を適用しません。学習した指定があればそちらを優先します。
 - **語末の顔文字**。ローマ字を日本語と判定したときは、末尾の `<3` と `(^o^)` を打ったまま残します。顔文字の前に `~` を1つ挟めます。`suki<3` は「すき<3」、`kawaii~(^o^)` は「かわいい～(^o^)」になります。
 
   `i<3` のように英字1文字の直後に `<3` が続く比較式はそのまま残します。変数名が2文字以上でローマ字として読める場合は、比較式でも日本語にハートを添えた形になることがあります。

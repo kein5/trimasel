@@ -2172,6 +2172,79 @@ fn crash_before_follow_up_engine_call_flushes_composition() {
 }
 
 #[test]
+fn laughter_keeps_the_reading_and_each_typed_w() {
+    for (raw, shown, committed) in [
+        ("sugoiw", "すごいw", "すごいw"),
+        ("sugoiwww", "すごいwww", "すごいwww"),
+        ("wakattaww", "わかったww", "分かったww"),
+        ("nihonngowww", "にほんごwww", "にほんごwww"),
+        ("sugoiwa", "すごいわ", "すごいわ"),
+    ] {
+        let (mut c, _) = composer();
+        let (early, st) = type_keys(&mut c, raw);
+        assert!(early.is_empty());
+        assert_eq!(st.preedit.text(), shown, "{raw}");
+        assert_eq!(
+            press(&mut c, Key::Enter).committed.as_deref(),
+            Some(committed),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn laughter_keeps_japanese_context_and_can_be_undone() {
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "sugoiwww");
+    assert_eq!(st.candidates[0].text, "すごいwww");
+    assert_eq!(press(&mut c, Key::Backspace).preedit.text(), "すごいww");
+    assert_eq!(
+        press(&mut c, Key::Space).committed.as_deref(),
+        Some("すごいww ")
+    );
+    let (_, st) = type_keys(&mut c, "no");
+    assert_eq!(st.language, Some(TokenLanguage::Japanese));
+    c.revert().unwrap();
+    for preceding in ["すごいw ", "最高www！"] {
+        c.set_context(preceding, "");
+        let (_, st) = type_keys(&mut c, "no");
+        assert_eq!(st.language, Some(TokenLanguage::Japanese), "{preceding}");
+        c.revert().unwrap();
+    }
+    c.set_context("すごい www ", "");
+    let (_, st) = type_keys(&mut c, "no");
+    assert_eq!(st.language, Some(TokenLanguage::English));
+}
+
+#[test]
+fn choosing_the_shown_reading_keeps_laughter_and_japanese_context() {
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "wakattaww");
+    assert_eq!(st.candidates[0].text, "わかったww");
+    let chosen = c.select(st.candidates[0].id).unwrap();
+    assert_eq!(chosen.committed.as_deref(), Some("わかったww"));
+    assert_eq!(
+        type_keys(&mut c, "no").1.language,
+        Some(TokenLanguage::Japanese)
+    );
+}
+
+#[test]
+fn a_learned_english_choice_can_override_laughter() {
+    let (mut c, _) = composer();
+    let (_, st) = type_keys(&mut c, "sugoiwww");
+    assert_eq!(st.preedit.text(), "すごいwww");
+    assert_eq!(c.toggle_language().unwrap().preedit.text(), "sugoiwww");
+    assert_eq!(
+        press(&mut c, Key::Enter).committed.as_deref(),
+        Some("sugoiwww")
+    );
+    let (_, st) = type_keys(&mut c, "sugoiwww");
+    assert_eq!(st.preedit.text(), "sugoiwww");
+    assert_eq!(st.reason, Some(Reason::Learned));
+}
+
+#[test]
 fn japanese_words_keep_a_trailing_heart_or_smile() {
     for (raw, shown, committed) in [
         ("suki<3", "すき<3", "すき<3"),

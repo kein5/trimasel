@@ -239,16 +239,26 @@ fn plain(c: char) -> KeyStroke {
     KeyStroke::plain(Key::Char(c))
 }
 
+fn japanese_letter(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}')
+}
+
+// Laughter is written with ASCII letters but does not make the Japanese
+// word before it English. Whitespace separates a standalone "www".
+fn japanese_laughter(word: &str) -> bool {
+    word.ends_with('w') && word.trim_end_matches('w').ends_with(japanese_letter)
+}
+
 /// Language of the last word of `text`, if it is clearly one or the other.
 fn language_of_text(text: &str) -> Option<Language> {
-    let c = text
-        .chars()
-        .rev()
-        .find(|&c| c != LINE_BREAK && !c.is_whitespace() && !syntax::is_edge_punctuation(c))?;
-    if c.is_ascii_alphanumeric() {
-        Some(Language::English)
-    } else if ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c) {
+    let word = text.trim_end_matches(|c: char| {
+        c == LINE_BREAK || c.is_whitespace() || syntax::is_edge_punctuation(c)
+    });
+    let c = word.chars().next_back()?;
+    if japanese_letter(c) || japanese_laughter(word) {
         Some(Language::Japanese)
+    } else if c.is_ascii_alphanumeric() {
+        Some(Language::English)
     } else {
         None
     }
@@ -622,7 +632,9 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         if let Some(token) = self.token.take() {
             self.learn(&token, language);
         }
-        let last = if tail.trim().is_empty() {
+        let last = if japanese_laughter(text.trim_end()) {
+            Some(Language::Japanese)
+        } else if tail.trim().is_empty() {
             self.pinned.last().map(|p| p.language)
         } else {
             Some(language)
