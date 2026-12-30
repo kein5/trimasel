@@ -665,7 +665,10 @@ mod tests {
     }
 
     // Check the extracted files before supplying a model from outside the ZIP.
-    fn check_package_layout(package: &std::path::Path) -> Result<(), String> {
+    fn check_package_layout(
+        package: &std::path::Path,
+        pending_notices: bool,
+    ) -> Result<(), String> {
         let mut expected = Vec::new();
         for (dir, files, folders) in [
             (
@@ -728,11 +731,21 @@ mod tests {
         // Compare the inventory as data. Never open paths supplied by the manifest.
         let manifest =
             std::fs::read_to_string(package.join("MANIFEST.txt")).map_err(|e| e.to_string())?;
-        let mut lines = manifest.lines();
-        if !lines.any(|line| line.is_empty()) {
-            return Err("missing MANIFEST.txt file list".into());
+        let mut lines: Vec<_> = manifest.lines().collect();
+        let separator = lines
+            .iter()
+            .position(|line| line.is_empty())
+            .ok_or("missing MANIFEST.txt file list")?;
+        let warnings = lines[..separator]
+            .iter()
+            .copied()
+            .filter(|line| line.trim_start().starts_with("NOT FOR RELEASE"));
+        let expected_warning =
+            pending_notices.then_some("NOT FOR RELEASE: NOTICE.md still lists pending items.");
+        if warnings.ne(expected_warning) {
+            return Err("MANIFEST.txt release warning does not match NOTICE.md".into());
         }
-        let mut listed: Vec<_> = lines.collect();
+        let listed = &mut lines[separator + 1..];
         listed.sort_unstable();
         expected.sort_unstable();
         if listed != expected {
@@ -768,12 +781,29 @@ mod tests {
         let inventory = root.join("MANIFEST.txt");
         std::fs::write(&inventory, &manifest).unwrap();
         std::fs::remove_file(root.join("mozc/llama-server.exe")).unwrap();
-        assert!(check_package_layout(&root).is_err());
+        assert!(check_package_layout(&root, false).is_err());
         std::fs::write(root.join("mozc/llama-server.exe"), b"fixture").unwrap();
-        check_package_layout(&root).unwrap();
+        check_package_layout(&root, false).unwrap();
+        // Changing just the header leaves every entry in the inventory intact.
+        let warning = "NOT FOR RELEASE: NOTICE.md still lists pending items.\r\n";
+        for copies in 0..=2 {
+            let header = format!("Test package\r\n{}", warning.repeat(copies));
+            let changed = manifest.replacen("Test package\r\n", &header, 1);
+            std::fs::write(&inventory, changed).unwrap();
+            for pending in [false, true] {
+                let result = check_package_layout(&root, pending);
+                if copies == usize::from(pending) {
+                    result.unwrap();
+                } else {
+                    assert!(result.unwrap_err().contains("release warning"));
+                }
+            }
+        }
+        std::fs::write(&inventory, &manifest).unwrap();
+
         let server = root.join("mozc/mozc_server.exe");
         std::fs::write(&server, b"Fixture").unwrap();
-        assert!(check_package_layout(&root).is_err());
+        assert!(check_package_layout(&root, false).is_err());
         std::fs::write(&server, b"fixture").unwrap();
         for invalid in [
             manifest.replace("7  LICENSE", "8  LICENSE"),
@@ -786,14 +816,14 @@ mod tests {
             format!("{manifest}{hash}           7  LICENSE\n"),
         ] {
             std::fs::write(&inventory, invalid).unwrap();
-            assert!(check_package_layout(&root).is_err());
+            assert!(check_package_layout(&root, false).is_err());
         }
         std::fs::write(&inventory, &manifest).unwrap();
-        check_package_layout(&root).unwrap();
+        check_package_layout(&root, false).unwrap();
         for file in ["LICENSE", "trimasel.exe", "mozc/llama-server.exe"] {
             std::fs::write(root.join(file), b"").unwrap();
             assert!(
-                check_package_layout(&root)
+                check_package_layout(&root, false)
                     .unwrap_err()
                     .contains("empty package file")
             );
@@ -801,11 +831,11 @@ mod tests {
         }
         for extra in ["model.gguf", "mozc/hidden.GGUF"] {
             std::fs::write(root.join(extra), b"fixture").unwrap();
-            assert!(check_package_layout(&root).is_err());
+            assert!(check_package_layout(&root, false).is_err());
             std::fs::remove_file(root.join(extra)).unwrap();
         }
         std::fs::create_dir(root.join("mozc/models")).unwrap();
-        assert!(check_package_layout(&root).is_err());
+        assert!(check_package_layout(&root, false).is_err());
         std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
@@ -942,7 +972,8 @@ mod tests {
                 .filter(|p| !p.is_empty())
                 .expect("set TRIMASEL_TEST_PACKAGE to the extracted package folder"),
         );
-        check_package_layout(&package).unwrap();
+        let pending = !trimasel_models::pending_notice_lines().is_empty();
+        check_package_layout(&package, pending).unwrap();
         let check_document = |name: &str, source: &str| {
             let document = std::fs::read_to_string(package.join(name)).unwrap();
             assert!(
