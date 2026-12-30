@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use prost::Message;
 use trimasel_conversion::{
-    AsyncDelay, ConversionEngine, ConversionState, EngineAction, EngineCapabilities, EngineError,
-    EngineFlavor, EngineHealth, EngineResult, Key, KeyStroke, SegmentDirection, SessionHandle,
-    ZenzExtension, ZenzSettings,
+    AsyncDelay, CandidateId, ConversionEngine, ConversionState, EngineAction, EngineCapabilities,
+    EngineError, EngineFlavor, EngineHealth, EngineResult, Key, KeyStroke, SegmentDirection,
+    SessionHandle, ZenzExtension, ZenzSettings,
 };
 use trimasel_platform::{
     IpcTransport, LaunchMode, LaunchSpec, ProcessSupervisor, SupervisorError, TransportError,
@@ -103,7 +103,13 @@ struct Session {
     ranking: Option<Ranking>,
     live_due: Option<Instant>,
     // An automatic conversion can be edited without committing it first.
-    live_preview: bool,
+    live_preview: Option<LivePreview>,
+}
+
+#[derive(Debug, Default)]
+struct LivePreview {
+    // Only the first plain Space after a correction starts from this ID.
+    corrected_from: Option<CandidateId>,
 }
 
 #[derive(Debug)]
@@ -486,6 +492,17 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
         }
     }
 
+    // Highlight updates Mozc's selected ID without submitting or learning.
+    fn highlight_candidate(
+        &mut self,
+        handle: SessionHandle,
+        id: CandidateId,
+    ) -> EngineResult<ConversionState> {
+        let mut command = Self::command(session_command::CommandType::HighlightCandidate);
+        command.id = Some(id.0);
+        self.send_command(handle, command)
+    }
+
     fn get_config(&mut self) -> EngineResult<Config> {
         let out = self.call(&Input {
             r#type: input::CommandType::GetConfig as i32,
@@ -558,17 +575,20 @@ impl<S: ProcessSupervisor, T: IpcTransport> MozcIpcBackend<S, T> {
             self.session(handle)?.ranking = Some(rank);
             return Ok(None);
         };
+        let original_id = rank.original_id;
         let (original, id) = rank.resolve(&text);
         let Some(id) = id else {
             return Ok(Some(original));
         };
-        // Highlight updates Mozc's selected ID without submitting or learning.
-        let mut highlight = Self::command(session_command::CommandType::HighlightCandidate);
-        highlight.id = Some(id.0);
-        let mut state = self.send_command(handle, highlight)?;
+        let mut state = self.highlight_candidate(handle, id)?;
         if state.committed.is_none() && state.preedit.text() == text {
             if let Some(list) = state.candidates.as_mut() {
                 promote(list, id);
+            }
+            if let Some(preview) = self.session(handle)?.live_preview.as_mut()
+                && original.preedit.text() != text
+            {
+                preview.corrected_from = original_id;
             }
             state.zenz_applied = true;
         }
@@ -668,7 +688,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
                 converted: false,
                 ranking: None,
                 live_due: None,
-                live_preview: false,
+                live_preview: None,
             },
         );
         Ok(handle)
@@ -705,8 +725,15 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
     }
 
     fn send_key(&mut self, handle: SessionHandle, key: KeyStroke) -> EngineResult<ConversionState> {
-        let preview = std::mem::take(&mut self.session(handle)?.live_preview);
-        if preview
+        let preview = self.session(handle)?.live_preview.take();
+        if key == Key::Space.into()
+            && let Some(id) = preview.as_ref().and_then(|p| p.corrected_from)
+        {
+            // The automatic preview already moved Mozc's focus. Start
+            // browsing at the original candidate without committing.
+            return self.highlight_candidate(handle, id);
+        }
+        if preview.is_some()
             && matches!(
                 key.key,
                 Key::Char(_)
@@ -764,7 +791,9 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
         action: EngineAction,
     ) -> EngineResult<ConversionState> {
         use session_command::CommandType as C;
-        self.session(handle)?.live_preview = false;
+        if action != EngineAction::Convert {
+            self.session(handle)?.live_preview = None;
+        }
         match action {
             EngineAction::Convert => self.send_key(handle, Key::Space.into()),
             EngineAction::SelectCandidate(id) => {
@@ -772,11 +801,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
                 c.id = Some(id.0);
                 self.send_command(handle, c)
             }
-            EngineAction::HighlightCandidate(id) => {
-                let mut c = Self::command(C::HighlightCandidate);
-                c.id = Some(id.0);
-                self.send_command(handle, c)
-            }
+            EngineAction::HighlightCandidate(id) => self.highlight_candidate(handle, id),
             EngineAction::Submit => self.send_command(handle, Self::command(C::Submit)),
             EngineAction::Revert => self.send_command(handle, Self::command(C::Revert)),
             EngineAction::ResetContext => {
@@ -833,7 +858,7 @@ impl<S: ProcessSupervisor, T: IpcTransport> ConversionEngine for MozcIpcBackend<
             }
             let state = self.send_key_event(handle, mapping::key_event(Key::Space.into()))?;
             let session = self.session(handle)?;
-            session.live_preview = session.converted;
+            session.live_preview = session.converted.then(LivePreview::default);
             if let Some(rank) = &mut session.ranking {
                 rank.start_now();
             }

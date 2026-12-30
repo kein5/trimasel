@@ -1615,6 +1615,116 @@ mod local_ranking {
         }
     }
 
+    fn live_result(response: &str, focus: Option<u32>) -> (Backend, FakeTransport, SessionHandle) {
+        let (mut e, t, h) = start("live-space", response);
+        t.reply(kana("あつい"));
+        assert!(e.send_key(h, 'i'.into()).unwrap().async_pending);
+
+        let mut original = converted();
+        original.all_candidate_words.as_mut().unwrap().focused_index = focus;
+        t.reply(original);
+        let mut corrected = converted();
+        corrected.preedit.as_mut().unwrap().segment[0].value = response.into();
+        t.reply(corrected);
+        let preview = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
+        assert_eq!(preview.preedit.text(), response);
+        assert!(preview.zenz_applied);
+        t.take();
+        (e, t, h)
+    }
+
+    #[test]
+    fn space_after_a_changed_live_preview_starts_at_the_original_candidate_once() {
+        use commands::key_event::SpecialKey;
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        for via_action in [false, true] {
+            let (mut e, t, h) = live_result("熱い", Some(0));
+            t.reply(converted());
+            let first = if via_action {
+                e.send_action(h, EngineAction::Convert)
+            } else {
+                e.send_key(h, Key::Space.into())
+            }
+            .unwrap();
+            assert!(first.consumed && first.committed.is_none());
+            assert_eq!(first.preedit.text(), "暑い");
+            assert!(e.next_async_delay(h).is_none());
+            let requests = t.take();
+            assert_eq!(requests.len(), 1);
+            let restore = requests[0]
+                .command
+                .as_ref()
+                .expect("restore original selection");
+            assert_eq!(restore.r#type(), Command::HighlightCandidate);
+            assert_eq!(restore.id, Some(11));
+
+            let mut next = converted();
+            next.preedit.as_mut().unwrap().segment[0].value = "熱い".into();
+            next.candidate_window = Some(window(1));
+            t.reply(next);
+            let second = e.send_key(h, Key::Space.into()).unwrap();
+            assert_eq!(second.candidates.unwrap().focused, Some(1));
+            assert_eq!(second.preedit.text(), "熱い");
+            let requests = t.take();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(
+                requests[0].key.as_ref().unwrap().special_key(),
+                SpecialKey::Space
+            );
+            t.reply(committed("熱い"));
+            let result = e.send_key(h, Key::Enter.into()).unwrap();
+            assert_eq!(result.committed.as_deref(), Some("熱い"));
+            assert!(result.is_idle());
+        }
+    }
+
+    fn assert_plain_space(e: &mut Backend, t: &FakeTransport, h: SessionHandle) {
+        t.reply(converted());
+        e.send_key(h, Key::Space.into()).unwrap();
+        let requests = t.take();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].key.as_ref().unwrap().special_key(),
+            commands::key_event::SpecialKey::Space
+        );
+    }
+
+    #[test]
+    fn space_advances_normally_for_an_unchanged_or_unknown_original_selection() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        for (text, focus) in [("暑い", Some(0)), ("熱い", None), ("熱い", Some(2))] {
+            let (mut e, t, h) = live_result(text, focus);
+            assert_plain_space(&mut e, &t, h);
+        }
+    }
+
+    #[test]
+    fn an_explicit_selection_supersedes_the_live_preview() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, h) = live_result("熱い", Some(0));
+        t.reply(converted());
+        e.send_action(h, EngineAction::HighlightCandidate(CandidateId(74)))
+            .unwrap();
+        assert_eq!(t.take()[0].command.as_ref().unwrap().id, Some(74));
+        assert_plain_space(&mut e, &t, h);
+    }
+
+    #[test]
+    fn shift_space_keeps_its_modifier_and_ends_the_preview() {
+        use commands::key_event::{ModifierKey, SpecialKey};
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, h) = live_result("熱い", Some(0));
+        t.reply(converted());
+        e.send_key(h, trimasel_conversion::KeyStroke::shifted(Key::Space))
+            .unwrap();
+        let requests = t.take();
+        assert_eq!(requests.len(), 1);
+        let key = requests[0].key.as_ref().unwrap();
+        assert_eq!(key.special_key(), SpecialKey::Space);
+        assert_eq!(key.modifier_keys, [ModifierKey::Shift as i32]);
+        assert_plain_space(&mut e, &t, h);
+    }
+
     #[test]
     fn failed_or_malformed_corrections_preserve_the_visible_candidates() {
         let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());

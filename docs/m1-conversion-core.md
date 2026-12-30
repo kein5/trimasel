@@ -107,6 +107,16 @@ The quality test requests conversion once when correction is off. With correctio
 
 In two repeats of the quality test on Windows 11 (build 26320.9877), Mozkey matched 16 of 18 expected commits in one run and 17 in the other with correction on. For 「神社にまつられた」 followed by `kami`, the same test build committed 「上」 in one run and 「神」 in the other. The upstream server matched 17 in both runs. The cause of the variation is unknown.
 
+#### First Space after a live correction
+
+In the upstream Mozc test build, Zenz can change the preview while you type. If it changes the word, the first unmodified Space returns to the candidate that Mozc selected before correction. The second Space advances from there. Pressing Enter directly still commits the preview.
+
+TRIMASEL uses the original candidate ID only if the server identified the focused candidate and its text matched the active segment before correction. If that check fails or the preview stayed the same, TRIMASEL passes Space through to Mozc. Shift+Space and explicit candidate selection retain their usual behavior.
+
+#### Comparing selections after Space
+
+The following measurements predate the change to restore the original candidate.
+
 We ran a second test with Space. After waiting for correction, we requested conversion and pressed Space to show the list. The first 5 candidates appeared in the same order on both servers for all 18 cases, with and without correction.
 
 The `upstream_candidate_focus_after_two_spaces` test waits for pending updates, presses Space twice and then presses Enter. In each `browse` line, the three previews show the text before the first Space, after the first and after the second. `position` counts from 1 on the page after the second Space. `corrected` reports whether the conversion state flagged a correction before the first Space.
@@ -288,6 +298,22 @@ Windows 11 Home Insider Preview 26320.9877（Core i7-1255U、メモリ31.8 GB）
 Windows 11（ビルド26320.9877）で同じ試験用ビルドを使い、品質の比較を2回繰り返しました。補正ありで18例のうち期待どおりだったのはMozkeyで16例と17例、上流版では2回とも17例です。
 
 「神社にまつられた」に続けて `kami` と入力すると、Mozkeyは1回目に「上」、2回目に「神」を確定しました。差が出た原因は分かっていません。
+
+#### 自動補正後の最初のSpace
+
+上流版Mozcの試験用ビルドでは、入力中にZenzが表示中の語を変えることがあります。語が変わった後にSpaceだけを押すと、補正前にMozcが選んでいた候補に戻ります。
+
+2回目のSpaceで次の候補へ進みます。Spaceを押さずにEnterを押すと、表示中の語がそのまま確定します。
+
+TRIMASELはサーバーの応答から補正前の候補の識別子を読み取ります。その候補の語が補正前に選択していた文節の表示と一致するときだけ、元の候補に戻します。
+
+識別子が不明な場合や表示が一致しない場合は、SpaceをそのままMozcへ渡します。補正で語が変わらなかった場合も同じです。
+
+ShiftとSpaceを一緒に押したときや、候補を直接選んだときの動作は変わりません。
+
+#### Spaceを押した後の比較
+
+以下の結果は補正前の候補に戻す処理を加える前の記録です。
 
 別の試験では補正の終了を待ち、変換してからSpaceで一覧を開きました。補正の有無にかかわらず、18例すべてで上位5件の文字と順序が一致しました。
 
