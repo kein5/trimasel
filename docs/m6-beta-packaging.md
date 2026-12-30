@@ -138,6 +138,10 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
   - In a terminal on the same desktop, run `cargo test --release -p trimasel-app mozkey_converts_after_declining_the_model -- --ignored`. This starts Mozkey with a fresh test profile.
   - The test declines the model download and commits 日本語. It then accepts the download, simulates a timeout, declines at the retry prompt and commits 東京.
   - The test downloader must receive just one request, on acceptance. The test records the commits internally. Check first launch without a network connection and delivery to an external field separately.
+- To check local repair, use the same Windows desktop and leave `TRIMASEL_TEST_MOZKEY_DIR` pointing to the same model-free package. Set `TRIMASEL_TEST_GGUF` to the pinned model you obtained separately.
+  - Run `cargo test --release -p trimasel-app mozkey_starts_with_a_damaged_model_and_uses_the_offline_repair -- --ignored`.
+  - The test changes the last byte of a private copy, keeping the file size unchanged. Even with Zenz selected in settings, Mozkey must start with correction off and commit 日本語.
+  - The test restores the copy and starts the conversion server again. Zenz must correct `atsui` to 熱い after 淹れたてのお茶が. Neither startup may request a download.
 - Before obtaining a model, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe`. Run `cargo test -p trimasel-app packaged_consent_without_model -- --ignored`. Both offline tests compare each extracted file except `MANIFEST.txt` against the paths, sizes and SHA-256 values in that manifest. Check the ZIP checksum separately. The model-free test checks notices and consent text in both languages with a simulated downloader. It expects zero requests and no model folder. First launch on a disconnected Windows PC still needs a separate check.
 - For an offline check, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe` and `TRIMASEL_TEST_GGUF` to a separately obtained pinned model. Run `cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored`. It first checks that the extracted folder contains exactly the files and folders in Section 2. It then replays the file through the download worker and checks all four attributions.
   - The same test flips a bit in the last byte of a verified copy of the model. The supplied file stays unchanged.
@@ -336,6 +340,10 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <作業フォルダー>
   - 同じデスクトップの端末で `cargo test --release -p trimasel-app mozkey_converts_after_declining_the_model -- --ignored` を実行します。試験専用の保存先で Mozkey を起動します。
   - モデルの取得を断った後に「日本語」を確定します。取得に同意すると試験用の処理がタイムアウトを返します。再試行の画面で取得を断った後に「東京」を確定します。
   - 試験用のダウンローダーに届く要求は同意したときの1回だけです。確定した文字は試験内で記録します。回線を切った状態での初回起動や外部の入力欄への送信は別に確認します。
+- 同じ Windows のデスクトップでモデルの復旧を試します。`TRIMASEL_TEST_MOZKEY_DIR` はモデルを含まない配布物の `mozc` フォルダーのままにします。`TRIMASEL_TEST_GGUF` には別に入手した指定のモデルのパスを設定します。
+  - `cargo test --release -p trimasel-app mozkey_starts_with_a_damaged_model_and_uses_the_offline_repair -- --ignored` を実行します。
+  - 試験用コピーの末尾の1バイトを変更し、ファイルの大きさは保ちます。設定で Zenz を選んでいても、Mozkey は補正を無効にして起動します。「日本語」を確定できることを確かめます。
+  - コピーを元に戻して変換サーバーを起動し直します。「淹れたてのお茶が」に続けて `atsui` と入力すると、Zenz が「熱い」に補正します。どちらの起動でもモデルの取得要求が0件であることを確かめます。
 - モデルの入手前に、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE` に指定します。`cargo test -p trimasel-app packaged_consent_without_model -- --ignored` で権利表記と日英の同意文を確認します。どちらのオフライン試験でも、展開した各ファイル（`MANIFEST.txt` 自身を除く）のパスとサイズ、SHA-256 を同ファイルの一覧と照合します。ZIP 自体のチェックサムは別に確認します。模擬ダウンローダーへの要求が0件で、モデルフォルダーがないことも確かめます。回線を切った Windows での初回起動は別に確認します。
 - オフライン試験では、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE`、別途入手した固定版モデルのファイルを `TRIMASEL_TEST_GGUF` に指定します。`cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored` で、展開先のファイルとフォルダーが2節の一覧と一致するか確認します。次にダウンロード処理にファイルを渡して帰属表示4か所を確認します。
   - 同じ試験で、照合済みのモデルを複製し、末尾の1ビットだけを反転します。元のファイルは変更しません。
