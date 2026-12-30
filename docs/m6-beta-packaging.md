@@ -132,6 +132,9 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
 - `trimasel-models/tests/store.rs`: download with consent, checksum mismatch, oversize and truncated bodies, wrong announced length, cancel, network failure keeping the previous model, the pinned HTTPS URL, damaged files, adoption of a placed file, attribution restore, manual install (copy and rename), and removal. A fake downloader is used; no network.
 - `trimasel-app/src/services.rs` tests an interrupted model download through the English and Japanese menus. A simulated server times out after sending 16 of 33 bytes. The test checks for leftover files before another startup check. Retry must show the first consent page again. Declining or reading the pages must leave the request count at one. Accepting again starts the second request. The startup check must then return the complete test file.
 - `trimasel-app/tests/upgrade.rs`: runs the same test executable from two successive folders with an isolated user data directory. After removing the first folder, the second process reads the saved font and language choice, edits the font and adds a choice. Both choices and the edited font must survive deletion of the second folder until explicit data removal. This checks folder replacement without running two different app versions.
+  - To test an installed model with correction turned off, set `TRIMASEL_TEST_GGUF` to the separately obtained pinned model. Run `cargo test --release -p trimasel-app --test upgrade portable_update_keeps_a_disabled_model -- --ignored`.
+  - The test copies the model to the isolated data folder. It checks that the model and attribution survive both the folder replacement and clearing learned word choices. Correction must stay off.
+  - The test reads the attribution before the startup check can recreate it. Explicit removal of user data deletes the test copy of the model. The original file stays untouched.
 - `trimasel-platform`: URL parsing (HTTPS only), `remove_user_data` (deletes only the `trimasel` folder, keeps a neighbouring `Mozc` folder, refuses unexpected roots).
 - `trimasel-mozc`: the model path reaches the Mozkey server environment only.
 - Sign in to Windows and close TRIMASEL. Set `TRIMASEL_TEST_MOZKEY_DIR` to the absolute path of the `mozc` folder in a verified package without a model.
@@ -334,6 +337,9 @@ pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <作業フォルダー>
   - 再試行を選ぶと同意画面の最初のページに戻ります。取得を辞退したり説明を最後まで読み直したりしても、要求は1回のままです。
   - 再び同意すると2回目の取得が始まります。起動時の検査で試験用のファイルを読み出し、内容がすべて一致することを確かめます。
 - `trimasel-app/tests/upgrade.rs` は、利用者データの保存先を試験用に分け、同じ試験用実行ファイルを2つのフォルダーから順に起動します。最初のフォルダーを削除した後、次のプロセスでフォント設定と単語の言語指定を読み込みます。フォントを変更し、別の単語の言語を指定します。2つ目のフォルダーを削除しても、明示的にデータを削除するまで変更後のフォント設定と両方の単語の指定が残ることを確認します。異なる版のアプリを使った更新は対象外です。
+  - モデルを残したまま補正をオフにした設定も試せます。別途入手した指定のモデルのパスを `TRIMASEL_TEST_GGUF` に設定し、`cargo test --release -p trimasel-app --test upgrade portable_update_keeps_a_disabled_model -- --ignored` を実行します。
+  - 試験用の保存先にモデルをコピーします。プログラムのフォルダーを入れ替えた後と学習履歴を消した後に、モデルと帰属表示が残り、補正がオフのままであることを確認します。
+  - 起動時の検査で帰属表示を作り直せるので、その前に内容を照合します。利用者データを明示的に削除すると、試験用のモデルも消えます。元のファイルには書き込みません。
 - `trimasel-platform`: URL の解析（HTTPS のみ）、`remove_user_data`（`trimasel` フォルダーだけを削除し、隣の `Mozc` フォルダーを残し、想定外の場所を拒否する）。
 - `trimasel-mozc`: モデルの場所が Mozkey のサーバーの環境にだけ渡ること。
 - Windows にサインインし、TRIMASEL を終了します。同梱の `mozc` フォルダーの絶対パスを `TRIMASEL_TEST_MOZKEY_DIR` に指定します。モデルを含まない検証済みの配布物を使います。
