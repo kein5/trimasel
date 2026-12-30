@@ -129,7 +129,7 @@ For the two browser rows, open the same [local input check](fixtures/generic-inp
 | Firefox | | | | | | Not verified |
 | Discord (desktop app) | | | | | | Not verified |
 | VRChat (chatbox and in-world text fields, in VR) | | | | | | Not verified |
-| A window running as administrator (UIPI) | | | | | | Not verified |
+| A window running as administrator (UIPI) | Windows 11 build 26320.9877, standard EDIT | Blocked | Blocked | Left, Backspace and Enter blocked | Retry left the field unchanged | Partial |
 
 The full SteamVR matrix remains unverified. If a major target, such as VRChat, drops `KEYEVENTF_UNICODE` input, record it here so D7 (no clipboard fallback) can be revisited.
 
@@ -142,7 +142,7 @@ On Windows 11 build 26320.9877, the Generic mode emitter at `3241028` ran at med
 | Medium | Accepted | Accepted | `seedabc日本語😀𠮷` | 0 |
 | High | Blocked, OS error 5, zero bytes delivered | Accepted by SendInput | `seed` | 4 |
 
-The foreground window and clipboard sequence number stayed unchanged. An accepted key did not guarantee a caret move. An error code alone cannot establish why delivery failed. The keyboard layout was Japanese (0411). The probe did not record IME state or run through SteamVR, so the matrix row remains open.
+The foreground window and clipboard sequence number stayed unchanged. An accepted key did not guarantee a caret move. An error code alone cannot establish why delivery failed. The keyboard layout was Japanese (0411). The desktop probe did not record IME state or run through SteamVR.
 
 ### Home followed by text across integrity levels (2026-12-30)
 
@@ -156,6 +156,20 @@ On Windows 11 build 26320.9877, a medium-integrity process used the Generic mode
 All three blocked calls reported OS error 5 and zero bytes delivered. Unlike the 2026-12-28 check, Home itself returned an error. The probe did not identify the failing Windows call or establish the cause. Each condition ran once with the Japanese keyboard layout (0411). The clipboard sequence number stayed unchanged in both runs. The probe did not exercise the retry queue or SteamVR.
 
 A diagnostic build of `e60950f` repeated each condition once on the same desktop. It cleared the thread's last error before each selection query and replacement, then recorded which calls failed. For the high-integrity EDIT, `SendMessageTimeoutW` returned zero with error 5 for both `EM_REPLACESEL` calls and the `EM_GETSEL` query before Home. The emitter stopped before calling `SendInput`. For the medium-integrity EDIT, the query succeeded, the emitter called `SendInput`, and the final text and caret matched the table. This locates the failure in the diagnostic run without establishing its cause.
+
+### SteamVR input across integrity levels (2026-12-30)
+
+TRIMASEL at `8c4d1ea` ran at medium integrity in Generic mode on Windows 11 build 26320.9877 with SteamVR build 27305959. A separate test process created a writable multiline Windows `EDIT` at medium or high integrity. The field started with `seed` and the caret at the end. The layout was Japanese (0411) with no IME attached to the field.
+
+The test used a virtual headset and two virtual controllers. For the two saved phrases `abcかな漢字😀𠮷` and `z`, the test alternated hands with each press and ran twice at each integrity level, reversing the starting hand. The receiver checked its text and selection at the start, before each press and 500 ms after each release.
+
+At medium integrity both phrases arrived once. The caret moved from UTF-16 offset 4 to 15, then to 16. All 13 checks matched in each six-press run.
+
+At high integrity both attempts to insert the first phrase left the field at `seed` with the caret at 4. The keyboard still showed the unsent phrase after the retry. Discarding it returned to the keyboard. Trying the second phrase produced a new notice containing only `z`. Discarding that phrase cleared the notice. All 19 checks matched in each nine-press run.
+
+In a separate run at high integrity, Left, Backspace and Enter each produced a key delivery error. The notice offered only Close. Closing it restored the keyboard. All 13 checks across six presses found `seed` and the caret at 4.
+
+The clipboard sequence number stayed unchanged throughout. This test covered the keyboard's response and the field's contents. It did not isolate the Windows call responsible or test other elevated apps.
 
 ### Browser desktop check (2026-12-28)
 
@@ -517,7 +531,7 @@ SteamVR が動く Windows の PC で記入します。Windows のビルド、Ste
 | Firefox | | | | | | 未検証 |
 | Discord（デスクトップアプリ） | | | | | | 未検証 |
 | VRChat（VR でのチャットボックスとワールド内の入力欄） | | | | | | 未検証 |
-| 管理者として動くウィンドウ（UIPI） | | | | | | 未検証 |
+| 管理者として動くウィンドウ（UIPI） | Windows 11 ビルド26320.9877の標準編集欄 | 届かず | 届かず | 左矢印、Backspace、Enterも届かず | 再送後も欄は変わらず | 一部確認 |
 
 SteamVR を通した表の検証は全行とも未完了です。VRChat などの主要な送り先が `KEYEVENTF_UNICODE` の入力を受け付けない場合は、D7（クリップボードを使う代替手段を持たない）を見直す材料として、この表に記録します。
 
@@ -530,7 +544,7 @@ Windows 11 ビルド26320.9877で、`3241028`の汎用モードの送出処理�
 | 通常 | 受理 | 受理 | `seedabc日本語😀𠮷` | 0 |
 | 管理者 | 拒否、OSエラー5、送信済み0バイト | SendInputが受理 | `seed` | 4 |
 
-前面のウィンドウとクリップボードのシーケンス番号は変わりませんでした。キーを受理してもカーソルが動くとは限りません。エラーコードだけで失敗の原因は特定できません。キーボードは日本語配列（0411）です。IMEの状態は記録しておらず、SteamVRを介していないため、互換性検証表の判定は保留しています。
+前面のウィンドウとクリップボードのシーケンス番号は変わりませんでした。キーを受理してもカーソルが動くとは限りません。エラーコードだけで失敗の原因は特定できません。キーボードは日本語配列（0411）です。この試験ではIMEの状態を記録せず、SteamVRも使いませんでした。
 
 ### 権限の違う入力欄でHome直後に文字を送る試験（2026-12-30）
 
@@ -541,9 +555,37 @@ Windows 11 ビルド26320.9877で、通常権限のプロセスから`6e5fdd9`�
 | 通常 | 成功 | 成功 | 成功 | `X😀seedabc日本語😀𠮷` | 3 |
 | 管理者 | 拒否 | 拒否 | 拒否 | `seed` | 4 |
 
-拒否された3回ともOSエラー5で、送信済みは0バイトでした。2026-12-28の試験と異なり、Homeの送信処理自体がエラーを返しました。どのWindows APIで失敗したかと、その原因は特定していません。日本語キーボード配列（0411）で各条件を1回ずつ試し、どちらもクリップボードの変更番号は変わりませんでした。再送待ちの処理とSteamVR経由の操作は未検証です。
+拒否された3回ともOSエラー5で、送信済みは0バイトでした。2026-12-28の試験と異なり、Homeの送信処理自体がエラーを返しました。どのWindows APIで失敗したかと、その原因は特定していません。日本語キーボード配列（0411）で各条件を1回ずつ試し、どちらもクリップボードの変更番号は変わりませんでした。この試験では再送待ちの処理やSteamVR経由の操作を確認していません。
 
 同じデスクトップで`e60950f`の試験用コピーに記録処理を加え、各条件を1回ずつ再現しました。選択範囲の取得と文字の挿入の直前にスレッドのエラー番号を毎回0に戻し、どの呼び出しが失敗したかを記録しました。管理者権限の欄では、2回の文字挿入（`EM_REPLACESEL`）とHomeを送る前の選択範囲の取得（`EM_GETSEL`）で`SendMessageTimeoutW`が0を返し、エラー番号は5でした。Homeの処理は`SendInput`を呼ぶ前に止まりました。通常権限の欄では選択範囲を取得でき、`SendInput`が呼ばれました。最終的な本文とカーソル位置は表のとおりです。この追試で失敗箇所を確認しましたが、拒否の原因は特定していません。
+
+### 権限の異なる入力欄へのSteamVR経由の送信（2026-12-30）
+
+TRIMASELの`8c4d1ea`を通常の権限で起動し、汎用モードを使いました。Windows 11のビルドは26320.9877、SteamVRのビルドは27305959です。
+
+送信先には通常の権限と管理者権限で動く試験用のアプリを使いました。Windows標準の複数行の編集欄（`EDIT`）に`seed`を入れ、末尾にカーソルを置きました。
+
+書き込みを許可した状態で日本語配列（0411）を使い、入力欄からIMEを切り離しました。ヘッドセットと左右のコントローラーは仮想機器です。
+
+`abcかな漢字😀𠮷`と`z`を定型文に登録しました。1操作ずつ左右の手を交替し、最初に使う手を入れ替えて各条件を2回試しました。
+
+試験開始時とボタンを押す直前、離してから500ミリ秒後に、送信先のアプリで全文と選択範囲を照合しました。
+
+通常権限の欄には両方の定型文が1回ずつ入りました。UTF-16で数えたカーソル位置は最初が4、入力後は順に15と16です。各回6操作で13回の照合がすべて一致しました。
+
+管理者権限の欄に最初の定型文を送り、再送も試しました。本文は`seed`のままです。カーソル位置は4から動きませんでした。
+
+再送後も通知には最初の定型文が残り、破棄するとキーボードに戻りました。2つ目の定型文を選んだときに通知に出たのは`z`だけです。破棄すると通知が消えました。
+
+各回9操作で19回の照合がすべて一致しました。
+
+管理者権限の欄で編集キーを別に試しました。左矢印、Backspace、Enterのどれを押しても「キーを送れませんでした」と表示されました。
+
+通知内のボタンは「閉じる」だけで、押すとキーボードに戻りました。6操作で13回照合し、毎回本文は`seed`、カーソル位置は4でした。
+
+どちらの権限でもクリップボードの更新番号は変わりませんでした。
+
+確認したのはキーボードの反応と入力欄の本文です。このSteamVR試験ではWindows側で失敗した処理を特定していません。ほかの管理者権限のアプリは未検証です。
 
 ### デスクトップでのブラウザー試験（2026-12-28）
 
