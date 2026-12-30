@@ -133,32 +133,70 @@ impl SharedEngine {
     where
         F: FnOnce() -> Box<dyn ConversionEngine> + Send + 'static,
     {
-        let mut fallback = AsciiFallbackEngine::new();
-        let _ = fallback.start();
-        let shared = Self::with(Box::new(fallback), true);
+        let shared = Self::with(Self::direct(), true);
         let handle = shared.clone();
         let spawned = std::thread::Builder::new()
             .name("trimasel-engine-start".into())
-            .spawn(move || {
-                let mut engine = make();
-                // ResilientEngine::start never fails; other engines report
-                // their state through health().
-                let _ = engine.start();
-                let mut unused = {
-                    let mut inner = handle.lock();
-                    if inner.starting {
-                        inner.replace_engine(engine)
-                    } else {
-                        engine
-                    }
-                };
-                unused.stop();
-            });
+            .spawn(move || handle.start_and_install(make(), 0));
         if spawned.is_err() {
             // No thread could be created: stay on direct input.
             shared.lock().starting = false;
         }
         shared
+    }
+
+    fn direct() -> Box<dyn ConversionEngine> {
+        let mut fallback = AsciiFallbackEngine::new();
+        let _ = fallback.start();
+        Box::new(fallback)
+    }
+
+    fn start_and_install(&self, mut engine: Box<dyn ConversionEngine>, generation: u64) {
+        // ResilientEngine::start never fails. Other engines report their
+        // state through health(). Do not hold the typing lock during startup.
+        let _ = engine.start();
+        let mut unused = {
+            let mut inner = self.lock();
+            if inner.starting && inner.generation == generation {
+                inner.replace_engine(engine)
+            } else {
+                engine
+            }
+        };
+        unused.stop();
+    }
+
+    /// Start another round of recovery only after automatic retries ran out.
+    /// A stale click or a second owner cannot restart a healthy or busy server.
+    pub fn restart_if_needed(&self) -> bool {
+        let mut inner = self.lock();
+        if inner.starting || !inner.engine.needs_manual_restart() {
+            return false;
+        }
+
+        // Take the engine only once the worker exists. If spawning fails the
+        // stopped engine and its restart action are both still available.
+        let generation = inner.generation;
+        let handle = self.clone();
+        inner.starting = std::thread::Builder::new()
+            .name("trimasel-engine-restart".into())
+            .spawn(move || {
+                let (mut engine, generation) = {
+                    let mut inner = handle.lock();
+                    if !inner.starting || inner.generation != generation {
+                        return;
+                    }
+                    let engine = inner.replace_engine(Self::direct());
+                    inner.starting = true;
+                    (engine, inner.generation)
+                };
+                // Only the outer sessions survive. They replay the current
+                // field hints and context, including changes made during start.
+                engine.stop();
+                handle.start_and_install(engine, generation);
+            })
+            .is_ok();
+        inner.starting
     }
 
     /// Replaces the engine. Sessions stay valid; each opens a session of
@@ -212,6 +250,11 @@ impl ConversionEngine for SharedEngine {
         } else {
             inner.engine.health()
         }
+    }
+
+    fn needs_manual_restart(&self) -> bool {
+        let inner = self.lock();
+        !inner.starting && inner.engine.needs_manual_restart()
     }
 
     fn capabilities(&self) -> EngineCapabilities {
@@ -406,6 +449,7 @@ mod tests {
         delay: Option<AsyncDelay>,
         hint_error: Option<EngineError>,
         context_error: Option<EngineError>,
+        restart: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
         private: Arc<std::sync::atomic::AtomicBool>,
     }
 
@@ -426,7 +470,14 @@ mod tests {
         fn flavor(&self) -> EngineFlavor {
             EngineFlavor::Mozkey
         }
+        fn needs_manual_restart(&self) -> bool {
+            self.restart.is_some()
+        }
         fn start(&mut self) -> EngineResult<()> {
+            if let Some((entered, release)) = self.restart.take() {
+                entered.send(()).unwrap();
+                release.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
             Ok(())
         }
         fn stop(&mut self) {
@@ -654,6 +705,94 @@ mod tests {
         assert_eq!(*log.lock().unwrap(), ["create 1", "stop", "create 2"]);
     }
 
+    fn blocked_restart() -> (Recorder, mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (entered, started) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let recorder = Recorder {
+            restart: Some((entered, wait)),
+            ..Recorder::default()
+        };
+        (recorder, started, release)
+    }
+
+    #[test]
+    fn manual_restart_allows_direct_typing_and_replays_only_current_context() {
+        let (recorder, started, release) = blocked_restart();
+        let log = recorder.log.clone();
+        let mut engine = SharedEngine::new(Box::new(recorder));
+        let s = engine.create_session().unwrap();
+        engine.set_context(s, "before", "").unwrap();
+        assert!(engine.needs_manual_restart());
+        assert!(engine.restart_if_needed());
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!engine.needs_manual_restart());
+        assert!(!engine.clone().restart_if_needed());
+        assert_eq!(engine.health(), EngineHealth::Starting);
+        assert_eq!(
+            engine.send_key(s, 'a'.into()).unwrap().committed.as_deref(),
+            Some("a")
+        );
+        engine.set_context(s, "after", "").unwrap();
+        engine.set_field_hint(s, FieldHint::AsciiPreferred).unwrap();
+        release.send(()).unwrap();
+        wait_for_worker(&engine);
+        assert!(!engine.restart_if_needed());
+        assert_eq!(engine.send_key(s, 'k'.into()).unwrap().preedit.text(), "k");
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                "stop",
+                "create 1",
+                "hint 1 ascii_preferred",
+                "context 1 \"after\" \"\""
+            ]
+        );
+    }
+
+    #[test]
+    fn a_late_manual_restart_cannot_undo_a_stop_or_another_restart() {
+        for replace in [false, true] {
+            let (old, started, release) = blocked_restart();
+            let log = old.log.clone();
+            let mut engine = SharedEngine::new(Box::new(old));
+            assert!(engine.restart_if_needed());
+            started.recv_timeout(Duration::from_secs(5)).unwrap();
+            if replace {
+                let (new, started_new, finish_new) = blocked_restart();
+                engine.install(Box::new(new));
+                assert!(engine.restart_if_needed());
+                started_new.recv_timeout(Duration::from_secs(5)).unwrap();
+                release.send(()).unwrap();
+                for _ in 0..500 {
+                    if log.lock().unwrap().len() == 2 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                assert_eq!(*log.lock().unwrap(), ["stop", "stop"]);
+                assert!(engine.is_starting());
+                finish_new.send(()).unwrap();
+            } else {
+                engine.stop();
+                release.send(()).unwrap();
+            }
+            wait_for_worker(&engine);
+            assert_eq!(*log.lock().unwrap(), ["stop", "stop"]);
+            assert_eq!(engine.capabilities().kana_kanji, replace);
+        }
+    }
+
+    fn wait_for_worker(engine: &SharedEngine) {
+        for _ in 0..500 {
+            if Arc::strong_count(&engine.inner) == 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(Arc::strong_count(&engine.inner), 1);
+        assert!(!engine.is_starting());
+    }
+
     #[test]
     fn late_warm_up_cannot_undo_a_stop_or_replacement() {
         for replace in [false, true] {
@@ -673,14 +812,7 @@ mod tests {
             }
             assert!(!engine.is_starting());
             release.send(()).unwrap();
-            for _ in 0..500 {
-                if Arc::strong_count(&engine.inner) == 1 {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            assert_eq!(Arc::strong_count(&engine.inner), 1);
-            assert!(!engine.is_starting());
+            wait_for_worker(&engine);
             assert_eq!(*late.lock().unwrap(), ["stop"]);
             assert!(replacement.lock().unwrap().is_empty());
             assert_eq!(engine.capabilities().kana_kanji, replace);

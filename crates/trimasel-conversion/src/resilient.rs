@@ -60,6 +60,7 @@ impl Clock for SystemClock {
 
 #[derive(Debug)]
 enum Mode {
+    Inactive(&'static str),
     Primary {
         /// Restart attempts so far, including the one that started this run.
         attempts: usize,
@@ -119,11 +120,7 @@ impl<C: Clock> ResilientEngine<C> {
             fallback: AsciiFallbackEngine::new(),
             policy,
             clock,
-            mode: Mode::Fallback {
-                reason: "not started".to_owned(),
-                attempts: 0,
-                retry_at: None,
-            },
+            mode: Mode::Inactive("not started"),
             sessions: HashMap::new(),
             next_session: 0,
             primary_generation: 0,
@@ -139,11 +136,6 @@ impl<C: Clock> ResilientEngine<C> {
     /// Resets the retry counter and tries to restart the primary engine immediately.
     pub fn restart_now(&mut self) -> EngineResult<()> {
         self.primary.stop();
-        self.mode = Mode::Fallback {
-            reason: "restarting".to_owned(),
-            attempts: 0,
-            retry_at: None,
-        };
         self.try_start_primary()
     }
 
@@ -155,11 +147,8 @@ impl<C: Clock> ResilientEngine<C> {
             }
             Err(e) => {
                 self.primary.stop();
-                let attempts = match &self.mode {
-                    Mode::Fallback { attempts, .. } => *attempts,
-                    Mode::Primary { .. } => 0,
-                };
-                self.enter_fallback(e.to_string(), attempts);
+                // Initial and manual starts both get a fresh retry budget.
+                self.enter_fallback(e.to_string(), 0);
                 Err(e)
             }
         }
@@ -341,11 +330,6 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
         if self.is_primary_active() {
             return Ok(());
         }
-        self.mode = Mode::Fallback {
-            reason: "starting".to_owned(),
-            attempts: 0,
-            retry_at: None,
-        };
         // A failed start is not an error for the caller: typing continues in
         // ASCII and restarts are scheduled.
         let _ = self.try_start_primary();
@@ -357,20 +341,23 @@ impl<C: Clock> ConversionEngine for ResilientEngine<C> {
         self.fallback.stop();
         self.sessions.clear();
         self.session_generation.clear();
-        self.mode = Mode::Fallback {
-            reason: "stopped".to_owned(),
-            attempts: 0,
-            retry_at: None,
-        };
+        self.mode = Mode::Inactive("stopped");
     }
 
     fn health(&self) -> EngineHealth {
         match &self.mode {
+            Mode::Inactive(reason) => EngineHealth::Degraded {
+                reason: (*reason).to_owned(),
+            },
             Mode::Primary { .. } => self.primary.health(),
             Mode::Fallback { reason, .. } => EngineHealth::Degraded {
                 reason: reason.clone(),
             },
         }
+    }
+
+    fn needs_manual_restart(&self) -> bool {
+        matches!(self.mode, Mode::Fallback { retry_at: None, .. })
     }
 
     fn capabilities(&self) -> EngineCapabilities {
@@ -818,6 +805,7 @@ mod tests {
 
         // Three scheduled attempts, then none.
         for wait in [250, 1000, 4000] {
+            assert!(!engine.needs_manual_restart());
             clock.advance(Duration::from_millis(wait));
             engine.send_key(s, 'c'.into()).unwrap();
         }
@@ -827,14 +815,61 @@ mod tests {
         assert_eq!(sw.starts.load(Ordering::SeqCst), starts_after_crash + 3);
         assert!(!engine.is_primary_active());
 
+        assert!(engine.needs_manual_restart());
         // A manual restart works once the server can start again.
         *sw.allow_start.lock().unwrap() = true;
         engine.restart_now().unwrap();
         assert!(engine.is_primary_active());
+        assert!(!engine.needs_manual_restart());
         assert_eq!(
             engine.send_key(s, 'e'.into()).unwrap().committed.as_deref(),
             Some("jp:Char('e')")
         );
+    }
+
+    #[test]
+    fn failed_manual_start_rearms_automatic_retries_and_can_be_tried_again() {
+        let (mut engine, sw, _) = setup();
+        engine.policy.backoff = vec![Duration::ZERO];
+        *sw.allow_start.lock().unwrap() = false;
+        let mut shared = crate::SharedEngine::new(Box::new(engine));
+        let field = shared.create_session().unwrap();
+        shared.start().unwrap();
+        for allow in [false, true] {
+            // The automatic attempt still has priority.
+            assert!(!shared.needs_manual_restart());
+            assert!(!shared.restart_if_needed());
+            let out = shared.send_key(field, 'x'.into()).unwrap();
+            assert_eq!(out.committed.as_deref(), Some("x"));
+            assert!(shared.needs_manual_restart());
+            *sw.allow_start.lock().unwrap() = allow;
+            assert!(shared.restart_if_needed());
+            for _ in 0..500 {
+                if !shared.is_starting() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(!shared.is_starting());
+            assert_eq!(shared.capabilities().kana_kanji, allow);
+        }
+        assert_eq!(sw.starts.load(Ordering::SeqCst), 5);
+        assert!(!shared.restart_if_needed());
+        let out = shared.send_key(field, 'a'.into()).unwrap();
+        assert_eq!(out.committed.as_deref(), Some("jp:Char('a')"));
+    }
+
+    #[test]
+    fn only_a_failed_server_can_request_a_manual_restart() {
+        let (mut engine, sw, _) = setup();
+        engine.policy.backoff.clear();
+        assert!(!engine.needs_manual_restart());
+        *sw.allow_start.lock().unwrap() = false;
+        engine.start().unwrap();
+        assert!(engine.needs_manual_restart());
+        engine.stop();
+        assert!(!engine.needs_manual_restart());
+        assert!(!AsciiFallbackEngine::new().needs_manual_restart());
     }
 
     #[test]
