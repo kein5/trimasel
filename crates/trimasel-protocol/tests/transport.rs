@@ -25,11 +25,13 @@ fn endpoint() -> String {
     }
     #[cfg(unix)]
     {
-        format!(
-            "{}/ipc-{}-{n}.sock",
-            env!("CARGO_TARGET_TMPDIR"),
-            std::process::id()
-        )
+        // Both ends run in this process. The Cargo target path alone can
+        // exceed the Unix socket address limit.
+        std::env::temp_dir()
+            .join(format!("trimasel-ipc-{}-{n}.sock", std::process::id()))
+            .to_str()
+            .unwrap()
+            .to_owned()
     }
 }
 
