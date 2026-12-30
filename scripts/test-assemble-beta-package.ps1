@@ -441,6 +441,14 @@ Invoke-Case 'builds a not-for-release test package with -AllowPendingNotices' {
     }
 }
 
+Invoke-Case 'keeps the checkout notice in the package used for consent' {
+    $script:consentPackage = if ($hasPending) { $pendingPackage } else { $extractedPackage }
+    $notice = Read-FixtureText $consentPackage 'NOTICE.md'
+    if (!$notice.Equals($sourceNotice, [StringComparison]::Ordinal)) {
+        throw 'The consent package contains a different NOTICE.md from the checkout.'
+    }
+}
+
 Invoke-Case 'refuses a bundle that contains a model file' {
     $bundle = New-Bundle 'bundle-gguf'
     New-Exe (Join-Path $bundle 'zenz.gguf')
@@ -548,6 +556,4 @@ if ($failures -gt 0) {
     exit 1
 }
 Write-Host 'All cases passed.'
-if ($PassThru) {
-    if ($hasPending) { $pendingPackage } else { $extractedPackage }
-}
+if ($PassThru) { $consentPackage }
