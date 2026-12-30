@@ -187,6 +187,23 @@ foreach ($doc in 'LICENSE', 'NOTICE.md', 'docs/user-guide.md') {
     }
 }
 
+Invoke-Case 'preserves the UTF-8 BOM in the embedded and extracted license' {
+    $fixture = New-Repo 'repo-license-bom' $clean
+    $expected = [Text.Encoding]::UTF8.GetBytes("`u{FEFF}Test terms`r`n利用条件`n")
+    [IO.File]::WriteAllBytes((Join-Path $fixture 'LICENSE'), $expected)
+    $a = Base-Args 'out-license-bom' (New-Bundle 'bundle-license-bom') $fixture
+    $a.TrimaselExe = Join-Path $fixture 'trimasel.exe'
+    New-Exe $a.TrimaselExe
+    Add-Notice $a.TrimaselExe $fixture
+    $result = & $script @a
+    $unpacked = Join-Path $WorkDir 'extracted license-bom'
+    Expand-Archive -LiteralPath $result.Zip -DestinationPath $unpacked
+    $license = Join-Path $unpacked (Split-Path $result.Package -Leaf) 'LICENSE'
+    if (![Linq.Enumerable]::SequenceEqual($expected, [IO.File]::ReadAllBytes($license))) {
+        throw 'The extracted LICENSE differs from the original bytes.'
+    }
+}
+
 Invoke-Case 'rejects a shortened package license' {
     $fixture = New-Repo 'repo-short-license' $clean
     $path = Join-Path $fixture 'LICENSE'
