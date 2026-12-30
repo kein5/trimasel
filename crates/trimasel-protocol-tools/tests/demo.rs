@@ -14,18 +14,33 @@ fn endpoint(name: &str) -> String {
     }
     #[cfg(unix)]
     {
-        format!(
-            "{}/demo-{}-{name}.sock",
-            env!("CARGO_TARGET_TMPDIR"),
-            std::process::id()
-        )
+        format!("demo-{}-{name}.sock", std::process::id())
     }
+}
+
+// Unix socket addresses have a short byte limit. Give the two children the
+// same working directory so only the file name needs to fit in the address.
+// Changing the test process's working directory would affect parallel tests.
+fn tool(executable: &str) -> Command {
+    let mut command = Command::new(executable);
+    if cfg!(unix) {
+        command.current_dir(env!("CARGO_TARGET_TMPDIR"));
+    }
+    command
+}
+
+fn client_command() -> Command {
+    tool(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+}
+
+fn host_command() -> Command {
+    tool(env!("CARGO_BIN_EXE_trimasel-protocol-host"))
 }
 
 /// Starts the host and waits until it listens. Returns the child and a
 /// channel with its remaining stdout lines.
 fn start_host(endpoint: &str, script: &str) -> (std::process::Child, mpsc::Receiver<String>) {
-    let mut host = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-host"))
+    let mut host = host_command()
         .args([
             "--endpoint",
             endpoint,
@@ -57,10 +72,7 @@ fn start_host(endpoint: &str, script: &str) -> (std::process::Child, mpsc::Recei
 #[test]
 fn client_shows_help_without_arguments_or_with_help_flag() {
     for args in [&[][..], &["--help"][..]] {
-        let output = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
-            .args(args)
-            .output()
-            .unwrap();
+        let output = client_command().args(args).output().unwrap();
         assert!(output.status.success());
         assert!(String::from_utf8_lossy(&output.stdout).contains("Usage:"));
     }
@@ -75,7 +87,7 @@ fn invalid_client_commands_report_usage_errors_without_a_host() {
         (&["pign"][..], "unknown command pign"),
         (&["ping", "demo"][..], "unexpected argument demo"),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+        let output = client_command()
             .args(args)
             .args(["--endpoint", &endpoint])
             .output()
@@ -90,7 +102,7 @@ fn invalid_client_commands_report_usage_errors_without_a_host() {
 fn demo_reports_a_rejected_open_without_prompting_for_input() {
     let endpoint = endpoint("rejected-open");
     let (mut host, _lines) = start_host(&endpoint, "x");
-    let result = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+    let result = client_command()
         .args([
             "demo",
             "--endpoint",
@@ -101,8 +113,20 @@ fn demo_reports_a_rejected_open_without_prompting_for_input() {
             "2",
         ])
         .output();
+    // A rejected open never starts a session, so --once cannot stop the
+    // host. Killing it also skips the Unix listener's normal cleanup.
     let _ = host.kill();
     host.wait().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        let socket = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(&endpoint);
+        assert_eq!(socket.file_name().unwrap(), endpoint.as_str());
+        if socket.try_exists().unwrap() {
+            assert!(socket.symlink_metadata().unwrap().file_type().is_socket());
+            std::fs::remove_file(socket).unwrap();
+        }
+    }
 
     let client = result.unwrap();
     let error = String::from_utf8_lossy(&client.stderr);
@@ -118,7 +142,7 @@ fn test_client_runs_a_full_session_against_the_headless_host() {
     let endpoint = endpoint("full");
     let (mut host, host_lines) = start_host(&endpoint, "hello{space}{enter}");
 
-    let client = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+    let client = client_command()
         .args([
             "demo",
             "--endpoint",
@@ -195,7 +219,7 @@ fn test_client_runs_a_full_session_against_the_headless_host() {
 fn password_field_gets_raw_ascii_commits_without_composition() {
     let endpoint = endpoint("pw");
     let (mut host, _lines) = start_host(&endpoint, "pw1{enter}");
-    let client = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+    let client = client_command()
         .args([
             "demo",
             "--endpoint",
@@ -224,7 +248,7 @@ fn password_field_gets_raw_ascii_commits_without_composition() {
 fn refusing_a_commit_keeps_the_field_unchanged_and_preserves_a_draft() {
     let endpoint = endpoint("refuse");
     let (mut host, lines) = start_host(&endpoint, "hello{space}{enter}");
-    let client = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+    let client = client_command()
         .args([
             "demo",
             "--endpoint",
@@ -261,7 +285,7 @@ fn refusing_a_commit_keeps_the_field_unchanged_and_preserves_a_draft() {
 fn refused_submit_does_not_report_the_field_as_submitted() {
     let endpoint = endpoint("refuse-submit");
     let (mut host, _lines) = start_host(&endpoint, "{submit}");
-    let client = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-client"))
+    let client = client_command()
         .args([
             "demo",
             "--endpoint",
@@ -296,7 +320,7 @@ fn bad_host_arguments_fail_before_listening() {
         (["--type", "{wait:-1}"], "needs milliseconds"),
         (["--typo", "x"], "unknown option --typo"),
     ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_trimasel-protocol-host"))
+        let out = host_command()
             .args(["--endpoint", &endpoint("bad")])
             .args(args)
             .output()
