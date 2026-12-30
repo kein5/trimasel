@@ -124,7 +124,7 @@ For the two browser rows, open the same [local input check](fixtures/generic-inp
 
 | Target | Version | ASCII, kana, kanji | 😀, 𠮷 | Editing keys | Limits found | Status |
 |---|---|---|---|---|---|---|
-| Notepad | | | | | | Not verified |
+| Notepad | 11.2609.11.0 | Matched | Matched | Left, Right, Enter, Backspace | 500 ms wait after each release | Partial |
 | Chromium-based browser (Chrome or Edge) | Edge 160.0.4443.35 | Matched | Matched | Left, Right, Backspace | Both fields share one Windows control | Partial |
 | Firefox | | | | | | Not verified |
 | Discord (desktop app) | | | | | | Not verified |
@@ -211,6 +211,22 @@ In the last case, B still contained only `ac` while the trigger was held. The fi
 Both builds also passed a cancellation check. The probe moved focus from A to B while holding **Insert** with the left trigger, then from B to A in a separate press with the right trigger.
 
 In each case, the probe aimed that controller off the keyboard and waited for the button highlight to disappear before releasing. Both fields stayed empty. Closing the preview, choosing `ac` again and pressing **Insert** put it in A once.
+
+### Notepad through SteamVR (2026-12-30)
+
+In Generic mode, TRIMASEL at `ed63e27` delivered both lines to Notepad 11.2609.11.0 on Windows 11 build 26320.9877 with SteamVR build 27305959. The test used a virtual headset and two virtual controllers. The keyboard layout was Japanese (0411). The taskbar IME indicator showed `A` at four checkpoints in each run. The probe could not read the IME state directly from the editor.
+
+[Save each of the six strings as a phrase](user-guide.md#add-a-phrase). Start in an empty document. Alternate hands on every press and repeat the run with the other hand first.
+
+1. Insert `ac`, press Left and insert `b`. Press Left twice and insert `かな漢字`.
+
+2. Press Right three times and insert `😀𠮷`. Press Left to move between these characters, then Right to return to the end.
+
+3. Press Enter, insert `xy`, press Backspace and insert `z`.
+
+Each run took 18 presses for the six phrases and ten for the editing keys. The probe checked the focused editor, the full text and both selection endpoints at the start and 500 ms after each trigger release. All 29 checks matched in each run. The clipboard sequence number stayed unchanged.
+
+The first line read `かな漢字abc😀𠮷` and the second read `xz`. In both runs the caret ended at UTF-16 offset 14 with each line break counted as one LF. Images of the first line in Notepad showed both glyphs. Rapid input through SteamVR and tracking with physical controllers remain unverified.
 
 ### Notepad delivery probe (2026-12-28)
 
@@ -496,7 +512,7 @@ SteamVR が動く Windows の PC で記入します。Windows のビルド、Ste
 
 | 送り先 | 版 | ASCII、かな、漢字 | 😀、𠮷 | 編集キー | 見つかった制約 | 状態 |
 |---|---|---|---|---|---|---|
-| メモ帳 | | | | | | 未検証 |
+| メモ帳 | 11.2609.11.0 | 一致 | 一致 | 左右の矢印とEnter、Backspace | トリガーを離してから500ミリ秒待機 | 一部確認 |
 | Chromium 系ブラウザー（Chrome または Edge） | Edge 160.0.4443.35 | 一致 | 一致 | 左右の矢印とBackspace | 2つの欄がWindowsの同じコントロールを使う | 一部確認 |
 | Firefox | | | | | | 未検証 |
 | Discord（デスクトップアプリ） | | | | | | 未検証 |
@@ -595,6 +611,30 @@ SteamVRの別の試験でAにカーソルを置いて定型文を選ぶと、次
 どちらも押している手でキーボードの外を指し、ボタンの強調表示が消えてからトリガーを離すと両欄は空のままでした。
 
 確認画面を閉じて`ac`を選び直し、「入力する」を押すとAに1回だけ入りました。
+
+### SteamVR経由のメモ帳入力試験（2026-12-30）
+
+TRIMASELの汎用モードでメモ帳に2行入力できました。TRIMASELは`ed63e27`、メモ帳は11.2609.11.0です。Windows 11のビルド26320.9877とSteamVRのビルド27305959を使いました。
+
+ヘッドセットと左右のコントローラーは仮想機器です。キーボードは日本語配列（0411）です。
+
+タスクバーのIME表示を各試験で4回確認し、すべて`A`でした。編集欄からはIMEの状態を直接取得できませんでした。
+
+[定型文の一覧](user-guide.md#追加する)に下の文字列を6件登録します。空の文書で左右の手を交互に使い、最初に使う手を入れ替えてもう一度試します。
+
+1. `ac`を入力し、左矢印を押して`b`を挿入します。左矢印を2回押して`かな漢字`を入れます。
+
+2. 右矢印を3回押して`😀𠮷`を入れます。左矢印で2文字の間に移り、右矢印で末尾に戻ります。
+
+3. Enterで改行して`xy`を入れます。Backspaceで`y`を消してから`z`を入れます。
+
+1回の試験で定型文の操作が18回、編集キーの操作が10回です。入力先と全文、選択範囲の両端を開始時に照合しました。その後はトリガーを離すたびに500ミリ秒待って照合しました。
+
+2回とも29回の照合がすべて一致し、クリップボードの変更番号も変わりませんでした。1行目は`かな漢字abc😀𠮷`、2行目は`xz`です。
+
+改行をLFの1文字に揃えると、入力後のカーソルは2回とも先頭からUTF-16で14単位の位置にありました。メモ帳の1行目の画像で`😀`と`𠮷`の字形も確認しました。
+
+SteamVR経由で間隔を空けずに入力した場合と実物のコントローラーの追跡は未検証です。
 
 ### メモ帳への送出試験（2026-12-28）
 
