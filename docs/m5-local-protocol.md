@@ -267,6 +267,45 @@ To keep both waits and the host lifetime the same, use the tools from `878a1eb` 
 
 Only runs 2 and 3 logged an empty composition before the first key. All four runs ended with `async_pending=false` and `zenz_applied=false` immediately before the commit. The same clear script produced `熱い` in the two-connection test above. Clearing an empty composition did not reliably prevent the first miss.
 
+### ASTAROT receiver module (2026-12-30)
+
+The test connected TRIMASEL `e0a1bf9` to the [keyboard receiver in ASTAROT](https://github.com/kein5/astarot/blob/0d86ef4cba3707ddfb4886a2d41c7c9832248db0/native/ui/src/message_box/keyboard.rs) at `0d86ef4cb`. The receiver, wire module and tests matched ASTAROT 0.12.0. A separate test program called the receiver with synthetic fields. It used the receiver's own `trimasel-platform` revision (`30fe6db`). The test program had no chat sender. No ASTAROT code is part of TRIMASEL.
+
+#### Field edits and acknowledgements
+
+With the headless host and the echo engine, all six cases passed in six runs on Linux and two on Windows 11 build 26320.9877. The checks covered the field value, cursor in Unicode scalar values, selection, acknowledgement and reason for closing the session. Each run started a new host for each row.
+
+| Action | Expected result |
+|---|---|
+| Insert `ab` after the emoji in `前😀後` | `前😀ab後`, cursor 4 |
+| Select from position 3 back to 1 in `前😀𠮷後` and type `x` | `前x後`, cursor 2 |
+| Refuse an `a` after `試😀`, then request a retry | `試😀` on refusal, then `試😀a` exactly once |
+| Type `b` after `試` and press Enter twice | The first press commits `b`. Only the second asks to submit `試b`. |
+| Append `x` to a test password | The host sees no preceding text. The field gains one character. |
+| Insert `c` after `欄`, then close from the client | `欄c`, cursor 2, no draft |
+
+#### Context on the Windows named pipe
+
+Use the Mozkey and Zenz setup above with a new profile per column. Keep the same host running across the four connections in each column. In a separate program, call the receiver's `Keyboard::open` with a chat field and the cursor at the end. Call `step` until closed. Accept each edit locally. Pass `--type "atsui{wait:8000}{enter}{wait:500}{dismiss}"` to the host.
+
+| Connection | Starting field | Without Zenz | With Zenz |
+|---|---|---|---|
+| 1 | 淹れたてのお茶が | あつい | 暑い |
+| 2 | 淹れたてのお茶が | あつい | 熱い |
+| 3 | 今日は気温が高くて | あつい | 暑い |
+| 4 | 淹れたてのお茶が | あつい | 熱い |
+
+The receiver appended the text in the table once per connection. The last nonempty preedit had `async_pending=false` on all eight connections. Only connections 2 and 4 with Zenz reported `zenz_applied=true`. The first tea example kept `暑い` even after the eight-second wait. The test did not establish why.
+
+#### Typing through SteamVR
+
+Run TRIMASEL with the local model enabled on Windows 11 build 26320.9877. Connect the same test receiver to the keyboard in place of the headless host. With SteamVR build 27305959, a virtual headset and two virtual controllers, alternate hands on every press. For each field, type `atsui`, wait eight seconds and press Enter once. Use the close button before opening the next field.
+
+1. Start with `😀𠮷。` and select from position 2 back to 0. Insert the saved phrase `淹れたてのお茶が` to replace the selection. After conversion, both runs ended with `淹れたてのお茶が熱い。` and cursor 10.
+2. Start with `今日は気温が高くて。` at position 9. After conversion, try inserting `abc😀𠮷`. Refuse this edit once. The field stayed at `今日は気温が高くて暑い。` and cursor 11. Retry from the keyboard. Both runs ended with `今日は気温が高くて暑いabc😀𠮷。` and cursor 16.
+
+Each run used 21 presses, starting on the left in one run and on the right in the other. Neither run requested chat submission or left a draft. The clipboard sequence number stayed unchanged. These results show what reached the test fields. They do not establish which conversions the model changed.
+
 ## 7. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
 
 Release dates come from crates.io; licenses come from the `license` field and the license files in each published package.
@@ -286,7 +325,7 @@ Release dates come from crates.io; licenses come from the `license` field and th
 
 - **Entra ID.** Repeat the pipe checks in Section 6 under an Entra ID account whose SID starts with `S-1-12-1-`. The native run covered a local account only.
 - **Resource exhaustion.** The per-pipe limit test does not cover system-wide memory or handle exhaustion.
-- **ASTAROT thin receiver.** No end-to-end check with ASTAROT's receiver has been run, and no versions can be recorded yet. It needs ASTAROT's receiver built against Section 3 of this document. Since 2026-12-09 `trimasel.exe` starts `ServerRuntime` and drives the keyboard overlay from its events (design Section 4.1); that path is checked on Linux with `ProtocolClient` over a Unix socket and is not verified on Windows or with ASTAROT. The headless host remains for tests without VR.
+- **The VR field in ASTAROT.** Section 6 covers the receiver in a test program. Opening the keyboard from a real ASTAROT VR field, using that field's context for Zenz and applying the commit to the visible field remain unverified. The test program cannot verify how ASTAROT updates its UI.
 
 ---
 
@@ -557,6 +596,68 @@ trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cu
 
 最初のキー入力前にホストが空の変換状態を記録したのは2回目と3回目だけでした。全4回とも確定直前は`async_pending=false`、`zenz_applied=false`でした。上記の2回接続する試験では同じ消去操作を含むキー列で「熱い」が確定しました。空の変換欄を消去しても初回の誤変換を確実には防げません。
 
+### ASTAROTの受信モジュールとの接続試験（2026-12-30）
+
+TRIMASELの`e0a1bf9`にASTAROTの`0d86ef4cb`のキーボード受信モジュールを接続しました。受信処理と通信処理、付属テストはASTAROT 0.12.0のものと一致します。
+
+試験用のプログラムに入力欄を用意し、受信モジュールを呼び出しました。受信側の指定どおり`trimasel-platform`は`30fe6db`を使いました。
+
+試験用プログラムにチャットの送信機能はありません。TRIMASELにもASTAROTのコードは入れていません。
+
+#### 入力欄の編集と応答
+
+画面を使わない試験用ホストを起動し、変換しない`echo`で6通りを試しました。Linuxで6回、Windows 11のビルド26320.9877で2回試し、すべて下の結果と一致しました。
+
+表の各行でホストを起動し直しました。本文とカーソル位置、選択範囲のほかに確定への応答と終了理由を照合しました。カーソル位置の単位はUnicodeスカラー値です。
+
+| 操作 | 期待する結果 |
+|---|---|
+| `前😀後`の絵文字の後に`ab`を挿入 | `前😀ab後`になりカーソル位置は4 |
+| `前😀𠮷後`で位置3から1まで逆向きに選んで`x`を入力 | `前x後`になりカーソル位置は2 |
+| `試😀`の末尾への`a`の追加を拒否してから再送 | 拒否したときは`試😀`のまま。再送で1回だけ加わり`試😀a`になる |
+| `試`の後に`b`を入力し、Enterを2回押す | 1回目で`b`が確定する。2回目だけが`試b`の送信を求める |
+| 試験用のパスワードに`x`を追加 | ホストに渡る先行文は空。欄には1文字だけ加わる |
+| `欄`の後に`c`を入れて受信側から閉じる | `欄c`になりカーソル位置は2。下書きは残らない |
+
+#### Windowsの名前付きパイプで渡した確定済みの文
+
+上のMozkeyとZenzの試験環境を使います。Zenzの有無ごとに新しいプロファイルを用意し、同じホストに4回ずつ接続します。
+
+別のプログラムから受信モジュールの`Keyboard::open`を呼び、カーソルを末尾に置いたチャット欄を開きます。欄を閉じるまで`step`を呼び、変更を試験欄に反映します。
+
+ホストには`--type "atsui{wait:8000}{enter}{wait:500}{dismiss}"`を指定します。
+
+| 接続順 | 初めの本文 | Zenzなし | Zenzあり |
+|---|---|---|---|
+| 1 | 淹れたてのお茶が | あつい | 暑い |
+| 2 | 淹れたてのお茶が | あつい | 熱い |
+| 3 | 今日は気温が高くて | あつい | 暑い |
+| 4 | 淹れたてのお茶が | あつい | 熱い |
+
+各欄の末尾には表の文字が1回だけ入りました。8回とも確定直前の空でない変換結果は`async_pending=false`でした。
+
+`zenz_applied=true`を確認したのはZenzを使った2回目と4回目です。1回目のお茶の例は8秒待っても「暑い」のままでした。原因は特定できていません。
+
+#### SteamVRで入力した結果
+
+Windows 11のビルド26320.9877で端末内のモデルを有効にし、TRIMASELを起動しました。上と同じ受信モジュールを使う試験用プログラムからキーボードに接続しました。
+
+SteamVRのビルド27305959で仮想ヘッドセットと左右の仮想コントローラーを使いました。各欄で`atsui`と打ち、8秒待ってからEnterを1回押します。次の欄を開く前に「閉じる」を押します。
+
+1. 初めの欄は`😀𠮷。`です。位置2から0までを逆向きに選択し、定型文の「淹れたてのお茶が」で置き換えます。
+
+   変換後は2回とも「淹れたてのお茶が熱い。」になり、カーソル位置は10でした。
+
+2. 次の欄は「今日は気温が高くて。」です。位置9から入力します。
+
+   変換後に`abc😀𠮷`を追加しようとしたときだけ、受信側で1回拒否します。本文は「今日は気温が高くて暑い。」のままで、カーソル位置は11でした。
+
+   キーボードの「もう一度送る」を押すと、2回とも`今日は気温が高くて暑いabc😀𠮷。`になりました。カーソル位置は16です。
+
+1回目は左手から、2回目は右手から始めて左右交互に21回ずつ操作しました。どちらもチャットの送信要求はなく、下書きも残りませんでした。クリップボードの更新番号も変わりませんでした。
+
+この試験で確認できるのは入力欄に届いた結果です。各変換でモデルが候補を並べ替えたかどうかは判別できません。
+
 ## 7. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
 
 公開日は crates.io、ライセンスは各パッケージの `license` 項目と同梱のライセンスファイルで確認しました。
@@ -576,4 +677,4 @@ trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cu
 
 - **Entra ID。** 実機で確認したのはローカルアカウントだけです。SIDが`S-1-12-1-`で始まるEntra IDアカウントで6章のパイプ試験を再実行してください。
 - **資源不足。** パイプの本数を制限した試験では、システム全体のメモリやハンドルが不足した場合の復帰は未検証です。
-- **ASTAROT の薄い受信側。** ASTAROT の受信側との結合試験はまだ行っておらず、記録できる版もありません。この文書の3章に沿って作った ASTAROT 側の受信部が必要です。2026-12-09 以降、`trimasel.exe` は `ServerRuntime` を起動し、そのイベントでキーボードオーバーレイを動かします（設計書 4.1節）。この経路は Linux で `ProtocolClient` と Unix ソケットを使って確認しましたが、Windows と ASTAROT では未検証です。画面なしのホストは、VR を使わない試験のために残しています。
+- **ASTAROTのVR入力欄。** 6節で確認したのは試験用プログラムから呼び出した受信モジュールです。実際のVR入力欄からキーボードを開き、カーソルより前の文を使ってZenzが候補を並べ替え、確定した文字が元の欄に反映されるかは未検証です。試験用プログラムではASTAROTの画面の更新を確認できません。
