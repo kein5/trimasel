@@ -25,6 +25,24 @@ If a correction is still pending, the failure names the case and says whether th
 
 The scorer reads one UTF-8 prompt on stdin and exits after one completion. The tokenizer override applies only in memory. No port is opened. Only the focused segment may change. All other segments must match, and Mozc must already have supplied the replacement ID. Test live editing, history, process cleanup, offline operation and VR responsiveness separately before changing the default. Do not distribute the validation binary.
 
+## Compare the first five candidates
+
+With `--nocapture`, both tests print a `page-summary` for each Zenz setting. Compare the `Initial` and `TwoSpaces` results separately.
+
+Each test compares the first five entries on the page returned just before Enter. It uses all entries if there are fewer than five.
+
+Each `page-diff` line gives the key sequence, Zenz setting and four fields from the test case. The last three numbers give the number of entries compared for Mozkey and upstream Mozc, then the first position where the entries differ. Positions start at 1. If one list ends after two matching entries, the first difference is at position 3.
+
+| Field | Count |
+|---|---|
+| `cases` | Pairs of results for the same input and context. |
+| `empty_mozkey` | Cases where Mozkey returned no candidates. |
+| `empty_upstream` | Cases where upstream Mozc returned no candidates. |
+| `both_empty` | Cases included in both empty counts. |
+| `page_diffs` | Cases where text, order or length differs within the first five entries. |
+
+Two empty lists count as a match. Check the empty counts before drawing conclusions about ranking. Even when the lists match, the selected position and committed text can differ. Check the `space-summary` separately.
+
 ## Compare the selection after two presses of Space
 
 Use the same bundles and model on Windows. From the TRIMASEL root, run the [Space test](../../docs/m1-conversion-core.md#32-comparing-the-same-readings-and-preceding-text) after Cargo has cached the locked dependencies.
@@ -75,6 +93,28 @@ For example, `same_as_mozc` means the scorer returned the same text. An `applied
 補正待ちで試験が止まると、例番号と一緒に候補を選ぶ前か2回目のSpaceの後かを表示します。途中までの結果は集計から外し、比較をやり直してください。
 
 補正プログラムは標準入力からUTF-8で1件を受け取り、結果を返して終了します。トークナイザーの設定はメモリ内だけで変更します。通信ポートは開きません。変更できるのは選択中の文節だけです。他の文節がすべて一致し、置き換える語のIDをMozcが提示済みの場合に限ります。既定の切り替え前に入力中の編集と学習履歴、プロセスの終了、オフライン動作、VRでの応答性を別途検証します。検証用のバイナリは配布しません。
+
+## 先頭5件の候補を比べる
+
+`--nocapture` を付けると、どちらの試験もZenzの設定ごとに `page-summary` を出力します。`Initial` と `TwoSpaces` は分けて確認してください。
+
+比較するのはEnterを押す直前に返ったページの先頭5件です。5件に満たない場合はすべて比べます。
+
+`page-diff` の各行にはキー操作とZenzの設定、試験データの4項目が並びます。末尾の3つの数値はMozkeyで比べた件数、上流版Mozcで比べた件数、初めて差が出た位置です。
+
+位置は1から数えます。先頭2件が同じで片方の一覧だけがそこで終わる場合、最初の差は3番目です。
+
+| 項目 | 数えるもの |
+|---|---|
+| `cases` | 入力と直前の文が同じ結果の組 |
+| `empty_mozkey` | Mozkeyから候補が返らなかった例 |
+| `empty_upstream` | 上流版Mozcから候補が返らなかった例 |
+| `both_empty` | 両サーバーとも候補を返さず、上の2項目に重複して数えた例 |
+| `page_diffs` | 先頭5件までで候補の文字列や順序、件数が異なる例 |
+
+両方の一覧が空の場合も一致と数えます。候補の順位を評価する前に、一覧が空だった例数を確認してください。
+
+一覧が同じでも、選択位置や確定する語が異なる場合があります。`space-summary` も確認してください。
 
 ## Spaceを2回押したときの選択位置を比べる
 

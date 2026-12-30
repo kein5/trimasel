@@ -45,6 +45,7 @@ fn after_space<'a>(case: &'a str, position: usize, committed: &str) -> homophone
         case,
         position: Some(position),
         committed: committed.to_owned(),
+        top: Vec::new(),
     }
 }
 
@@ -99,4 +100,74 @@ fn space_report_needs_an_explicit_position_on_both_servers() {
     let mut new = [after_space("one", 1, "朝")];
     new[0].position = None;
     homophones::space_report(false, &old, &new);
+}
+
+fn initial_page<'a>(case: &'a str, entries: &[&str]) -> homophones::Observation<'a> {
+    homophones::Observation {
+        case,
+        position: None,
+        committed: "雨".to_owned(),
+        top: entries.iter().map(|item| (*item).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn page_comparison_separates_missing_candidates_from_changed_order() {
+    let old = [
+        initial_page("no entries", &[]),
+        initial_page("only upstream", &[]),
+        initial_page("only mozkey", &["雨"]),
+        initial_page("only mozkey pair", &["雨", "飴"]),
+        initial_page("shorter", &["雨", "飴", "天"]),
+        initial_page("longer", &["雨", "飴", "天", "あめ"]),
+        initial_page("reordered", &["雨", "天", "飴"]),
+        initial_page("unchanged", &["雨", "雨"]),
+    ];
+    let new = [
+        initial_page("no entries", &[]),
+        initial_page("only upstream", &["雨"]),
+        initial_page("only mozkey", &[]),
+        initial_page("only mozkey pair", &[]),
+        initial_page("shorter", &["雨", "飴"]),
+        initial_page("longer", &["雨", "飴", "天", "あめ", "アメ"]),
+        initial_page("reordered", &["雨", "飴", "天"]),
+        initial_page("unchanged", &["雨", "雨"]),
+    ];
+    assert_eq!(
+        homophones::page_report(homophones::Selection::Initial, true, &old, &new),
+        "page-diff\tInitial\ttrue\tonly upstream\t0\t1\t1\n\
+         page-diff\tInitial\ttrue\tonly mozkey\t1\t0\t1\n\
+         page-diff\tInitial\ttrue\tonly mozkey pair\t2\t0\t1\n\
+         page-diff\tInitial\ttrue\tshorter\t3\t2\t3\n\
+         page-diff\tInitial\ttrue\tlonger\t4\t5\t5\n\
+         page-diff\tInitial\ttrue\treordered\t3\t3\t2\n\
+         page-summary\tInitial\ttrue\tcases=8\tempty_mozkey=2\tempty_upstream=3\tboth_empty=1\tpage_diffs=6\n"
+    );
+}
+
+#[test]
+fn different_selections_can_share_the_same_page() {
+    let mut old = after_space("rain", 1, "雨");
+    let mut new = after_space("rain", 2, "飴");
+    old.top = vec!["雨".to_owned(), "飴".to_owned()];
+    new.top = old.top.clone();
+    assert_eq!(
+        homophones::page_report(homophones::Selection::TwoSpaces, false, &[old], &[new]),
+        "page-summary\tTwoSpaces\tfalse\tcases=1\tempty_mozkey=0\tempty_upstream=0\tboth_empty=0\tpage_diffs=0\n"
+    );
+}
+
+#[test]
+#[should_panic(expected = "different cases")]
+fn page_comparison_rejects_different_contexts() {
+    let left = [initial_page("rain", &["雨"])];
+    let right = [initial_page("candy", &["雨"])];
+    homophones::page_report(homophones::Selection::Initial, true, &left, &right);
+}
+
+#[test]
+#[should_panic(expected = "different case counts")]
+fn page_comparison_rejects_incomplete_results() {
+    let left = [initial_page("rain", &["雨"])];
+    homophones::page_report(homophones::Selection::Initial, false, &left, &[]);
 }

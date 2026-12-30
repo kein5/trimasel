@@ -56,7 +56,7 @@ rem optional, with the upstream scorer and a verified model
 cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --ignored --exact upstream_zenz_recovers_when_scorer_becomes_available --nocapture
 
 rem optional comparisons with both bundles, the upstream scorer and the model
-cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey
+cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey --nocapture
 cargo test --release --locked -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_focus_after_two_spaces --nocapture
 ```
 
@@ -269,7 +269,7 @@ rem 上流版の補正プログラムと検証済みのモデルを使う復帰�
 cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --ignored --exact upstream_zenz_recovers_when_scorer_becomes_available --nocapture
 
 rem 両方のバンドル、上流版用の補正プログラム、モデルを使う比較試験
-cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey
+cargo test -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_quality_against_mozkey --nocapture
 cargo test --release --locked -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_focus_after_two_spaces --nocapture
 ```
 
