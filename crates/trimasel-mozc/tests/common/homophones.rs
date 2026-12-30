@@ -1,5 +1,6 @@
 //! Validate the synthetic inputs and compare the two servers on the same cases.
 use std::collections::HashSet;
+use std::fmt::Write;
 
 const CONTROLS: [&str; 2] = [
     "atsui\tあつい\t淹れたてのお茶が\t熱い",
@@ -34,9 +35,17 @@ pub fn cases(data: &str) -> Vec<&str> {
     lines
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Selection {
+    Initial,
+    TwoSpaces,
+}
+
 pub struct Observation<'a> {
     pub case: &'a str,
     pub committed: String,
+    /// First five entries on the returned page, in order. Empty if none were returned.
+    pub top: Vec<String>,
     /// One-based position on the visible page after the second Space.
     pub position: Option<usize>,
 }
@@ -48,8 +57,6 @@ pub fn space_report(
     mozkey: &[Observation<'_>],
     upstream: &[Observation<'_>],
 ) -> String {
-    use std::fmt::Write;
-
     assert_eq!(mozkey.len(), upstream.len(), "different case counts");
     let mut report = String::new();
     let mut position_diffs = 0;
@@ -76,5 +83,46 @@ pub fn space_report(
         mozkey.len(),
     )
     .unwrap();
+    report
+}
+
+// A missing page can explain a difference without saying anything about ranking.
+pub fn page_report(
+    selection: Selection,
+    enabled: bool,
+    mozkey: &[Observation<'_>],
+    upstream: &[Observation<'_>],
+) -> String {
+    assert_eq!(mozkey.len(), upstream.len(), "different case counts");
+    let mut report = String::new();
+    let mut empty_mozkey = 0;
+    let mut empty_upstream = 0;
+    let mut both_empty = 0;
+    let mut page_diffs = 0;
+    for (old, new) in mozkey.iter().zip(upstream) {
+        assert_eq!(old.case, new.case, "different cases");
+        let (a, b) = (&old.top, &new.top);
+        empty_mozkey += usize::from(a.is_empty());
+        empty_upstream += usize::from(b.is_empty());
+        both_empty += usize::from(a.is_empty() && b.is_empty());
+        if a == b {
+            continue;
+        }
+        page_diffs += 1;
+        let first = a.iter().zip(b).take_while(|(x, y)| x == y).count() + 1;
+        writeln!(
+            report,
+            "page-diff\t{selection:?}\t{enabled}\t{}\t{}\t{}\t{first}",
+            old.case,
+            a.len(),
+            b.len()
+        )
+        .unwrap();
+    }
+    writeln!(
+        report,
+        "page-summary\t{selection:?}\t{enabled}\tcases={}\tempty_mozkey={empty_mozkey}\tempty_upstream={empty_upstream}\tboth_empty={both_empty}\tpage_diffs={page_diffs}",
+        mozkey.len()
+    ).unwrap();
     report
 }

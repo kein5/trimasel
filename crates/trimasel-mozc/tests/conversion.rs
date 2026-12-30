@@ -5,6 +5,7 @@
 mod common;
 #[path = "common/homophones.rs"]
 mod homophones;
+use homophones::Selection;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -572,12 +573,6 @@ fn upstream_mozc_switch_needs_no_caller_change() {
     engine.stop();
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Selection {
-    Initial,
-    TwoSpaces,
-}
-
 fn comparison_engine(
     flavor: EngineFlavor,
     enabled: bool,
@@ -709,10 +704,10 @@ fn compare_cases<'a>(
         );
         let top: Vec<_> = state
             .candidates
-            .iter()
-            .flat_map(|list| &list.candidates)
+            .into_iter()
+            .flat_map(|list| list.candidates)
             .take(5)
-            .map(|c| &c.text)
+            .map(|c| c.text)
             .collect();
         eprintln!(
             "{flavor:?}\t{enabled}\t{line}\t{committed}\t{top:?}\t{:?}",
@@ -721,6 +716,7 @@ fn compare_cases<'a>(
         rows.push(homophones::Observation {
             case: line,
             committed,
+            top,
             position,
         });
         engine.delete_session(s).unwrap();
@@ -750,6 +746,10 @@ fn upstream_candidate_quality_against_mozkey() {
             &cases,
             Selection::Initial,
         );
+        eprint!(
+            "{}",
+            homophones::page_report(Selection::Initial, enabled, &old, &new)
+        );
         for (index, &case) in cases.iter().enumerate() {
             let expected = case.rsplit('\t').next().unwrap();
             let baseline = &old[index].committed;
@@ -777,6 +777,10 @@ fn upstream_candidate_focus_after_two_spaces() {
             enabled,
             &cases,
             Selection::TwoSpaces,
+        );
+        eprint!(
+            "{}",
+            homophones::page_report(Selection::TwoSpaces, enabled, &old, &new)
         );
         eprint!("{}", homophones::space_report(enabled, &old, &new));
     }
