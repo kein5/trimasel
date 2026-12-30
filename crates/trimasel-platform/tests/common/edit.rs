@@ -1,5 +1,5 @@
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{GetLastError, HWND, SetLastError};
 use windows_sys::Win32::UI::Controls::EM_GETSEL;
 use windows_sys::Win32::UI::Input::Ime::{
     HIMC, ImmAssociateContext, ImmGetContext, ImmReleaseContext,
@@ -99,13 +99,39 @@ pub(super) fn pump_until(
     false
 }
 
+// Both text queries return zero for an empty field and on failure.
+fn text_count(query: impl FnOnce() -> i32) -> i32 {
+    // SAFETY: the error code belongs to the calling thread.
+    unsafe { SetLastError(0) };
+    let count = query();
+    if count == 0 {
+        // SAFETY: no other Windows call has run since the query.
+        let error = unsafe { GetLastError() };
+        assert_eq!(error, 0, "could not read the test window text");
+    }
+    assert!(count >= 0, "negative test window text length");
+    count
+}
+
+pub(super) fn read_text(
+    length: impl FnOnce() -> i32,
+    copy: impl FnOnce(&mut [u16]) -> i32,
+) -> String {
+    let capacity = text_count(length)
+        .checked_add(1)
+        .expect("test window text too long");
+    let mut buf = vec![0u16; capacity as usize];
+    let n = text_count(|| copy(&mut buf)) as usize;
+    String::from_utf16(&buf[..n]).expect("invalid UTF-16 in the test window")
+}
+
 pub(super) fn window_text(hwnd: HWND) -> String {
-    // SAFETY: `hwnd` is a live window of this thread.
-    let len = unsafe { GetWindowTextLengthW(hwnd) }.max(0) as usize;
-    let mut buf = vec![0u16; len + 1];
-    // SAFETY: `buf` has room for `buf.len()` UTF-16 units.
-    let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) }.max(0) as usize;
-    String::from_utf16_lossy(&buf[..n])
+    read_text(
+        // SAFETY: `hwnd` is a live window of this thread.
+        || unsafe { GetWindowTextLengthW(hwnd) },
+        // SAFETY: the buffer includes room for the terminator.
+        |buf| unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) },
+    )
 }
 
 // A packed return value of zero can also mean a caret at the start.
