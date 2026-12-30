@@ -8,9 +8,9 @@
 <h1>TRIMASEL Generic mode input check</h1>
 <p>Use synthetic text only. Open this file locally. Reloading may restore old values, so clear both fields first.</p>
 <ol>
-<li>Focus A. Commit <code>ac</code>, press Left, commit <code>b</code>, press Home and commit <code>かな漢字</code>. Expect <code>かな漢字abc</code>.</li>
-<li>Focus B. Commit <code>xy</code>, press Backspace and commit <code>z</code>. Expect <code>xz</code>. A must stay unchanged.</li>
-<li>Return to A and press End. If available, commit <code>😀𠮷</code>. Expect <code>かな漢字abc😀𠮷</code>. B must stay unchanged.</li>
+<li>In A, insert <code>ac</code>, press <kbd>Left</kbd> once and insert <code>b</code>. Press <kbd>Left</kbd> twice, then insert <code>かな漢字</code>. Expect <code>かな漢字abc</code>.</li>
+<li>In B, insert <code>xy</code>, press <kbd>Backspace</kbd> once and insert <code>z</code>. Expect <code>xz</code>. A must stay unchanged.</li>
+<li>Return to A with the caret between <code>字</code> and <code>a</code> and no selection. Press <kbd>Right</kbd> three times to reach the end. If you can enter <code>😀𠮷</code>, append it and check for <code>かな漢字abc😀𠮷</code>. B must stay unchanged.</li>
 </ol>
 <p><label for="a">A — <span lang="ja">入力欄 A</span></label><br>
 <textarea id="a" rows="4" cols="32" autocomplete="off" spellcheck="false"></textarea></p>
@@ -20,9 +20,9 @@
 <h2>汎用モードの入力確認</h2>
 <p>このファイルはローカルで開き、試験用の文字だけを使います。再読み込みで前の内容が戻る場合があるため、先に両方の欄を空にします。</p>
 <ol>
-<li>A に <code>ac</code> を確定し、左矢印を押して <code>b</code> を確定します。Home を押して <code>かな漢字</code> を確定すると <code>かな漢字abc</code> になります。</li>
-<li>B に <code>xy</code> を確定し、Backspace を押して <code>z</code> を確定します。B が <code>xz</code> になり、A が変わらないことを確認します。</li>
-<li>A に戻り End を押します。入力できる場合は <code>😀𠮷</code> を確定します。A が <code>かな漢字abc😀𠮷</code> になり、B が変わらないことを確認します。</li>
+<li>Aに<code>ac</code>を入れ、<kbd>左矢印</kbd>を1回押して<code>b</code>を挿入します。<kbd>左矢印</kbd>を2回押してから<code>かな漢字</code>を入れると、<code>かな漢字abc</code>になります。</li>
+<li>Bに<code>xy</code>を入れ、<kbd>Backspace</kbd>を1回押して<code>z</code>を追加します。Bが<code>xz</code>になり、Aが変わらないことを確認します。</li>
+<li>Aに戻り、文字を選択せずに<code>字</code>と<code>a</code>の間にカーソルを置きます。<kbd>右矢印</kbd>を3回押すと末尾に移ります。入力できる場合は<code>😀𠮷</code>を追加し、Aが<code>かな漢字abc😀𠮷</code>になることを確かめます。Bは変わらないままです。</li>
 </ol>
 </section>
 </main>

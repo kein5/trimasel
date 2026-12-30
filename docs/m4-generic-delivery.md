@@ -122,6 +122,14 @@ Fill in on a Windows PC with SteamVR. Record the Windows build, SteamVR version,
 
 For the two browser rows, open the same [local input check](fixtures/generic-input.html) from disk in each browser. Use Generic mode and follow steps 1–3 without pasting. Record both field values after each focus change and any unexpected focus movement. Mark unavailable characters as untested. Record a missing glyph separately from a changed character. The page has no scripts or submit action. The automated Win32 edit test alone cannot establish browser compatibility.
 
+Use these steps with the overlay. Release the trigger after each arrow press. On returning to A, record any unexpected caret movement or selection before placing the caret for step 3. For a desktop emitter check, you can substitute Home for the two Left presses after `b` and End for the three Right presses. Record which keys you used.
+
+Run this test without a headset to check that the overlay sends six phrases and seven editing keys in order. Check focus, caret positions and the delivered text in the browser separately.
+
+```sh
+cargo test -p trimasel-overlay --test integration -- --exact phrases::browser_check_sends_literal_phrases_and_editing_keys_in_order
+```
+
 | Target | Version | ASCII, kana, kanji | 😀, 𠮷 | Editing keys | Limits found | Status |
 |---|---|---|---|---|---|---|
 | Notepad | 11.2609.11.0 | Matched | Matched | Left, Right, Enter, Backspace | 500 ms wait after each release | Partial |
@@ -523,6 +531,16 @@ SteamVR が動く Windows の PC で記入します。Windows のビルド、Ste
 ブラウザーの2行は、同じ[入力確認用ページ](fixtures/generic-input.html)を各ブラウザーでローカルから開きます。汎用モードで貼り付けを使わず、手順1〜3を進めます。フォーカスを切り替えるたびに両方の欄の内容と意図しないフォーカス移動を記録します。
 
 入力できない文字は未検証とします。字形が表示されない場合と別の文字に変わった場合は分けて記録します。このページにはスクリプトも送信操作もありません。Win32 の入力欄での自動試験だけではブラウザーでの動作は確認できません。
+
+オーバーレイで矢印キーを続けて押すときは、1回ごとにトリガーを離します。Aに戻ったときに意図しないカーソルの移動や文字の選択があれば、手順3の位置に合わせる前に記録します。
+
+デスクトップで送出処理を直接試す場合は、`b` の後の左矢印2回をHomeに、右矢印3回をEndに置き換えることもできます。使ったキーを記録してください。
+
+次の試験ではヘッドセットを使わずに、定型文6件と編集キー7回の送出順を調べます。ブラウザーのフォーカスやカーソルの位置、実際に届いた文字は別に確認します。
+
+```sh
+cargo test -p trimasel-overlay --test integration -- --exact phrases::browser_check_sends_literal_phrases_and_editing_keys_in_order
+```
 
 | 送り先 | 版 | ASCII、かな、漢字 | 😀、𠮷 | 編集キー | 見つかった制約 | 状態 |
 |---|---|---|---|---|---|---|

@@ -290,3 +290,56 @@ fn private_typing_dismisses_the_open_preview_without_revealing_it_again() {
     assert!(w.view().phrases_available && w.view().panel.is_none());
     assert!(w.sent().is_empty());
 }
+
+#[test]
+fn browser_check_sends_literal_phrases_and_editing_keys_in_order() {
+    use SinkEvent::{Key as Stroke, Text};
+    use trimasel_conversion::Key;
+
+    fn insert(w: &mut Wired, index: usize) {
+        w.click(OpenPhrases);
+        w.click(Item(index));
+        w.click(Button(0));
+    }
+
+    let mut w = Wired::new();
+    let _file = File::attach(&mut w, "ac\nb\nかな漢字\nxy\nz\n😀𠮷\n");
+    let [left, right, backspace] =
+        [KeyKind::Left, KeyKind::Right, KeyKind::Backspace].map(|kind| w.rig.kind(kind));
+
+    // The browser fixture uses A, B, then A. Only the browser can verify focus.
+    insert(&mut w, 0);
+    w.click(left);
+    insert(&mut w, 1);
+    w.click(left);
+    w.click(left);
+    insert(&mut w, 2);
+
+    insert(&mut w, 3);
+    w.click(backspace);
+    insert(&mut w, 4);
+
+    for _ in 0..3 {
+        w.click(right);
+    }
+    insert(&mut w, 5);
+
+    assert_eq!(
+        w.rig.sink(),
+        [
+            Text("ac".into()),
+            Stroke(Key::Left.into()),
+            Text("b".into()),
+            Stroke(Key::Left.into()),
+            Stroke(Key::Left.into()),
+            Text("かな漢字".into()),
+            Text("xy".into()),
+            Stroke(Key::Backspace.into()),
+            Text("z".into()),
+            Stroke(Key::Right.into()),
+            Stroke(Key::Right.into()),
+            Stroke(Key::Right.into()),
+            Text("😀𠮷".into()),
+        ]
+    );
+}
