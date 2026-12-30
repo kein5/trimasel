@@ -245,7 +245,8 @@ foreach ($n in $required) {
 
 # --- Manifest ----------------------------------------------------------------------
 $pkgRoot = (Resolve-Path -LiteralPath $pkg).Path
-$lines = @(Get-ChildItem -LiteralPath $pkgRoot -Recurse -File | ForEach-Object {
+# The ZIP includes files that kept the Hidden attribute when copied.
+$lines = @(Get-ChildItem -LiteralPath $pkgRoot -Recurse -File -Force | ForEach-Object {
         $rel = $_.FullName.Substring($pkgRoot.Length).TrimStart('\', '/') -replace '/', '\'
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
         "$hash  $($_.Length.ToString().PadLeft(10))  $rel"
