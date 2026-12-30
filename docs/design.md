@@ -656,6 +656,7 @@ Decisions D1–D9 were resolved by the maintainer on 2026-11-28, adopting Option
   2. **Windows Direct2D + DirectWrite** into a D3D11 texture (`SetOverlayTexture`): native Windows Japanese font shaping, ClearType/grayscale AA, and system font fallback with zero extra shaping dependencies, but tightly Windows-only and harder to test headlessly.
   3. **Cross-platform GPU UI stack (`wgpu`)**: high flexibility, but heavier dependency footprint and GPU-driver edge cases inside SteamVR.
 - **Recommendation**: Option 1 (CPU 2D canvas into platform texture / `SetOverlayRaw`) for deterministic rendering, zero GPU contention with SteamVR, and straightforward automated visual testing.
+- [Continuous upload checks on Windows](m2-overlay.md#71-repeated-uploads-on-windows-2026-12-30) compare the existing CPU canvas upload with a reusable Direct3D 11 texture. The comparison does not change the renderer.
 
 ### D5. QWERTY top number row vs `123` layer
 
@@ -1419,6 +1420,7 @@ D1〜D9は2026-11-28に保守担当者の判断により選択肢1（推奨案�
   2. **Windows Direct2D＋DirectWrite**でD3D11テクスチャ（`SetOverlayTexture`）へ直接描画: Windows標準の日本語シェーピングとフォントフォールバックを使えて追加依存が少ない一方、Windows専有が強まりヘッドレス試験が難しくなります。
   3. **クロスプラットフォームGPU UI（`wgpu`）**: 柔軟性は高いものの依存が重く、SteamVR上のGPUドライバー相性リスクが増えます。
 - **推奨案**: 選択肢1（CPU 2Dキャンバス描画＋プラットフォーム側テクスチャ／`SetOverlayRaw`）。SteamVRとのGPU競合を避けつつ自動ビジュアル試験を安定させられます。
+- [Windowsでの連続更新試験](m2-overlay.md#71-windowsで画像を連続更新する試験2026-12-30)では、CPUで描いた画像をそのまま送る方法とDirect3D 11のテクスチャを再利用する方法を比べました。描画方式は変えていません。
 
 ### D5. QWERTY最上段の数字列常設か`123`レイヤーか
 

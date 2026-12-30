@@ -222,6 +222,18 @@ Not in M2 (design items left for later work):
 - Summoning by a SteamVR binding, tray, or hotkey (Section 3.1); the wrist button is the only way to reopen.
 - Text delivery (M4, M5) and the two-way `英 / あ` override (M3). Both were connected on 2026-12-09 (Section 8).
 
+### 7.1 Repeated uploads on Windows (2026-12-30)
+
+On Windows 11 build 26320.9877 with SteamVR build 27305959 and a virtual headset, the [standalone comparison](../tools/overlay-upload/README.md) updated a 1600 × 800 image. Each mode ran in five separate processes. The waits below are requested delays after each upload.
+
+| Upload | Wait | Uploads per run | Image checks matching on the first read |
+|---|---|---|---|
+| `SetOverlayRaw` | 65 ms | 201, then `RequestFailed` at 202 in every run | 15 of 15 before the failures |
+| `SetOverlayTexture` with one Direct3D 11 texture | 65 ms | 220 | 30 of 30 |
+| Same texture path | 12 ms | 1,100 | 61 of 80 |
+
+In all 19 mismatches the first pixel held the preceding update number. After one more 16 ms wait, the whole image matched without resubmission. All five short-wait runs therefore failed the first-read check. The test did not measure what a person would see in a headset. The app still uses `SetOverlayRaw`.
+
 ## 8. Connections added on 2026-12-09
 
 On 2026-12-09 the keyboard was connected to the M3 to M6 crates. Design Section 3.9 describes the screens and design Section 4.1 the wiring. This section lists what changed in the M2 crates.
@@ -492,6 +504,22 @@ M2 に含めなかったこと（後の作業に残した設計項目）:
 - 任意のクリック音（3.3節）。
 - SteamVR の割り当て、タスクトレイ、ホットキーからの呼び出し（3.1節）。再表示の手段は手元のボタンだけです。
 - 文字の送り先（M4、M5）と、双方向の `英 / あ` 切り替え（M3）。どちらも 2026-12-09 に接続しました（8節）。
+
+### 7.1 Windowsで画像を連続更新する試験（2026-12-30）
+
+Windows 11ビルド26320.9877で、SteamVRビルド27305959と仮想ヘッドセットを使いました。[比較用のプログラム](../tools/overlay-upload/README.md#日本語)で1600×800の画像を更新しました。
+
+各条件でプロセスを毎回起動し直して5回ずつ試しました。待ち時間は画像を送るたびに指定した値です。
+
+| 送り方 | 待ち時間 | 1試行で送れた回数 | 最初の読み戻しで画像が一致した回数 |
+|---|---|---|---|
+| `SetOverlayRaw` | 65ミリ秒 | 毎回201回まで。202回目で `RequestFailed` | 失敗前の15回すべて |
+| Direct3D 11のテクスチャ1枚を `SetOverlayTexture` で送信 | 65ミリ秒 | 220回 | 30回すべて |
+| 同じテクスチャ方式 | 12ミリ秒 | 1,100回 | 80回のうち61回 |
+
+一致しなかった19回はすべて、先頭の画素に1つ前の更新番号が残っていました。再送せずに16ミリ秒待って読み直すと全画素が一致しました。
+
+12ミリ秒待つ試験では5試行とも最初の読み戻しで不一致がありました。装着時の見え方は未検証です。本体は引き続き `SetOverlayRaw` を使います。
 
 ## 8. 2026-12-09 に追加した接続
 
