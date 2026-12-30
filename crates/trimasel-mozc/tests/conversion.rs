@@ -501,12 +501,12 @@ fn comparison_engine(
 
 // Use fresh profiles and the same GGUF for each run. Only synthetic test
 // inputs belong here. Use the same keystrokes on both engines.
-fn compare_cases(
+fn compare_cases<'a>(
     flavor: EngineFlavor,
     enabled: bool,
-    cases: &[&str],
+    cases: &[&'a str],
     selection: Selection,
-) -> Vec<String> {
+) -> Vec<homophones::Observation<'a>> {
     let profile = common::TestProfile::new("homophones");
     let mut engine = comparison_engine(flavor, enabled, &profile);
     let mut rows = Vec::new();
@@ -531,7 +531,7 @@ fn compare_cases(
         assert!(engine.next_async_delay(s).is_none());
         applied |= state.zenz_applied;
         assert!(state.committed.is_none(), "{line}");
-        if selection == Selection::TwoSpaces {
+        let position = if selection == Selection::TwoSpaces {
             let preview = state.preedit.text();
             let corrected = state.zenz_applied;
             let first = engine.send_key(s, Key::Space.into()).unwrap();
@@ -546,13 +546,16 @@ fn compare_cases(
                 page.candidates[focus].text, state.preedit.segments[segment].text,
                 "{flavor:?} Zenz={enabled} {line}"
             );
+            let position = focus + 1;
             eprintln!(
-                "browse\t{flavor:?}\t{enabled}\t{line}\t{preview}\t{}\t{}\tposition={}\tcorrected={corrected}",
+                "browse\t{flavor:?}\t{enabled}\t{line}\t{preview}\t{}\t{}\tposition={position}\tcorrected={corrected}",
                 first.preedit.text(),
                 state.preedit.text(),
-                focus + 1,
             );
-        }
+            Some(position)
+        } else {
+            None
+        };
         let result = engine.send_key(s, Key::Enter.into()).unwrap();
         assert!(result.is_idle(), "{line}");
         let committed = result.committed.unwrap();
@@ -572,7 +575,11 @@ fn compare_cases(
             "{flavor:?}\t{enabled}\t{line}\t{committed}\t{top:?}\t{:?}",
             state.preedit.segments
         );
-        rows.push(committed);
+        rows.push(homophones::Observation {
+            case: line,
+            committed,
+            position,
+        });
         engine.delete_session(s).unwrap();
     }
     profile
@@ -602,11 +609,13 @@ fn upstream_candidate_quality_against_mozkey() {
         );
         for (index, &case) in cases.iter().enumerate() {
             let expected = case.rsplit('\t').next().unwrap();
+            let baseline = &old[index].committed;
+            let candidate = &new[index].committed;
             if enabled && homophones::is_control(case) {
-                assert_eq!(old[index], expected, "baseline missed control {case:?}");
+                assert_eq!(baseline, expected, "baseline missed control {case:?}");
             }
-            if old[index] == expected && new[index] != expected {
-                regressions.push((enabled, case, old[index].clone(), new[index].clone()));
+            if baseline == expected && candidate != expected {
+                regressions.push((enabled, case, baseline.clone(), candidate.clone()));
             }
         }
     }
@@ -619,8 +628,13 @@ fn upstream_candidate_focus_after_two_spaces() {
     let _guard = common::serial();
     let cases = homophones::cases(include_str!("data/homophones.tsv"));
     for enabled in [false, true] {
-        for flavor in [EngineFlavor::Mozkey, EngineFlavor::UpstreamMozc] {
-            compare_cases(flavor, enabled, &cases, Selection::TwoSpaces);
-        }
+        let old = compare_cases(EngineFlavor::Mozkey, enabled, &cases, Selection::TwoSpaces);
+        let new = compare_cases(
+            EngineFlavor::UpstreamMozc,
+            enabled,
+            &cases,
+            Selection::TwoSpaces,
+        );
+        eprint!("{}", homophones::space_report(enabled, &old, &new));
     }
 }
