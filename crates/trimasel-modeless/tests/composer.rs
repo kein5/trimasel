@@ -2225,3 +2225,64 @@ fn comparisons_english_and_other_suffixes_stay_literal() {
         );
     }
 }
+
+#[test]
+fn chat_sequence_evaluation() {
+    let mut seen: std::collections::HashSet<_> = [
+        include_str!("data/mixed_eval.tsv"),
+        include_str!("data/chat_eval.tsv"),
+        include_str!("data/switch_eval.tsv"),
+        include_str!("data/boundary_eval.tsv"),
+    ]
+    .into_iter()
+    .flat_map(str::lines)
+    .filter(|s| !s.is_empty() && !s.starts_with('#'))
+    .map(|s| s.split('\t').nth(2).unwrap().to_ascii_lowercase())
+    .collect();
+    let mut totals = [0; 3];
+    let mut hits = [0; 3];
+    let mut full_lines = 0;
+    for line in include_str!("data/sequence_eval.tsv")
+        .lines()
+        .filter(|s| !s.starts_with('#'))
+    {
+        let (raw, expected) = line.split_once('\t').unwrap();
+        assert_eq!(raw.split(' ').count(), 4);
+        assert_eq!(expected.split(' ').count(), 4);
+
+        // Keep the actual commit as context even when it missed the target.
+        let (mut c, _) = composer();
+        let mut complete = true;
+        for (keys, want) in raw.split(' ').zip(expected.split(' ')) {
+            assert!(!keys.is_empty() && keys.is_ascii() && !want.is_empty());
+            assert!(seen.insert(keys.to_ascii_lowercase()), "duplicate {keys}");
+            let group = if want.is_ascii() {
+                0
+            } else if want.chars().any(|ch| ch.is_ascii()) {
+                1
+            } else {
+                2
+            };
+            totals[group] += 1;
+            let (mut got, _) = type_keys(&mut c, keys);
+            let state = press(&mut c, Key::Enter);
+            assert!(state.consumed && state.is_idle(), "failed to commit {keys}");
+            got.push_str(state.committed.as_deref().unwrap_or_default());
+            if got == want {
+                hits[group] += 1;
+            } else {
+                complete = false;
+                println!("{keys}: expected {want}, got {got}");
+                // The two baseline misses stayed entirely ASCII. An improvement
+                // on one of them must not hide a regression on a different word.
+                assert!(
+                    matches!(keys, "pinkno" | "ticketno") && got == keys,
+                    "{line}"
+                );
+            }
+        }
+        full_lines += usize::from(complete);
+    }
+    println!("ASCII, mixed, kana: {hits:?} / {totals:?}, full lines {full_lines}");
+    assert_eq!(totals, [16, 16, 32]);
+}
