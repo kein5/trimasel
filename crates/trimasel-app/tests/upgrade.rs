@@ -2,6 +2,7 @@
 use std::{fs, io, path::Path};
 use trimasel_conversion::{AsciiFallbackEngine, SharedEngine};
 use trimasel_modeless::{Language, ModelessEngine, OverrideStore};
+use trimasel_models::{ModelState, ModelStore, ZENZ_V3_2_SMALL};
 use trimasel_overlay::{Settings, SettingsError, SettingsFile};
 use trimasel_platform::StoragePaths;
 
@@ -169,9 +170,10 @@ fn first_launch_rehearsal_restores_the_original_data_without_merging() {
     fs::remove_dir_all(base).unwrap();
 }
 
+const PHASE: &str = "TRIMASEL_TEST_UPGRADE_PHASE";
+
 #[test]
 fn portable_folder_replacement_keeps_user_data_across_processes() {
-    const PHASE: &str = "TRIMASEL_TEST_UPGRADE_PHASE";
     if let Ok(phase) = std::env::var(PHASE) {
         let cwd = std::env::current_dir().unwrap();
         let paths = StoragePaths::for_current_user().unwrap();
@@ -185,10 +187,15 @@ fn portable_folder_replacement_keeps_user_data_across_processes() {
             "install" => {
                 assert!(choices.is_empty());
                 settings.font_family = Some("Original".into());
+                settings.conversion.zenz = Some(false);
                 choices.record("make", Language::English).unwrap();
             }
-            "update" => {
+            "update" | "update-with-model" => {
                 assert_eq!(settings.font_family.as_deref(), Some("Original"));
+                assert_eq!(settings.conversion.zenz, Some(false));
+                if phase == "update-with-model" {
+                    check_disabled_model(&paths, &settings);
+                }
                 assert_eq!(choices.get("make").unwrap().prefer, Language::English);
                 settings.font_family = Some("Updated".into());
                 choices.record("sushi", Language::Japanese).unwrap();
@@ -199,12 +206,45 @@ fn portable_folder_replacement_keeps_user_data_across_processes() {
         return;
     }
 
-    // Run the same test binary from two locations, without launching SteamVR.
-    let base = test_folder("portable");
+    replace_portable_folder(None);
+}
+
+#[test]
+#[ignore = "set TRIMASEL_TEST_GGUF to the separately obtained pinned model"]
+fn portable_update_keeps_a_disabled_model() {
+    let source = std::env::var_os("TRIMASEL_TEST_GGUF").expect("set TRIMASEL_TEST_GGUF");
+    replace_portable_folder(Some(Path::new(&source)));
+}
+
+fn check_disabled_model(paths: &StoragePaths, settings: &Settings) {
+    let spec = &ZENZ_V3_2_SMALL;
+    let store = ModelStore::new(&paths.models);
+    // Check before startup can rename a placed model or recreate the notice.
+    assert!(store.model_path(spec).is_file());
+    assert_eq!(
+        fs::read_to_string(store.attribution_path(spec)).unwrap(),
+        spec.attribution_file_text()
+    );
+    let ModelState::Ready(verified) = store.check(spec).unwrap() else {
+        panic!("the installed model did not survive the update");
+    };
+    assert_eq!(verified.path(), paths.models.join(spec.local_file_name));
+    assert_eq!(settings.conversion.zenz, Some(false));
+    assert!(!settings.conversion.effective(true).enabled);
+}
+
+// Run the same test binary from two locations, without launching SteamVR.
+fn replace_portable_folder(source: Option<&Path>) {
+    let update = if source.is_some() {
+        "update-with-model"
+    } else {
+        "update"
+    };
+    let base = test_folder(update);
     let user = base.join("試験 user");
     fs::create_dir(&user).unwrap();
     let paths = StoragePaths::under(user.join("trimasel"));
-    for phase in ["install", "update"] {
+    for phase in ["install", update] {
         let folder = base.join(format!("TRIMASEL {phase}"));
         fs::create_dir(&folder).unwrap();
         let exe = folder.join(format!("trimasel{}", std::env::consts::EXE_SUFFIX));
@@ -212,6 +252,7 @@ fn portable_folder_replacement_keeps_user_data_across_processes() {
         let output = std::process::Command::new(&exe)
             .current_dir(&folder)
             .env(PHASE, phase)
+            .env_remove("TRIMASEL_TEST_GGUF")
             .env("LOCALAPPDATA", &user)
             .env("XDG_DATA_HOME", &user)
             .env("XDG_CONFIG_HOME", &user)
@@ -222,6 +263,13 @@ fn portable_folder_replacement_keeps_user_data_across_processes() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{phase}: {output:?}");
+        if phase == "install"
+            && let Some(source) = source
+        {
+            ModelStore::new(&paths.models)
+                .install_from_file(&ZENZ_V3_2_SMALL, source)
+                .unwrap();
+        }
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         fs::remove_dir_all(folder).unwrap();
     }
@@ -231,6 +279,16 @@ fn portable_folder_replacement_keeps_user_data_across_processes() {
     let choices = OverrideStore::open(&paths.overrides_file).unwrap();
     assert_eq!(choices.get("make").unwrap().prefer, Language::English);
     assert_eq!(choices.get("sushi").unwrap().prefer, Language::Japanese);
+    if source.is_some() {
+        clear_learning(&choices);
+        assert!(
+            OverrideStore::open(&paths.overrides_file)
+                .unwrap()
+                .is_empty()
+        );
+        let retained = Settings::load(&paths.config_file).unwrap();
+        check_disabled_model(&paths, &retained);
+    }
     paths.remove_user_data().unwrap();
     assert!(!paths.root.exists());
     fs::remove_dir_all(base).unwrap();
