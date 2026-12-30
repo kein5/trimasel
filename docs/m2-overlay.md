@@ -29,7 +29,9 @@ The UI and overlay crates call no Windows API and see no OpenVR type. Conversion
 ### 3.1 Laser input (design Section 3.3)
 
 - By default, a trigger pull of 0.70 or more presses a key. A reading of 0.40 or less releases it. If the axis reading is nonfinite and the digital trigger is not pressed, OpenVR cancels the press without typing.
-- Pressing locks the hovered element; releasing fires it. While the trigger is held, the laser may move up to 40 % of the element's width or height outside it. Moving farther, or off the keyboard, cancels the press; the neighboring key never fires. If the pressed element disappears or becomes unavailable, the press is cancelled even if the laser stays still. Release the trigger before pressing again.
+- Pressing locks the hovered element. On ordinary keys, the laser can move up to 40% of the key's width or height beyond its edge. Moving farther cancels the press. On either layout, losing the target or leaving the keyboard cancels the press. Release and press again to use another key.
+- Only the twelve flick keys measure movement from the press on the 1600 × 800 canvas. Aim smoothing still picks the key. Both ends of the stroke use the raw ray so a quick release counts. Moving at most 28 px on both axes selects the center. A direction needs at least 34 px on one axis and at least 1.25 times the movement on the other.
+- An ambiguous stroke or a missing letter shows ×. You can change the selection until release. Moving more than 152 px on either axis cancels the whole press, even if you move back.
 - Hover is sticky for 12 px around the hovered element, so the highlight does not flicker on a boundary.
 - `Backspace`, `←`, and `→` repeat after 400 ms, then every 70 ms (at most two repeats per frame, so a stalled frame cannot delete a burst). A short press fires once on release. Letter keys never repeat.
 - Haptics default to 300 µs when you point at a key and 1500 µs when you press it. Set `haptics.hover_amplitude` or `haptics.press_amplitude` to zero to mute that pulse. OpenVR uses only the duration for positive amplitudes.
@@ -297,7 +299,10 @@ UI とオーバーレイのクレートは Windows API を呼ばず、OpenVR の
 ### 3.1 レーザー入力（設計書 3.3節）
 
 - 既定ではトリガーを 0.70 以上引くとキーを押し、0.40 以下に戻すと離します。軸の値が非有限でデジタルボタンの押下も確認できない場合、OpenVR では入力せずに押下を取り消します。
-- 押下するとホバー中の要素に固定し、離すと発火します。トリガーを引いている間は、要素の幅または高さの 40 % まで外へずれても固定が続きます。それ以上ずれるか、キーボードから外れると押下を取り消し、隣のキーは発火しません。押している要素が消えたり操作できなくなったりすると、レーザーを動かさなくても押下を取り消します。トリガーをいったん離してから押し直してください。
+- 押した時点で指していたキーを固定します。通常のキーでは幅か高さの40%を超えて外に出ると操作を取り消します。どの配列でもキーが使えなくなったときやキーボードから外れたときは取り消します。別のキーを使うにはいったん離して押し直してください。
+- フリック面の12キーだけは1600 × 800の画面で押した位置からの移動量を測ります。キーを選ぶときは手ぶれ補正を使えます。素早く離しても動きを捉えられるように、移動量は始点も終点も補正前の光線から求めます。
+- 縦横とも28 px以内なら中央を選びます。縦か横に34 px以上動かし、もう片方の移動量の1.25倍以上になるとその方向を選びます。
+- 方向が曖昧なときや文字がないときは「×」を表示します。離すまでは選び直せます。縦か横に152 pxを超えて動かすと、元の位置に戻しても操作は取り消されます。
 - ホバーは要素の周囲 12 px まで維持するので、境界で強調表示がちらつきません。
 - `Backspace`、`←`、`→` は 400 ms 後から 70 ms ごとにリピートします（1フレームに最大2回。フレームが詰まっても一気に削除しません）。短い押下は離したときに1回だけ発火します。文字キーはリピートしません。
 - 振動の既定値はキーを指したときが 300 µs、押したときが 1500 µs です。`haptics.hover_amplitude` または `haptics.press_amplitude` を 0 にすると、該当する振動をオフにできます。OpenVR では正の値を指定しても振動時間だけが反映されます。

@@ -630,7 +630,10 @@ mod tests {
         use crate::kana::{CELLS, KanaModifier::*, KanaPage};
         let mut renderer = Renderer::new(crate::system_fonts(None).as_ref());
         for modifier in [None, Some(Voiced), Some(SemiVoiced), Some(Small)] {
-            let page = KanaPage { modifier };
+            let page = KanaPage {
+                modifier,
+                ..Default::default()
+            };
             for i in 0..CELLS {
                 if let Some(crate::KeyKind::Char { base, .. }) = page.key(i) {
                     let buffer = renderer.shape(&base.to_string(), 42.0, 400);
@@ -650,6 +653,8 @@ mod tests {
             "JP",
             "ABC",
             "定型文",
+            "フリック",
+            "×",
             "Phrases",
             "入力する",
             "削除…",

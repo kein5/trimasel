@@ -64,6 +64,16 @@ Each selection lasts for one character. Press the same modifier again to go back
 - **Commit** enters the text. When the draft is empty, that key becomes **Enter** and may send your message. **Bksp** deletes one character while you edit the reading.
 - If conversion is starting or unavailable, the kana go straight to your field. The keyboard hides **Kana** during private typing and in password or ASCII-only fields identified by a connected app.
 
+### Choose kana with a flick (after 0.1.0)
+
+Choose **Kana**. With no word in progress, press **Flick** at the left end of the candidate strip. The middle of the keyboard now has twelve keys.
+
+- For か, point at the か key, pull the trigger and release it in place.
+- For き, start on the same key and slide left while holding the trigger. Release when き lights up. Slide up for く, right for け or down for こ.
+- A **×** means releasing will type nothing. Move to a letter before releasing, or point off the keyboard to cancel the press.
+
+The keys on either side work as on the kana grid. Finish or cancel the word, then choose **Kana** to return to the grid or **ABC** to type letters.
+
 ### Japanese punctuation and kaomoji (after 0.1.0)
 
 Finish or cancel the current word. Choose **記号** (Symbols), then **和文** (JP) at the right end of the candidate strip. Select a bracket, punctuation mark or kaomoji to insert it as shown. For example, one press inserts `(^_^)` without pressing Enter. Choose **ABC** at the bottom right to return to letters. The palette stays hidden when a connected app marks its field as password or ASCII only.
@@ -189,6 +199,16 @@ Linux では確認と破棄だけができます。終了すると確認待ち�
 - 「変換」で候補を表示します。変換中に「取消」を押すと読みが戻ります。濁音などを選んでいれば、先にその選択だけを解除します。読みだけが残った状態で「取消」を押すと下書きを消します。
 - 「確定」で文字が入ります。下書きが空になると同じキーが「Enter」に変わり、押すとメッセージが送信されることがあります。読みを直すときは「消す」で1文字ずつ消せます。
 - 変換の起動中や停止中は、かながそのまま入力欄に入ります。プライベート入力中は「五十音」を隠します。連携先がパスワード欄やASCII限定欄を指定した場合も同じです。
+
+### フリックでかなを選ぶ（0.1.0より後の機能）
+
+「五十音」を選び、未確定の文字がないときに候補欄の左端で「フリック」を押します。キーボードの中央に12個のキーが並びます。
+
+- 「か」を打つには「か」のキーを指し、トリガーを引いてそのまま離します。
+- 「き」を打つには「か」のキーでトリガーを引いたまま左に動かし、「き」に色が付いたら離します。上は「く」、右は「け」、下は「こ」です。
+- 「×」が出ているときに離すと何も入りません。離す前なら文字を選び直せます。取り消すにはキーボードの外を指してください。
+
+両端のキーは五十音と同じように使えます。入力を確定するか取り消してから「五十音」を押すと元の配列に戻ります。英字に戻るには「ABC」を押してください。
 
 ### 和文記号と顔文字（0.1.0より後の機能）
 

@@ -120,7 +120,10 @@ pub enum Target {
     /// Index into [`Layout::keys`].
     Key(usize),
     ToggleKana,
+    ToggleFlick,
     KanaCell(usize),
+    /// A pad is hit before a hand has chosen a direction.
+    FlickPad(usize, Option<crate::kana::FlickDirection>),
     /// Slot in the candidate strip.
     Candidate(usize),
     /// `More` / `▼` toggle of the candidate grid.
@@ -189,6 +192,7 @@ pub struct Layout {
     pub keys_area: Rect,
     pub keys: Vec<KeySlot>,
     pub kana: [Rect; crate::kana::CELLS],
+    pub flick: [Rect; crate::kana::FLICK_PADS],
     pub grid: [Rect; GRID_CELLS],
     /// Everything below the top bar; a panel covers it.
     pub panel: Rect,
@@ -312,6 +316,18 @@ impl Layout {
                 h,
             )
         });
+        // Keep both columns of editing keys in the same places on both faces.
+        let flick = std::array::from_fn(|i| {
+            let x = kana[0].right();
+            let w = (kana[crate::kana::COLUMNS - 1].x - x) / crate::kana::FLICK_COLUMNS as f32;
+            let h = keys_area.h / crate::kana::FLICK_ROWS as f32;
+            Rect::new(
+                x + (i % crate::kana::FLICK_COLUMNS) as f32 * w,
+                keys_area.y + (i / crate::kana::FLICK_COLUMNS) as f32 * h,
+                w,
+                h,
+            )
+        });
         let cell_w = keys_area.w / GRID_COLUMNS as f32;
         let cell_h = keys_area.h / GRID_ROWS as f32;
         let grid = std::array::from_fn(|i| {
@@ -371,6 +387,7 @@ impl Layout {
             keys_area,
             keys,
             kana,
+            flick,
             grid,
             panel,
             panel_title,
@@ -415,6 +432,9 @@ impl Layout {
         if ctx.phrases_available && self.slots[0].contains(p) {
             return Some(Target::OpenPhrases);
         }
+        if ctx.can_toggle_kana && ctx.kana.is_some() && self.slots[0].contains(p) {
+            return Some(Target::ToggleFlick);
+        }
         if ctx.palette == Palette::Available && self.more.contains(p) {
             return Some(Target::OpenPalette);
         }
@@ -437,6 +457,11 @@ impl Layout {
                 .map(Target::GridCell);
         }
         if let Some(page) = ctx.kana {
+            if page.layout == crate::kana::KanaLayout::Flick
+                && let Some(i) = self.flick.iter().position(|r| r.contains(p))
+            {
+                return page.has_flick_pad(i).then_some(Target::FlickPad(i, None));
+            }
             return self
                 .kana
                 .iter()
@@ -455,8 +480,9 @@ impl Layout {
         match t {
             Target::Key(i) => self.keys[i].rect,
             Target::KanaCell(i) => self.kana[i],
+            Target::FlickPad(i, _) => self.flick[i],
             Target::Candidate(i) => self.slots[i],
-            Target::OpenPhrases => self.slots[0],
+            Target::OpenPhrases | Target::ToggleFlick => self.slots[0],
             Target::More | Target::OpenPalette | Target::ToggleKana => self.more,
             Target::GridCell(i) | Target::PaletteCell(i) => self.grid[i],
             Target::DragBar => self.drag_bar,
@@ -472,6 +498,21 @@ impl Layout {
     /// Drawn cap (hit cell minus the gutter).
     pub fn cap_rect(&self, t: Target) -> Rect {
         self.target_rect(t).inflate(-self.gutter, -self.gutter)
+    }
+
+    /// Letter positions are cues for a stroke. The entire pad is one hit cell.
+    pub fn flick_legend(&self, pad: usize, direction: crate::kana::FlickDirection) -> Rect {
+        use crate::kana::FlickDirection::*;
+        let c = self.flick[pad].center();
+        let (dx, dy) = match direction {
+            Center => (0., 0.),
+            Left => (-96., 0.),
+            Up => (0., -37.),
+            Right => (96., 0.),
+            Down => (0., 37.),
+        };
+        let h = if direction == Center { 36. } else { 28. };
+        Rect::new(c.x + dx - 30., c.y + dy - h / 2., 60., h)
     }
 
     /// Index of the first key of `kind` on `layer`.

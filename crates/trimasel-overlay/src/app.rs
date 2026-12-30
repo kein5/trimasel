@@ -18,7 +18,7 @@ use trimasel_vr::{
 };
 
 use crate::controller::{AppCommand, KeyboardController, RetryNotice};
-use crate::laser::{LaserConfig, LaserEvent, LaserPointer};
+use crate::laser::{LaserConfig, LaserEvent, LaserPoint, LaserPointer};
 use crate::one_euro::{OneEuroParams, PointFilter};
 use crate::placement::Placement;
 use crate::settings::{PlacementMode, Settings, SettingsFile, UiLanguage};
@@ -606,11 +606,12 @@ impl<B: VrBackend> OverlayApp<B> {
             let point = match hit {
                 Some(h) => {
                     let raw = self.layout.uv_to_point(h.uv);
-                    Some(if self.settings.laser.smoothing {
+                    let aim = if self.settings.laser.smoothing {
                         self.filters[i].filter(raw, now)
                     } else {
                         raw
-                    })
+                    };
+                    Some(LaserPoint { raw, aim })
                 }
                 None => {
                     self.filters[i].reset();
@@ -623,17 +624,19 @@ impl<B: VrBackend> OverlayApp<B> {
                 let layout = &self.layout;
                 let controller = &self.controller;
                 let events =
-                    self.lasers[i].update(now, point, sample.trigger, layout, &ctx, |t| match t {
-                        Target::Key(k) => layout
-                            .keys
-                            .get(k)
-                            .is_some_and(|s| s.kind(trimasel_ui::Layer::Letters).repeats()),
-                        Target::KanaCell(i) => {
-                            ctx.kana.and_then(|p| p.key(i)).is_some_and(|k| k.repeats())
+                    self.lasers[i].update_sample(now, point, sample.trigger, layout, &ctx, |t| {
+                        match t {
+                            Target::Key(k) => layout
+                                .keys
+                                .get(k)
+                                .is_some_and(|s| s.kind(trimasel_ui::Layer::Letters).repeats()),
+                            Target::KanaCell(i) => {
+                                ctx.kana.and_then(|p| p.key(i)).is_some_and(|k| k.repeats())
+                            }
+                            // Paging and delay adjustments.
+                            Target::PanelButton(_) | Target::MenuItem(_) => controller.repeats(t),
+                            _ => false,
                         }
-                        // Paging and delay adjustments.
-                        Target::PanelButton(_) | Target::MenuItem(_) => controller.repeats(t),
-                        _ => false,
                     });
                 for e in events {
                     match e {
@@ -678,7 +681,7 @@ impl<B: VrBackend> OverlayApp<B> {
                             let blank_kana = ctx.kana.is_some()
                                 && !ctx.panel_open
                                 && !ctx.grid_open
-                                && point.is_some_and(|p| self.layout.keys_area.contains(p));
+                                && point.is_some_and(|p| self.layout.keys_area.contains(p.aim));
                             if !blank_kana
                                 && ray.is_some()
                                 && self.settings.laser.dismiss_on_outside_click
