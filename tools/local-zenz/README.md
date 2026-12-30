@@ -19,15 +19,15 @@ cargo test -p trimasel-mozc --test conversion upstream_candidate_quality_against
 
 Each run uses a fresh profile with learning off. The [18 cases](../../crates/trimasel-mozc/tests/data/homophones.tsv) specify romaji, reading, left context and expected commit. The test records the commit, up to five visible candidates and segment data. Without Zenz both engines use explicit conversion. With Zenz both engines receive the same context and romaji, wait for live correction and commit with Enter. Neither receives an extra conversion key from the test. Both must commit 熱い for tea and 暑い for weather with Zenz. Any previously correct commit that changes fails the test.
 
-Both comparisons print `comparison-start` before opening a session for each case. The line gives the server, the Zenz setting and the sequence (`Initial` for direct commit or `TwoSpaces` for two presses of Space). For example, `case=10/18` identifies the tenth row of the 18-case file.
+Each comparison prints `comparison-start` before opening a session for each case. The line gives the server, Zenz setting, key sequence and case number. `Initial` means direct commit, `OneSpace` one press of Space and `TwoSpaces` two presses. For example, `case=10/18` identifies the tenth row of the 18-case file.
 
-If a correction is still pending, the failure names the case and says whether the check ran before selection or after the second Space. Discard the incomplete run and repeat the comparison.
+If a correction is still pending, the failure names the case and says whether the check ran before selection or after the last press of Space. Discard the incomplete run and repeat the comparison.
 
 The scorer reads one UTF-8 prompt on stdin and exits after one completion. The tokenizer override applies only in memory. No port is opened. Only the focused segment may change. All other segments must match, and Mozc must already have supplied the replacement ID. Test live editing, history, process cleanup, offline operation and VR responsiveness separately before changing the default. Do not distribute the validation binary.
 
 ## Compare the first five candidates
 
-With `--nocapture`, both tests print a `page-summary` for each Zenz setting. Compare the `Initial` and `TwoSpaces` results separately.
+With `--nocapture`, each test prints a `page-summary` for each Zenz setting. Compare the `Initial`, `OneSpace` and `TwoSpaces` results separately.
 
 Each test compares the first five entries on the page returned just before Enter. It uses all entries if there are fewer than five.
 
@@ -41,7 +41,23 @@ Each `page-diff` line gives the key sequence, Zenz setting and four fields from 
 | `both_empty` | Cases included in both empty counts. |
 | `page_diffs` | Cases where text, order or length differs within the first five entries. |
 
-Two empty lists count as a match. Check the empty counts before drawing conclusions about ranking. Even when the lists match, the selected position and committed text can differ. Check the `space-summary` separately.
+Two empty lists count as a match. Check the empty counts before drawing conclusions about ranking. Even when the lists match, the selected position and committed text can differ. Check `first-space-summary` and `space-summary` separately.
+
+## Compare the commit after one press of Space
+
+On Windows, prepare both bundles and the model. Once Cargo has cached the dependencies, run this command from the TRIMASEL root.
+
+```powershell
+cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_commit_after_one_space --nocapture
+```
+
+For each case the test waits for corrections, presses Space once and commits with Enter. Each `first-space` line shows the text before and after Space and the selected position after Space. Positions count from 1 on the visible page.
+
+If the committed text or position differs, `first-space-diff` lists the two positions and the two commits. Each pair gives Mozkey first and upstream Mozc second.
+
+The comparison uses the candidates TRIMASEL returns to the caller. A dash (`-`) means no selected position is available in that result.
+
+In `first-space-summary`, `commit_diffs` counts different commits across all cases. `positions_compared` counts only cases where both results include a selected position. Of those, `position_diffs` counts pairs with different positions.
 
 ## Compare the selection after two presses of Space
 
@@ -61,7 +77,7 @@ A passing test can still report differences. Resolve all position differences an
 
 ## Check the Mozkey preview before selection
 
-With Zenz enabled, both comparisons print one `mozkey-preview` line for each Mozkey case after waiting for updates. Read it with the next `browse` line or, for direct commits, the next result line. The test clears the record before typing each reading, so it excludes warm-up and earlier cases.
+With Zenz enabled, each test prints one `mozkey-preview` line per Mozkey case after waiting for updates. Read it with the `first-space` line for one press of Space, the `browse` line for two or the next result line for direct commits. The test clears the record before typing each reading, so it excludes warm-up and earlier cases.
 
 | Field | Meaning |
 |---|---|
@@ -86,17 +102,17 @@ For example, `same_as_mozc` means the scorer returned the same text. An `applied
 
 各試験は新しいプロファイルで学習を無効にして実行します。[18例](../../crates/trimasel-mozc/tests/data/homophones.tsv)にはローマ字、読み、直前の文、期待する確定結果を記載しました。確定結果と表示候補の先頭5件まで、文節情報を記録します。Zenz無効時は両方とも明示的に変換します。有効時は両方に同じ文脈とローマ字を渡し、入力中の補正を待ってEnterで確定します。テストからはどちらにも変換キーを送りません。お茶は「熱い」、気温は「暑い」と両方で確定できることが有効時の条件です。現行版で正解した例が不正解になるとテストは失敗します。
 
-どちらの比較試験も各例のセッションを開く前に `comparison-start` を出力します。サーバー名とZenzの設定に続いて、確定までの操作と例番号を示します。
+各試験は入力例ごとにセッションを開く前に `comparison-start` を出力します。サーバー名とZenzの設定に続くのは操作と例番号です。
 
-`Initial` は直接確定する試験です。`TwoSpaces` はSpaceを2回押してから確定する試験です。`case=10/18` は試験データ全18行のうち10行目を指します。
+`Initial` は直接確定する試験です。`OneSpace` はSpaceを1回、`TwoSpaces` は2回押してから確定します。`case=10/18` は試験データ全18行のうち10行目です。
 
-補正待ちで試験が止まると、例番号と一緒に候補を選ぶ前か2回目のSpaceの後かを表示します。途中までの結果は集計から外し、比較をやり直してください。
+補正待ちで試験が止まると例番号とともに候補を選ぶ前か最後のSpaceの後かを表示します。途中までの結果は集計から外し、比較をやり直してください。
 
 補正プログラムは標準入力からUTF-8で1件を受け取り、結果を返して終了します。トークナイザーの設定はメモリ内だけで変更します。通信ポートは開きません。変更できるのは選択中の文節だけです。他の文節がすべて一致し、置き換える語のIDをMozcが提示済みの場合に限ります。既定の切り替え前に入力中の編集と学習履歴、プロセスの終了、オフライン動作、VRでの応答性を別途検証します。検証用のバイナリは配布しません。
 
 ## 先頭5件の候補を比べる
 
-`--nocapture` を付けると、どちらの試験もZenzの設定ごとに `page-summary` を出力します。`Initial` と `TwoSpaces` は分けて確認してください。
+`--nocapture` を付けると各試験がZenzの設定ごとに `page-summary` を出力します。`Initial`、`OneSpace`、`TwoSpaces` の結果を分けて確認してください。
 
 比較するのはEnterを押す直前に返ったページの先頭5件です。5件に満たない場合はすべて比べます。
 
@@ -114,7 +130,23 @@ For example, `same_as_mozc` means the scorer returned the same text. An `applied
 
 両方の一覧が空の場合も一致と数えます。候補の順位を評価する前に、一覧が空だった例数を確認してください。
 
-一覧が同じでも、選択位置や確定する語が異なる場合があります。`space-summary` も確認してください。
+一覧が同じでも選択位置や確定する語が異なる場合があります。`first-space-summary` と `space-summary` も確認してください。
+
+## Spaceを1回押して確定した語を比べる
+
+Windowsで両サーバーとモデルを用意し、依存パッケージの取得後にTRIMASELのルートから実行します。
+
+```powershell
+cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --ignored --exact upstream_candidate_commit_after_one_space --nocapture
+```
+
+各例で補正を待ち、Spaceを1回押してからEnterで確定します。`first-space` の行にSpaceを押す前後の表示と押した後の選択位置を記録します。選択位置は表示中のページの先頭が1です。
+
+確定した語か選択位置に差があると `first-space-diff` の行に両者の位置と語が並びます。どちらもMozkeyが先で上流版Mozcが後です。
+
+比較にはTRIMASELが呼び出し元に返す候補を使います。選択位置が分からない場合の表示は `-` です。
+
+`first-space-summary` の `commit_diffs` は全例で確定した語を比べたときに差があった例数です。`positions_compared` は両方の結果に選択位置がある例数です。そのうち位置が異なる例を `position_diffs` に数えます。
 
 ## Spaceを2回押したときの選択位置を比べる
 
@@ -136,7 +168,7 @@ cargo test --release --locked --offline -p trimasel-mozc --test conversion -- --
 
 ## 選択前のMozkeyの表示を調べる
 
-Zenzを有効にすると、どちらの比較試験でもMozkeyの各例で補正を待ってから `mozkey-preview` を出力します。次の `browse` の行と見比べてください。直接確定する試験では次の結果の行と見比べます。
+Zenzが有効な場合は各試験でMozkeyの補正を待ってから `mozkey-preview` を出力します。Spaceが1回なら `first-space`、2回なら `browse` の行と見比べてください。直接確定したときは直後の結果の行と見比べます。
 
 読みを入力する前に毎回記録を消すため、準備運転や前の例の結果は含みません。
 

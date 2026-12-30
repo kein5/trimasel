@@ -666,33 +666,44 @@ fn compare_cases<'a>(
                 preview.after_wait(),
             );
         }
-        let position = if selection == Selection::TwoSpaces {
+        let position = if selection == Selection::Initial {
+            None
+        } else {
             let preview = state.preedit.text();
             let corrected = state.zenz_applied;
-            let first = engine.send_key(s, Key::Space.into()).unwrap();
-            assert!(first.consumed && first.committed.is_none(), "{line}");
             state = engine.send_key(s, Key::Space.into()).unwrap();
             assert!(state.consumed && state.committed.is_none(), "{line}");
+            let first = state.preedit.text();
+            if selection == Selection::TwoSpaces {
+                state = engine.send_key(s, Key::Space.into()).unwrap();
+                assert!(state.consumed && state.committed.is_none(), "{line}");
+            }
             assert!(
                 engine.next_async_delay(s).is_none(),
-                "pending after second Space: {label}"
+                "pending after Space: {label}"
             );
-            let page = state.candidates.as_ref().expect("list after second Space");
-            let focus = page.focused.expect("selection after second Space");
-            let segment = state.preedit.focused_segment().expect("focused segment");
-            assert_eq!(
-                page.candidates[focus].text, state.preedit.segments[segment].text,
-                "{flavor:?} Zenz={enabled} {line}"
-            );
-            let position = focus + 1;
-            eprintln!(
-                "browse\t{flavor:?}\t{enabled}\t{line}\t{preview}\t{}\t{}\tposition={position}\tcorrected={corrected}",
-                first.preedit.text(),
-                state.preedit.text(),
-            );
-            Some(position)
-        } else {
-            None
+            let position = state.candidates.as_ref().and_then(|page| {
+                let focus = page.focused?;
+                let segment = state.preedit.focused_segment().expect("focused segment");
+                assert_eq!(
+                    page.candidates[focus].text, state.preedit.segments[segment].text,
+                    "{label} {line}"
+                );
+                Some(focus + 1)
+            });
+            if selection == Selection::TwoSpaces {
+                let position = position.expect("selection after second Space");
+                eprintln!(
+                    "browse\t{flavor:?}\t{enabled}\t{line}\t{preview}\t{first}\t{}\tposition={position}\tcorrected={corrected}",
+                    state.preedit.text(),
+                );
+            } else {
+                let rank = position.map_or_else(|| "-".to_owned(), |n| n.to_string());
+                eprintln!(
+                    "first-space\t{flavor:?}\t{enabled}\t{line}\t{preview}\t{first}\tposition={rank}\tcorrected={corrected}"
+                );
+            }
+            position
         };
         let result = engine.send_key(s, Key::Enter.into()).unwrap();
         assert!(result.is_idle(), "{line}");
@@ -767,22 +778,30 @@ fn upstream_candidate_quality_against_mozkey() {
 
 #[test]
 #[ignore = "requires both Windows bundles and TRIMASEL_TEST_GGUF"]
+fn upstream_candidate_commit_after_one_space() {
+    compare_space_commits(Selection::OneSpace);
+}
+
+#[test]
+#[ignore = "requires both Windows bundles and TRIMASEL_TEST_GGUF"]
 fn upstream_candidate_focus_after_two_spaces() {
+    compare_space_commits(Selection::TwoSpaces);
+}
+
+fn compare_space_commits(selection: Selection) {
     let _guard = common::serial();
     let cases = homophones::cases(include_str!("data/homophones.tsv"));
     for enabled in [false, true] {
-        let old = compare_cases(EngineFlavor::Mozkey, enabled, &cases, Selection::TwoSpaces);
-        let new = compare_cases(
-            EngineFlavor::UpstreamMozc,
-            enabled,
-            &cases,
-            Selection::TwoSpaces,
+        let old = compare_cases(EngineFlavor::Mozkey, enabled, &cases, selection);
+        let new = compare_cases(EngineFlavor::UpstreamMozc, enabled, &cases, selection);
+        eprint!(
+            "{}",
+            homophones::page_report(selection, enabled, &old, &new)
         );
         eprint!(
             "{}",
-            homophones::page_report(Selection::TwoSpaces, enabled, &old, &new)
+            homophones::space_report(selection, enabled, &old, &new)
         );
-        eprint!("{}", homophones::space_report(enabled, &old, &new));
     }
 }
 
