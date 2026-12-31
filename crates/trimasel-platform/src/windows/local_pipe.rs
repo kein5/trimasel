@@ -19,11 +19,11 @@
 
 use std::io;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_CONNECTED,
-    ERROR_PIPE_NOT_CONNECTED, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0,
+    ERROR_PIPE_NOT_CONNECTED, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
@@ -499,6 +499,7 @@ impl IpcListener for NamedPipeListener {
 
 #[derive(Debug)]
 struct StreamInner {
+    deadline: Option<Instant>,
     pipe: OwnedHandle,
     /// Signaled by [`IpcStream::shutdown`].
     shutdown: OwnedHandle,
@@ -513,6 +514,16 @@ impl StreamInner {
         if is_signaled(&self.shutdown) {
             return Ok(None);
         }
+        let wait_ms = match self.deadline {
+            None => INFINITE,
+            Some(end) => {
+                let left = end.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                left.as_millis().clamp(1, u128::from(INFINITE - 1)) as u32
+            }
+        };
         let event = new_event()?;
         // SAFETY: OVERLAPPED is plain data; all-zero is its initial state.
         let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
@@ -524,14 +535,18 @@ impl StreamInner {
             }
             let handles = [event.raw(), self.shutdown.raw()];
             // SAFETY: both handles are valid events.
-            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, wait_ms) };
             if wait == WAIT_OBJECT_0 + 1 {
                 // SAFETY: `ov` belongs to the operation just issued on `pipe`.
                 unsafe { cancel_and_drain(&self.pipe, &ov) };
                 return Ok(None);
             }
             if wait != WAIT_OBJECT_0 {
-                let e = io::Error::last_os_error();
+                let e = if wait == WAIT_TIMEOUT {
+                    io::ErrorKind::TimedOut.into()
+                } else {
+                    io::Error::last_os_error()
+                };
                 // SAFETY: as above.
                 unsafe { cancel_and_drain(&self.pipe, &ov) };
                 return Err(e);
@@ -565,6 +580,7 @@ impl NamedPipeStream {
     fn from_handle(pipe: OwnedHandle) -> io::Result<Self> {
         Ok(Self {
             inner: Arc::new(StreamInner {
+                deadline: None,
                 pipe,
                 shutdown: new_event()?,
             }),
@@ -587,6 +603,16 @@ impl NamedPipeStream {
             return Err(TransportError::UntrustedServer);
         }
         Self::from_handle(pipe).map_err(io_error("CreateEventW"))
+    }
+
+    /// Connects as the current user and bounds all subsequent reads and
+    /// writes by one shared exchange deadline, including partial frames.
+    pub fn connect_for_exchange(endpoint: &str, timeout: Duration) -> Result<Self, TransportError> {
+        let mut stream = Self::connect(endpoint, timeout)?;
+        Arc::get_mut(&mut stream.inner)
+            .expect("fresh connection")
+            .deadline = Some(Instant::now() + timeout);
+        Ok(stream)
     }
 
     /// Security descriptor of the pipe in SDDL form (owner and DACL), for
@@ -760,6 +786,23 @@ mod tests {
         // Local and domain accounts start with S-1-5-, Entra ID accounts
         // with S-1-12-1-.
         assert!(sid.starts_with("S-1-"), "{e}");
+    }
+
+    #[test]
+    fn stalled_exchange_expires_and_cancels_pending_io() {
+        let listener = NamedPipeListener::bind(&unique("deadline")).unwrap();
+        let mut client =
+            NamedPipeStream::connect_for_exchange(listener.endpoint(), Duration::from_millis(100))
+                .unwrap();
+        let _server = listener.accept().unwrap();
+        assert_eq!(
+            client.read(&mut [0]).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert_eq!(
+            client.write(b"late").unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
     }
 
     #[test]
