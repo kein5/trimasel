@@ -514,16 +514,9 @@ impl StreamInner {
         if is_signaled(&self.shutdown) {
             return Ok(None);
         }
-        let wait_ms = match self.deadline {
-            None => INFINITE,
-            Some(end) => {
-                let left = end.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return Err(io::ErrorKind::TimedOut.into());
-                }
-                left.as_millis().clamp(1, u128::from(INFINITE - 1)) as u32
-            }
-        };
+        if self.deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         let event = new_event()?;
         // SAFETY: OVERLAPPED is plain data; all-zero is its initial state.
         let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
@@ -534,8 +527,28 @@ impl StreamInner {
                 return Err(io::Error::from_raw_os_error(code));
             }
             let handles = [event.raw(), self.shutdown.raw()];
-            // SAFETY: both handles are valid events.
-            let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, wait_ms) };
+            // A Windows wait can expire before the shared exchange deadline.
+            // Keep waiting on the same operation so a timeout also rules out
+            // an immediate write on the next call.
+            let wait = loop {
+                let wait_ms = match self.deadline {
+                    None => INFINITE,
+                    Some(end) => {
+                        let left = end.saturating_duration_since(Instant::now());
+                        if left.is_zero() {
+                            break WAIT_TIMEOUT;
+                        }
+                        left.as_nanos()
+                            .div_ceil(1_000_000)
+                            .min(u128::from(INFINITE - 1)) as u32
+                    }
+                };
+                // SAFETY: both handles remain valid until the operation is drained.
+                let status = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, wait_ms) };
+                if status != WAIT_TIMEOUT {
+                    break status;
+                }
+            };
             if wait == WAIT_OBJECT_0 + 1 {
                 // SAFETY: `ov` belongs to the operation just issued on `pipe`.
                 unsafe { cancel_and_drain(&self.pipe, &ov) };
