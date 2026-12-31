@@ -164,6 +164,19 @@ Replacing a selection frees the space it occupied. An emoji such as `U+1F600` ta
 
 The test also checks eight overflows with and without a target token. It compares the original text and selection, then clears the field and retries when the entry fits in an empty field. The `edit_limit_live` test checks the retry notice for one line, a line following Enter and text following Tab. Only the conversion engine and VR controllers are simulated.
 
+The same test checks a retry that delivers only part of the remaining text. It selects the emoji in `x😀y` and commits `ab\t文𠮷\r\n😀`. Here `\t` represents a tab and `\r\n` a line break.
+
+Limits count UTF-16 code units. The test leaves the text and selection in place between attempts.
+
+| Action | Limit | Field text | Waiting for retry |
+|---|---|---|---|
+| Commit | 7 | `xab\ty` | `文𠮷\r\n😀` |
+| Retry at the same limit | 7 | `xab\ty` | `文𠮷\r\n😀` |
+| Raise the limit and retry | 11 | `xab\t文𠮷\r\ny` | `😀` |
+| Add 1 more unit and retry | 12 | `xab\t文𠮷\r\n😀y` | None |
+
+After the last retry the notice must disappear and the caret must sit immediately after the emoji.
+
 The `edit_limit` test starts a separate sender process for three selections. One starts at offset 65,537 and another spans 65,538 UTF-16 units. At one unit short, both the text and selection must stay intact. The test raises the limit by one without restoring the selection, retries `文𠮷` and checks the full text and caret.
 
 Even with room to spare, the sender must stop if it cannot verify the limit, text length or selection. The `edit_limit` test selects the emoji in `a😀b` and changes one reply at a time.
@@ -640,6 +653,19 @@ SteamVR を通した表の検証は全行とも未完了です。VRChat など�
 上限を超える8例は送信先の照合ありとなしで試します。合格の条件は本文と選択範囲が変わらないことです。文自体が上限を超えなければ、欄を空にして再送します。
 
 `edit_limit_live` では1行の文と改行後の文、タブに続く文で再送の通知を確認します。変換エンジンと VR コントローラーだけを模擬します。
+
+同じ試験で、再送した文が途中まで入った場合も確認します。`x😀y` の絵文字を選び、`ab\t文𠮷\r\n😀` を確定します。`\t` はタブ、`\r\n` は改行です。
+
+上限は UTF-16 の単位数で指定します。再送の間は本文と選択範囲を設定し直しません。
+
+| 操作 | 上限 | 入力欄の本文 | 再送待ち |
+|---|---|---|---|
+| 確定 | 7 | `xab\ty` | `文𠮷\r\n😀` |
+| 上限を変えずに再送 | 7 | `xab\ty` | `文𠮷\r\n😀` |
+| 上限を増やして再送 | 11 | `xab\t文𠮷\r\ny` | `😀` |
+| もう1単位増やして再送 | 12 | `xab\t文𠮷\r\n😀y` | なし |
+
+最後の再送で通知が消え、カーソルは絵文字の直後にあることを確認します。
 
 `edit_limit` では送信側を別のプロセスで起動し、3通りの選択範囲を試します。開始位置が65,537の例と選択範囲が65,538単位に及ぶ例も対象です。
 
