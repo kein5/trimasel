@@ -374,6 +374,8 @@ fn run_vr(review: bool) -> Result<(), String> {
 
     let mut controller =
         KeyboardController::new(EngineHost::ready(Box::new(layer())), generic_sink());
+    #[cfg(windows)]
+    controller.set_astarot_input(trimasel_protocol::astarot_input::send);
     controller.set_modeless_control(control.clone());
     controller.set_phrase_file(paths.phrase_file());
     controller.set_services(Box::new(services.with_engine(shared.clone())));

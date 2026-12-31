@@ -465,6 +465,7 @@ pub struct KeyboardController {
     host: EngineHost,
     session: Option<SessionHandle>,
     sink: SinkBox,
+    astarot_input: Option<fn(&str) -> trimasel_protocol::astarot_input::Admission>,
     state: ConversionState,
     /// Candidates on screen; may lag behind `state` while frozen.
     shown: Option<CandidateList>,
@@ -563,6 +564,7 @@ impl KeyboardController {
             host,
             session: None,
             sink: SinkBox(sink),
+            astarot_input: None,
             state: ConversionState::default(),
             shown: None,
             frozen_since: None,
@@ -588,6 +590,14 @@ impl KeyboardController {
             remote: None,
             commands: Vec::new(),
         }
+    }
+
+    /// Enable Protocol 2 only for fresh Generic conversion results.
+    pub fn set_astarot_input(
+        &mut self,
+        send: fn(&str) -> trimasel_protocol::astarot_input::Admission,
+    ) {
+        self.astarot_input = Some(send);
     }
 
     /// Connects the switches of the no-mode-switch layer the engine runs
@@ -915,7 +925,7 @@ impl KeyboardController {
         match result {
             Ok(state) => {
                 if let Some(text) = &state.committed {
-                    self.deliver(text);
+                    self.confirm(text);
                 }
                 if !state.consumed
                     && let Some(k) = key
@@ -961,6 +971,38 @@ impl KeyboardController {
         }
         self.context.push_str(text);
         self.context = context_tail(&self.context);
+    }
+
+    fn confirm(&mut self, text: &str) {
+        use trimasel_protocol::astarot_input::Admission;
+        if let Some(send) = self.astarot_input
+            && !self.is_private()
+            && self.undelivered.is_empty()
+            && self.remote_session().is_none()
+            && !text.is_empty()
+        {
+            let focus = self.sink.0.focus_token();
+            match send(text) {
+                Admission::Accepted => return self.remember(text),
+                Admission::Unknown => {
+                    eprintln!("trimasel: ASTAROT admission could not be confirmed");
+                    return;
+                }
+                Admission::Unavailable | Admission::Rejected => {
+                    // A different window may have taken focus during the exchange.
+                    if self.sink.0.focus_token() != focus {
+                        return self.finish_delivery(
+                            text,
+                            false,
+                            Err(DeliveryError::Blocked {
+                                undelivered: text.to_owned(),
+                            }),
+                        );
+                    }
+                }
+            }
+        }
+        self.deliver(text);
     }
 
     /// Types committed text into the focused window. What the window does
@@ -1697,7 +1739,7 @@ impl KeyboardController {
             match self.host.engine().poll_async(s) {
                 Ok(Some(state)) => {
                     if let Some(text) = &state.committed {
-                        self.deliver(text);
+                        self.confirm(text);
                     }
                     self.state = state;
                     if !self.has_draft() {
@@ -2147,6 +2189,49 @@ mod tests {
             queued: updates.into_iter().collect(),
             ..Default::default()
         }))
+    }
+
+    #[test]
+    fn protocol_two_routes_fresh_commits_once_and_skips_private_typing() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use trimasel_protocol::astarot_input::Admission;
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let commit = || ConversionState {
+            committed: Some("same".into()),
+            consumed: true,
+            ..Default::default()
+        };
+        let sink = RecordingSink::new();
+        let events = sink.handle();
+        let mut c = KeyboardController::new(async_host([commit()]), Box::new(sink));
+        let control = ModelessControl::new();
+        c.set_modeless_control(control.clone());
+        c.set_astarot_input(|text| {
+            assert_eq!(text, "same");
+            COUNT.fetch_add(1, Ordering::Relaxed);
+            Admission::Accepted
+        });
+        let now = Instant::now();
+        c.send_key(Key::Char('k').into(), now);
+        c.poll(now, false);
+        c.poll(now, false);
+        c.apply(Ok(commit()), None, now);
+        assert_eq!(COUNT.load(Ordering::Relaxed), 2);
+        c.set_astarot_input(|_| Admission::Unknown);
+        c.confirm("uncertain");
+        assert!(events.lock().unwrap().is_empty());
+        c.set_astarot_input(|_| Admission::Unavailable);
+        c.confirm("local");
+        control.set_private(true);
+        c.set_astarot_input(|_| panic!("private text"));
+        c.confirm("secret");
+        assert_eq!(
+            *events.lock().unwrap(),
+            [
+                SinkEvent::Text("local".into()),
+                SinkEvent::Text("secret".into())
+            ]
+        );
     }
 
     #[test]

@@ -310,6 +310,8 @@ Fallible calls return `EngineResult<T>`; the diagram leaves that out.
 
 ### 4.5 ASTAROT protocol (local IPC)
 
+**Windows outbound input (Protocol 2, ASTAROT ADR-044).** For each fresh, non-private Generic conversion commit, TRIMASEL checks the current user's ASTAROT input pipe and nonce. It opens a new connection, verifies the ready greeting, sends one LF-terminated JSON input frame and reads one reply. The busy-pipe wait and the entire exchange each have a one-second limit. Queue admission completes delivery for TRIMASEL. Missing or unverified receivers and explicit rejections leave delivery to the original focused field. An uncertain result after writing suppresses both retry and field delivery. Forwarded keys, private typing, field retries, review messages and dedicated v1 fields bypass this route. ASTAROT manages its listener independently.
+
 **Optional text review.** The `--astarot-review` flag starts a separate [ADR-041](https://github.com/kein5/astarot/blob/main/docs/adr/adr-041-trimasel.md) receiver for ASTAROT 0.11.0. On Linux both ends check the peer UID at `$XDG_RUNTIME_DIR/trimasel/astarot.sock`. On Windows the user-only pipe `\\.\pipe\trimasel-astarot-<SID>` advertises a fresh nonce published in `%LOCALAPPDATA%\TRIMASEL\astarot.nonce`. Each connection accepts one review request of up to 256 KiB before LF. A positive reply means the text entered the in-memory queue (eight waiting plus one on screen). The receiver never opens a field or submits a message. If the original text contains a Unicode control character (Cc) or a line or paragraph separator (U+2028 or U+2029), the entire message is limited to review and discard. This integration is outside the 1.0.0 release criteria.
 
 [ASTAROT PR #2203](https://github.com/kein5/astarot/pull/2203) uses only the conversion engine for a message field. The shipping UI and the overlay protocol below remain unconnected. Explicit selection on Windows supplies absolute server and private profile paths and disables history and Zenz. A host setting of `history_learning = false` keeps history off across settings changes. Switching back to system input or losing the connection releases the session and stops the server group.
@@ -1077,6 +1079,8 @@ ConversionEngine（内部インターフェース、crates/trimasel-conversion�
 - **Mozkeyと上流Mozcの差分隔離**: 両者がセッションの操作に使うのは共通の`commands.proto`プロトコルです。Mozkey固有の機能（Zenzスコアラー管理、Zenz設定項目、スコアラー監視）はアダプター内の任意拡張（`ZenzExtension`）に閉じ込めます。上流版`google/mozc`への切り替え試験では同梱の`mozc_server.exe`を差し替え、`ZenzExtension`をオフにします。UIやモード切替なし制御、ASTAROTプロトコルや汎用送出の仕組みは変わりません。
 
 ### 4.5 ASTAROTプロトコル（ローカルIPC）
+
+**Windows からの送信（Protocol 2、ASTAROT ADR-044）**。汎用モードでプライベート入力を使っていないとき、変換結果を確定するたびに同じユーザーの ASTAROT 入力パイプと nonce を確認する。接続ごとに準備完了の通知を検証し、LF 終端の JSON を1件送って応答を読む。パイプの空き待ちと接続後の通信全体の上限はそれぞれ1秒。キューへの受け入れをもって送信完了とする。受信口がない場合、検証できない場合、明示的に拒否された場合は元の入力欄に送る。書き込み後に受領が不明な場合は、再送も入力欄への送信も行わない。キーの転送、プライベート入力、入力欄への再送、確認用メッセージ、v1 専用入力欄は対象外。待ち受けは ASTAROT が管理する。
 
 **任意の文章確認機能**。起動時に `--astarot-review` を指定すると、ASTAROT 0.11.0 用に [ADR-041](https://github.com/kein5/astarot/blob/main/docs/adr/adr-041-trimasel.md) に沿った専用の受け口を開きます。Linux では双方が `$XDG_RUNTIME_DIR/trimasel/astarot.sock` で相手の UID を照合します。Windows では利用者専用のパイプ `\\.\pipe\trimasel-astarot-<SID>` で、起動ごとに `%LOCALAPPDATA%\TRIMASEL\astarot.nonce` に書いた確認値を通知します。1接続につき末尾の LF を除いて最大 256 KiB の確認依頼を1件受け付けます。成功の応答はメモリ上の確認待ちに入ったことを表します。表示中の1件のほかに8件まで待機できます。受信しても入力欄を開いたりメッセージを送信したりしません。原文に Unicode の制御文字（Cc）、行区切り（U+2028）、段落区切り（U+2029）のいずれかが含まれる場合は、文全体を確認と破棄だけに限定します。この連携は 1.0.0 の公開条件に含めません。
 

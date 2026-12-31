@@ -42,6 +42,12 @@ If the game still reacts, stop typing and check the game's trigger binding in St
 - **Generic (`汎用`)**. Click the destination text box in Windows first. Try a short word and check where it lands. Only committed text reaches the window. Composition stays on the keyboard. With no composition, editing keys such as Backspace and Enter go to the window. Enter may send a message.
 - **ASTAROT**. When a compatible app opens a field, the badge changes to `ASTAROT`. The app can supply surrounding text and receives commits directly over a local connection. Closing the field returns the keyboard to Generic mode. Check the badge before continuing.
 
+### Send confirmed text to ASTAROT 0.12.0
+
+Enable the TRIMASEL input node in ASTAROT and apply the workflow. The keyboard still shows Generic. Each time you confirm text, ASTAROT can accept it into the workflow. Check the connected outputs before typing. Accepted text goes only to ASTAROT. Private typing stays in the focused field.
+
+If the receiver is unavailable or refuses the text, TRIMASEL uses the focused field. If the reply is lost, check ASTAROT before typing again. TRIMASEL cannot tell whether the workflow received the text and will not send it again.
+
 ### Review text from ASTAROT 0.11.0
 
 Start TRIMASEL with `trimasel --astarot-review`. In ASTAROT, enable the TRIMASEL output and turn off direct chatbox output to avoid sending before review. Open the keyboard in Generic mode. Finish any composition and leave private typing before reviewing queued text.
@@ -189,6 +195,12 @@ TRIMASEL はトリガーとグリップを直接読み取るため、SteamVR に
 
 - **`汎用`**。先に Windows の入力欄をクリックします。短い単語で入力先を確認してください。変換中の文字はキーボードにだけ表示され、確定すると入力先に届きます。変換中の文字がないときは Backspace や Enter なども入力先に届きます。Enter でメッセージが送信されることがあります。
 - **ASTAROT**。対応アプリが入力欄を開くと表示が `ASTAROT` に変わります。アプリは入力欄の前後の文章を渡すことができ、確定した文字をお使いの PC 内で直接受け取ります。入力欄を閉じると汎用モードに戻ります。続けて打つ前に表示を確認してください。
+
+### 確定した文字を ASTAROT 0.12.0 に送る
+
+ASTAROT で TRIMASEL 入力ノードを有効にしてワークフローを適用します。キーボードの表示は「汎用」のままです。確定するたびに文字がワークフローに届くので、入力前に接続先を確認してください。ASTAROT が受け付けた文字は入力欄には入りません。プライベート入力では入力欄にだけ届きます。
+
+受信口が使えない場合や受け付けを拒否された場合は、選択中の入力欄に文字が入ります。応答が途切れると受領の有無がわからないため、TRIMASEL は再送しません。打ち直す前に ASTAROT で受信を確認してください。
 
 ### ASTAROT 0.11.0 から届く文を確認する
 

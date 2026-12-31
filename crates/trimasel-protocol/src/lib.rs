@@ -18,6 +18,7 @@
 //! [`review`] uses a separate one-way endpoint. [`local`] selects an OS adapter; messages, framing, and session
 //! rules carry no OS-specific code (design Section 4.7).
 
+pub mod astarot_input;
 pub mod client;
 pub mod field;
 pub mod frame;
