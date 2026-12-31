@@ -159,6 +159,29 @@ The remaining difference appeared after 「神社にまつられた」 followed 
 
 We do not know why the initial previews differed. Agreement in the second suite run alone does not establish that the difference is resolved.
 
+#### Selecting candidates when a correction arrives late (2026-12-31)
+
+The Unix test `space_advances_immediately_after_a_live_scorer_timeout` supplies fixed candidates to the upstream backend. When correction times out, the preview stays on 「暑い」. Each Space advances 1 entry, first to 「熱い」 and then to 「厚い」. Enter commits 「厚い」.
+
+For the Windows test, we supplied a fixed correction for each sentence to both Mozkey 1.4.0 and upstream Mozc 3.35.6354.100. We did not run model inference. We used an MSVC release build with Rust 1.100.1 on Windows 11 Home Insider Preview 26320.9877 with a Core i7-1255U.
+
+For `atsui` after 「淹れたてのお茶が」, we always returned 「熱い」 immediately. For the other 3 sentences we compared immediate replies with a delay of 6,400 ms. For each of the 4 sentences we pressed Space either 1 or 2 times. We compared the word committed by Enter and the position just before Enter.
+
+Under each timing condition the servers committed the same words in all 8 pairs. We could confirm matching positions in 5 pairs with immediate replies and 7 with delayed replies. Mozkey did not report a position in the remaining pairs. Reversing the order of the conditions gave the same results.
+
+When we typed `kami` after 「神社にまつられた」, the delay changed the preview before the first Space.
+
+| Correction | Before Space | Press 1 | Press 2 |
+|---|---|---|---|
+| On time | 神 | 上 | 神 |
+| Timed out | 上 | 神 | 髪 |
+
+When we typed `atsui` after 「今日は気温が高くて」, both conditions started on 「暑い」. The correction matched the initial candidate, so the same keystrokes still committed the same word after a timeout.
+
+In a separate test we restarted the servers for each sentence and delayed only the response to Mozkey. After 「蒸気を吹く」 and `kisha`, pressing Space 2 times and then Enter committed 「汽車」 on Mozkey and 「貴社」 on upstream Mozc.
+
+Even after reversing the sentence and server order, we reproduced all 3 differences in committed words from #543. Mozkey reported the same communication timeout. The cause of the differences with the actual model remains unconfirmed. The selection comparison is incomplete, so Mozkey remains the default.
+
 #### Checking the results before switching servers
 
 Check the case count in each `space-summary` line. The [comparison guide](../tools/local-zenz/README.md) explains how to read the `space-diff` lines.
@@ -406,6 +429,39 @@ ShiftとSpaceを一緒に押したときや、候補を直接選んだときの�
 上位5件の候補と順序は同じでした。Spaceを2回押してEnterで確定すると、Mozkeyでは3番目の「髪」が入りました。上流版では2番目の「神」が入りました。
 
 最初の表示が違った原因は分かっていません。一括試験の2回目で全例が一致しただけでは、差が解消したと判断できません。
+
+#### 補正の応答を遅らせたときの候補選択（2026-12-31）
+
+Unix の自動試験 `space_advances_immediately_after_a_live_scorer_timeout` では上流版の変換処理に試験用の候補を返します。
+
+補正が時間切れになったときに残るのは「暑い」です。Space を押すたびに「熱い」「厚い」と1つずつ進み、Enter で「厚い」が確定します。
+
+Windows の試験では Mozkey 1.4.0 と上流版 Mozc 3.35.6354.100 の両方で、文章ごとに決めた語を補正結果として返しました。モデルの推論は行っていません。Windows 11 Home Insider Preview 26320.9877、Core i7-1255U、Rust 1.100.1 の MSVC 向けリリースビルドで実行しました。
+
+「淹れたてのお茶が」に続く `atsui` には常に「熱い」をすぐに返しました。残る3文ではすぐに返す場合と 6,400 ミリ秒待ってから返す場合を比べました。
+
+4文で Space を1回押す場合と2回押す場合を試し、Enter で確定した語と確定直前の選択位置を照合しました。
+
+どちらの条件でも両サーバーの確定語は8組すべてで一致しました。選択位置まで一致を確認できたのは、すぐに返したときが5組、遅らせたときが7組でした。
+
+残りは Mozkey が選択位置を返さず、比較できませんでした。条件の順序を逆にしても同じ結果でした。
+
+「神社にまつられた」に続けて `kami` と打つと、応答の遅れで最初の Space を押す前から表示が変わりました。
+
+| 補正の応答 | 押す前 | 1回目 | 2回目 |
+|---|---|---|---|
+| 間に合う | 神 | 上 | 神 |
+| 時間切れ | 上 | 神 | 髪 |
+
+「今日は気温が高くて」に続けて `atsui` と打つと、どちらも「暑い」から始まりました。補正結果が元の候補と同じなら、時間切れでも同じ手順で同じ語を確定できました。
+
+別の試験では文ごとに変換サーバーを起動し直し、Mozkey だけで応答を遅らせました。「蒸気を吹く」に続けて `kisha` と打ち、Space を2回押してから Enter で確定します。
+
+Mozkey では「汽車」が確定し、上流版では「貴社」が確定しました。
+
+文とサーバーの順序を逆にしても、#543 で確定語が違った3件すべてで同じ差が出ました。Mozkey が記録した通信の時間切れも一致しました。実際のモデルで起きた差の原因は未確認です。
+
+選択位置の比較は未完了です。既定の変換サーバーには引き続き Mozkey を使います。
 
 #### 切り替え前の結果の確認
 
