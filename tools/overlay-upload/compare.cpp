@@ -1,4 +1,5 @@
 // Windows x64 diagnostic. Build separately from TRIMASEL, run each mode in a new process.
+#include "frame.h"
 #include "upload.h"
 #include <openvr_capi.h>
 #include <psapi.h>
@@ -15,7 +16,11 @@ namespace {
 static_assert(sizeof(void*) == 8, "Use the x64 developer prompt");
 constexpr uint32_t width = 1600, height = 800;
 constexpr uint32_t bytes = width * height * 4;
-enum class Mode { raw, texture, fast };
+enum class Mode { raw, texture, fast, full };
+
+bool shortWait(Mode mode) {
+    return mode == Mode::fast || mode == Mode::full;
+}
 
 void require(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error(message);
@@ -70,7 +75,7 @@ void sample(const char* stage, unsigned n) {
 }
 
 void trial(Runtime& runtime, Mode mode, unsigned frames) {
-    const bool fast = mode == Mode::fast;
+    const bool fast = shortWait(mode);
     auto& system = runtime.table<VR_IVRSystem_FnTable>(IVRSystem_Version);
     auto& overlay = runtime.table<VR_IVROverlay_FnTable>(IVROverlay_Version);
     auto check = [&](EVROverlayError code, const char* call) {
@@ -84,7 +89,6 @@ void trial(Runtime& runtime, Mode mode, unsigned frames) {
     memory.dwLength = sizeof(memory);
     require(GlobalMemoryStatusEx(&memory) && memory.ullAvailPhys >= 5ULL * 1024 * 1024 * 1024,
             "This test needs 5 GiB of available memory for headroom");
-    // The first pixel encodes the update number in little-endian RGBA.
     std::vector<uint32_t> pixels(width * height, 0xff302010);
     std::vector<uint32_t> copy(pixels.size());
     char key[80];
@@ -117,6 +121,11 @@ void trial(Runtime& runtime, Mode mode, unsigned frames) {
             }
             std::printf("mismatch frame=%u expected=%08x first=%08x differingPixels=%u\n",
                         completed, pixels[0], copy[0], differences);
+            if (mode == Mode::full) {
+                const auto counts = frame::count(copy, completed);
+                std::printf("pixels current=%u previous=%u other=%u\n",
+                            counts.current, counts.previous, counts.other);
+            }
             // Distinguish a late image from a persistent mismatch. Never resubmit it.
             for (unsigned i = 1; i <= 4; ++i) {
                 Sleep(16);
@@ -149,7 +158,11 @@ void trial(Runtime& runtime, Mode mode, unsigned frames) {
                 }
             }
 
-            pixels[0] = (fast ? 0xff000000u : 0xff302000u) | n;
+            if (mode == Mode::full) {
+                std::fill(pixels.begin(), pixels.end(), frame::color(n));
+            } else {
+                pixels[0] = (fast ? 0xff000000u : 0xff302000u) | n;
+            }
             if (upload) {
                 Texture_t image{upload->update(pixels.data()), ETextureType_TextureType_DirectX,
                                 EColorSpace_ColorSpace_Gamma};
@@ -195,11 +208,13 @@ int wmain(int argc, wchar_t** argv) {
         mode = Mode::texture;
     } else if (argc == 3 && !wcscmp(argv[1], L"texture-fast")) {
         mode = Mode::fast;
+    } else if (argc == 3 && !wcscmp(argv[1], L"texture-full")) {
+        mode = Mode::full;
     } else {
-        std::fprintf(stderr, "compare.exe raw|texture|texture-fast <absolute path to SteamVR openvr_api.dll>\n");
+        std::fprintf(stderr, "compare.exe raw|texture|texture-fast|texture-full <absolute path to SteamVR openvr_api.dll>\n");
         return 2;
     }
-    const unsigned frames = mode == Mode::fast ? 1100 : 220;
+    const unsigned frames = shortWait(mode) ? 1100 : 220;
     auto dll = LoadLibraryExW(argv[2], nullptr,
                               LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll) {

@@ -50,6 +50,27 @@ This mode requests 1,100 updates of the same texture with a 12 ms wait after eac
 
 In every mode a mismatch prints the expected and observed first pixel and the number of differing pixels. Without sending another image, the test waits 16 ms before each of up to four more reads. If the image matches, the test prints `late` and continues, but still exits with code 1. If it never matches, the test stops. A completed upload count alone cannot establish that every read returned the latest image.
 
+## Check whether the whole preceding image remains
+
+```bat
+compare.exe texture-full "%VRDLL%"
+```
+
+The `texture-fast` mode changes only the first pixel. The `texture-full` mode changes all 1,280,000 pixels. It uses the same waits, readback points and pass criteria. Each pixel stores the update number in the low 4 bits of each RGB channel.
+
+On a mismatch, `current` counts pixels matching the latest image. From the second update onward, `previous` counts pixels matching the preceding image. Every other pixel counts toward `other`.
+
+For example, `current=0 previous=1280000 other=0` means the entire preceding image came back. If both `current` and `previous` are positive, the readback contains pixels from both updates. These counts describe only the first read. They do not tell you which image the headset displayed.
+
+To check the counts without SteamVR, compile and run the standalone C++17 test.
+
+```bat
+cl /std:c++17 /O2 /W4 /WX /EHsc /MT "%SRC%\frame-test.cpp" /Fe:frame-test.exe
+frame-test.exe
+```
+
+Exit code 0 means all 1,100 colors were distinct and the sample counts matched.
+
 ---
 
 # 日本語
@@ -127,3 +148,28 @@ compare.exe texture-fast "%VRDLL%"
 途中で一致すれば `late` と表示して試験を続けます。一致しなければそこで止めます。どちらの場合も終了コードは1です。
 
 送信回数だけでは毎回最新の画像を読み戻せたかは分かりません。
+
+## 直前の画像が全体に残るかを調べる
+
+```bat
+compare.exe texture-full "%VRDLL%"
+```
+
+`texture-fast` で変わるのは先頭の1画素だけです。`texture-full` では128万画素すべてが変わります。待ち時間と照合のタイミング、合格条件は同じです。
+
+更新番号を4ビットずつに分け、赤と緑と青の下位4ビットに入れます。
+
+画像が一致しない場合、最新の画像と一致する画素数が `current` に出ます。2回目の更新からは直前の画像と一致する画素数が `previous` に出ます。残りの画素数が `other` です。
+
+たとえば `current=0 previous=1280000 other=0` なら、直前の画像が丸ごと戻っています。`current` と `previous` がともに0より大きければ、新旧の画素が混ざっています。
+
+この内訳は最初に読み戻したときのものです。ヘッドセットにどの画像が表示されたかは分かりません。
+
+SteamVRを使わずに集計を確かめるには、次のコマンドで C++17 の試験を実行します。
+
+```bat
+cl /std:c++17 /O2 /W4 /WX /EHsc /MT "%SRC%\frame-test.cpp" /Fe:frame-test.exe
+frame-test.exe
+```
+
+終了コードが0なら、1,100回分の色はすべて異なり、試験用の画像の集計も期待どおりです。
