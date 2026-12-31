@@ -247,6 +247,22 @@ On Windows 11 build 26320.9877 with SteamVR build 27305959 and a virtual headset
 
 In all 19 mismatches the first pixel held the preceding update number. After one more 16 ms wait, the whole image matched without resubmission. All five short-wait runs therefore failed the first-read check. The test did not measure what a person would see in a headset. The app still uses `SetOverlayRaw`.
 
+#### Did the whole preceding image come back? (2026-12-31)
+
+When all 1,280,000 pixels changed, five first reads returned the entire preceding image. None of the sampled images mixed old and new pixels. With only the first pixel changing, the rest of the image cannot distinguish the two updates.
+
+The comparison used a virtual headset on Windows 11 Home Insider Preview 26320.9877 with SteamVR build 27305959 and OpenVR 2.15.6 headers. The PC had a Core i7-1255U, a GeForce RTX 3060 Ti (driver 32.0.16.1742) and Iris Xe (32.0.101.7085). SteamVR selected adapter 0.
+
+Each process reused one 1600 × 800 Direct3D 11 texture with `SetOverlayTexture`. After one control run, the two short-wait modes ran alternately in fresh processes. Waits are requested delays after each upload.
+
+| Mode | Wait | Uploads per run | First reads matching | Runs passing every check |
+|---|---|---|---|---|
+| `texture` | 65 ms | 220 | 6 of 6 | 1 of 1 |
+| `texture-fast` (first pixel) | 12 ms | 1,100 | 65 of 80 | 0 of 5 |
+| `texture-full` (all pixels) | 12 ms | 1,100 | 75 of 80 | 2 of 5 |
+
+Every upload succeeded. All 20 mismatches cleared on the next read after a 16 ms wait without resubmission. Each affected run still exited with code 1. These checks sample the images returned by SteamVR. What a wearer sees remains unverified.
+
 ### 7.2 Scene frame intervals during conversion (2026-12-30)
 
 A separate OpenVR scene submitted the same 512 × 512 Direct3D 11 image to both eyes after each `WaitGetPoses`. It recorded `QueryPerformanceCounter` after the second `Submit` returned. The interval between adjacent readings includes the wait for the next frame. It does not measure GPU rendering time, display latency or the number of frames a headset showed.
@@ -634,6 +650,28 @@ Windows 11ビルド26320.9877で、SteamVRビルド27305959と仮想ヘッドセ
 一致しなかった19回はすべて、先頭の画素に1つ前の更新番号が残っていました。再送せずに16ミリ秒待って読み直すと全画素が一致しました。
 
 12ミリ秒待つ試験では5試行とも最初の読み戻しで不一致がありました。装着時の見え方は未検証です。本体は引き続き `SetOverlayRaw` を使います。
+
+#### 直前の画像が丸ごと返るかを確かめた結果（2026-12-31）
+
+128万画素をすべて変えると、最初の読み戻しで直前の画像が丸ごと返ったのは5回でした。調べた画像に新旧の画素が混ざった例はありませんでした。先頭の1画素だけを変える試験では、残りの画素がどちらの画像のものかを区別できません。
+
+Windows 11 Home Insider Preview 26320.9877 と SteamVR ビルド27305959で仮想ヘッドセットを使いました。ビルドには OpenVR 2.15.6 のヘッダーを使いました。
+
+CPU は Core i7-1255U です。GPU は GeForce RTX 3060 Ti（ドライバー32.0.16.1742）と Iris Xe（32.0.101.7085）です。SteamVR はアダプター 0 を選びました。
+
+各試行で1600×800の Direct3D 11 テクスチャ1枚を使い回し、`SetOverlayTexture` で送りました。対照の試験を1回行い、待ち時間の短い2通りを交互に試しました。
+
+試行ごとにプロセスを起動し直しました。待ち時間は画像を送るたびに指定した値です。
+
+| 試験 | 待ち時間 | 1試行の送信回数 | 最初の読み戻しで一致した回数 | 全項目に合格した試行 |
+|---|---|---|---|---|
+| `texture` | 65ミリ秒 | 220回 | 6回中6回 | 1試行中1試行 |
+| `texture-fast`（先頭の1画素） | 12ミリ秒 | 1,100回 | 80回中65回 | 5試行中0試行 |
+| `texture-full`（全画素） | 12ミリ秒 | 1,100回 | 80回中75回 | 5試行中2試行 |
+
+送信はすべて成功しました。読み戻しで一致しなかった20回は、再送せずに16ミリ秒待って読み直すと一致しました。不一致があった試行の終了コードは1です。
+
+照合したのは SteamVR が返した画像です。装着時の見え方は未検証です。
 
 ### 7.2 変換中に試験用のシーンが画像を送る間隔（2026-12-30）
 
