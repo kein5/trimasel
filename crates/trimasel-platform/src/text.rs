@@ -113,7 +113,7 @@ pub struct FocusToken(pub usize, pub u32);
 ///   characters of one commit.
 /// - Empty text sends nothing and succeeds.
 pub trait TextEmitter: Send {
-    /// Used only for operations that require confirming a preview in the same window.
+    /// Identifies the original control across a preview or a receiver round trip.
     fn focus_token(&self) -> Option<FocusToken> {
         None
     }

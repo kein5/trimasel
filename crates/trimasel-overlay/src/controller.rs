@@ -989,16 +989,15 @@ impl KeyboardController {
                     return;
                 }
                 Admission::Unavailable | Admission::Rejected => {
-                    // A different window may have taken focus during the exchange.
-                    if self.sink.0.focus_token() != focus {
-                        return self.finish_delivery(
-                            text,
-                            false,
+                    // Keep the original target through any waits inside the emitter.
+                    let result = focus
+                        .and_then(|target| self.sink.0.commit_phrase(target, text))
+                        .unwrap_or_else(|| {
                             Err(DeliveryError::Blocked {
                                 undelivered: text.to_owned(),
-                            }),
-                        );
-                    }
+                            })
+                        });
+                    return self.finish_delivery(text, false, result);
                 }
             }
         }
@@ -2189,6 +2188,48 @@ mod tests {
             queued: updates.into_iter().collect(),
             ..Default::default()
         }))
+    }
+
+    #[test]
+    fn protocol_two_fallback_keeps_text_when_the_target_disappears_during_delivery() {
+        use trimasel_platform::FocusToken;
+        use trimasel_protocol::astarot_input::Admission;
+
+        struct LosingFocus(Option<FocusToken>);
+        impl OutputSink for LosingFocus {
+            fn focus_token(&self) -> Option<FocusToken> {
+                self.0
+            }
+
+            fn commit_phrase(
+                &mut self,
+                target: FocusToken,
+                text: &str,
+            ) -> Option<Result<(), DeliveryError>> {
+                assert_eq!(Some(target), self.0);
+                assert_eq!(text, "abc");
+                self.0 = None;
+                None
+            }
+
+            fn commit_text(&mut self, _: &str) -> Result<(), DeliveryError> {
+                panic!("unguarded fallback")
+            }
+
+            fn forward_key(&mut self, _: KeyStroke) -> Result<(), DeliveryError> {
+                panic!("unexpected key")
+            }
+        }
+
+        for target in [None, Some(FocusToken(3, 4))] {
+            let mut c = KeyboardController::new(async_host([]), Box::new(LosingFocus(target)));
+            c.set_astarot_input(|_| Admission::Rejected);
+            c.confirm("abc");
+            assert_eq!(c.undelivered(), "abc");
+            assert_eq!(c.problem, Some(DeliveryProblem::Blocked));
+            c.answer_notice(1);
+            assert!(c.undelivered().is_empty());
+        }
     }
 
     #[test]
