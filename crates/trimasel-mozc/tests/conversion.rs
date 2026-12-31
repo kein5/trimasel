@@ -146,6 +146,7 @@ struct ScorerTrace {
     pending: Arc<AtomicBool>,
     pipe_open_error: Arc<AtomicBool>,
     preview: Option<Arc<Mutex<MozkeyPreview>>>,
+    replies: Arc<Mutex<homophones::SpaceReplies>>,
 }
 
 impl ScorerTrace {
@@ -159,6 +160,10 @@ impl ScorerTrace {
     fn take_preview(&self) -> MozkeyPreview {
         let preview = self.preview.as_ref().expect("comparison trace");
         std::mem::take(&mut *preview.lock().unwrap())
+    }
+
+    fn take_replies(&self) -> homophones::SpaceReplies {
+        std::mem::take(&mut *self.replies.lock().unwrap())
     }
 
     fn record(&self, output: &Output) {
@@ -187,6 +192,7 @@ impl ScorerTrace {
             self.pipe_open_error.store(true, Ordering::Relaxed);
         }
         if let Some(preview) = &self.preview {
+            self.replies.lock().unwrap().record(output);
             let mut preview = preview.lock().unwrap();
             if pending {
                 preview.saw_pending = true;
@@ -673,8 +679,11 @@ fn compare_cases<'a>(
             let preview = state.preedit.text();
             let corrected = state.zenz_applied;
             let mut press_space = |press| {
+                trace.take_replies(); // Exclude setup and any earlier keys.
                 let state = engine.send_key(s, Key::Space.into()).unwrap();
                 assert!(state.consumed && state.committed.is_none(), "{label}");
+                let replies = trace.take_replies();
+                eprintln!("space-reply\t{label}\tpress={press}\t{replies}");
                 let (page, position) = homophones::space_page(&state);
                 let rank = homophones::rank(position);
                 eprintln!("space-page\t{label}\tpress={press}\tpage={page}\tposition={rank}");

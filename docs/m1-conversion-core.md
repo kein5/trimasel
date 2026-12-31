@@ -182,6 +182,33 @@ In a separate test we restarted the servers for each sentence and delayed only t
 
 Even after reversing the sentence and server order, we reproduced all 3 differences in committed words from #543. Mozkey reported the same communication timeout. The cause of the differences with the actual model remains unconfirmed. The selection comparison is incomplete, so Mozkey remains the default.
 
+#### Where the selected position was missing (2026-12-31)
+
+In each run, 60 of 72 pairs lacked a comparable position after the first Space. In every such pair one server response already lacked a candidate window before TRIMASEL built the page.
+
+We ran the 18 examples three times on Windows 11 Home Insider Preview 26320.9877 with a Core i7-1255U. Each run used fresh profiles for Mozkey 1.4.0 and upstream Mozc 3.35.6354.100. We tested with correction off and on using Zenz v3.2 small Q5_K_M.
+
+Each pair compares the same input on both servers. We counted the first press in both the one-Space and two-Space tests. Each press produced one decoded response.
+
+The table shows counts per run. They were identical in the first two runs.
+
+| Press | Correction | Pairs | Same position | Different positions | Cannot compare |
+|---|---|---|---|---|---|
+| First | Off | 36 | 0 | 0 | 36 |
+| First | On | 36 | 12 | 0 | 24 |
+| Second | Off | 18 | 18 | 0 | 0 |
+| Second | On | 18 | 18 | 0 | 0 |
+
+With correction off, upstream Mozc returned a selection in the separate list of all candidates on every first press. It returned no window. A position in that list cannot tell us where the selection would appear on a page.
+
+With correction on, Mozkey returned neither list on 24 first presses. The preview reported an applied correction in each of those cases.
+
+Positions matched in all 36 pairs after the second press. All 72 pairs with Space committed the same word on both servers.
+
+We treat the third run as supplementary because another task started SteamVR during the test. The counts in the table were the same. Mozkey reported one correction timeout in that run. The positions and committed word still matched in that case.
+
+The separate test with delayed correction showed that committed words can differ. The first selected position still cannot be compared for every pair. Mozkey remains the default.
+
 #### Checking the results before switching servers
 
 Check the case count in each `space-summary` line. The [comparison guide](../tools/local-zenz/README.md) explains how to read the `space-diff` lines.
@@ -462,6 +489,35 @@ Mozkey では「汽車」が確定し、上流版では「貴社」が確定し�
 文とサーバーの順序を逆にしても、#543 で確定語が違った3件すべてで同じ差が出ました。Mozkey が記録した通信の時間切れも一致しました。実際のモデルで起きた差の原因は未確認です。
 
 選択位置の比較は未完了です。既定の変換サーバーには引き続き Mozkey を使います。
+
+#### 選択位置が分からないときのサーバー応答（2026-12-31）
+
+最初の Space で両サーバーの選択位置を比較できなかったのは、各試行で72組中60組です。いずれも TRIMASEL がページを作る前の応答に表示用の一覧がありませんでした。
+
+試験環境は Windows 11 Home Insider Preview 26320.9877 と Core i7-1255U です。18例を3回試し、試行ごとに Mozkey 1.4.0 と上流版 Mozc 3.35.6354.100 のプロファイルを新しく作りました。
+
+Zenz v3.2 small Q5_K_M による補正を有効にした場合と無効にした場合を比べました。
+
+同じ入力を両サーバーで試した結果を1組とします。Space を1回押す試験と2回押す試験の両方で、最初に押したときの位置を調べました。どの操作でも応答を1件ずつ読み取れました。
+
+表は1試行あたりの結果です。最初の2試行で件数は同じでした。
+
+| Space | 補正 | 比較した組 | 位置が一致 | 位置が異なる | 比較できない |
+|---|---|---|---|---|---|
+| 1回目 | なし | 36 | 0 | 0 | 36 |
+| 1回目 | あり | 36 | 12 | 0 | 24 |
+| 2回目 | なし | 18 | 18 | 0 | 0 |
+| 2回目 | あり | 18 | 18 | 0 | 0 |
+
+補正を切った上流版は最初の Space で毎回、全候補のリストに選択位置を返しました。表示用の一覧はありませんでした。全候補のリストだけではページ内の位置を特定できません。
+
+補正を有効にした Mozkey が最初の Space でどちらの一覧も返さなかったのは36組中24組です。いずれも直前のプレビューには補正が反映されていました。
+
+2回目の選択位置は36組すべてで一致しました。Space を押してから確定した語も72組すべてで同じでした。
+
+3試行目は途中で別の作業が SteamVR を起動したため、参考値とします。表の件数は最初の2試行と同じです。Mozkey で補正の応答が1件だけ時間切れになりましたが、その例でも選択位置と確定語は一致しました。
+
+補正を意図的に遅らせた試験では確定語が異なる例もありました。最初の選択位置を比較できない組が残るため、既定の変換サーバーは Mozkey のままです。
 
 #### 切り替え前の結果の確認
 

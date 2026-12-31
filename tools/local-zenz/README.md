@@ -56,6 +56,18 @@ The `page` field describes the candidates TRIMASEL returns to the caller.
 
 The test prints `position=-` when the position is unknown. It never infers a position from the committed text, even if that text appears on the page.
 
+Compare each `space-page` line with the preceding `space-reply` line for the same case and press. The latter describes decoded server replies before TRIMASEL builds the page.
+
+With `replies=1`, `window` describes the candidate window and `words` describes the separate flat list of candidate words. Both use `missing`, `empty`, `unfocused` and `focused` as above.
+
+`replies=0` or `replies=multiple` means the test cannot attribute the page to a single reply.
+
+`outside` means the selected index does not refer to any returned entry. The window uses candidate indices. The flat list counts from its first entry.
+
+`window=no_id` means the selected entry has no candidate ID. TRIMASEL skips entries without IDs when building the page.
+
+A focused entry in `words` does not establish a position on the displayed page. If `window=missing` and `page=missing`, the reply itself lacked the candidate window.
+
 ## Find when the displayed text differed
 
 Each `space-steps` line pairs both servers on the same case and keystrokes. For example, `case=3/18` identifies the third of 18 cases. In `TwoSpaces`, the first press comes from that same trial.
@@ -165,6 +177,18 @@ For example, `same_as_mozc` means the scorer returned the same text. An `applied
 - 選択位置が分かれば `focused` です。`position` はページの先頭を1として数えます。先頭5件の外でも、6番目なら `position=6` と表示します。
 
 選択位置が分からないときは `position=-` と表示します。確定した語が候補にあっても、そこから位置を推定しません。
+
+同じ例でSpaceを押すたびに、`space-page` とその直前の `space-reply` を見比べます。`space-reply` は、TRIMASELが一覧を作る前に読み取ったサーバーの応答です。
+
+`replies=1` なら、`window` は表示用の候補一覧を表します。`words` は別のリストに入った全候補を表します。上の4つの値はどちらでも同じ意味です。
+
+`replies=0` または `replies=multiple` の場合、どの応答から一覧ができたかを特定できません。
+
+`outside` は選択位置に該当する候補が応答にない場合です。表示用の一覧では候補に付いた番号を使い、全候補のリストでは先頭から数えます。
+
+`window=no_id` は選択中の候補に識別子がない場合です。TRIMASELは識別子のない候補を一覧から外します。
+
+`words` に選択位置があっても、表示したページの選択位置は分かりません。`window=missing` と `page=missing` がそろえば、サーバーの応答にも表示用の候補一覧がなかったと分かります。
 
 ## どの段階で表示が違ったかを調べる
 
