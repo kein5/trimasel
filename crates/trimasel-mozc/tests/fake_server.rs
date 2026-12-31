@@ -1653,7 +1653,6 @@ mod local_ranking {
 
     #[test]
     fn space_after_a_changed_live_preview_starts_at_the_original_candidate_once() {
-        use commands::key_event::SpecialKey;
         let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
         for via_action in [false, true] {
             let (mut e, t, h) = live_result("熱い", Some(0));
@@ -1683,12 +1682,7 @@ mod local_ranking {
             let second = e.send_key(h, Key::Space.into()).unwrap();
             assert_eq!(second.candidates.unwrap().focused, Some(1));
             assert_eq!(second.preedit.text(), "熱い");
-            let requests = t.take();
-            assert_eq!(requests.len(), 1);
-            assert_eq!(
-                requests[0].key.as_ref().unwrap().special_key(),
-                SpecialKey::Space
-            );
+            assert_one_space(&t);
             t.reply(committed("熱い"));
             let result = e.send_key(h, Key::Enter.into()).unwrap();
             assert_eq!(result.committed.as_deref(), Some("熱い"));
@@ -1696,15 +1690,64 @@ mod local_ranking {
         }
     }
 
+    #[test]
+    fn space_advances_immediately_after_a_live_scorer_timeout() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, h) = start_script("live-timeout", "exec sleep 30");
+        t.reply(kana("あつい"));
+        assert!(e.send_key(h, 'i'.into()).unwrap().async_pending);
+
+        let mut original = converted();
+        original.all_candidate_words.as_mut().unwrap().focused_index = Some(0);
+        original.candidate_window = Some(window(0));
+        t.reply(original);
+        let mut preview = e.poll_async(h).unwrap().unwrap();
+        assert!(preview.async_pending);
+        assert_eq!(preview.preedit.text(), "暑い");
+        t.take();
+        let started = std::time::Instant::now();
+        assert!(e.poll_async(h).unwrap().is_none());
+        let result = e.settle_async(h, Duration::from_secs(10)).unwrap().unwrap();
+        assert!(started.elapsed() >= Duration::from_secs(5));
+        preview.async_pending = false;
+        assert_eq!(result, preview);
+        assert!(!result.zenz_applied);
+        assert_eq!(result.candidates.unwrap().focused, Some(0));
+        assert!(t.take().is_empty());
+
+        // No correction moved the focus, so neither press should restore it.
+        for (index, text) in [(1, "熱い"), (2, "厚い")] {
+            let mut next = converted();
+            next.preedit.as_mut().unwrap().segment[0].value = text.into();
+            next.candidate_window = Some(window(index));
+            t.reply(next);
+            let state = e.send_key(h, Key::Space.into()).unwrap();
+            assert!(state.consumed && state.committed.is_none());
+            assert_eq!(state.preedit.text(), text);
+            assert_eq!(state.candidates.unwrap().focused, Some(index as usize));
+            assert!(e.next_async_delay(h).is_none());
+            assert_one_space(&t);
+        }
+        t.reply(committed("厚い"));
+        let result = e.send_key(h, Key::Enter.into()).unwrap();
+        assert_eq!(result.committed.as_deref(), Some("厚い"));
+        assert!(result.is_idle());
+        assert_eq!(sent(&t), [(CommandType::SendKey, Some(19))]);
+    }
+
     fn assert_plain_space(e: &mut Backend, t: &FakeTransport, h: SessionHandle) {
         t.reply(converted());
         e.send_key(h, Key::Space.into()).unwrap();
+        assert_one_space(t);
+    }
+
+    fn assert_one_space(t: &FakeTransport) {
         let requests = t.take();
         assert_eq!(requests.len(), 1);
-        assert_eq!(
-            requests[0].key.as_ref().unwrap().special_key(),
-            commands::key_event::SpecialKey::Space
-        );
+        assert_eq!(requests[0].r#type(), CommandType::SendKey);
+        let key = requests[0].key.as_ref().unwrap();
+        assert_eq!(key.special_key(), commands::key_event::SpecialKey::Space);
+        assert!(key.modifier_keys.is_empty());
     }
 
     #[test]
