@@ -1,0 +1,19 @@
+amends "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
+
+hooks {
+  ["pre-commit"] {
+    steps {
+      ["gitleaks"] {
+        check = "gitleaks git --pre-commit --staged --redact --no-banner ."
+      }
+      ["actionlint"] {
+        glob = List(".github/workflows/*.yml", ".github/workflows/*.yaml")
+        check = "actionlint -pyflakes= {{files}}"
+      }
+      ["shellcheck"] {
+        glob = List("**/*.sh", "**/*.bash", "**/*.dash", "**/*.ksh", "skills/impeccable/scripts/impeccable")
+        check = "bash scripts/check-shell.sh"
+      }
+    }
+  }
+}

@@ -13,7 +13,7 @@ use trimasel_conversion::{AsciiFallbackEngine, ConversionEngine, SharedEngine};
 use trimasel_modeless::{ModelessControl, ModelessEngine, OverrideStore};
 use trimasel_models::ZENZ_V3_2_SMALL;
 use trimasel_overlay::{
-    EngineHost, KeyboardController, RecordingSink, Settings, SinkMode, UiLanguage,
+    EngineHost, KeyboardController, RecordingSink, Settings, SettingsError, SinkMode, UiLanguage,
 };
 use trimasel_platform::{StoragePaths, UnsupportedDownloader};
 use trimasel_ui::{
@@ -167,7 +167,7 @@ pub fn render_preview(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let settings = StoragePaths::for_current_user()
         .ok()
-        .and_then(|p| Settings::load(&p.config_file).ok())
+        .map(|p| Settings::load(&p.config_file).unwrap_or_else(SettingsError::into_usable))
         .unwrap_or_default();
     let strings = match settings.language {
         UiLanguage::Japanese => Strings::japanese(),
@@ -226,6 +226,25 @@ mod tests {
                     );
                 }
             }
+            let menu_panel = views
+                .iter()
+                .find(|(n, _)| n == "screen-menu")
+                .and_then(|(_, v)| v.panel.as_ref())
+                .unwrap();
+            assert_eq!(
+                menu_panel.note,
+                format!("TRIMASEL {}", env!("CARGO_PKG_VERSION"))
+            );
+            let license_panel = views
+                .iter()
+                .find(|(n, _)| n == "screen-licenses-1")
+                .and_then(|(_, v)| v.panel.as_ref())
+                .unwrap();
+            assert!(
+                license_panel.title.contains(env!("CARGO_PKG_VERSION")),
+                "{}",
+                license_panel.title
+            );
             // The whole consent text can be reached, and only its last
             // page offers the download.
             let consent: Vec<_> = views

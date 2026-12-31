@@ -28,11 +28,11 @@ use std::process::ExitCode;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use trimasel_conversion::{AsciiFallbackEngine, ConversionEngine, SharedEngine};
+use trimasel_conversion::{AsciiFallbackEngine, ConversionEngine, HistoryMode, SharedEngine};
 use trimasel_modeless::{ModelessControl, ModelessEngine, OverrideStore};
 use trimasel_models::ZENZ_V3_2_SMALL;
 use trimasel_overlay::{
-    EngineHost, KeyboardController, OutputSink, OverlayApp, Settings, UiLanguage,
+    EngineHost, KeyboardController, OutputSink, OverlayApp, SettingsFile, UiLanguage,
 };
 use trimasel_platform::{Downloader, StoragePaths};
 use trimasel_protocol::{ProtocolServer, ServerConfig, ServerRuntime, local};
@@ -45,7 +45,9 @@ use services::AppServices;
 struct Bundle {
     #[cfg_attr(not(windows), allow(dead_code))]
     dir: std::path::PathBuf,
-    /// The bundle has the Zenz scorer (Mozkey).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    mozkey: bool,
+    /// The packaged Mozkey scorer or an explicitly selected validation build.
     zenz_capable: bool,
 }
 
@@ -59,14 +61,72 @@ fn find_bundle() -> Option<Bundle> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
-    let dir = std::env::var_os("TRIMASEL_MOZC_DIR")
+    let override_dir = std::env::var_os("TRIMASEL_MOZC_DIR");
+    let explicit = override_dir.is_some();
+    let dir = override_dir
         .map(PathBuf::from)
         .or_else(|| exe_dir.map(|d| d.join("mozc")))
         .filter(|d| d.join(LAUNCHER_EXE).is_file())?;
-    Some(Bundle {
-        zenz_capable: dir.join("mozc_zenz_scorer.exe").is_file(),
-        dir,
-    })
+    Some(Bundle::detect(dir, explicit))
+}
+
+#[cfg(any(windows, test))]
+impl Bundle {
+    fn engine_profile(
+        &self,
+        paths: &StoragePaths,
+    ) -> (trimasel_conversion::EngineFlavor, std::path::PathBuf) {
+        use trimasel_conversion::EngineFlavor;
+        if self.mozkey {
+            (EngineFlavor::Mozkey, paths.mozc_profile.clone())
+        } else {
+            (EngineFlavor::UpstreamMozc, paths.upstream_profile())
+        }
+    }
+
+    fn detect(dir: std::path::PathBuf, explicit: bool) -> Self {
+        let mozkey = dir.join("mozc_zenz_scorer.exe").is_file();
+        Self {
+            mozkey,
+            zenz_capable: mozkey
+                || (explicit && dir.is_absolute() && dir.join("trimasel_zenz.exe").is_file()),
+            dir,
+        }
+    }
+}
+
+#[test]
+fn local_scorer_requires_an_explicit_bundle_and_never_changes_mozkey() {
+    let dir = std::env::temp_dir().join(format!("trimasel-bundle-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let detect = |explicit| Bundle::detect(dir.clone(), explicit);
+    let paths = StoragePaths::under(dir.join("user data/trimasel"));
+    let upstream = (
+        trimasel_conversion::EngineFlavor::UpstreamMozc,
+        paths.root.join("profile/mozc-upstream"),
+    );
+    assert_eq!(detect(false).engine_profile(&paths), upstream);
+    assert!(!detect(true).zenz_capable);
+    std::fs::write(dir.join("trimasel_zenz.exe"), []).unwrap();
+    assert!(!detect(false).zenz_capable);
+    assert!(detect(true).zenz_capable);
+    // Adding local ranking must not switch to Mozkey's learning history.
+    for explicit in [false, true] {
+        assert_eq!(detect(explicit).engine_profile(&paths), upstream);
+    }
+    std::fs::write(dir.join("mozc_zenz_scorer.exe"), []).unwrap();
+    for explicit in [false, true] {
+        let b = detect(explicit);
+        assert!(b.zenz_capable);
+        assert_eq!(
+            b.engine_profile(&paths),
+            (
+                trimasel_conversion::EngineFlavor::Mozkey,
+                paths.root.join("profile/mozc")
+            )
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(not(windows))]
@@ -85,19 +145,15 @@ fn make_engine(
     services: &AppServices,
     preferences: trimasel_overlay::ConversionPreferences,
 ) -> Box<dyn ConversionEngine> {
-    use trimasel_conversion::{EngineFlavor, ResilientEngine, RestartPolicy};
+    use trimasel_conversion::{ResilientEngine, RestartPolicy};
     use trimasel_mozc::{MozcBackendConfig, WindowsMozcBackend};
 
     let Some(bundle) = bundle else {
         eprintln!("trimasel: Japanese conversion is not installed; typing goes in directly");
         return Box::new(AsciiFallbackEngine::new());
     };
-    let flavor = if bundle.zenz_capable {
-        EngineFlavor::Mozkey
-    } else {
-        EngineFlavor::UpstreamMozc
-    };
-    let mut config = MozcBackendConfig::new(flavor, bundle.dir, paths.mozc_profile.clone());
+    let (flavor, profile) = bundle.engine_profile(paths);
+    let mut config = MozcBackendConfig::new(flavor, bundle.dir, profile);
     config.zenz.history = preferences.history;
     if bundle.zenz_capable {
         // Zenz is on only with a model whose size and SHA-256 match. No
@@ -234,7 +290,7 @@ fn missing_fonts_block_startup_in_both_languages() {
     );
 }
 
-fn run_vr() -> Result<(), String> {
+fn run_vr(review: bool) -> Result<(), String> {
     let paths = StoragePaths::for_current_user()
         .map_err(|e| format!("cannot find your data folder: {e}"))?;
 
@@ -247,13 +303,22 @@ fn run_vr() -> Result<(), String> {
         Err(e) => return Err(format!("cannot check for another TRIMASEL: {e}")),
     };
 
-    let settings = match Settings::load(&paths.config_file) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("trimasel: {e}; using default settings");
-            Settings::default()
-        }
-    };
+    let mut settings_file = SettingsFile::new(&paths.config_file);
+    let settings = settings_file.load().unwrap_or_else(|e| {
+        let error = e.to_string();
+        let usable = e.into_usable();
+        let history = match usable.conversion.history {
+            HistoryMode::Learn => "remembered and used",
+            HistoryMode::ReadOnly => "used but not added to",
+            HistoryMode::Off => "off",
+        };
+        eprintln!(
+            "trimasel: {error}; using defaults for what could not be read. Conversion \
+             history is {history}. If a change on the keyboard replaces the file, a \
+             copy is kept next to it"
+        );
+        usable
+    });
 
     let fonts = system_fonts(settings.font_family.clone());
     let renderer = Renderer::new(fonts.as_ref());
@@ -310,24 +375,32 @@ fn run_vr() -> Result<(), String> {
     let mut controller =
         KeyboardController::new(EngineHost::ready(Box::new(layer())), generic_sink());
     controller.set_modeless_control(control.clone());
+    controller.set_phrase_file(paths.phrase_file());
     controller.set_services(Box::new(services.with_engine(shared.clone())));
+    #[cfg(any(windows, target_os = "linux"))]
+    let _review = if review {
+        let (server, queue) = trimasel_protocol::review::ReviewServer::start()
+            .map_err(|e| format!("cannot start ASTAROT review: {e}"))?;
+        controller.set_review_queue(queue, cfg!(windows));
+        Some(server)
+    } else {
+        None
+    };
+    #[cfg(not(any(windows, target_os = "linux")))]
+    if review {
+        return Err("ASTAROT review requires Windows or Linux".into());
+    }
     let runtime = start_protocol_server(layer(), &mut controller);
 
-    let result = OverlayApp::new(
-        backend,
-        controller,
-        renderer,
-        settings,
-        Some(paths.config_file.clone()),
-    )
-    .and_then(|mut app| {
-        let result = app.run();
-        if let Some(e) = &app.settings_error {
-            eprintln!("trimasel: settings were not saved: {e}");
-        }
-        result
-    })
-    .map_err(|e| e.to_string());
+    let result = OverlayApp::new(backend, controller, renderer, settings, Some(settings_file))
+        .and_then(|mut app| {
+            let result = app.run();
+            if let Some(e) = &app.settings_error {
+                eprintln!("trimasel: settings were not saved: {e}");
+            }
+            result
+        })
+        .map_err(|e| e.to_string());
 
     // The open field, if any, is closed for its application; then the
     // conversion server stops.
@@ -343,14 +416,20 @@ TRIMASEL - Japanese keyboard overlay for SteamVR
 
 Usage:
   trimasel                          Connect to SteamVR and show the keyboard
+  trimasel --astarot-review         Accept local text from ASTAROT for review
   trimasel --render-preview <dir>   Write PNG previews of the keyboard to <dir>
+  trimasel --version                Show the version
   trimasel --help                   Show this help
 ";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        None => run_vr(),
+        None => run_vr(false),
+        Some("--astarot-review") if args.len() == 1 => run_vr(true),
+        Some("--astarot-review") => Err(
+            "--astarot-review takes no arguments. Start TRIMASEL with this option alone, then send text from ASTAROT.".into(),
+        ),
         Some("--render-preview") => match &args[1..] {
             [dir] if !dir.is_empty() => preview::render_preview(Path::new(dir)),
             [] | [_] => Err("--render-preview needs a folder".into()),
@@ -358,6 +437,11 @@ fn main() -> ExitCode {
                 "unexpected argument {extra}. Quote folder paths that contain spaces."
             )),
         },
+        Some("--version" | "-V") if args.len() == 1 => {
+            println!("TRIMASEL {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        Some("--version" | "-V") => Err("--version takes no arguments.".into()),
         Some("--help" | "-h") => {
             print!("{HELP}");
             Ok(())

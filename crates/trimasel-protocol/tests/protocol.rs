@@ -794,6 +794,136 @@ fn an_earlier_field_report_cannot_undo_a_pending_replacement() {
 }
 
 #[test]
+fn an_earlier_field_report_replays_pending_insertions() {
+    // Chat field with cursor in the middle and multiple pipelined inserts.
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "前後".into();
+    open.cursor_pos = Some(1);
+    h.open_with(1, open);
+    h.type_text("a");
+    let first = commits(&h.key(Key::Enter))[0].commit_id;
+    h.type_text("b");
+    let _second = commits(&h.key(Key::Enter))[0].commit_id;
+    h.type_text("c");
+    let _third = commits(&h.key(Key::Enter))[0].commit_id;
+
+    h.clear_log();
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: first,
+            accepted: true,
+            updated_text: Some("前a後".into()),
+            updated_cursor_pos: Some(2),
+        }),
+    );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "前abc");
+    assert!(h.calls().contains(&EngineCall::SetContext {
+        session: SessionHandle(1),
+        preceding: "前abc".into(),
+        following: "後".into(),
+    }));
+    let edit = commits(&h.key(Key::Backspace)).remove(0);
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "前ab後");
+    assert_eq!(edit.cursor_pos, Some(3));
+
+    // A refused earlier insert with updated_text still drops the refused text
+    // while keeping later pending inserts on top of the client snapshot.
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s2", "chat");
+    open.initial_text = "前後".into();
+    open.cursor_pos = Some(1);
+    h.open_with(1, open);
+    h.type_text("a");
+    let first = commits(&h.key(Key::Enter))[0].commit_id;
+    h.type_text("b");
+    let _second = commits(&h.key(Key::Enter))[0].commit_id;
+
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s2".into(),
+            commit_id: first,
+            accepted: false,
+            updated_text: Some("前後".into()),
+            updated_cursor_pos: Some(1),
+        }),
+    );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "前b");
+    let edit = commits(&h.key(Key::Backspace)).remove(0);
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "前後");
+    assert_eq!(edit.cursor_pos, Some(1));
+
+    // Direct fields commit one character per key and frequently pipeline acks.
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s3", "code");
+    open.field_hint = FieldHint::AsciiOnly;
+    h.open_with(1, open);
+    let first = commits(&h.key('a'))[0].commit_id;
+    let _second = commits(&h.key('b'))[0].commit_id;
+
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s3".into(),
+            commit_id: first,
+            accepted: true,
+            updated_text: Some("a".into()),
+            updated_cursor_pos: Some(1),
+        }),
+    );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "ab");
+    let edit = commits(&h.key(Key::Backspace)).remove(0);
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "a");
+    assert_eq!(edit.cursor_pos, Some(1));
+}
+
+#[test]
+fn an_earlier_field_report_cannot_undo_a_pending_selection_replacement() {
+    let mut h = Harness::with(ServerConfig {
+        close_on_submit: false,
+        ..ServerConfig::default()
+    });
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "hello world".into();
+    open.cursor_pos = Some(6);
+    open.selection_end = Some(11);
+    h.open_with(1, open);
+    let submit = commits(&h.key(Key::Enter))[0].commit_id;
+    h.type_text("you");
+    let replace = commits(&h.key(Key::Enter)).remove(0);
+    assert_eq!(replace.edit_mode, EditMode::ReplaceSelection);
+
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: submit,
+            accepted: true,
+            updated_text: Some("hello world".into()),
+            updated_cursor_pos: Some(6),
+        }),
+    );
+    assert_eq!(
+        h.server.active_session().unwrap().preceding_text,
+        "hello you"
+    );
+    let edit = commits(&h.key(Key::Backspace)).remove(0);
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "hello yo");
+    assert_eq!(edit.cursor_pos, Some(8));
+}
+
+#[test]
 fn older_text_cannot_reenable_deletion_after_a_newer_refusal() {
     let mut h = Harness::new();
     h.client(1, "astarot");
@@ -813,6 +943,7 @@ fn older_text_cannot_reenable_deletion_after_a_newer_refusal() {
             updated_cursor_pos: None,
         }),
     );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
     assert!(commits(&h.key(Key::Backspace)).is_empty());
 }
 
@@ -1059,9 +1190,16 @@ fn refused_commits_are_kept_and_can_be_sent_again() {
     assert!(out.messages.is_empty());
     assert_eq!(
         out.events,
-        vec![HostEvent::CommitRefused {
-            text: "long".into()
-        }]
+        vec![
+            HostEvent::ContextUpdated {
+                preceding_text: String::new()
+            },
+            HostEvent::CommitRefused {
+                revision: h.server.active_session().unwrap().retry_revision.clone(),
+                index: 0,
+                text: "long".into()
+            },
+        ]
     );
     assert_eq!(h.server.active_session().unwrap().undelivered, vec!["long"]);
 
@@ -1141,6 +1279,320 @@ fn commit_events_carry_the_field_text_before_the_cursor() {
         }),
     );
     assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+}
+
+#[test]
+fn a_snapshot_blocked_by_a_pending_replacement_cannot_restore_stale_preview() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "abcd".into();
+    h.open_with(1, open);
+    let first = commits(&h.key(Key::Backspace))[0].commit_id;
+    let second = commits(&h.key(Key::Backspace))[0].commit_id;
+    let third = commits(&h.key(Key::Backspace))[0].commit_id;
+    h.ack(1, "s1", first, false);
+    for (commit_id, text, expected) in [(second, "ab", ""), (third, "a", "a")] {
+        h.send(
+            1,
+            ClientMessage::CommitAck(CommitAck {
+                session_id: "s1".into(),
+                commit_id,
+                accepted: true,
+                updated_text: Some(text.into()),
+                updated_cursor_pos: None,
+            }),
+        );
+        assert_eq!(h.server.active_session().unwrap().preceding_text, expected);
+    }
+}
+
+#[test]
+fn retry_keeps_preview_hidden_until_a_fresh_field_report() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("a");
+    h.key(Key::Enter);
+    h.clear_log();
+    h.ack(1, "s1", 1, false);
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    assert!(h.calls().contains(&EngineCall::SetContext {
+        session: SessionHandle(1),
+        preceding: "a".into(),
+        following: String::new(),
+    }));
+
+    let retry = h.server.resend_undelivered();
+    assert_eq!(commits(&retry)[0].text, "a");
+    assert!(matches!(retry.events.as_slice(),
+        [HostEvent::Committed { preceding_text, .. }] if preceding_text.is_empty()
+    ));
+    assert!(h.ack(1, "s1", 2, true).events.is_empty());
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+
+    h.type_text("b");
+    let out = h.key(Key::Enter);
+    assert!(out.events.iter().any(|event| matches!(event,
+        HostEvent::Committed { preceding_text, .. } if preceding_text.is_empty()
+    )));
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 3,
+            accepted: true,
+            updated_text: Some("ab".into()),
+            updated_cursor_pos: Some(2),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![HostEvent::ContextUpdated {
+            preceding_text: "ab".into()
+        }]
+    );
+}
+
+#[test]
+fn commit_ack_emits_context_updated_when_preceding_text_changes() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "hello ".into();
+    h.open_with(1, open);
+
+    // Matching `updated_text` does not emit a redundant ContextUpdated.
+    h.type_text("world");
+    h.key(Key::Enter);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 1,
+            accepted: true,
+            updated_text: Some("hello world".into()),
+            updated_cursor_pos: Some(11),
+        }),
+    );
+    assert!(out.events.is_empty());
+
+    // Accepted ack with truncated text and moved cursor emits ContextUpdated.
+    h.type_text("!");
+    h.key(Key::Enter);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 2,
+            accepted: true,
+            updated_text: Some("hello wo!".into()),
+            updated_cursor_pos: Some(8),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![HostEvent::ContextUpdated {
+            preceding_text: "hello wo".into(),
+        }]
+    );
+
+    // Refused ack with `updated_text` emits both ContextUpdated and CommitRefused.
+    h.type_text("z");
+    h.key(Key::Enter);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 3,
+            accepted: false,
+            updated_text: Some("hello wo!".into()),
+            updated_cursor_pos: Some(8),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![
+            HostEvent::ContextUpdated {
+                preceding_text: "hello wo".into(),
+            },
+            HostEvent::CommitRefused {
+                revision: h.server.active_session().unwrap().retry_revision.clone(),
+                index: 0,
+                text: "z".into()
+            },
+        ]
+    );
+
+    // A refusal without a snapshot hides the obsolete preview before showing the notice.
+    h.type_text("q");
+    h.key(Key::Enter); // commit 4
+    let out = h.ack(1, "s1", 4, false);
+    assert_eq!(
+        out.events,
+        vec![
+            HostEvent::ContextUpdated {
+                preceding_text: String::new()
+            },
+            HostEvent::CommitRefused {
+                revision: h.server.active_session().unwrap().retry_revision.clone(),
+                index: 1,
+                text: "q".into()
+            },
+        ]
+    );
+
+    // Two pending InsertAtCursor commits: acking the first replays the second
+    // on top of `updated_text`.
+    h.type_text("a");
+    h.key(Key::Enter); // commit 5
+    h.type_text("b");
+    h.key(Key::Enter); // commit 6
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 5,
+            accepted: true,
+            updated_text: Some("HELLO A!".into()),
+            updated_cursor_pos: Some(7),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![HostEvent::ContextUpdated {
+            preceding_text: "HELLO Ab".into(),
+        }]
+    );
+    // Out-of-order: ack commit 7 first with `updated_text`, then ack older
+    // commit 6 with conflicting `updated_text`; older ack must be ignored.
+    h.type_text("x");
+    h.key(Key::Enter); // commit 7
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 7,
+            accepted: true,
+            updated_text: Some("NEWER".into()),
+            updated_cursor_pos: Some(5),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![HostEvent::ContextUpdated {
+            preceding_text: "NEWER".into(),
+        }]
+    );
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 6,
+            accepted: true,
+            updated_text: Some("OLDER".into()),
+            updated_cursor_pos: Some(5),
+        }),
+    );
+    assert!(out.events.is_empty());
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "NEWER");
+
+    // A pending ReplaceAll commit prevents an older ack from overwriting the
+    // model or emitting a stale ContextUpdated.
+    h.type_text("c");
+    h.key(Key::Enter); // commit 8 (InsertAtCursor) -> "NEWERc"
+    h.key(Key::Backspace); // commit 9 (ReplaceAll) -> "NEWER"
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1".into(),
+            commit_id: 8,
+            accepted: true,
+            updated_text: Some("STALE".into()),
+            updated_cursor_pos: Some(5),
+        }),
+    );
+    assert!(out.events.is_empty());
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "NEWER");
+    h.ack(1, "s1", 9, true);
+
+    // Password fields never emit ContextUpdated.
+    let mut open = open_msg("s2", "password");
+    open.field_hint = FieldHint::Password;
+    h.open_with(1, open);
+    h.key('x');
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s2".into(),
+            commit_id: 1,
+            accepted: true,
+            updated_text: Some("hidden".into()),
+            updated_cursor_pos: Some(6),
+        }),
+    );
+    assert!(out.events.is_empty());
+
+    // Once a session commits in manual private mode (`private_used == true`),
+    // toggling private mode back off still keeps context suppressed for later
+    // acks with `updated_text`.
+    let mut open = open_msg("s3", "chat");
+    open.initial_text = "abc".into();
+    h.open_with(1, open);
+    h.type_text("d");
+    h.key(Key::Enter); // commit 1 (non-private)
+    let private = h.server.engine().private_flag();
+    private.store(true, std::sync::atomic::Ordering::SeqCst);
+    h.type_text("e"); // commit 2 (sets private_used = true, clears preceding)
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s3".into(),
+            commit_id: 1,
+            accepted: true,
+            updated_text: Some("secret1".into()),
+            updated_cursor_pos: Some(7),
+        }),
+    );
+    assert!(out.events.is_empty());
+    private.store(false, std::sync::atomic::Ordering::SeqCst);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s3".into(),
+            commit_id: 2,
+            accepted: true,
+            updated_text: Some("secret2".into()),
+            updated_cursor_pos: Some(7),
+        }),
+    );
+    assert!(out.events.is_empty());
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+
+    // Turning manual private mode on while preceding_text is still non-empty
+    // clears it via ContextUpdated on the next ack.
+    let mut open = open_msg("s4", "chat");
+    open.initial_text = "abc".into();
+    h.open_with(1, open);
+    h.type_text("d");
+    h.key(Key::Enter); // commit 1
+    private.store(true, std::sync::atomic::Ordering::SeqCst);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s4".into(),
+            commit_id: 1,
+            accepted: true,
+            updated_text: Some("secret".into()),
+            updated_cursor_pos: Some(6),
+        }),
+    );
+    assert_eq!(
+        out.events,
+        vec![HostEvent::ContextUpdated {
+            preceding_text: String::new(),
+        }]
+    );
 }
 
 #[test]
@@ -1356,7 +1808,7 @@ fn password_fields_never_reach_the_engine() {
 fn reopened_draft_retries_pending_and_refused_text_in_typing_order() {
     let mut h = Harness::new();
     h.client(1, "astarot");
-    for (session, text) in [("s1", "abc"), ("s2", "def"), ("s2", "ghi")] {
+    for (session, text) in [("s1", "abc"), ("s2", "def"), ("s3", "ghi")] {
         let mut open = open_msg(session, "address");
         open.field_hint = FieldHint::Url;
         h.open_with(1, open);
@@ -1366,7 +1818,7 @@ fn reopened_draft_retries_pending_and_refused_text_in_typing_order() {
         h.close(1, session);
     }
 
-    h.open(1, "s3", "address");
+    h.open(1, "s4", "address");
     assert_eq!(
         h.server.active_session().unwrap().undelivered.concat(),
         "abcdefghi"
@@ -1385,9 +1837,12 @@ fn reopened_draft_retries_pending_and_refused_text_in_typing_order() {
 fn ascii_only_and_url_fields_are_typed_directly_but_keep_drafts() {
     let mut h = Harness::new();
     h.client(1, "astarot");
-    for (hint, wide_ok) in [(FieldHint::AsciiOnly, false), (FieldHint::Url, true)] {
+    for (hint, wide_ok, first, second) in [
+        (FieldHint::AsciiOnly, false, "ascii", "ascii2"),
+        (FieldHint::Url, true, "url", "url2"),
+    ] {
         h.clear_log();
-        let mut open = open_msg("s1", "address");
+        let mut open = open_msg(first, "address");
         open.initial_text = "https://".into();
         open.field_hint = hint;
         let out = h.open_with(1, open);
@@ -1402,12 +1857,12 @@ fn ascii_only_and_url_fields_are_typed_directly_but_keep_drafts() {
         let out = h.key('ä');
         assert_eq!(!commits(&out).is_empty(), wide_ok, "{hint:?}");
         // A refused commit is kept for this field.
-        h.ack(1, "s1", 1, false);
-        let out = h.close(1, "s1");
+        h.ack(1, first, 1, false);
+        let out = h.close(1, first);
         assert!(closed(&out, 1).has_draft);
         assert!(h.calls().is_empty(), "{hint:?}: {:?}", h.calls());
         // Reopening shows the kept text; then clear it.
-        let mut open = open_msg("s2", "address");
+        let mut open = open_msg(second, "address");
         open.field_hint = hint;
         let out = h.open_with(1, open);
         let HostEvent::Opened(info) = &out.events[0] else {
@@ -1505,4 +1960,489 @@ fn unicode_field_limits_count_scalars_and_invalid_opens_keep_the_active_session(
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].session_id, session);
     assert_eq!(sent[0].text, "ab");
+}
+
+#[test]
+fn manual_private_mode_suppresses_context_preview_and_drafts() {
+    use std::sync::atomic::Ordering;
+
+    fn preceding(out: &Output) -> Vec<&str> {
+        out.events
+            .iter()
+            .filter_map(|e| match e {
+                HostEvent::Committed { preceding_text, .. } => Some(preceding_text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    let mut h = Harness::new();
+    let private = h.server.engine().private_flag();
+    h.client(1, "astarot");
+
+    // Park a non-private refused commit and a composition for field "chat".
+    h.open(1, "s0", "chat");
+    h.type_text("hi");
+    let c = commits(&h.key(Key::Enter))[0].clone();
+    h.ack(1, "s0", c.commit_id, false);
+    h.type_text("draft");
+    h.server.dismiss();
+    assert_eq!(h.server.draft_count(), 1);
+    h.clear_log();
+
+    // Opening "chat" while manual private mode is on drops the composition,
+    // hides initial_text, sends no set_context, and keeps the earlier
+    // non-private undelivered text parked until a non-private open.
+    private.store(true, Ordering::SeqCst);
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "secret0".into();
+    let out = h.open_with(1, open);
+    let HostEvent::Opened(info) = &out.events[0] else {
+        panic!()
+    };
+    assert_eq!(info.preceding_text, "");
+    assert!(info.undelivered.is_empty());
+    assert!(compositions(&out).is_empty());
+    assert!(
+        !h.calls()
+            .iter()
+            .any(|c| matches!(c, EngineCall::SetContext { .. }))
+    );
+
+    // Commits typed in private mode keep preceding_text empty and Backspace
+    // still edits the client's field via ReplaceAll.
+    let out = h.key('p');
+    let p_commit = commits(&out)[0].clone();
+    assert_eq!(p_commit.text, "p");
+    assert_eq!(preceding(&out), [""]);
+    let out = h.key('q');
+    assert_eq!(commits(&out)[0].text, "q");
+    let out = h.key(Key::Backspace);
+    assert_eq!(commits(&out)[0].edit_mode, EditMode::ReplaceAll);
+    assert_eq!(preceding(&out), [""]);
+
+    // Closing a private session while earlier non-private undelivered text is
+    // still parked reports `has_draft: true` without adding the private commits.
+    let out = h.close(1, "s1");
+    assert!(closed(&out, 1).has_draft);
+
+    // Reopen in private mode, type private commits, then turn private mode off
+    // before acking: a refusal of the private commit still does not become
+    // undelivered, and ack with updated_text still does not leak into
+    // preceding_text or set_context.
+    let mut open = open_msg("s1b", "chat");
+    open.initial_text = "secret0".into();
+    let _ = h.open_with(1, open);
+    let out = h.key('p');
+    let p_commit = commits(&out)[0].clone();
+    let out = h.key('q');
+    assert_eq!(commits(&out)[0].text, "q");
+
+    private.store(false, Ordering::SeqCst);
+    let out = h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s1b".into(),
+            commit_id: p_commit.commit_id,
+            accepted: false,
+            updated_text: Some("secret0".into()),
+            updated_cursor_pos: Some(7),
+        }),
+    );
+    assert!(
+        !out.events
+            .iter()
+            .any(|e| matches!(e, HostEvent::CommitRefused { .. }))
+    );
+    assert!(h.server.active_session().unwrap().undelivered.is_empty());
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+
+    // Leaving a new non-private commit unacknowledged and closing preserves
+    // the earlier non-private "hi" ahead of the new one, and drops private "q".
+    h.type_text("ok");
+    let _ = h.key(Key::Enter);
+    let out = h.close(1, "s1b");
+    assert!(closed(&out, 1).has_draft);
+
+    let out = h.open(1, "s2", "chat");
+    let HostEvent::Opened(info) = &out.events[0] else {
+        panic!()
+    };
+    assert_eq!(info.undelivered, ["hi", "ok"]);
+    assert!(
+        !h.calls().iter().any(|c| matches!(
+            c,
+            EngineCall::SetContext { preceding, following, .. }
+                if preceding.contains("secret0") || preceding.contains('p') || following.contains("secret0")
+        ))
+    );
+    h.server.cancel();
+
+    // Direct non-password fields (url, ascii_only) also honor manual private mode.
+    for (hint, session) in [(FieldHint::Url, "url"), (FieldHint::AsciiOnly, "ascii")] {
+        private.store(true, Ordering::SeqCst);
+        let mut open = open_msg(session, "direct");
+        open.field_hint = hint;
+        open.initial_text = "token".into();
+        let out = h.open_with(1, open);
+        let HostEvent::Opened(info) = &out.events[0] else {
+            panic!()
+        };
+        assert_eq!(info.preceding_text, "");
+        let out = h.key('k');
+        let c = commits(&out)[0].clone();
+        assert_eq!(preceding(&out), [""]);
+        let out = h.ack(1, session, c.commit_id, false);
+        assert!(
+            !out.events
+                .iter()
+                .any(|e| matches!(e, HostEvent::CommitRefused { .. }))
+        );
+        let _ = h.key('m');
+        let out = h.close(1, session);
+        assert!(!closed(&out, 1).has_draft);
+        assert_eq!(h.server.draft_count(), 0);
+        private.store(false, Ordering::SeqCst);
+    }
+
+    // Turning private on mid-session before an ack or dismiss clears
+    // preceding_text, skips set_context, and drops any pending composition.
+    h.open(1, "s4", "mid");
+    h.type_text("ab");
+    let c = commits(&h.key(Key::Enter))[0].clone();
+    h.type_text("comp");
+    h.clear_log();
+    private.store(true, Ordering::SeqCst);
+    h.send(
+        1,
+        ClientMessage::CommitAck(CommitAck {
+            session_id: "s4".into(),
+            commit_id: c.commit_id,
+            accepted: true,
+            updated_text: Some("ab".into()),
+            updated_cursor_pos: Some(2),
+        }),
+    );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    assert!(
+        !h.calls()
+            .iter()
+            .any(|c| matches!(c, EngineCall::SetContext { .. }))
+    );
+    let out = h.server.dismiss();
+    assert!(!closed(&out, 1).has_draft);
+    assert_eq!(h.server.draft_count(), 0);
+}
+
+fn snapshot(commit_id: u64, text: &str, cursor: u32) -> ClientMessage {
+    ClientMessage::CommitAck(CommitAck {
+        session_id: "s1".into(),
+        commit_id,
+        accepted: true,
+        updated_text: Some(text.into()),
+        updated_cursor_pos: Some(cursor),
+    })
+}
+
+#[test]
+fn late_snapshot_after_a_textless_acceptance_blocks_rewrites_until_resynced() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "code");
+    open.field_hint = FieldHint::AsciiOnly;
+    open.initial_text = "Z".into();
+    open.cursor_pos = Some(0);
+    h.open_with(1, open);
+    let first = commits(&h.key('a'))[0].commit_id;
+    let second = commits(&h.key('b'))[0].commit_id;
+    h.ack(1, "s1", second, true);
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "ab");
+
+    let out = h.send(1, snapshot(first, "aZ", 1));
+    assert_eq!(
+        out.events,
+        [HostEvent::ContextUpdated {
+            preceding_text: String::new()
+        }]
+    );
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    for key in [Key::Backspace, Key::Delete] {
+        let out = h.key(key);
+        assert!(commits(&out).is_empty());
+        assert!(out.events.contains(&HostEvent::KeyUnhandled(key.into())));
+    }
+
+    let out = h.key('c');
+    let third = &commits(&out)[0];
+    assert_eq!(third.text, "c");
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    let out = h.send(1, snapshot(third.commit_id, "abcZ", 3));
+    assert_eq!(
+        out.events,
+        [HostEvent::ContextUpdated {
+            preceding_text: "abc".into()
+        }]
+    );
+    let edit = commits(&h.key(Key::Backspace)).remove(0);
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "abZ");
+    assert_eq!(edit.cursor_pos, Some(2));
+}
+
+#[test]
+fn a_textless_ack_for_an_empty_replacement_but_not_submit_supersedes_older_text() {
+    for key in [Key::Backspace, Key::Enter] {
+        let mut h = Harness::with(ServerConfig {
+            close_on_submit: false,
+            ..ServerConfig::default()
+        });
+        h.client(1, "astarot");
+        let mut open = open_msg("s1", "code");
+        open.field_hint = FieldHint::AsciiOnly;
+        h.open_with(1, open);
+        let first = commits(&h.key('a'))[0].commit_id;
+        let second = commits(&h.key(key)).remove(0);
+        assert!(second.text.is_empty());
+        assert_eq!(second.submit_field, key == Key::Enter);
+        h.ack(1, "s1", second.commit_id, true);
+        h.send(1, snapshot(first, "A", 1));
+        let expected = if key == Key::Enter { "A" } else { "" };
+        assert_eq!(h.server.active_session().unwrap().preceding_text, expected);
+    }
+}
+
+#[test]
+fn textless_acceptances_keep_the_highest_edit_id_across_reordered_acks() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "code");
+    open.field_hint = FieldHint::AsciiOnly;
+    h.open_with(1, open);
+    let [first, second, third] = ['a', 'b', 'c'].map(|ch| commits(&h.key(ch))[0].commit_id);
+    h.ack(1, "s1", third, true);
+    h.ack(1, "s1", first, true);
+    h.send(1, snapshot(second, "ab", 2));
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    assert!(commits(&h.key(Key::Backspace)).is_empty());
+}
+
+#[test]
+fn late_snapshot_after_textless_acceptance_does_not_rewind_conversion_context() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("s1", "chat");
+    open.initial_text = "前後".into();
+    open.cursor_pos = Some(1);
+    h.open_with(1, open);
+    h.type_text("a");
+    let first = commits(&h.key(Key::Enter))[0].commit_id;
+    h.type_text("b");
+    let second = commits(&h.key(Key::Enter))[0].commit_id;
+    h.ack(1, "s1", second, true);
+
+    h.clear_log();
+    h.send(1, snapshot(first, "前a後", 2));
+    assert_eq!(h.server.active_session().unwrap().preceding_text, "");
+    assert_eq!(
+        h.calls(),
+        [EngineCall::SetContext {
+            session: SessionHandle(1),
+            preceding: "前ab".into(),
+            following: "後".into(),
+        }]
+    );
+}
+
+#[test]
+fn late_ack_after_reopen_does_not_replace_the_new_field() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("old");
+    let old = commits(&h.key(Key::Enter)).remove(0);
+    h.close(1, "s1");
+    let rejected = h.open(1, "s1", "chat");
+    assert_eq!(error_of(&only(&rejected, 1)).code, ErrorCode::InvalidField);
+    assert!(h.server.active_session().is_none());
+    let mut open = open_msg("s2", "chat");
+    open.initial_text = "new".into();
+    h.open_with(1, open);
+    h.type_text("x");
+    let new = commits(&h.key(Key::Enter)).remove(0);
+    let out = h.send(1, snapshot(old.commit_id, "old", 3));
+    let info = h.server.active_session().unwrap();
+    let preview = info.preceding_text.clone();
+    let waiting = info.undelivered.clone();
+    let edits = commits(&h.key(Key::Backspace));
+    let replacement = edits.first().map(|edit| edit.text.as_str());
+    assert_eq!(old.commit_id, new.commit_id);
+    assert!(matches!(
+        out.events.as_slice(),
+        [HostEvent::RestoredCommitAccepted { index: 0, .. }]
+    ));
+    assert_eq!(preview, "newx");
+    assert!(waiting.is_empty());
+    assert_eq!(replacement, Some("new"));
+}
+
+#[test]
+fn late_ack_on_another_connection_resolves_only_its_own_draft() {
+    let mut h = Harness::new();
+    for (conn, field) in [(1, "left"), (2, "right")] {
+        h.client(conn, "astarot");
+        h.open(conn, "s1", field);
+        h.type_text(field);
+        assert_eq!(commits(&h.key(Key::Enter))[0].commit_id, 1);
+        h.close(conn, "s1");
+    }
+    h.open(1, "s2", "left");
+    let out = h.ack(2, "s1", 1, true);
+    let left = h.server.active_session().unwrap().undelivered.clone();
+    h.close(1, "s2");
+    h.open(2, "s3", "right");
+    let right = h.server.active_session().unwrap().undelivered.clone();
+    assert!(out.events.is_empty());
+    assert_eq!(left, ["left"]);
+    assert!(right.is_empty());
+}
+
+#[test]
+fn duplicate_open_preserves_the_active_session_even_after_many_opens() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let invalid = h.open(1, "s0", "");
+    assert_eq!(error_of(&only(&invalid, 1)).code, ErrorCode::InvalidField);
+    for i in 0..=20 {
+        h.open(1, &format!("s{i}"), "chat");
+        assert_eq!(
+            h.server.active_session().unwrap().session_id,
+            format!("s{i}")
+        );
+    }
+    h.type_text("keep");
+    for id in ["s20", "s0"] {
+        let mut open = open_msg(id, "other");
+        open.request_id = Some("retry".into());
+        let out = h.open_with(1, open);
+        assert!(out.events.is_empty());
+        let reply = only(&out, 1);
+        let error = error_of(&reply);
+        assert_eq!(error.code, ErrorCode::InvalidField);
+        assert!(error.recoverable);
+        assert_eq!(error.session_id.as_deref(), Some(id));
+        assert_eq!(error.request_id.as_deref(), Some("retry"));
+    }
+    let commit = commits(&h.key(Key::Enter)).remove(0);
+    assert_eq!(commit.session_id, "s20");
+    assert_eq!(commit.text, "keep");
+}
+
+#[test]
+fn reconnect_can_restore_a_draft_but_cannot_ack_the_previous_connections_commit() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("before");
+    h.key(Key::Enter);
+    h.server.disconnect(1);
+    h.client(1, "astarot");
+    h.open(1, "s1", "other");
+    h.close(1, "s1");
+    h.ack(1, "s1", 1, true);
+    h.open(1, "s2", "chat");
+    assert_eq!(h.server.active_session().unwrap().undelivered, ["before"]);
+}
+
+#[test]
+fn original_connection_can_ack_a_draft_restored_on_another_connection() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    h.client(2, "astarot");
+    h.open(1, "s1", "chat");
+    h.type_text("old");
+    h.key(Key::Enter);
+    h.open(2, "s1", "chat");
+    assert_eq!(h.server.active_session().unwrap().undelivered, ["old"]);
+    let out = h.ack(1, "s1", 1, true);
+    assert!(matches!(
+        out.events.as_slice(),
+        [HostEvent::RestoredCommitAccepted { index: 0, .. }]
+    ));
+    assert!(h.server.active_session().unwrap().undelivered.is_empty());
+}
+
+#[test]
+fn active_retries_keep_restored_text_first_then_follow_typing_order() {
+    let mut h = Harness::new();
+    h.client(1, "astarot");
+    let mut open = open_msg("old", "chat");
+    open.field_hint = FieldHint::AsciiOnly;
+    h.open_with(1, open);
+    h.type_text("xy");
+    h.close(1, "old");
+    let mut open = open_msg("new", "chat");
+    open.field_hint = FieldHint::AsciiOnly;
+    h.open_with(1, open);
+    h.type_text("abcd");
+    h.ack(1, "new", 4, false);
+    h.ack(1, "new", 1, false);
+    h.ack(1, "old", 1, true);
+    h.ack(1, "new", 3, false);
+    let waiting = h.server.active_session().unwrap().undelivered.concat();
+    let retry = commits(&h.server.resend_undelivered())
+        .into_iter()
+        .map(|c| c.text)
+        .collect::<String>();
+    assert_eq!((waiting.as_str(), retry.as_str()), ("yacd", "yacd"));
+}
+
+#[test]
+fn late_ack_distinguishes_identical_commits_across_repeated_draft_restores() {
+    for parked in [false, true] {
+        let mut h = Harness::new();
+        // Different connections may legitimately reuse both IDs. The separator
+        // makes removal of the wrong "x" observable in the resend order.
+        for (conn, text) in [(1, "xy"), (2, "x")] {
+            h.client(conn, "astarot");
+            let mut open = open_msg("same", "chat");
+            open.field_hint = FieldHint::AsciiOnly;
+            h.open_with(conn, open);
+            let sent = h.type_text(text);
+            let first = commits(&sent[0]);
+            assert_eq!((first[0].commit_id, first[0].text.as_str()), (1, "x"));
+            assert!(closed(&h.close(conn, "same"), conn).has_draft);
+        }
+        h.client(3, "astarot");
+        if parked {
+            h.ack(2, "same", 1, true);
+            h.open(3, "restored", "chat");
+        } else {
+            h.open(3, "restored", "chat");
+            let field = h.server.active_session().unwrap();
+            assert_eq!(field.undelivered, ["x", "y", "x"]);
+            let before = field.retry_revision.clone();
+            let accepted = h.ack(2, "same", 1, true);
+            let field = h.server.active_session().unwrap();
+            assert_ne!(field.retry_revision, before);
+            assert!(matches!(
+                accepted.events.as_slice(),
+                [HostEvent::RestoredCommitAccepted { index: 2, revision }]
+                    if revision == &field.retry_revision
+            ));
+        }
+
+        // Repeating the acceptance cannot consume the other connection's entry.
+        assert!(h.ack(2, "same", 1, true).events.is_empty());
+        assert_eq!(h.server.active_session().unwrap().undelivered, ["x", "y"]);
+        let retry = commits(&h.server.resend_undelivered());
+        assert_eq!(
+            retry.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+            ["x", "y"]
+        );
+        for c in retry {
+            assert_eq!(c.session_id, "restored");
+            h.ack(3, "restored", c.commit_id, true);
+        }
+        assert!(!closed(&h.close(3, "restored"), 3).has_draft);
+    }
 }

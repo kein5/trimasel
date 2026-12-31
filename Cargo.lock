@@ -495,6 +495,7 @@ version = "0.1.0"
 dependencies = [
  "prost",
  "trimasel-conversion",
+ "trimasel-modeless",
  "trimasel-models",
  "trimasel-platform",
  "windows-sys",
@@ -521,12 +522,14 @@ dependencies = [
  "trimasel-protocol",
  "trimasel-ui",
  "trimasel-vr",
+ "windows-sys",
 ]
 
 [[package]]
 name = "trimasel-platform"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "windows-sys",
 ]
 

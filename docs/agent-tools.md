@@ -4,6 +4,14 @@
 
 ## Recommended
 
+### Repository checks and releases
+
+From the root in Bash with mise active, review mise.toml, run `mise trust`, then `mise install gitleaks hk actionlint shellcheck osv-scanner` and `mise run --skip-tools check-tools`. Use a full clone for the HEAD history scan. OSV-Scanner queries OSV for dependencies in both Cargo lockfiles. Review effectiveUntil dates in osv-scanner.toml alongside deny.toml.
+
+To opt in per clone, run `mise exec -- hk install`. Try `mise exec -- hk run pre-commit` on staged changes. Gitleaks reads the index. Actionlint and ShellCheck read working files. ShellCheck also checks shell steps through actionlint.
+
+Use [trimasel-release](../skills/trimasel-release/SKILL.md) to prepare and verify the Windows ZIP or publish an authorized stable release. Both agent directories link to skills/.
+
 ### Before updating an external skill pin
 
 1. For a skill pinned to a commit, such as a pstack skill, start a separate session to read the diff between the pinned commit and the proposed commit.
@@ -61,6 +69,24 @@ The [poteto-mode guide](https://github.com/backnotprop/pstack/blob/94ebba6275c36
 - Cursor Team Kit 1.2.0 provides `deslop`, `control-ui` and `control-cli`. Open the [cursor/plugins snapshot](https://github.com/cursor/plugins/tree/ddb8f8d2a0ba1b73f23431b5f03c80a3dfc6a108/cursor-team-kit) and load the `cursor-team-kit` plugin from that checkout.
 - For [skill authoring](https://github.com/backnotprop/pstack/blob/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills/poteto-mode/playbooks/authoring-a-skill.md), copy the linked [Anthropic skill-creator directory at `c82f95b`](https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/skill-creator) into your agent's skills directory. Cursor also has a built-in `create-skill` command.
 
+### yomiyasu, touten-gate and breaks-gate for Japanese text
+
+Use these skills on Japanese text that people read, such as documents and release notes. They are not for pull requests, issues or work reports. This repository does not bundle them.
+
+- `yomiyasu` revises the text and keeps its meaning. At the start of every task that uses it, fetch [nanaism/yomiyasu 3.3.0](https://github.com/nanaism/yomiyasu/tree/ddf365b5d5b36a7aa4ffab798dce1b694dbb1afd/skills/yomiyasu) into a separate directory and check out commit `ddf365b5d5b36a7aa4ffab798dce1b694dbb1afd`. Read `skills/yomiyasu/SKILL.md` there. It is under the MIT License, and the Unicode data in it is under the Unicode License V3.
+- `touten-gate` and `breaks-gate` only list places to look at again, so run them after `yomiyasu`. `touten-gate` lists sentences with three or more commas (`、`). `breaks-gate` lists long paragraphs, long sentences and long stretches without a heading. A listed place may be fine as it is. Say in your report which ones you left and why.
+
+`touten-gate` and `breaks-gate` are not published and have no commit to pin. A maintainer provides the files, and the SHA-256 values in the table below identify them.
+
+Compare your files with the table before you run them. When a file changes, read the diff and update its value here.
+
+| File | SHA-256 |
+|---|---|
+| `touten-gate/SKILL.md` | `dd3f6e80aa67594d4295dbadc4e4f41e94dd8b09d3e7cabeefaa5fd98e9d109b` |
+| `touten-gate/scripts/touten_check.py` | `3106dba1f296657411762eb6f87d5adf6dd59c65a1db0602fecb159e55dd3574` |
+| `breaks-gate/SKILL.md` | `eb87733b66a5833c8a587111394041fa382fe3dde47745718935350874598ac2` |
+| `breaks-gate/scripts/breaks_check.py` | `107b791b3f4e6cca828e018bac57afaf2a35f47f1f75270ee10784a67432881d` |
+
 ### Impeccable for UI design
 
 Use the [bundled Impeccable skill](../skills/impeccable/SKILL.md) from this checkout. TRIMASEL combines the agent metadata from [pbakaus/impeccable 4.13.11](https://github.com/pbakaus/impeccable/tree/d1820ca390ed5b71e9368bedfff946e2848848dd/.agents/skills/impeccable) for both agents. Keep its [license](../skills/impeccable/LICENSE) and [notices](../skills/impeccable/NOTICE.md) with the copy.
@@ -70,6 +96,14 @@ Use the [bundled Impeccable skill](../skills/impeccable/SKILL.md) from this chec
 # 日本語
 
 ## 推奨ツール
+
+### リポジトリの検査とリリース
+
+miseを有効にしたBashでルートのmise.tomlを確認し、`mise trust`、`mise install gitleaks hk actionlint shellcheck osv-scanner`、`mise run --skip-tools check-tools` の順に実行します。HEADまでの履歴検査には完全なクローンを使います。OSV-Scannerは両方のCargo.lockの依存情報をOSVに照会します。osv-scanner.tomlのeffectiveUntilの期限はdeny.tomlと併せて確認します。
+
+フックを使う場合はクローンごとに `mise exec -- hk install` を実行します。ステージ後に `mise exec -- hk run pre-commit` で試せます。Gitleaksはステージした内容を、actionlintとShellCheckは作業中のファイルを読みます。ShellCheckはactionlint経由でワークフローのシェル処理も検査します。
+
+Windows用ZIPの準備・検証と許可済みの安定版公開には[trimasel-release](../skills/trimasel-release/SKILL.md)を使います。両エージェントのスキルディレクトリはskills/を参照します。
 
 ### 外部スキルの固定版を更新する前に
 
@@ -127,6 +161,24 @@ Use the [bundled Impeccable skill](../skills/impeccable/SKILL.md) from this chec
 
 - Cursor Team Kit 1.2.0には`deslop`、`control-ui`、`control-cli`があります。[cursor/pluginsの参照版](https://github.com/cursor/plugins/tree/ddb8f8d2a0ba1b73f23431b5f03c80a3dfc6a108/cursor-team-kit)を取得し、`cursor-team-kit`プラグインを読み込みます。
 - [スキルを作る](https://github.com/backnotprop/pstack/blob/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills/poteto-mode/playbooks/authoring-a-skill.md)ときは[Anthropicのskill-creator（`c82f95b`）](https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/skill-creator)のディレクトリをエージェントのスキル置き場にコピーします。Cursorには組み込みの`create-skill`もあります。
+
+### 日本語の文章に使うyomiyasu、touten-gate、breaks-gate
+
+文書やリリースノートなど、人が読む日本語の文章に使います。PRとIssueと作業報告書には使いません。いずれも同梱していません。
+
+- `yomiyasu`は意味を保ったまま文章を推敲します。使う作業を始めるたびに、[nanaism/yomiyasu 3.3.0](https://github.com/nanaism/yomiyasu/tree/ddf365b5d5b36a7aa4ffab798dce1b694dbb1afd/skills/yomiyasu)を別のディレクトリに取得し、固定コミット`ddf365b5d5b36a7aa4ffab798dce1b694dbb1afd`をチェックアウトします。取得先の`skills/yomiyasu/SKILL.md`を読みます。ライセンスはMITで、同梱のUnicode由来データはUnicode License V3です。
+- `touten-gate`と`breaks-gate`は見直す箇所を挙げるだけなので、`yomiyasu`のあとに使います。`touten-gate`は読点（`、`）が3個以上の文を挙げます。`breaks-gate`は長い段落と長い文と、見出しのない長い区間を挙げます。挙がった箇所が問題ないこともあります。残した箇所と理由を報告に書きます。
+
+`touten-gate`と`breaks-gate`は公開されておらず、固定できるコミットがありません。ファイルは保守担当者が提供し、次の表のSHA-256で特定します。
+
+実行する前に手元のファイルを表と照合します。ファイルが変わったときは差分を読んでから、この表の値を更新します。
+
+| ファイル | SHA-256 |
+|---|---|
+| `touten-gate/SKILL.md` | `dd3f6e80aa67594d4295dbadc4e4f41e94dd8b09d3e7cabeefaa5fd98e9d109b` |
+| `touten-gate/scripts/touten_check.py` | `3106dba1f296657411762eb6f87d5adf6dd59c65a1db0602fecb159e55dd3574` |
+| `breaks-gate/SKILL.md` | `eb87733b66a5833c8a587111394041fa382fe3dde47745718935350874598ac2` |
+| `breaks-gate/scripts/breaks_check.py` | `107b791b3f4e6cca828e018bac57afaf2a35f47f1f75270ee10784a67432881d` |
 
 ### UI設計用のImpeccable
 

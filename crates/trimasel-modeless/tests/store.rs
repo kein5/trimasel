@@ -54,6 +54,37 @@ fn failed_save_removes_temporary_history_and_allows_retry() {
 }
 
 #[test]
+fn saving_another_word_or_clearing_history_finishes_a_pending_removal() {
+    for clear in [false, true] {
+        let dir = fake::temp_dir(if clear {
+            "clear-pending"
+        } else {
+            "save-pending"
+        });
+        let path = dir.join("overrides.json");
+        let tmp = dir.join("overrides.json.tmp");
+        let mut store = OverrideStore::open(&path).unwrap();
+        store.record("make", Language::English).unwrap();
+        std::fs::create_dir(&tmp).unwrap();
+        assert!(store.forget("make").is_err());
+        assert!(store.forget("make").is_err());
+        std::fs::remove_dir(&tmp).unwrap();
+        if clear {
+            store.clear().unwrap();
+        } else {
+            store.record("other", Language::Japanese).unwrap();
+        }
+        let writes = store.writes();
+        assert!(!store.forget("make").unwrap());
+        assert_eq!(store.writes(), writes);
+        assert_eq!(path.exists(), !clear);
+        let reopened = OverrideStore::open(&path).unwrap();
+        assert!(reopened.get("make").is_none());
+        assert_eq!(reopened.get("other").is_some(), !clear);
+    }
+}
+
+#[test]
 fn saved_choice_numbers_default_only_when_absent() {
     let path = fake::temp_dir("store-numbers").join("overrides.json");
     let document = |fields: &str| {

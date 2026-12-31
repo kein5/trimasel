@@ -34,9 +34,18 @@ pub enum ModelStatus {
     /// A file is in the model folder, but its size or SHA-256 does not
     /// match, so it is not used. The message is a technical detail.
     Invalid(String),
-    /// The last download failed. The message is a technical detail shown
-    /// below the explanation.
+    /// Checking the local model folder failed (file read or write error).
+    /// The message is a technical detail shown below the explanation.
+    CheckFailed(String),
+    /// The last download or worker start failed. The message is a technical
+    /// detail shown below the explanation.
     Failed(String),
+}
+
+impl ModelStatus {
+    fn can_edit_conversion(&self) -> bool {
+        !matches!(self, Self::Unavailable | Self::Checking)
+    }
 }
 
 /// What the download consent screen shows, in one language.
@@ -64,6 +73,15 @@ pub struct LicenseText {
 pub trait MenuServices {
     /// Apply all changes in one server request before saving them.
     fn apply_conversion(&self, _preferences: ConversionPreferences) -> bool {
+        false
+    }
+    /// The conversion server stopped and automatic retries are exhausted.
+    fn needs_conversion_restart(&self) -> bool {
+        false
+    }
+    /// Check again on release. A successful request starts recovery without
+    /// changing any conversion preferences.
+    fn restart_conversion(&self) -> bool {
         false
     }
     /// Current state of the optional model.
@@ -135,6 +153,7 @@ pub struct MenuText {
     pub model_ready: &'static str,
     pub model_ready_next: &'static str,
     pub model_failed: &'static str,
+    pub model_check_failed: &'static str,
     pub model_invalid: &'static str,
     pub license_label: &'static str,
     pub license_detail: &'static str,
@@ -142,6 +161,7 @@ pub struct MenuText {
     pub remove_detail: &'static str,
     pub back_to_keyboard: &'static str,
     pub back_to_menu: &'static str,
+    pub try_again: &'static str,
     pub cancel: &'static str,
     pub previous_page: &'static str,
     pub next_page: &'static str,
@@ -177,6 +197,8 @@ pub struct MenuText {
     pub model_added_title: &'static str,
     pub model_failed_title: &'static str,
     pub model_failed_lines: &'static [&'static str],
+    pub model_check_failed_title: &'static str,
+    pub model_check_failed_lines: &'static [&'static str],
     pub model_not_found_title: &'static str,
     pub model_not_found_lines: &'static [&'static str],
     pub model_invalid_title: &'static str,
@@ -220,6 +242,7 @@ impl MenuText {
             model_ready: "モデル照合済み",
             model_ready_next: "追加済み：再起動時に再照合",
             model_failed: "入れられませんでした：もう一度試せます",
+            model_check_failed: "確認できませんでした：もう一度試せます",
             model_invalid: "ファイルが合いません：入れ直せます",
             license_label: "ライセンス",
             license_detail: "TRIMASELと同梱物の表記",
@@ -227,6 +250,7 @@ impl MenuText {
             remove_detail: "TRIMASELを削除する前に使います",
             back_to_keyboard: "キーボードに戻る",
             back_to_menu: "メニューに戻る",
+            try_again: "もう一度試す",
             cancel: "やめる",
             previous_page: "前のページ",
             next_page: "次のページ",
@@ -253,7 +277,7 @@ impl MenuText {
 
             remove_question: "保存データをすべて消して終了しますか？",
             remove_explanation: &[
-                "消すもの：設定、変換の学習、ユーザー辞書、ダウンロードしたモデル",
+                "消すもの：設定、定型文、変換の学習、ユーザー辞書、ダウンロードしたモデル",
                 "TRIMASELを削除する前に使う操作です。消したあとは元に戻せません。",
                 "TRIMASEL本体のフォルダーは消えません。終了したあとで、そのフォルダーを削除してください。",
             ],
@@ -278,8 +302,14 @@ impl MenuText {
             model_added_title: "Zenzモデルを入れました",
             model_failed_title: "Zenzモデルを入れられませんでした",
             model_failed_lines: &[
-                "途中まで取得したファイルは削除しました。日本語入力はそのまま使えます。",
-                "ネットワークを確かめてから、もう一度試してください。",
+                "モデルは使えませんが、日本語入力はそのまま使えます。",
+                "ネットワークと空き容量を確かめてから、もう一度試してください。",
+            ],
+            model_check_failed_title: "ファイルを確認できませんでした",
+            model_check_failed_lines: &[
+                "下のフォルダーのファイルを読み書きできませんでした。日本語入力はそのまま使えます。",
+                "ファイルのコピー中やほかのアプリで使用中のときは、終わってからもう一度試してください。",
+                "モデルのファイルは、下のフォルダーに直接置いてください。",
             ],
             model_not_found_title: "ファイルが見つかりませんでした",
             model_not_found_lines: &[
@@ -327,6 +357,7 @@ impl MenuText {
             model_ready: "Model verified",
             model_ready_next: "Added. Recheck on restart",
             model_failed: "Could not be added: try again",
+            model_check_failed: "Could not check the file: try again",
             model_invalid: "The file does not match: add it again",
             license_label: "Licenses",
             license_detail: "TRIMASEL and bundled components",
@@ -334,6 +365,7 @@ impl MenuText {
             remove_detail: "Use before you delete TRIMASEL",
             back_to_keyboard: "Back to the keyboard",
             back_to_menu: "Back to the menu",
+            try_again: "Try again",
             cancel: "Cancel",
             previous_page: "Previous page",
             next_page: "Next page",
@@ -362,7 +394,7 @@ impl MenuText {
 
             remove_question: "Erase all saved data and quit?",
             remove_explanation: &[
-                "Erased: settings, conversion learning, the user dictionary, and downloaded models",
+                "Erased: settings, phrases, conversion learning, the user dictionary, and downloaded models",
                 "Use this before you delete TRIMASEL. It cannot be undone.",
                 "The TRIMASEL folder itself stays. Delete it after TRIMASEL has quit.",
             ],
@@ -389,8 +421,16 @@ impl MenuText {
             model_added_title: "The Zenz model was added",
             model_failed_title: "The Zenz model could not be added",
             model_failed_lines: &[
-                "The partly downloaded file was deleted. Japanese input works without it.",
-                "Check your network, then try again.",
+                "The model is not in use. Japanese input works without it.",
+                "Check your network and free disk space, then try again.",
+            ],
+            model_check_failed_title: "The file could not be checked",
+            model_check_failed_lines: &[
+                "Files in the folder below could not be read or written. Japanese input works \
+                 without them.",
+                "If a file is being copied or is open in another app, wait until that is \
+                 finished, then try again.",
+                "Put the model file directly into the folder below.",
             ],
             model_not_found_title: "The file was not found",
             model_not_found_lines: &[
@@ -514,6 +554,14 @@ impl Pages {
     }
 }
 
+/// Actions that require a fresh press on the first panel button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Confirmation {
+    Download,
+    ClearLearning,
+    RemoveData,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Screen {
     Conversion(ConversionPreferences),
@@ -523,6 +571,8 @@ enum Screen {
     Notice {
         title: String,
         lines: Vec<String>,
+        /// Show a "Try again" button that opens the model consent screen.
+        retry_model: bool,
     },
     Consent {
         text: ConsentText,
@@ -539,6 +589,12 @@ enum Screen {
         sections: Vec<(String, Pages)>,
         section: usize,
     },
+}
+
+enum ModelProblem<'a> {
+    Invalid(&'a str),
+    CheckFailed(&'a str),
+    Failed(&'a str),
 }
 
 // Menu items, in display order.
@@ -605,6 +661,15 @@ impl Menu {
         &self.text
     }
 
+    pub(super) fn confirmation(&self) -> Option<Confirmation> {
+        match self.screen {
+            Some(Screen::Consent { read: true, .. }) => Some(Confirmation::Download),
+            Some(Screen::ConfirmClear) => Some(Confirmation::ClearLearning),
+            Some(Screen::ConfirmRemove) => Some(Confirmation::RemoveData),
+            _ => None,
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.screen.is_some()
     }
@@ -626,12 +691,59 @@ impl Menu {
     }
 
     fn notice(&mut self, title: &str, lines: &[&str], extra: &[String]) {
+        self.notice_with_retry(title, lines, extra, false);
+    }
+
+    fn notice_with_retry(
+        &mut self,
+        title: &str,
+        lines: &[&str],
+        extra: &[String],
+        retry_model: bool,
+    ) {
         let mut all: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
         all.extend(extra.iter().cloned());
         self.screen = Some(Screen::Notice {
             title: title.to_owned(),
             lines: all,
+            retry_model,
         });
+    }
+
+    fn show_model_problem(&mut self, problem: ModelProblem<'_>) {
+        let t = self.text.clone();
+        match problem {
+            ModelProblem::Invalid(detail) => {
+                let extra = [
+                    format!("{}{}", t.model_location, self.services.model_folder()),
+                    format!("{}{detail}", t.detail),
+                ];
+                self.notice_with_retry(t.model_invalid_title, t.model_invalid_lines, &extra, true);
+            }
+            ModelProblem::CheckFailed(detail) => {
+                let extra = [
+                    format!("{}{}", t.model_location, self.services.model_folder()),
+                    format!("{}{detail}", t.detail),
+                ];
+                self.notice_with_retry(
+                    t.model_check_failed_title,
+                    t.model_check_failed_lines,
+                    &extra,
+                    true,
+                );
+            }
+            ModelProblem::Failed(detail) => {
+                let detail = format!("{}{detail}", t.detail);
+                self.notice_with_retry(t.model_failed_title, t.model_failed_lines, &[detail], true);
+            }
+        }
+    }
+
+    fn open_consent(&mut self) {
+        let text = self.services.model_consent(self.language);
+        let pages = Pages::consent(&text.body, self.small_lines());
+        let read = pages.is_last();
+        self.screen = Some(Screen::Consent { text, pages, read });
     }
 
     /// Call after erasing conversion learning; shows the result.
@@ -665,15 +777,13 @@ impl Menu {
                 self.notice(t.model_not_found_title, t.model_not_found_lines, &[folder]);
             }
             ModelStatus::Invalid(detail) => {
-                let extra = [
-                    format!("{}{}", t.model_location, self.services.model_folder()),
-                    format!("{}{detail}", t.detail),
-                ];
-                self.notice(t.model_invalid_title, t.model_invalid_lines, &extra);
+                self.show_model_problem(ModelProblem::Invalid(&detail));
+            }
+            ModelStatus::CheckFailed(detail) => {
+                self.show_model_problem(ModelProblem::CheckFailed(&detail));
             }
             ModelStatus::Failed(detail) => {
-                let detail = format!("{}{detail}", t.detail);
-                self.notice(t.model_failed_title, t.model_failed_lines, &[detail]);
+                self.show_model_problem(ModelProblem::Failed(&detail));
             }
             // Stopped by the user, or nothing to follow any more.
             ModelStatus::Missing | ModelStatus::Unavailable => self.screen = Some(Screen::Menu),
@@ -697,15 +807,31 @@ impl Menu {
             ModelStatus::Ready { active: true } => t.model_ready.to_owned(),
             ModelStatus::Ready { active: false } => t.model_ready_next.to_owned(),
             ModelStatus::Invalid(_) => t.model_invalid.to_owned(),
+            ModelStatus::CheckFailed(_) => t.model_check_failed.to_owned(),
             ModelStatus::Failed(_) => t.model_failed.to_owned(),
         }
     }
 
-    fn words(&self, ja: &'static str, en: &'static str) -> &'static str {
+    pub(crate) fn review_page_size(&self) -> usize {
+        PanelText::Large.lines(self.body_height)
+    }
+
+    pub(crate) fn words(&self, ja: &'static str, en: &'static str) -> &'static str {
         match self.language {
             UiLanguage::Japanese => ja,
             UiLanguage::English => en,
         }
+    }
+
+    pub(super) fn no_phrase_target(&mut self) {
+        self.notice(
+            self.words("入力先が見つかりません", "No focused window"),
+            &[self.words(
+                "入力先を選んでから「定型文」を開き直してください。",
+                "Focus the destination and open Phrases again.",
+            )],
+            &[],
+        );
     }
 
     pub(crate) fn save_failed(&mut self) {
@@ -722,6 +848,44 @@ impl Menu {
     fn conversion_panel(&self, p: ConversionPreferences) -> PanelView {
         let words = |ja, en| self.words(ja, en);
         let status = self.services.model_status();
+        let mut panel = PanelView {
+            title: words("変換の設定", "Conversion settings").into(),
+            buttons: vec![PanelButton::default(), PanelButton::new(self.text.cancel)],
+            ..PanelView::default()
+        };
+        let restart = self.services.needs_conversion_restart();
+        if restart {
+            panel.note = words("変換停止中", "Conversion stopped").into();
+            panel
+                .buttons
+                .push(PanelButton::new(words("変換を再起動", "Restart")));
+        }
+        // A server without the optional model controls can still be restarted.
+        // Keep each action in the same button slot on both screens.
+        if !status.can_edit_conversion() {
+            if restart {
+                panel.lines = wrap_lines(
+                    &[
+                        words(
+                            "日本語変換を自動で再起動できませんでした。",
+                            "Japanese conversion could not restart automatically.",
+                        ),
+                        words(
+                            "「変換を再起動」を押して、もう一度試してください。",
+                            "Select Restart to try again.",
+                        ),
+                        words(
+                            "起動中も英字を入力できます。",
+                            "You can still type in English while it starts.",
+                        ),
+                    ],
+                    &[],
+                );
+            }
+            panel.buttons[1] = PanelButton::new(self.text.back_to_menu);
+            return panel;
+        }
+        panel.buttons[0] = PanelButton::new(words("保存", "Save")).look(ButtonLook::Primary);
         let ready = matches!(status, ModelStatus::Ready { active: true });
         let zenz = p.effective(ready).enabled;
         let switch = |label, on| {
@@ -771,7 +935,6 @@ impl Menu {
             .to_owned(),
         };
         PanelView {
-            title: words("変換の設定", "Conversion settings").into(),
             items: vec![
                 live,
                 correction,
@@ -796,11 +959,7 @@ impl Menu {
                 .detail(detail)
                 .enabled(delay < 5000),
             ],
-            buttons: vec![
-                PanelButton::new(words("保存", "Save")).look(ButtonLook::Primary),
-                PanelButton::new(self.text.cancel),
-            ],
-            ..PanelView::default()
+            ..panel
         }
     }
 
@@ -828,19 +987,20 @@ impl Menu {
                     .enabled(status != ModelStatus::Checking);
                 items[ITEM_LICENSE] = PanelButton::new(t.license_label).detail(t.license_detail);
                 items[ITEM_REMOVE] = PanelButton::new(t.remove_label).detail(t.remove_detail);
+                let restart = self.services.needs_conversion_restart();
                 items[ITEM_CONVERSION] =
                     PanelButton::new(self.words("変換の設定", "Conversion settings"))
-                        .detail(if status == ModelStatus::Unavailable {
+                        .detail(if restart {
+                            self.words("変換を再起動できます", "Restart conversion")
+                        } else if status == ModelStatus::Unavailable {
                             t.model_unavailable
                         } else {
                             self.words("入力中の変換と学習", "Live conversion and learning")
                         })
-                        .enabled(!matches!(
-                            status,
-                            ModelStatus::Unavailable | ModelStatus::Checking
-                        ));
+                        .enabled(restart || status.can_edit_conversion());
                 PanelView {
                     title: t.menu_title.to_owned(),
+                    note: format!("TRIMASEL {}", env!("CARGO_PKG_VERSION")),
                     buttons: vec![PanelButton::new(t.back_to_keyboard)],
                     items,
                     ..PanelView::default()
@@ -872,13 +1032,24 @@ impl Menu {
                 ],
                 ..PanelView::default()
             },
-            Screen::Notice { title, lines } => PanelView {
+            Screen::Notice {
+                title,
+                lines,
+                retry_model,
+            } => PanelView {
                 title: title.clone(),
                 lines: lines
                     .iter()
                     .flat_map(|l| wrap_text(l, PanelText::Large.columns()))
                     .collect(),
-                buttons: vec![back_to_menu],
+                buttons: if *retry_model {
+                    vec![
+                        PanelButton::new(t.try_again).look(ButtonLook::Primary),
+                        back_to_menu,
+                    ]
+                } else {
+                    vec![back_to_menu]
+                },
                 ..PanelView::default()
             },
             Screen::Consent { text, pages, read } => PanelView {
@@ -994,11 +1165,15 @@ impl Menu {
                 };
                 self.notice(t.model_ready_title, lines, &[]);
             }
-            ModelStatus::Missing | ModelStatus::Invalid(_) | ModelStatus::Failed(_) => {
-                let text = self.services.model_consent(self.language);
-                let pages = Pages::consent(&text.body, self.small_lines());
-                let read = pages.is_last();
-                self.screen = Some(Screen::Consent { text, pages, read });
+            ModelStatus::Missing => self.open_consent(),
+            ModelStatus::Invalid(detail) => {
+                self.show_model_problem(ModelProblem::Invalid(&detail));
+            }
+            ModelStatus::CheckFailed(detail) => {
+                self.show_model_problem(ModelProblem::CheckFailed(&detail));
+            }
+            ModelStatus::Failed(detail) => {
+                self.show_model_problem(ModelProblem::Failed(&detail));
             }
         }
     }
@@ -1032,10 +1207,8 @@ impl Menu {
                 ITEM_LICENSE => self.open_licenses(),
                 ITEM_REMOVE => self.screen = Some(Screen::ConfirmRemove),
                 ITEM_CONVERSION
-                    if !matches!(
-                        self.services.model_status(),
-                        ModelStatus::Unavailable | ModelStatus::Checking
-                    ) =>
+                    if self.services.model_status().can_edit_conversion()
+                        || self.services.needs_conversion_restart() =>
                 {
                     self.screen = Some(Screen::Conversion(self.conversion))
                 }
@@ -1043,10 +1216,11 @@ impl Menu {
             },
             (Screen::Menu, Target::PanelButton(0)) => self.screen = None,
             (Screen::Conversion(p), Target::MenuItem(i)) => {
-                let ready = matches!(
-                    self.services.model_status(),
-                    ModelStatus::Ready { active: true }
-                );
+                let status = self.services.model_status();
+                if !status.can_edit_conversion() {
+                    return MenuRequest::None;
+                }
+                let ready = matches!(status, ModelStatus::Ready { active: true });
                 let delay = p.delay_ms.unwrap_or(700);
                 match i {
                     0 if !p.effective(ready).enabled => p.live_conversion = !p.live_conversion,
@@ -1065,7 +1239,16 @@ impl Menu {
                 }
             }
             (Screen::Conversion(_), Target::PanelButton(1)) => self.screen = Some(Screen::Menu),
-            (Screen::Conversion(p), Target::PanelButton(0)) => {
+            (Screen::Conversion(_), Target::PanelButton(2)) => {
+                if self.services.restart_conversion()
+                    && !self.services.model_status().can_edit_conversion()
+                {
+                    self.screen = Some(Screen::Menu);
+                }
+            }
+            (Screen::Conversion(p), Target::PanelButton(0))
+                if self.services.model_status().can_edit_conversion() =>
+            {
                 let next = *p;
                 if self.services.apply_conversion(next) {
                     self.conversion = next;
@@ -1102,7 +1285,24 @@ impl Menu {
                 }
             }
             (Screen::ConfirmClear | Screen::ConfirmRemove, Target::PanelButton(1))
-            | (Screen::Notice { .. }, Target::PanelButton(0)) => self.screen = Some(Screen::Menu),
+            | (
+                Screen::Notice {
+                    retry_model: false, ..
+                },
+                Target::PanelButton(0),
+            )
+            | (
+                Screen::Notice {
+                    retry_model: true, ..
+                },
+                Target::PanelButton(1),
+            ) => self.screen = Some(Screen::Menu),
+            (
+                Screen::Notice {
+                    retry_model: true, ..
+                },
+                Target::PanelButton(0),
+            ) => self.open_consent(),
             (Screen::Consent { pages, read, .. }, Target::PanelButton(i)) => match i {
                 // Only this button, and only after every page was shown,
                 // starts the download.
@@ -1222,6 +1422,8 @@ mod tests {
         cancelled: Cell<u32>,
         file_checks: Cell<u32>,
         removed: Cell<u32>,
+        needs_restart: Cell<bool>,
+        restarts: Cell<u32>,
         remove_fails: Cell<bool>,
     }
 
@@ -1229,6 +1431,16 @@ mod tests {
     struct Fake(Rc<State>);
 
     impl MenuServices for Fake {
+        fn needs_conversion_restart(&self) -> bool {
+            self.0.needs_restart.get()
+        }
+        fn restart_conversion(&self) -> bool {
+            if !self.0.needs_restart.replace(false) {
+                return false;
+            }
+            self.0.restarts.set(self.0.restarts.get() + 1);
+            true
+        }
         fn model_status(&self) -> ModelStatus {
             self.0
                 .status
@@ -1332,6 +1544,63 @@ mod tests {
     }
 
     #[test]
+    fn restart_is_separate_from_saving_or_cancelling_conversion_edits() {
+        let (mut m, fake) = menu();
+        m.toggle();
+        m.click(Target::MenuItem(ITEM_CONVERSION));
+        m.click(Target::MenuItem(3));
+        let edited = panel(&m);
+        assert_eq!(edited.items[3].detail, "過去の履歴だけ使う");
+        assert_eq!(edited.buttons.len(), 2);
+        m.click(Target::PanelButton(2));
+        assert_eq!(fake.0.restarts.get(), 0);
+
+        fake.0.needs_restart.set(true);
+        let stopped = panel(&m);
+        assert_eq!(stopped.buttons[2].label, "変換を再起動");
+        assert!(stopped.lines.is_empty());
+        assert!(!m.repeats(Target::PanelButton(2)));
+        assert_eq!(m.click(Target::PanelButton(2)), MenuRequest::None);
+        assert_eq!(fake.0.restarts.get(), 1);
+        assert_eq!(panel(&m), edited);
+        assert_eq!(m.conversion, ConversionPreferences::default());
+        m.click(Target::PanelButton(2));
+        assert_eq!(fake.0.restarts.get(), 1);
+        m.click(Target::PanelButton(1));
+        m.click(Target::MenuItem(ITEM_CONVERSION));
+        assert_eq!(panel(&m).items[3].detail, "覚えて使う");
+    }
+
+    #[test]
+    fn restart_is_reachable_without_model_settings_only_after_retries_end() {
+        let fake = Fake::default();
+        fake.0.status.replace(Some(ModelStatus::Unavailable));
+        let mut m = Menu::new(UiLanguage::English, 510.0);
+        m.set_services(Box::new(fake.clone()));
+        m.toggle();
+        assert!(!panel(&m).items[ITEM_CONVERSION].enabled);
+        m.click(Target::MenuItem(ITEM_CONVERSION));
+        assert_eq!(panel(&m).title, "Menu");
+        fake.0.needs_restart.set(true);
+        assert!(panel(&m).items[ITEM_CONVERSION].enabled);
+        m.click(Target::MenuItem(ITEM_CONVERSION));
+        let view = panel(&m);
+        assert_eq!(view.title, "Conversion settings");
+        assert!(view.items.is_empty());
+        assert!(view.buttons[0].label.is_empty());
+        assert_eq!(view.buttons[2].label, "Restart");
+        assert!(view.lines.join(" ").contains("Restart"));
+        assert!(view.lines.join(" ").contains("English"));
+        assert!(view.lines.len() <= m.review_page_size());
+        m.click(Target::MenuItem(3));
+        m.click(Target::PanelButton(0));
+        assert_eq!(panel(&m), view);
+        m.click(Target::PanelButton(2));
+        assert_eq!(fake.0.restarts.get(), 1);
+        assert!(!panel(&m).items[ITEM_CONVERSION].enabled);
+    }
+
+    #[test]
     fn conversion_edits_are_bounded_and_discarded_on_cancel_or_rejection() {
         let (mut m, _) = menu();
         m.toggle();
@@ -1367,6 +1636,7 @@ mod tests {
         m.toggle();
         let p = panel(&m);
         assert_eq!(p.title, "メニュー");
+        assert_eq!(p.note, format!("TRIMASEL {}", env!("CARGO_PKG_VERSION")));
         let labels: Vec<&str> = p.items.iter().map(|i| i.label.as_str()).collect();
         assert_eq!(
             labels,
@@ -1516,7 +1786,7 @@ mod tests {
         let p = panel(&m);
         assert_eq!(p.title, "Zenzモデルを入れられませんでした");
         assert_eq!(p.lines.last().unwrap(), "詳細：timed out");
-        m.click(Target::PanelButton(0));
+        m.click(Target::PanelButton(1));
         assert_eq!(
             panel(&m).items[ITEM_MODEL].detail,
             "入れられませんでした：もう一度試せます"
@@ -1524,6 +1794,7 @@ mod tests {
 
         // Stop: back to the menu, and the application is told.
         m.click(Target::MenuItem(ITEM_MODEL));
+        m.click(Target::PanelButton(0));
         m.click(Target::PanelButton(4));
         m.click(Target::PanelButton(4));
         m.click(Target::PanelButton(0));
@@ -1560,11 +1831,59 @@ mod tests {
         let p = panel(&m);
         assert_eq!(p.title, "ファイルが合いませんでした");
         assert_eq!(p.lines.last().unwrap(), "詳細：size 5, expected 9");
-        m.click(Target::PanelButton(0));
+        m.click(Target::PanelButton(1));
         assert_eq!(
             panel(&m).items[ITEM_MODEL].detail,
             "ファイルが合いません：入れ直せます"
         );
+
+        // The status itself decides between download failure and file-check
+        // failure, regardless of which progress screen is open.
+        let folder = "C:/Users/you/AppData/Local/trimasel/models";
+        for (language, network, disk, deleted, expected) in [
+            (
+                UiLanguage::Japanese,
+                "ネットワーク",
+                "空き容量",
+                "削除",
+                [
+                    ("Zenzモデルを入れられませんでした", ""),
+                    ("ファイルを確認できませんでした", "コピー中"),
+                ],
+            ),
+            (
+                UiLanguage::English,
+                "network",
+                "disk space",
+                "deleted",
+                [
+                    ("The Zenz model could not be added", ""),
+                    ("The file could not be checked", "being copied"),
+                ],
+            ),
+        ] {
+            for file_check in [false, true] {
+                for (is_check_failure, (title, advice)) in [false, true].into_iter().zip(expected) {
+                    let (mut m, fake) = menu();
+                    m.configure(language, 510.0);
+                    m.screen = Some(Screen::ModelProgress { file_check });
+                    *fake.0.status.borrow_mut() = Some(if is_check_failure {
+                        ModelStatus::CheckFailed("denied".into())
+                    } else {
+                        ModelStatus::Failed("denied".into())
+                    });
+                    m.poll();
+                    let p = panel(&m);
+                    assert_eq!(p.title, title);
+                    let text = p.lines.join(" ");
+                    assert_eq!(text.contains(network), !is_check_failure, "{text}");
+                    assert_eq!(text.contains(disk), !is_check_failure, "{text}");
+                    assert_eq!(text.contains(folder), is_check_failure, "{text}");
+                    assert!(!text.contains(deleted) && text.contains(advice), "{text}");
+                    assert!(p.lines.last().unwrap().ends_with("denied"));
+                }
+            }
+        }
 
         let (mut m, fake) = menu();
         m.configure(UiLanguage::English, 510.0);
@@ -1576,6 +1895,77 @@ mod tests {
         assert!(!m.is_open());
         assert_eq!(fake.0.accepted.get(), 0);
         assert_eq!(fake.0.cancelled.get(), 0);
+    }
+
+    #[test]
+    fn opening_model_after_background_failure_shows_the_reason_and_retry() {
+        for (status, expected_menu_detail, expected_title, expected_detail) in [
+            (
+                ModelStatus::CheckFailed("file error: denied".into()),
+                "確認できませんでした：もう一度試せます",
+                "ファイルを確認できませんでした",
+                "詳細：file error: denied",
+            ),
+            (
+                ModelStatus::Failed("timed out".into()),
+                "入れられませんでした：もう一度試せます",
+                "Zenzモデルを入れられませんでした",
+                "詳細：timed out",
+            ),
+            (
+                ModelStatus::Invalid("size 5, expected 9".into()),
+                "ファイルが合いません：入れ直せます",
+                "ファイルが合いませんでした",
+                "詳細：size 5, expected 9",
+            ),
+        ] {
+            let (mut m, fake) = menu();
+            m.toggle();
+            m.click(Target::MenuItem(ITEM_MODEL));
+            // Start a check and return to the keyboard before it finishes.
+            m.click(Target::PanelButton(1));
+            m.click(Target::PanelButton(0));
+            assert!(!m.is_open());
+
+            *fake.0.status.borrow_mut() = Some(status);
+            m.poll();
+            assert!(!m.is_open());
+
+            m.toggle();
+            assert_eq!(panel(&m).items[ITEM_MODEL].detail, expected_menu_detail);
+            m.click(Target::MenuItem(ITEM_MODEL));
+            let p = panel(&m);
+            assert_eq!(p.title, expected_title);
+            assert_eq!(p.lines.last().unwrap(), expected_detail);
+            assert_eq!(p.buttons.len(), 2);
+            assert_eq!(p.buttons[0].label, m.text().try_again);
+            assert_eq!(p.buttons[0].look, ButtonLook::Primary);
+            assert_eq!(p.buttons[1].label, m.text().back_to_menu);
+
+            // Button 1 goes back to the menu.
+            m.click(Target::PanelButton(1));
+            assert_eq!(panel(&m).title, "メニュー");
+
+            // Opening again still shows the error, and button 0 retries via consent.
+            m.click(Target::MenuItem(ITEM_MODEL));
+            assert_eq!(panel(&m).title, expected_title);
+            m.click(Target::PanelButton(0));
+            assert_eq!(panel(&m).title, "Download the model?");
+        }
+
+        let (mut m, fake) = menu();
+        m.configure(UiLanguage::English, 510.0);
+        *fake.0.status.borrow_mut() = Some(ModelStatus::CheckFailed("file error: denied".into()));
+        m.toggle();
+        assert_eq!(
+            panel(&m).items[ITEM_MODEL].detail,
+            "Could not check the file: try again"
+        );
+        m.click(Target::MenuItem(ITEM_MODEL));
+        let p = panel(&m);
+        assert_eq!(p.title, "The file could not be checked");
+        assert_eq!(p.buttons[0].label, "Try again");
+        assert_eq!(p.buttons[1].label, "Back to the menu");
     }
 
     #[test]
@@ -1665,10 +2055,16 @@ mod tests {
                 t.remove_explanation,
                 t.blocked_lines,
                 t.model_failed_lines,
+                t.model_check_failed_lines,
             ] {
                 assert!(!lines.is_empty());
             }
-            assert!(!t.menu_title.is_empty() && !t.read_to_the_end.is_empty());
+            assert!(
+                !t.menu_title.is_empty()
+                    && !t.read_to_the_end.is_empty()
+                    && !t.model_check_failed.is_empty()
+                    && !t.try_again.is_empty()
+            );
         }
     }
 }

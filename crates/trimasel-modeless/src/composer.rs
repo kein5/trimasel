@@ -41,7 +41,7 @@ pub struct ComposerConfig {
     /// Append committed text to the preceding context sent to the engine,
     /// so Mozc and Zenz see what was typed before in this session.
     pub track_context: bool,
-    /// Longest preceding context kept, in characters.
+    /// Longest preceding context kept, in characters including delivered line breaks.
     pub context_limit: usize,
 }
 
@@ -154,6 +154,14 @@ struct Token {
 }
 
 impl Token {
+    fn candidate_language(&self, text: &str) -> Language {
+        if text == self.raw && !classify::is_kana(&self.raw) {
+            Language::English
+        } else {
+            Language::Japanese
+        }
+    }
+
     fn new(raw: String, previous: Option<Language>) -> Self {
         Self {
             raw,
@@ -196,6 +204,9 @@ pub struct ModelessComposer<E: ConversionEngine> {
     lexicon: &'static Lexicon,
     config: ComposerConfig,
     session: Option<SessionHandle>,
+    /// The engine session remembers words that no longer stand before the
+    /// cursor. The next word started with nothing composed gets a new one.
+    session_outdated: bool,
     hint: FieldHint,
     private_toggle: bool,
     preceding: String,
@@ -219,23 +230,50 @@ impl<E: ConversionEngine> std::fmt::Debug for ModelessComposer<E> {
     }
 }
 
+/// Stands for a delivered `Enter` in the preceding context, so `Backspace`
+/// takes back the line break before any text. The engine never sees it. A
+/// Unicode noncharacter, because the text of a real field cannot contain it.
+const LINE_BREAK: char = '\u{fdd0}';
+
 fn plain(c: char) -> KeyStroke {
     KeyStroke::plain(Key::Char(c))
 }
 
+fn japanese_letter(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}')
+}
+
+// Laughter is written with ASCII letters but does not make the Japanese
+// word before it English. Whitespace separates a standalone "www".
+fn japanese_laughter(word: &str) -> bool {
+    word.ends_with('w') && word.trim_end_matches('w').ends_with(japanese_letter)
+}
+
 /// Language of the last word of `text`, if it is clearly one or the other.
 fn language_of_text(text: &str) -> Option<Language> {
-    let c = text
-        .chars()
-        .rev()
-        .find(|&c| !c.is_whitespace() && !syntax::is_edge_punctuation(c))?;
-    if c.is_ascii_alphanumeric() {
-        Some(Language::English)
-    } else if ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{4e00}'..='\u{9fff}').contains(&c) {
+    let word = text.trim_end_matches(|c: char| {
+        c == LINE_BREAK || c.is_whitespace() || syntax::is_edge_punctuation(c)
+    });
+    let c = word.chars().next_back()?;
+    if japanese_letter(c) || japanese_laughter(word) {
         Some(Language::Japanese)
+    } else if c.is_ascii_alphanumeric() {
+        Some(Language::English)
     } else {
         None
     }
+}
+
+/// The runs of a mixed token as shown. Only the last run can still be in the
+/// middle of a syllable, so `last` says whether it is shown as being typed
+/// or as it would be committed.
+fn mixed_texts(d: &Decision, last: Stage) -> Vec<String> {
+    let end = d.runs.len().saturating_sub(1);
+    d.runs
+        .iter()
+        .enumerate()
+        .map(|(i, r)| classify::display_text(r, if i == end { last } else { Stage::Final }))
+        .collect()
 }
 
 fn keep_last_chars(s: &mut String, limit: usize) {
@@ -258,6 +296,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             lexicon: Lexicon::builtin(),
             config,
             session: None,
+            session_outdated: false,
             hint: FieldHint::Chat,
             private_toggle: false,
             preceding: String::new(),
@@ -349,6 +388,67 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         self.previous = language_of_text(&self.preceding);
     }
 
+    /// Follows a key the composer left unused once the target field received
+    /// it, so deleted text, or text the cursor moved away from, no longer
+    /// counts as context. Not needed by callers that report the field's
+    /// real text with [`set_context`](Self::set_context).
+    pub fn key_delivered(&mut self, key: Key) {
+        if !self.config.track_context || self.is_private() {
+            return;
+        }
+        match key {
+            Key::Backspace => {
+                self.preceding.pop();
+                self.previous = language_of_text(&self.preceding);
+            }
+            // The earlier line stays useful for the next one.
+            Key::Enter => {
+                self.preceding.push(LINE_BREAK);
+                let before = self.preceding.len();
+                keep_last_chars(&mut self.preceding, self.config.context_limit);
+                if self.preceding.len() < before {
+                    self.previous = language_of_text(&self.preceding);
+                }
+            }
+            // Other text, or none, stands before the cursor now.
+            Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
+                self.preceding.clear();
+                self.following.clear();
+                self.previous = None;
+            }
+            Key::Char(_) | Key::Space | Key::Delete | Key::Escape => return,
+        }
+        self.check_session();
+    }
+
+    /// Takes `text`, the end of the committed text, out of the context: it
+    /// never reached the target field and will not be sent again. A word
+    /// already being typed after it stays as it is. Not needed by callers
+    /// that report the field's real text with
+    /// [`set_context`](Self::set_context).
+    pub fn text_discarded(&mut self, text: &str) {
+        if !self.config.track_context || self.is_private() {
+            return;
+        }
+        if let Some(rest) = self.preceding.strip_suffix(text) {
+            self.preceding.truncate(rest.len());
+        } else if text.ends_with(&self.preceding) {
+            // Of a long text only the end was recorded.
+            self.preceding.clear();
+        }
+        self.previous = language_of_text(&self.preceding);
+        self.check_session();
+    }
+
+    /// Told nothing about the field, the engine would go on converting
+    /// after the words it committed before. A new session does not know
+    /// them.
+    fn check_session(&mut self) {
+        if self.preceding.chars().all(|c| c == LINE_BREAK) {
+            self.session_outdated = true;
+        }
+    }
+
     /// The current view without committing anything.
     pub fn state(&self) -> ComposerState {
         self.view(Step::used())
@@ -390,11 +490,16 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     // ----- engine plumbing -------------------------------------------------
 
     fn session(&mut self) -> EngineResult<SessionHandle> {
+        if self.session_outdated && !self.has_composition() {
+            // A failing engine reports the failure again for the new session.
+            let _ = self.close();
+        }
         if let Some(s) = self.session {
             return Ok(s);
         }
         let s = self.engine.create_session()?;
         self.session = Some(s);
+        self.session_outdated = false;
         self.context_sent = None;
         Ok(s)
     }
@@ -408,7 +513,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     }
 
     fn sync_context(&mut self, session: SessionHandle) -> EngineResult<()> {
-        let mut preceding = self.preceding.clone();
+        let mut preceding = self.preceding.replace(LINE_BREAK, "");
         preceding.push_str(&self.pinned_text());
         keep_last_chars(&mut preceding, self.config.context_limit);
         let desired = (preceding, self.following.clone());
@@ -429,9 +534,21 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     fn replay(&mut self, raw: &str) -> EngineResult<()> {
         let s = self.session()?;
         self.sync_context(s)?;
-        let mut state = self.engine.revert(s)?;
+        let mut state = if self.engine_ready() {
+            self.engine.revert(s)?
+        } else {
+            ConversionState::default()
+        };
         for c in raw.chars() {
+            if !self.engine_ready() {
+                self.engine_state = ConversionState::default();
+                return Ok(());
+            }
             state = self.send_char(s, c)?;
+        }
+        if !self.engine_ready() {
+            self.engine_state = ConversionState::default();
+            return Ok(());
         }
         if let Some(t) = self.token.as_mut() {
             t.converting = false;
@@ -515,7 +632,9 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         if let Some(token) = self.token.take() {
             self.learn(&token, language);
         }
-        let last = if tail.trim().is_empty() {
+        let last = if japanese_laughter(text.trim_end()) {
+            Some(Language::Japanese)
+        } else if tail.trim().is_empty() {
             self.pinned.last().map(|p| p.language)
         } else {
             Some(language)
@@ -530,7 +649,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
 
     /// Remembers a manual language choice (never in private mode).
     fn learn(&mut self, token: &Token, language: Language) {
-        if self.is_private() || token.managed || !token.manual {
+        if self.is_private() || token.managed || !token.manual || classify::is_kana(&token.raw) {
             return;
         }
         let key = classify::learning_key(&token.raw);
@@ -617,7 +736,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             if self.engine_ready() && !state.preedit.segments.is_empty() {
                 self.token = Some(Token::new(c.to_string(), self.previous));
                 self.engine_state = state;
-                self.after_typing()?;
+                self.after_typing(&mut step)?;
             } else {
                 let text = state.committed.unwrap_or_else(|| c.to_string());
                 self.previous = Some(Language::English);
@@ -627,6 +746,11 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         }
         let s = self.session()?;
         self.sync_context(s)?;
+        if !self.engine_ready() {
+            self.flush_degraded(&mut step);
+            self.push_committed(&mut step, &c.to_string());
+            return Ok(step);
+        }
 
         let Some((managed, converting)) = self.token.as_ref().map(|t| (t.managed, t.converting))
         else {
@@ -655,11 +779,32 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             if managed {
                 return self.after_managed(state, step);
             }
-            let converted = state.committed.clone().unwrap_or_default();
-            self.finish(&mut step, &converted, Language::Japanese);
-            self.token = Some(Token::new(c.to_string(), self.previous));
-            self.engine_state = state;
-            self.after_typing()?;
+            if let Some(converted) = state.committed.clone() {
+                self.finish(&mut step, &converted, Language::Japanese);
+                if !state.preedit.segments.is_empty() {
+                    if state.preedit.focused_segment().is_some() {
+                        let mut t = Token::new(String::new(), self.previous);
+                        t.managed = true;
+                        self.token = Some(t);
+                        self.engine_state = state;
+                    } else {
+                        self.token = Some(Token::new(c.to_string(), self.previous));
+                        self.engine_state = state;
+                        self.after_typing(&mut step)?;
+                    }
+                }
+            } else if state.preedit.segments.is_empty() {
+                self.token = None;
+                self.engine_state = ConversionState::default();
+            } else {
+                if let Some(t) = self.token.as_mut() {
+                    t.converting = state.preedit.focused_segment().is_some();
+                    if !t.converting {
+                        t.managed = true;
+                    }
+                }
+                self.engine_state = state;
+            }
             return Ok(step);
         }
         if let Some(t) = self.token.as_mut() {
@@ -688,7 +833,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             return Ok(step);
         }
         self.engine_state = state;
-        self.after_typing()?;
+        self.after_typing(&mut step)?;
         Ok(step)
     }
 
@@ -718,9 +863,42 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         Ok(step)
     }
 
-    /// Splits an English prefix off the token while typing (`githubno` ->
+    /// Follows an engine response while converting an unmanaged token
+    /// (`Space`, `Backspace`, navigation, segment or candidate actions).
+    fn after_converting(
+        &mut self,
+        state: ConversionState,
+        step: &mut Step,
+        hand_off_on_exit: bool,
+    ) {
+        if !self.engine_ready() {
+            self.flush_degraded(step);
+            return;
+        }
+        if let Some(text) = state.committed.clone() {
+            self.finish(step, &text, Language::Japanese);
+        }
+        if state.preedit.segments.is_empty() {
+            self.token = None;
+            self.engine_state = ConversionState::default();
+            return;
+        }
+        if let Some(t) = self.token.as_mut() {
+            t.converting = state.preedit.focused_segment().is_some();
+            if hand_off_on_exit && !t.converting {
+                t.managed = true;
+            }
+        } else {
+            let mut t = Token::new(String::new(), self.previous);
+            t.managed = true;
+            self.token = Some(t);
+        }
+        self.engine_state = state;
+    }
+
+    /// Splits a known English prefix off the token while typing (`githubno` ->
     /// `github` + `の`), so the engine composes only the Japanese part.
-    fn after_typing(&mut self) -> EngineResult<()> {
+    fn after_typing(&mut self, step: &mut Step) -> EngineResult<()> {
         let Some(token) = self.token.as_ref() else {
             return Ok(());
         };
@@ -732,23 +910,38 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             return Ok(());
         }
         let (first, second) = (&d.runs[0], &d.runs[1]);
-        if first.language != Language::English || second.language != Language::Japanese {
+        if first.language != Language::English
+            || second.language != Language::Japanese
+            || !classify::is_known_english(
+                &first.text,
+                &self.context(token.previous, Stage::Typing),
+            )
+        {
             return Ok(());
+        }
+        let after_hyphen = second.text.starts_with('-');
+        if after_hyphen && first.text.contains('-') {
+            return Ok(()); // `up-and-ru` may become `up-and-running`.
         }
         let letters: String = second
             .text
             .chars()
-            .filter(|c| !syntax::is_sentence_punctuation(*c))
+            // In a Japanese run, `:` and `%` are part of a number (`10:30`,
+            // `50%`) or come last.
+            .filter(|&c| !syntax::is_sentence_punctuation(c) && !c.is_ascii_digit())
+            .filter(|c| !matches!(c, ':' | '%'))
             .collect();
         // Split only when the Japanese part is clearly under way (two kana
         // or more) and the token cannot still grow into a known English
-        // word (`vrcha` may become `vrchat`).
+        // word (`vrcha` may become `vrchat`, `friend-o` `friend-only`). A
+        // hyphen inside the Japanese (`githubsa-ba`) starts no new word.
         let morae = romaji::read(&letters, Completion::AllowPending).map_or(0, |r| r.morae);
         let lower = token.raw.to_ascii_lowercase();
-        if morae < 2
-            || self.lexicon.is_proper_prefix(&lower)
-            || self.store.is_english_prefix(&lower)
-        {
+        let word = match lower.rsplit_once('-') {
+            Some((_, last)) if after_hyphen || !second.text.contains('-') => last,
+            _ => &lower,
+        };
+        if morae < 2 || self.lexicon.is_proper_prefix(word) || self.store.is_english_prefix(word) {
             return Ok(());
         }
         self.pinned.push(Pinned {
@@ -761,7 +954,11 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             t.raw = rest.clone();
             t.previous = None;
         }
-        self.replay(&rest)
+        self.replay(&rest)?;
+        if !self.engine_ready() {
+            self.flush_degraded(step);
+        }
+        Ok(())
     }
 
     fn space(&mut self) -> EngineResult<Step> {
@@ -799,19 +996,16 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     /// candidate while converting.
     fn convert(&mut self, s: SessionHandle, token: &Token, step: &mut Step) -> EngineResult<()> {
         self.sync_context(s)?;
+        if !self.engine_ready() {
+            self.flush_degraded(step);
+            return Ok(());
+        }
         let state = if token.converting {
             self.engine.send_key(s, KeyStroke::plain(Key::Space))?
         } else {
             self.engine.send_action(s, EngineAction::Convert)?
         };
-        if !self.engine_ready() {
-            self.flush_degraded(step);
-            return Ok(());
-        }
-        if let Some(t) = self.token.as_mut() {
-            t.converting = state.preedit.focused_segment().is_some();
-        }
-        self.engine_state = state;
+        self.after_converting(state, step, false);
         Ok(())
     }
 
@@ -845,6 +1039,10 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     /// Commits the engine's composition (or conversion) as it is shown.
     fn commit_japanese(&mut self, s: SessionHandle, step: &mut Step) -> EngineResult<()> {
         self.sync_context(s)?;
+        if !self.engine_ready() {
+            self.flush_degraded(step);
+            return Ok(());
+        }
         let state = self.engine.send_key(s, KeyStroke::plain(Key::Enter))?;
         if !self.engine_ready() {
             self.flush_degraded(step);
@@ -904,8 +1102,16 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                 Language::Japanese => {
                     self.replay(&run.text)?;
                     let s = self.session()?;
-                    let converted = self.engine.send_action(s, EngineAction::Convert)?;
-                    let submitted = self.engine.send_action(s, EngineAction::Submit)?;
+                    let converted = if self.engine_ready() {
+                        self.engine.send_action(s, EngineAction::Convert)?
+                    } else {
+                        ConversionState::default()
+                    };
+                    let submitted = if self.engine_ready() {
+                        self.engine.send_action(s, EngineAction::Submit)?
+                    } else {
+                        ConversionState::default()
+                    };
                     if !self.engine_ready() {
                         // Commit everything as typed: drop the runs pinned
                         // from this token, keep its full keys.
@@ -943,12 +1149,20 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             }
             (Language::Japanese, Trigger::Space) => {
                 self.replay(&last.text)?;
+                if !self.engine_ready() {
+                    self.flush_degraded(step);
+                    return Ok(());
+                }
                 let s = self.session()?;
                 let token = self.token.clone().expect("token is active");
                 self.convert(s, &token, step)?;
             }
             (Language::Japanese, Trigger::Enter) => {
                 self.replay(&last.text)?;
+                if !self.engine_ready() {
+                    self.flush_degraded(step);
+                    return Ok(());
+                }
                 let s = self.session()?;
                 self.commit_japanese(s, step)?;
             }
@@ -963,33 +1177,27 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         }
         let Some(token) = self.token.clone() else {
             self.reopen_pinned(true)?;
+            if !self.engine_ready() && self.has_composition() {
+                self.flush_degraded(&mut step);
+            }
             return Ok(step);
         };
         let s = self.session()?;
         if token.managed || token.converting {
             let state = self.engine.send_key(s, KeyStroke::plain(Key::Backspace))?;
-            if !self.engine_ready() {
-                self.flush_degraded(&mut step);
-                return Ok(step);
-            }
             if token.managed {
                 return self.after_managed(state, step);
             }
-            if let Some(t) = self.token.as_mut() {
-                t.converting = state.preedit.focused_segment().is_some();
-            }
-            self.engine_state = state;
+            self.after_converting(state, &mut step, false);
             return Ok(step);
         }
         let japanese_view = self.decide(&token, Stage::Typing).language == TokenLanguage::Japanese;
         let remove = if japanese_view {
             let raw = token.raw.trim_start_matches(syntax::is_edge_punctuation);
-            let suffix = if raw.starts_with(|c: char| c.is_ascii_digit()) {
-                raw.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, ',' | '.'))
-            } else {
-                raw
-            };
-            romaji::last_unit_len(&suffix.to_ascii_lowercase())
+            let after_number = raw
+                .rsplit_once(|c: char| c.is_ascii_digit() || c == '%')
+                .map_or(raw, |(_, letters)| letters);
+            romaji::last_unit_len(&after_number.to_ascii_lowercase())
         } else {
             1
         };
@@ -998,6 +1206,9 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         if raw.is_empty() {
             self.token = None;
             self.revert_engine()?;
+            if !self.engine_ready() && self.has_composition() {
+                self.flush_degraded(&mut step);
+            }
         } else {
             if let Some(t) = self.token.as_mut() {
                 t.raw = raw.clone();
@@ -1058,7 +1269,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                     self.flush_degraded(&mut step);
                     return Ok(step);
                 }
-                if token.managed && state.preedit.segments.is_empty() {
+                if state.preedit.segments.is_empty() {
                     self.discard()?;
                     return Ok(step);
                 }
@@ -1087,6 +1298,10 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             if self.decide(&token, Stage::Typing).language != TokenLanguage::Japanese {
                 self.engine
                     .send_action(s, EngineAction::TransliterateHalfAscii)?;
+                if !self.engine_ready() {
+                    self.flush_degraded(&mut step);
+                    return Ok(step);
+                }
             }
             if let Some(t) = self.token.as_mut() {
                 t.managed = true;
@@ -1096,11 +1311,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         if self.token.as_ref().is_some_and(|t| t.managed) {
             return self.after_managed(state, step);
         }
-        if !self.engine_ready() {
-            self.flush_degraded(&mut step);
-            return Ok(step);
-        }
-        self.engine_state = state;
+        self.after_converting(state, &mut step, true);
         Ok(step)
     }
 
@@ -1112,6 +1323,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         if self.is_direct() || !self.has_composition() {
             return Ok(self.view(Step::default()));
         }
+        let mut step = Step::used();
         if self.token.is_none() {
             if self
                 .pinned
@@ -1119,19 +1331,23 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                 .is_some_and(|p| p.language == Language::English && p.raw.is_some())
             {
                 self.reopen_pinned(false)?;
+                if !self.engine_ready() {
+                    self.flush_degraded(&mut step);
+                    return Ok(self.view(step));
+                }
             } else {
-                return Ok(self.view(Step::used()));
+                return Ok(self.view(step));
             }
         }
         let Some(token) = self.token.clone() else {
-            return Ok(self.view(Step::used()));
+            return Ok(self.view(step));
         };
         if token.managed {
             let s = self.session()?;
             let state = self
                 .engine
                 .send_action(s, EngineAction::TransliterateHalfAscii)?;
-            let step = self.after_managed(state, Step::used())?;
+            let step = self.after_managed(state, step)?;
             return Ok(self.view(step));
         }
         let target = match self.decide(&token, Stage::Typing).language {
@@ -1145,7 +1361,6 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             t.manual = true;
             t.settled = None;
         }
-        let mut step = Step::used();
         if token.converting {
             self.replay(&token.raw)?;
             if !self.engine_ready() {
@@ -1169,40 +1384,46 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         let s = self.session()?;
         match id {
             ViewCandidateId::RawAscii => {
-                self.mark_manual();
                 self.revert_engine()?;
+                self.mark_manual();
                 self.finish(&mut step, &token.raw, Language::English);
             }
             ViewCandidateId::Composition => {
-                self.mark_manual();
                 let shown = self.engine_state.preedit.text();
                 let state = self.engine.send_action(s, EngineAction::Submit)?;
                 if !self.engine_ready() {
                     self.flush_degraded(&mut step);
                 } else {
                     let text = state.committed.unwrap_or(shown);
+                    self.mark_manual();
                     self.finish(&mut step, &text, Language::Japanese);
                 }
             }
             ViewCandidateId::Engine(cid) => {
-                self.mark_manual();
                 let state = self.engine.commit_candidate(s, cid)?;
                 if !self.engine_ready() {
                     self.flush_degraded(&mut step);
                 } else {
                     let text = state.committed.unwrap_or_default();
-                    let language = if text == token.raw {
-                        Language::English
-                    } else {
-                        Language::Japanese
-                    };
+                    let language = token.candidate_language(&text);
+                    self.mark_manual();
                     self.finish(&mut step, &text, language);
                 }
             }
             ViewCandidateId::Mixed => {
-                let d = self.decide(&token, Stage::Final);
+                // Commit the text of the entry on screen.
+                let d = self.decide(&token, Stage::Typing);
                 if d.language == TokenLanguage::Mixed {
-                    self.resolve_mixed(&d, Trigger::Enter, &mut step)?;
+                    let text = mixed_texts(&d, Stage::Final).concat();
+                    // The next word follows the finished token, as after
+                    // `Enter`.
+                    let finished = self.decide(&token, Stage::Final);
+                    let language = finished
+                        .runs
+                        .last()
+                        .map_or(Language::Japanese, |r| r.language);
+                    self.revert_engine()?;
+                    self.finish(&mut step, &text, language);
                 } else {
                     step = self.enter(Trigger::Enter)?;
                 }
@@ -1211,6 +1432,8 @@ impl<E: ConversionEngine> ModelessComposer<E> {
         Ok(self.view(step))
     }
 
+    /// Call it only once the engine accepted the choice: after an error the
+    /// token is still being typed and nothing was chosen.
     fn mark_manual(&mut self) {
         if let Some(t) = self.token.as_mut() {
             t.manual = true;
@@ -1236,20 +1459,24 @@ impl<E: ConversionEngine> ModelessComposer<E> {
     }
 
     fn converting_action(&mut self, action: EngineAction) -> EngineResult<ComposerState> {
-        let converting = self
-            .token
-            .as_ref()
-            .is_some_and(|t| t.converting || t.managed);
-        if self.is_direct() || !converting {
+        if self.is_direct() {
             return Ok(self.view(Step::default()));
         }
+        let Some(managed) = self
+            .token
+            .as_ref()
+            .filter(|t| t.converting || t.managed)
+            .map(|t| t.managed)
+        else {
+            return Ok(self.view(Step::default()));
+        };
         let s = self.session()?;
         let state = self.engine.send_action(s, action)?;
         let mut step = Step::used();
-        if !self.engine_ready() {
-            self.flush_degraded(&mut step);
+        if managed {
+            step = self.after_managed(state, step)?;
         } else {
-            self.engine_state = state;
+            self.after_converting(state, &mut step, true);
         }
         Ok(self.view(step))
     }
@@ -1302,6 +1529,8 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             .iter()
             .map(|p| underline(p.text.clone()))
             .collect();
+        let pinned_chars: usize = segments.iter().map(|s| s.text.chars().count()).sum();
+        let mut engine_cursor = None;
         if let Some(token) = &self.token {
             let engine = &self.engine_state;
             let raw_candidate = ViewCandidate {
@@ -1330,11 +1559,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                                 id: ViewCandidateId::Engine(c.id),
                                 text: c.text.clone(),
                                 annotation: c.annotation.clone(),
-                                language: if c.text == token.raw {
-                                    Language::English
-                                } else {
-                                    Language::Japanese
-                                },
+                                language: token.candidate_language(&c.text),
                             })
                             .collect()
                     })
@@ -1344,6 +1569,7 @@ impl<E: ConversionEngine> ModelessComposer<E> {
             state.zenz_applied = engine.zenz_applied;
             if token.managed {
                 segments.extend(engine.preedit.segments.iter().cloned());
+                engine_cursor = Some(engine.preedit.cursor);
                 state.candidates = engine_candidates();
                 state.focused = engine.candidates.as_ref().and_then(|l| l.focused);
                 state.language = Some(TokenLanguage::Japanese);
@@ -1367,16 +1593,19 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                     }
                     TokenLanguage::Japanese => {
                         segments.extend(engine.preedit.segments.iter().cloned());
+                        engine_cursor = Some(engine.preedit.cursor);
                         let mut list = engine_candidates();
                         if list.is_empty() {
                             list.extend(composition());
-                            if !list.iter().any(|c| c.text == token.raw) {
+                            if d.reason != Reason::Kana && !list.iter().any(|c| c.text == token.raw)
+                            {
                                 list.push(raw_candidate);
                             }
                             state.focused = Some(0);
                         } else {
                             let mut focused = engine.candidates.as_ref().and_then(|l| l.focused);
-                            if !list.iter().any(|c| c.text == token.raw) {
+                            if d.reason != Reason::Kana && !list.iter().any(|c| c.text == token.raw)
+                            {
                                 let at = list.len().min(1);
                                 list.insert(at, raw_candidate);
                                 focused = focused.map(|f| if f >= at { f + 1 } else { f });
@@ -1386,17 +1615,10 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                         state.candidates = list;
                     }
                     TokenLanguage::Mixed => {
-                        let shown: String = d
-                            .runs
-                            .iter()
-                            .map(|r| classify::display_text(r, Stage::Typing))
-                            .collect();
-                        for run in &d.runs {
-                            segments.push(underline(classify::display_text(run, Stage::Typing)));
-                        }
+                        segments.extend(mixed_texts(&d, Stage::Typing).into_iter().map(underline));
                         state.candidates.push(ViewCandidate {
                             id: ViewCandidateId::Mixed,
-                            text: shown,
+                            text: mixed_texts(&d, Stage::Final).concat(),
                             annotation: None,
                             language: Language::Japanese,
                         });
@@ -1407,7 +1629,11 @@ impl<E: ConversionEngine> ModelessComposer<E> {
                 }
             }
         }
-        let cursor = segments.iter().map(|s| s.text.chars().count()).sum();
+        let total_chars: usize = segments.iter().map(|s| s.text.chars().count()).sum();
+        let cursor = match engine_cursor {
+            Some(c) => pinned_chars + c.min(total_chars - pinned_chars),
+            None => total_chars,
+        };
         state.preedit = Preedit { segments, cursor };
         state
     }

@@ -25,8 +25,9 @@ const SERVER_PID: u32 = 4242;
 
 #[derive(Debug, Default)]
 struct FakeSupervisor {
-    running: bool,
+    members: Arc<Mutex<Vec<u32>>>,
     deny_profile: bool,
+    deny_helper: bool,
 }
 
 impl ProcessSupervisor for FakeSupervisor {
@@ -41,22 +42,31 @@ impl ProcessSupervisor for FakeSupervisor {
 
     fn launch(&mut self, _: &LaunchSpec) -> Result<Launched, SupervisorError> {
         assert!(!self.deny_profile, "launch after profile setup failed");
-        self.running = true;
+        *self.members.lock().unwrap() = vec![SERVER_PID];
         Ok(Launched {
             main_pid: SERVER_PID,
         })
     }
+    fn spawn_helper(
+        &self,
+        mut command: std::process::Command,
+    ) -> std::io::Result<std::process::Child> {
+        if self.deny_helper {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        command.spawn()
+    }
     fn main_pid(&self) -> Option<u32> {
-        self.running.then_some(SERVER_PID)
+        self.is_main_alive().then_some(SERVER_PID)
     }
     fn is_main_alive(&self) -> bool {
-        self.running
+        self.members.lock().unwrap().contains(&SERVER_PID)
     }
     fn member_pids(&self) -> Vec<u32> {
-        self.main_pid().into_iter().collect()
+        self.members.lock().unwrap().clone()
     }
     fn shutdown(&mut self) {
-        self.running = false;
+        self.members.lock().unwrap().clear();
     }
 }
 
@@ -437,6 +447,61 @@ fn new_output_cancels_a_deferred_callback() {
 }
 
 #[test]
+fn retyping_the_same_reading_only_polls_the_new_zenz_generation() {
+    let (mut engine, transport, s) = session("zenz-retype");
+    let correction = |generation| commands::SessionCommand {
+        r#type: Command::ApplyZenzLiveCorrection as i32,
+        live_conversion_generation: Some(generation),
+        live_conversion_key: Some("あ".into()),
+        ..Default::default()
+    };
+    let pending = |generation| Output {
+        callback: Some(output::Callback {
+            session_command: Some(correction(generation)),
+            delay_millisec: Some(0),
+        }),
+        zenz_live_correction_pending: Some(true),
+        ..Default::default()
+    };
+
+    // Start the first correction. Its follow-up poll is already due at revert.
+    transport.reply(pending(7));
+    engine.send_key(s, 'a'.into()).unwrap();
+    transport.take();
+    transport.reply(pending(7));
+    assert!(engine.poll_async(s).unwrap().unwrap().async_pending);
+    let start = transport.take();
+    assert_eq!(start.len(), 1);
+    assert_eq!(start[0].command, Some(correction(7)));
+    assert_eq!(engine.next_async_delay(s), Some(Duration::ZERO));
+
+    assert!(
+        !engine
+            .send_action(s, EngineAction::Revert)
+            .unwrap()
+            .async_pending
+    );
+    assert!(engine.poll_async(s).unwrap().is_none());
+    let revert = transport.take();
+    assert_eq!(revert.len(), 1);
+    assert_eq!(
+        revert[0].command.as_ref().unwrap().r#type(),
+        Command::Revert
+    );
+
+    transport.reply(pending(9));
+    assert!(engine.send_key(s, 'a'.into()).unwrap().async_pending);
+    assert!(!engine.poll_async(s).unwrap().unwrap().async_pending);
+    assert!(engine.poll_async(s).unwrap().is_none());
+    let requests = transport.take();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].r#type(), CommandType::SendKey);
+    assert_eq!(requests[1].r#type(), CommandType::SendCommand);
+    assert_eq!(requests[1].id, Some(91));
+    assert_eq!(requests[1].command, Some(correction(9)));
+}
+
+#[test]
 fn rejected_ime_setup_releases_the_server_session() {
     let (mut engine, transport) = backend("rejected-ime");
     engine.start().unwrap();
@@ -514,6 +579,228 @@ fn deleted_and_stopped_sessions_cannot_reach_the_server() {
     ));
 }
 
+fn session_failure() -> Output {
+    Output {
+        error_code: Some(output::ErrorCode::SessionFailure as i32),
+        ..Default::default()
+    }
+}
+
+fn composing(text: &str) -> Output {
+    Output {
+        consumed: Some(true),
+        preedit: Some(commands::Preedit {
+            segment: vec![commands::preedit::Segment {
+                value: text.into(),
+                value_length: 1,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// Types and session ids of the requests since the last call.
+fn sent(transport: &FakeTransport) -> Vec<(CommandType, Option<u64>)> {
+    let requests = transport.take();
+    requests.iter().map(|i| (i.r#type(), i.id)).collect()
+}
+
+#[test]
+fn a_key_reaches_a_new_session_when_the_server_dropped_the_unused_one() {
+    let (mut engine, transport, s) = session("expired");
+    engine.set_context(s, "前文", "").unwrap();
+    // A word was composed and committed; then nothing for an hour.
+    transport.reply(composing("あ"));
+    engine.send_key(s, 'a'.into()).unwrap();
+    transport.reply(committed("あ"));
+    engine.send_action(s, EngineAction::Submit).unwrap();
+    transport.take();
+
+    transport.reply(session_failure());
+    transport.reply(Output {
+        id: Some(92),
+        ..Default::default()
+    });
+    transport.reply(Output::default());
+    transport.reply(composing("n"));
+    let state = engine.send_key(s, 'n'.into()).unwrap();
+    assert_eq!(state.preedit.text(), "n");
+    let requests = transport.take();
+    let kinds: Vec<_> = requests.iter().map(|i| (i.r#type(), i.id)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (CommandType::SendKey, Some(91)),
+            (CommandType::CreateSession, None),
+            (CommandType::SendCommand, Some(92)),
+            (CommandType::SendKey, Some(92)),
+        ]
+    );
+    let on = requests[2].command.as_ref().unwrap();
+    assert_eq!(on.r#type(), Command::TurnOnIme);
+    assert_eq!(requests[3].key, requests[0].key);
+    assert_eq!(requests[3].context, requests[0].context);
+    let context = requests[3].context.as_ref().unwrap();
+    assert_eq!(context.preceding_text.as_deref(), Some("前文"));
+
+    // The new session stays; the old one is not used or released again.
+    engine.send_key(s, 'i'.into()).unwrap();
+    engine.delete_session(s).unwrap();
+    assert_eq!(
+        sent(&transport),
+        [
+            (CommandType::SendKey, Some(92)),
+            (CommandType::DeleteSession, Some(92)),
+        ]
+    );
+}
+
+#[test]
+fn expired_session_cannot_retry_a_key_into_another_live_session() {
+    let (mut engine, transport, expired) = session("replacement-collision");
+    transport.reply(Output {
+        id: Some(92),
+        ..Output::default()
+    });
+    let active = engine.create_session().unwrap();
+    engine.set_context(expired, "前", "後").unwrap();
+    engine.set_context(active, "左", "右").unwrap();
+    transport.take();
+
+    transport.reply(session_failure());
+    transport.reply(Output {
+        id: Some(92),
+        ..Output::default()
+    });
+    assert!(matches!(
+        engine.send_key(expired, 'a'.into()),
+        Err(EngineError::Protocol(_))
+    ));
+    assert_eq!(
+        sent(&transport),
+        [
+            (CommandType::SendKey, Some(91)),
+            (CommandType::CreateSession, None),
+        ]
+    );
+
+    engine.delete_session(expired).unwrap();
+    engine.send_key(active, 'k'.into()).unwrap();
+    let requests = transport.take();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].r#type(), CommandType::DeleteSession);
+    assert_eq!(requests[0].id, Some(91));
+    assert_eq!(requests[1].r#type(), CommandType::SendKey);
+    assert_eq!(requests[1].id, Some(92));
+    let context = requests[1].context.as_ref().unwrap();
+    assert_eq!(context.preceding_text.as_deref(), Some("左"));
+    assert_eq!(context.following_text.as_deref(), Some("右"));
+}
+
+#[test]
+fn a_dropped_composition_is_reported_and_can_be_cleared() {
+    let (mut engine, transport, s) = session("expired-composition");
+    transport.reply(composing("に"));
+    engine.send_key(s, 'n'.into()).unwrap();
+    transport.take();
+
+    // The server no longer has the word: typing on would lose its start, and
+    // committing would lose all of it. That holds until it is discarded.
+    for _ in 0..2 {
+        transport.reply(session_failure());
+        assert!(matches!(
+            engine.send_key(s, 'h'.into()),
+            Err(EngineError::Rejected(_))
+        ));
+        assert_eq!(sent(&transport), [(CommandType::SendKey, Some(91))]);
+        for action in [
+            EngineAction::Submit,
+            EngineAction::SelectCandidate(CandidateId(1)),
+        ] {
+            transport.reply(session_failure());
+            assert!(matches!(
+                engine.send_action(s, action),
+                Err(EngineError::Rejected(_))
+            ));
+            assert_eq!(sent(&transport), [(CommandType::SendCommand, Some(91))]);
+        }
+    }
+
+    let mut old = 91;
+    for discard in [EngineAction::Revert, EngineAction::ResetContext] {
+        transport.reply(session_failure());
+        transport.reply(Output {
+            id: Some(old + 1),
+            ..Default::default()
+        });
+        assert!(engine.send_action(s, discard).unwrap().is_idle());
+        assert_eq!(
+            sent(&transport),
+            [
+                (CommandType::SendCommand, Some(old)),
+                (CommandType::CreateSession, None),
+                (CommandType::SendCommand, Some(old + 1)),
+                (CommandType::SendCommand, Some(old + 1)),
+            ]
+        );
+        old += 1;
+        transport.reply(composing("あ"));
+        engine.send_key(s, 'a'.into()).unwrap();
+        assert_eq!(sent(&transport), [(CommandType::SendKey, Some(old))]);
+    }
+}
+
+#[test]
+fn a_server_that_refuses_every_session_gets_one_retry() {
+    let (mut engine, transport, s) = session("refused");
+    transport.take();
+    // The new session is refused, too.
+    transport.reply(session_failure());
+    transport.reply(session_failure());
+    assert!(matches!(
+        engine.send_key(s, 'a'.into()),
+        Err(EngineError::Rejected(_))
+    ));
+    assert_eq!(transport.take().len(), 2);
+
+    // The new session cannot be used either.
+    transport.reply(session_failure());
+    transport.reply(Output {
+        id: Some(92),
+        ..Default::default()
+    });
+    transport.reply(Output::default());
+    transport.reply(session_failure());
+    assert!(matches!(
+        engine.send_key(s, 'a'.into()),
+        Err(EngineError::Rejected(_))
+    ));
+    assert_eq!(transport.take().len(), 4);
+}
+
+#[test]
+fn a_server_that_fails_during_the_replacement_is_reported_as_down() {
+    // Creating the session, switching it on, and the key sent again.
+    for step in 0..3 {
+        for error in [TransportError::Timeout, TransportError::NotFound] {
+            let (mut engine, transport, s) = session("down-during-replacement");
+            transport.reply(session_failure());
+            for _ in 0..step {
+                transport.reply(Output {
+                    id: Some(92),
+                    ..Default::default()
+                });
+            }
+            transport.replies.lock().unwrap().push_back(Err(error));
+            let result = engine.send_key(s, 'a'.into());
+            // The caller restarts the server and types the key directly.
+            assert!(result.unwrap_err().is_backend_failure(), "step {step}");
+        }
+    }
+}
+
 #[test]
 fn an_unknown_error_code_is_not_a_successful_key_response() {
     let (mut engine, transport, s) = session("unknown-error-code");
@@ -542,10 +829,9 @@ fn a_bad_reply_is_distinct_from_a_server_timeout() {
         engine.send_key(s, 'a'.into()),
         Err(EngineError::Protocol(_))
     ));
-    transport.reply(Output {
-        error_code: Some(output::ErrorCode::SessionFailure as i32),
-        ..Default::default()
-    });
+    // The new session that would replace this one is refused, too.
+    transport.reply(session_failure());
+    transport.reply(session_failure());
     assert!(matches!(
         engine.send_key(s, 'b'.into()),
         Err(EngineError::Rejected(_))
@@ -582,6 +868,37 @@ fn startup_ping_respects_the_endpoint_timeout() {
             assert!(timeout <= limit);
         }
         assert_eq!(engine.health(), EngineHealth::Ready);
+    }
+}
+
+#[test]
+fn server_exit_leaves_helpers_for_stop_or_drop_to_reap() {
+    for explicit_stop in [true, false] {
+        let supervisor = FakeSupervisor::default();
+        let members = supervisor.members.clone();
+        let config = MozcBackendConfig::new(
+            EngineFlavor::Mozkey,
+            "bundle".into(),
+            profile_dir(if explicit_stop {
+                "stop-helpers"
+            } else {
+                "drop-helpers"
+            }),
+        );
+        let mut engine = MozcIpcBackend::new(config, supervisor, FakeTransport::default());
+        engine.start().unwrap();
+        // The server exits while its scorer and llama-server are still alive.
+        *members.lock().unwrap() = vec![4243, 4244];
+        assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));
+        assert_eq!(engine.supervised_pids(), [4243, 4244]);
+        if explicit_stop {
+            engine.stop();
+            assert!(engine.supervised_pids().is_empty());
+            assert!(engine.endpoint().is_none());
+            assert_eq!(engine.health(), EngineHealth::Stopped);
+        }
+        drop(engine);
+        assert!(members.lock().unwrap().is_empty());
     }
 }
 
@@ -678,6 +995,105 @@ fn mozkey_overrides_imported_dictionary_settings_and_scorer_pipe() {
         config.zenz_live_correction_pipe_name(),
         r"\\.\pipe\trimasel_mozc_zenz_scorer"
     );
+}
+
+#[test]
+fn startup_ignores_stale_endpoint_records_before_contacting_the_server() {
+    let profile = profile_dir("stale-endpoint");
+    let mut config = MozcBackendConfig::new(EngineFlavor::Mozkey, "bundle".into(), profile.clone());
+    config.startup_timeout = Duration::ZERO;
+    let transport = FakeTransport::default();
+    let mut engine = MozcIpcBackend::new(config, FakeSupervisor::default(), transport.clone());
+    let publish = |process_id, version, key: &str| {
+        let record = IpcPathInfo {
+            process_id,
+            protocol_version: Some(version),
+            key: Some(key.into()),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        for name in ["session.ipc", ".session.ipc"] {
+            std::fs::write(profile.join(name), &record).unwrap();
+        }
+    };
+
+    for pid in [None, Some(SERVER_PID + 1)] {
+        publish(pid, IPC_PROTOCOL_VERSION, "old");
+        assert!(matches!(engine.start(), Err(EngineError::Timeout)));
+        assert!(transport.take().is_empty());
+        assert!(engine.supervised_pids().is_empty());
+        assert!(engine.endpoint().is_none());
+    }
+
+    publish(Some(SERVER_PID), IPC_PROTOCOL_VERSION + 1, "incompatible");
+    assert!(matches!(engine.start(), Err(EngineError::Protocol(_))));
+    assert!(transport.take().is_empty());
+    assert!(engine.supervised_pids().is_empty());
+
+    publish(Some(SERVER_PID), IPC_PROTOCOL_VERSION, "fresh");
+    engine.start().unwrap();
+    assert_eq!(
+        engine.endpoint(),
+        Some(r"\\.\pipe\trimasel.mozc.fresh.session")
+    );
+    assert_eq!(transport.take()[0].r#type(), CommandType::NoOperation);
+}
+
+#[test]
+fn a_server_switch_during_typing_keeps_keys_local_until_restart() {
+    use trimasel_conversion::{ResilientEngine, RestartPolicy};
+
+    let (primary, transport) = backend("switch-while-typing");
+    let mut engine = ResilientEngine::new(Box::new(primary), RestartPolicy { backoff: vec![] });
+    engine.start().unwrap();
+    let session = engine.create_session().unwrap();
+    let prepare = |id, text| {
+        transport.reply(Output {
+            id: Some(id),
+            ..Default::default()
+        });
+        transport.reply(Output::default()); // Turn on the IME.
+        transport.reply(committed(text));
+    };
+    let type_key = |engine: &mut ResilientEngine, key: char| {
+        engine
+            .send_key(session, key.into())
+            .unwrap()
+            .committed
+            .unwrap()
+    };
+    prepare(91, "あ");
+    assert_eq!(type_key(&mut engine, 'a'), "あ");
+    transport.take();
+
+    // The transport refuses the request before writing to the new owner.
+    transport
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(TransportError::WrongServer {
+            expected: SERVER_PID,
+            actual: SERVER_PID + 1,
+        }));
+    assert_eq!(type_key(&mut engine, 'b'), "b");
+    assert!(matches!(engine.health(), EngineHealth::Degraded { .. }));
+    let attempts = transport.take();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].r#type(), CommandType::SendKey);
+    assert_eq!(type_key(&mut engine, 'c'), "c");
+    assert!(transport.take().is_empty());
+
+    engine.restart_now().unwrap();
+    prepare(92, "え");
+    assert_eq!(type_key(&mut engine, 'e'), "え");
+    let keys: Vec<_> = transport
+        .take()
+        .into_iter()
+        .filter(|i| i.r#type() == CommandType::SendKey)
+        .collect();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].id, Some(92));
+    assert_eq!(keys[0].key.as_ref().unwrap().key_code(), 'e' as u32);
 }
 
 #[test]
@@ -1049,4 +1465,541 @@ fn profile_failure_prevents_launch_and_ipc() {
     assert!(matches!(engine.start(), Err(EngineError::Unavailable(_))));
     assert!(transport.take().is_empty());
     assert_eq!(engine.server_pid(), None);
+}
+
+#[cfg(unix)]
+mod local_ranking {
+    use super::*;
+    use commands::preedit::{Segment, segment::Annotation};
+    use std::os::unix::fs::PermissionsExt;
+    use trimasel_conversion::{Key, SessionHandle};
+
+    // A concurrently spawned child can inherit another test's writable
+    // script descriptor until exec, causing ETXTBSY on Linux. Serialize
+    // only the tests that create and launch these stand-in executables.
+    static SCORER_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn converted() -> Output {
+        Output {
+            consumed: Some(true),
+            preedit: Some(commands::Preedit {
+                cursor: 2,
+                segment: vec![Segment {
+                    annotation: Annotation::Highlight as i32,
+                    key: Some("あつい".into()),
+                    value: "暑い".into(),
+                    value_length: 2,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            all_candidate_words: Some(commands::CandidateList {
+                candidates: [(11, "暑い"), (31, "熱い"), (74, "厚い")]
+                    .into_iter()
+                    .map(|(id, text)| commands::CandidateWord {
+                        id: Some(id),
+                        value: Some(text.into()),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn start(name: &str, response: &str) -> (Backend, FakeTransport, SessionHandle) {
+        start_script(name, &format!("printf '%s' '{response}'"))
+    }
+
+    fn start_script(name: &str, output: &str) -> (Backend, FakeTransport, SessionHandle) {
+        start_with_supervisor(name, output, FakeSupervisor::default())
+    }
+
+    fn start_with_supervisor(
+        name: &str,
+        output: &str,
+        supervisor: FakeSupervisor,
+    ) -> (Backend, FakeTransport, SessionHandle) {
+        let profile = profile_dir(&format!("local-ranking-{name}"));
+        let dir = profile.parent().unwrap().to_owned();
+        let script = dir.join(trimasel_mozc::LOCAL_ZENZ_SCORER);
+        std::fs::write(&script, format!("#!/bin/sh\ncat >/dev/null\n{output}\n")).unwrap();
+        std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut config = MozcBackendConfig::new(EngineFlavor::UpstreamMozc, dir, profile);
+        config.zenz_model = Some("model".into());
+        config.zenz.enabled = true;
+        config.zenz.debounce = Some(Duration::ZERO);
+        let t = FakeTransport::default();
+        let mut e = MozcIpcBackend::new(config, supervisor, t.clone());
+        e.start().unwrap();
+        t.reply(Output {
+            id: Some(19),
+            ..Default::default()
+        });
+        let h = e.create_session().unwrap();
+        e.set_context(h, "淹れたてのお茶が", "").unwrap();
+        t.take();
+        (e, t, h)
+    }
+
+    fn prepare(name: &str, response: &str) -> (Backend, FakeTransport, SessionHandle) {
+        let (mut e, t, h) = start(name, response);
+        t.reply(converted());
+        assert!(
+            e.send_action(h, EngineAction::Convert)
+                .unwrap()
+                .async_pending
+        );
+        t.take();
+        (e, t, h)
+    }
+
+    fn kana(text: &str) -> Output {
+        let mut output = composing(text);
+        output.preedit.as_mut().unwrap().cursor = text.chars().count() as u32;
+        output
+    }
+
+    #[test]
+    fn live_ranking_needs_no_extra_space_and_editing_restores_kana() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        use commands::key_event::SpecialKey;
+        let (mut e, t, h) = start("live-edit", "熱い");
+        t.reply(kana("あつｉ"));
+        assert!(!e.send_key(h, 'i'.into()).unwrap().async_pending);
+        t.reply(kana("あつい"));
+        assert!(e.send_key(h, 'i'.into()).unwrap().async_pending);
+        t.take();
+        t.reply(converted());
+        let mut corrected = converted();
+        corrected.preedit.as_mut().unwrap().segment[0].value = "熱い".into();
+        t.reply(corrected);
+        let preview = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
+        assert!(preview.zenz_applied);
+        assert_eq!(preview.preedit.text(), "熱い");
+        let requests = t.take();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[0].key.as_ref().unwrap().special_key(),
+            SpecialKey::Space
+        );
+        assert_eq!(requests[1].command.as_ref().unwrap().id, Some(31));
+        t.reply(kana("あつい"));
+        t.reply(kana("あついｄ"));
+        let edit = e.send_key(h, 'd'.into()).unwrap();
+        assert!(edit.committed.is_none());
+        assert_eq!(edit.preedit.text(), "あついｄ");
+        let requests = t.take();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[0].key.as_ref().unwrap().special_key(),
+            SpecialKey::Escape
+        );
+        assert_eq!(requests[1].key.as_ref().unwrap().key_code, Some('d' as u32));
+    }
+
+    #[test]
+    fn pending_live_conversion_is_cancelled_by_context_or_submit() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, h) = start("live-cancel", "熱い");
+        t.reply(kana("あつい"));
+        e.send_key(h, 'i'.into()).unwrap();
+        assert!(e.next_async_delay(h).is_some());
+        e.set_context(h, "別の文", "").unwrap();
+        assert!(e.poll_async(h).unwrap().is_none());
+        t.reply(kana("あつい"));
+        e.send_key(h, 'i'.into()).unwrap();
+        e.send_action(h, EngineAction::Submit).unwrap();
+        assert!(e.next_async_delay(h).is_none());
+        assert_eq!(t.take().len(), 3);
+    }
+
+    fn window(focus: u32) -> commands::CandidateWindow {
+        commands::CandidateWindow {
+            size: 3,
+            focused_index: Some(focus),
+            candidate: [(11, "暑い"), (31, "熱い"), (74, "厚い")]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (id, text))| commands::candidate_window::Candidate {
+                    index: i as u32,
+                    id: Some(id),
+                    value: text.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn live_result(response: &str, focus: Option<u32>) -> (Backend, FakeTransport, SessionHandle) {
+        let (mut e, t, h) = start("live-space", response);
+        t.reply(kana("あつい"));
+        assert!(e.send_key(h, 'i'.into()).unwrap().async_pending);
+
+        let mut original = converted();
+        original.all_candidate_words.as_mut().unwrap().focused_index = focus;
+        t.reply(original);
+        let mut corrected = converted();
+        corrected.preedit.as_mut().unwrap().segment[0].value = response.into();
+        t.reply(corrected);
+        let preview = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
+        assert_eq!(preview.preedit.text(), response);
+        assert!(preview.zenz_applied);
+        t.take();
+        (e, t, h)
+    }
+
+    #[test]
+    fn space_after_a_changed_live_preview_starts_at_the_original_candidate_once() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        for via_action in [false, true] {
+            let (mut e, t, h) = live_result("熱い", Some(0));
+            t.reply(converted());
+            let first = if via_action {
+                e.send_action(h, EngineAction::Convert)
+            } else {
+                e.send_key(h, Key::Space.into())
+            }
+            .unwrap();
+            assert!(first.consumed && first.committed.is_none());
+            assert_eq!(first.preedit.text(), "暑い");
+            assert!(e.next_async_delay(h).is_none());
+            let requests = t.take();
+            assert_eq!(requests.len(), 1);
+            let restore = requests[0]
+                .command
+                .as_ref()
+                .expect("restore original selection");
+            assert_eq!(restore.r#type(), Command::HighlightCandidate);
+            assert_eq!(restore.id, Some(11));
+
+            let mut next = converted();
+            next.preedit.as_mut().unwrap().segment[0].value = "熱い".into();
+            next.candidate_window = Some(window(1));
+            t.reply(next);
+            let second = e.send_key(h, Key::Space.into()).unwrap();
+            assert_eq!(second.candidates.unwrap().focused, Some(1));
+            assert_eq!(second.preedit.text(), "熱い");
+            assert_one_space(&t);
+            t.reply(committed("熱い"));
+            let result = e.send_key(h, Key::Enter.into()).unwrap();
+            assert_eq!(result.committed.as_deref(), Some("熱い"));
+            assert!(result.is_idle());
+        }
+    }
+
+    #[test]
+    fn space_advances_immediately_after_a_live_scorer_timeout() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, h) = start_script("live-timeout", "exec sleep 30");
+        t.reply(kana("あつい"));
+        assert!(e.send_key(h, 'i'.into()).unwrap().async_pending);
+
+        let mut original = converted();
+        original.all_candidate_words.as_mut().unwrap().focused_index = Some(0);
+        original.candidate_window = Some(window(0));
+        t.reply(original);
+        let mut preview = e.poll_async(h).unwrap().unwrap();
+        assert!(preview.async_pending);
+        assert_eq!(preview.preedit.text(), "暑い");
+        t.take();
+        let started = std::time::Instant::now();
+        assert!(e.poll_async(h).unwrap().is_none());
+        let result = e.settle_async(h, Duration::from_secs(10)).unwrap().unwrap();
+        assert!(started.elapsed() >= Duration::from_secs(5));
+        preview.async_pending = false;
+        assert_eq!(result, preview);
+        assert!(!result.zenz_applied);
+        assert_eq!(result.candidates.unwrap().focused, Some(0));
+        assert!(t.take().is_empty());
+
+        // No correction moved the focus, so neither press should restore it.
+        for (index, text) in [(1, "熱い"), (2, "厚い")] {
+            let mut next = converted();
+            next.preedit.as_mut().unwrap().segment[0].value = text.into();
+            next.candidate_window = Some(window(index));
+            t.reply(next);
+            let state = e.send_key(h, Key::Space.into()).unwrap();
+            assert!(state.consumed && state.committed.is_none());
+            assert_eq!(state.preedit.text(), text);
+            assert_eq!(state.candidates.unwrap().focused, Some(index as usize));
+            assert!(e.next_async_delay(h).is_none());
+            assert_one_space(&t);
+        }
+        t.reply(committed("厚い"));
+        let result = e.send_key(h, Key::Enter.into()).unwrap();
+        assert_eq!(result.committed.as_deref(), Some("厚い"));
+        assert!(result.is_idle());
+        assert_eq!(sent(&t), [(CommandType::SendKey, Some(19))]);
+    }
+
+    fn assert_plain_space(e: &mut Backend, t: &FakeTransport, h: SessionHandle) {
+        t.reply(converted());
+        e.send_key(h, Key::Space.into()).unwrap();
+        assert_one_space(t);
+    }
+
+    fn assert_one_space(t: &FakeTransport) {
+        let requests = t.take();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].r#type(), CommandType::SendKey);
+        let key = requests[0].key.as_ref().unwrap();
+        assert_eq!(key.special_key(), commands::key_event::SpecialKey::Space);
+        assert!(key.modifier_keys.is_empty());
+    }
+
+    #[test]
+    fn space_advances_normally_for_an_unchanged_or_unknown_original_selection() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        for (text, focus) in [("暑い", Some(0)), ("熱い", None), ("熱い", Some(2))] {
+            let (mut e, t, h) = live_result(text, focus);
+            assert_plain_space(&mut e, &t, h);
+        }
+    }
+
+    #[test]
+    fn an_explicit_selection_supersedes_the_live_preview() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, h) = live_result("熱い", Some(0));
+        t.reply(converted());
+        e.send_action(h, EngineAction::HighlightCandidate(CandidateId(74)))
+            .unwrap();
+        assert_eq!(t.take()[0].command.as_ref().unwrap().id, Some(74));
+        assert_plain_space(&mut e, &t, h);
+    }
+
+    #[test]
+    fn shift_space_keeps_its_modifier_and_ends_the_preview() {
+        use commands::key_event::{ModifierKey, SpecialKey};
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, h) = live_result("熱い", Some(0));
+        t.reply(converted());
+        e.send_key(h, trimasel_conversion::KeyStroke::shifted(Key::Space))
+            .unwrap();
+        let requests = t.take();
+        assert_eq!(requests.len(), 1);
+        let key = requests[0].key.as_ref().unwrap();
+        assert_eq!(key.special_key(), SpecialKey::Space);
+        assert_eq!(key.modifier_keys, [ModifierKey::Shift as i32]);
+        assert_plain_space(&mut e, &t, h);
+    }
+
+    #[test]
+    fn failed_or_malformed_corrections_preserve_the_visible_candidates() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        for (name, output) in [
+            ("failed-exit", "printf '熱い'; exit 1"),
+            ("invalid-utf8", r"printf '熱い\377'"),
+            ("empty-output", "exit 0"),
+        ] {
+            let (mut e, t, h) = start_script(name, output);
+            let mut reply = converted();
+            reply.candidate_window = Some(window(0));
+            t.reply(reply);
+            let mut original = e.send_action(h, EngineAction::Convert).unwrap();
+            assert!(original.async_pending);
+            assert_eq!(original.candidates.as_ref().unwrap().candidates.len(), 3);
+            t.take();
+
+            // The scorer started. A launch error would return the fallback immediately.
+            assert!(e.poll_async(h).unwrap().is_none(), "{name}");
+            let result = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
+            original.async_pending = false;
+            assert_eq!(result, original, "{name}");
+            assert!(e.next_async_delay(h).is_none());
+            assert!(t.take().is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn scorer_timeout_keeps_the_original_commit_and_allows_the_next_word() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        // Replace the shell so cancelling the scorer also stops the sleeper.
+        let (mut e, t, h) = start_script("timeout", "exec sleep 30");
+        let mut reply = converted();
+        reply.candidate_window = Some(window(0));
+        t.reply(reply);
+        let mut original = e.send_action(h, EngineAction::Convert).unwrap();
+        assert!(original.async_pending);
+        t.take();
+
+        let started = std::time::Instant::now();
+        assert!(e.poll_async(h).unwrap().is_none());
+        let result = e.settle_async(h, Duration::from_secs(10)).unwrap().unwrap();
+        assert!(started.elapsed() >= Duration::from_secs(5));
+        original.async_pending = false;
+        assert_eq!(result, original);
+        assert!(e.next_async_delay(h).is_none());
+        assert!(t.take().is_empty());
+
+        t.reply(committed("暑い"));
+        let submitted = e.send_action(h, EngineAction::Submit).unwrap();
+        assert_eq!(submitted.committed.as_deref(), Some("暑い"));
+        assert_eq!(sent(&t), [(CommandType::SendCommand, Some(19))]);
+
+        t.reply(kana("あ"));
+        let next = e.send_key(h, 'a'.into()).unwrap();
+        assert_eq!(next.preedit.text(), "あ");
+        assert!(next.committed.is_none());
+        assert!(next.async_pending);
+        assert_eq!(sent(&t), [(CommandType::SendKey, Some(19))]);
+    }
+
+    #[test]
+    fn ranking_highlights_the_original_id_and_submits_once() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, h) = prepare("match", "熱い");
+        let mut reply = converted();
+        reply.preedit.as_mut().unwrap().segment[0].value = "熱い".into();
+        reply.candidate_window = Some(window(1));
+        t.reply(reply);
+        let state = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
+        assert!(state.zenz_applied);
+        assert_eq!(state.preedit.text(), "熱い");
+        let list = state.candidates.unwrap();
+        assert_eq!(list.focused, Some(0));
+        assert_eq!(
+            list.candidates.iter().map(|c| c.id.0).collect::<Vec<_>>(),
+            [31, 11, 74]
+        );
+        let requests = t.take();
+        assert_eq!(requests.len(), 1);
+        let command = requests[0].command.as_ref().unwrap();
+        assert_eq!(command.r#type(), Command::HighlightCandidate);
+        assert_eq!(command.id, Some(31));
+        t.reply(Output {
+            result: Some(commands::Result {
+                r#type: commands::result::ResultType::String as i32,
+                value: "熱い".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(
+            e.send_action(h, EngineAction::Submit)
+                .unwrap()
+                .committed
+                .as_deref(),
+            Some("熱い")
+        );
+        assert_eq!(t.take().len(), 1);
+        assert!(e.next_async_delay(h).is_none());
+    }
+
+    #[test]
+    fn refused_helper_keeps_the_original_choice_and_server() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let supervisor = FakeSupervisor {
+            deny_helper: true,
+            ..Default::default()
+        };
+        // A valid scorer is present. The supervisor alone rejects the launch.
+        let (mut e, t, h) = start_with_supervisor("denied", "printf '熱い'", supervisor);
+        t.reply(converted());
+        assert!(
+            e.send_action(h, EngineAction::Convert)
+                .unwrap()
+                .async_pending
+        );
+        t.take();
+        let original = e.poll_async(h).unwrap().expect("immediate fallback");
+        assert_eq!(original.preedit.text(), "暑い");
+        assert!(original.committed.is_none() && !original.zenz_applied && !original.async_pending);
+        assert!(e.next_async_delay(h).is_none());
+        assert!(t.take().is_empty());
+        assert_eq!(e.server_pid(), Some(SERVER_PID));
+    }
+
+    #[test]
+    fn missing_scorer_and_manual_candidate_browsing_keep_mozc_in_control() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, h) = prepare("missing-scorer", "熱い");
+        std::fs::remove_file(e.config().server_dir.join(trimasel_mozc::LOCAL_ZENZ_SCORER)).unwrap();
+        let original = e.poll_async(h).unwrap().unwrap();
+        assert!(!original.async_pending && !original.zenz_applied);
+        assert_eq!(original.preedit.text(), "暑い");
+        assert!(t.take().is_empty());
+        t.reply(converted());
+        assert!(!e.send_key(h, Key::Space.into()).unwrap().async_pending);
+        assert!(e.next_async_delay(h).is_none());
+    }
+
+    #[test]
+    fn unknown_output_does_not_reach_mozc() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, h) = prepare("unknown", "熱いです");
+        let state = e.settle_async(h, Duration::from_secs(3)).unwrap().unwrap();
+        assert_eq!(state.preedit.text(), "暑い");
+        assert!(!state.async_pending && !state.zenz_applied);
+        assert!(t.take().is_empty());
+    }
+
+    #[test]
+    fn clearing_history_cancels_running_and_scheduled_local_work_across_sessions() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut e, t, ranking) = prepare("clear-local-ranking", "熱い");
+        t.reply(Output {
+            id: Some(20),
+            ..Output::default()
+        });
+        let typing = e.create_session().unwrap();
+        t.reply(kana("あつい"));
+        assert!(e.send_key(typing, 'i'.into()).unwrap().async_pending);
+        assert!(e.poll_async(ranking).unwrap().is_none());
+        for session in [ranking, typing] {
+            assert!(e.next_async_delay(session).is_some());
+        }
+        t.take();
+
+        e.clear_user_history().unwrap();
+        assert_eq!(
+            sent(&t),
+            [
+                (CommandType::ClearUserHistory, None),
+                (CommandType::ClearUserPrediction, None),
+            ]
+        );
+        for session in [ranking, typing] {
+            assert!(e.next_async_delay(session).is_none());
+            assert!(e.poll_async(session).unwrap().is_none());
+        }
+        assert!(t.take().is_empty());
+
+        // Clearing history must not permanently disable live conversion.
+        t.reply(kana("あつい"));
+        assert!(e.send_key(typing, 'i'.into()).unwrap().async_pending);
+    }
+
+    #[test]
+    fn editing_or_changing_context_cancels_a_running_request() {
+        let _guard = SCORER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        for name in ["edit", "context", "selection", "delete", "settings"] {
+            let (mut e, t, h) = prepare(name, "熱い");
+            assert!(e.poll_async(h).unwrap().is_none());
+            match name {
+                "edit" => {
+                    e.send_key(h, Key::Backspace.into()).unwrap();
+                }
+                "selection" => {
+                    e.send_action(h, EngineAction::SelectCandidate(CandidateId(74)))
+                        .unwrap();
+                }
+                "delete" => e.delete_session(h).unwrap(),
+                "settings" => e
+                    .zenz()
+                    .unwrap()
+                    .apply_zenz_settings(&ZenzSettings::default())
+                    .unwrap(),
+                _ => e.set_context(h, "別の文", "").unwrap(),
+            }
+            assert!(e.next_async_delay(h).is_none());
+            assert!(!t.take().iter().any(|i| {
+                i.command
+                    .as_ref()
+                    .is_some_and(|c| c.r#type() == Command::HighlightCandidate)
+            }));
+        }
+    }
 }

@@ -69,7 +69,7 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 |---|---|---|
 | `unsupported_version` | `v` is not 1 | closed |
 | `busy` | 8 connections are already open | closed |
-| `invalid_field` | `open_keyboard` has an empty `session_id` or `field_id`, an ID or `purpose` over its limit, a cursor or selection beyond the text, or an invalid `anchor_pose` | kept |
+| `invalid_field` | `open_keyboard` reuses a session ID on this connection, has an empty `session_id` or `field_id`, an ID or `purpose` over its limit, a cursor or selection beyond the text, or an invalid `anchor_pose` | kept |
 | `engine_unavailable` | No conversion session could be created | kept |
 | `invalid_message` | Not JSON, not an object, missing `v` or `type`, unknown `type`, missing or mistyped field, invalid UTF-8, empty `client_name`, oversized `client_name` or `client_version`, repeated `hello` after `welcome` | kept |
 | `handshake_required` | Another message came before `hello` | kept |
@@ -95,16 +95,46 @@ Every frame has `"v": 1` and a `"type"`. Fields that a peer does not know are ig
 
 ## 4. Session rules
 
-1. **One session at a time.** A new `open_keyboard` from any connection ends the current session: its client gets `keyboard_closed` (`superseded`) before the new client gets `keyboard_opened`.
+1. **One session at a time.** Choose a fresh `session_id` for each `open_keyboard` on a connection. Once a field opens, its ID stays reserved until disconnect, even after the field closes.
+
+   Reuse returns a recoverable `invalid_field` and leaves the current session intact. A failed open does not reserve a new ID.
+
+   A valid request from any connection ends the current session. Its client gets `keyboard_closed` (`superseded`) before the new client gets `keyboard_opened`.
 2. **Disconnects.** When a client disconnects or stays silent for 30 s (no frame, including no `pong` to TRIMASEL's `ping`), TRIMASEL ends its session (`client_closed`) and keeps serving everyone else. Nothing is sent to the gone client. When TRIMASEL closes a connection itself, the client has 2 s to read the last frames before the stream is shut down; a client that stops reading cannot hold the connection open.
-3. **Field context.** For every field except `password`, `ascii_only`, and `url` (fields without a conversion session), the text before the cursor (or selection) goes to `ConversionEngine::set_context` as `preceding_text`, and the text after it as `following_text`, each trimmed to 256 characters next to the cursor. TRIMASEL refreshes the context after each commit. If acknowledgements arrive out of order, the highest `commit_id` that supplied `updated_text` or a refusal determines the field state. A field snapshot does not overwrite a newer `replace_all` that is still awaiting acknowledgement. Older acknowledgements still settle delivery of their own commits.
+3. **Field context.** For every field except `password`, `ascii_only`, and `url` (fields without a conversion session), the text before the cursor (or selection) goes to `ConversionEngine::set_context` as `preceding_text`, and the text after it as `following_text`, each trimmed to 256 characters next to the cursor. TRIMASEL refreshes the context after each commit. TRIMASEL ignores field reports older than the latest `commit_id` that supplied `updated_text` or a refusal. When newer `insert_at_cursor` commits are still awaiting acknowledgement, TRIMASEL replays them on top of the snapshot; a snapshot does not overwrite a newer `replace_all` or `replace_selection` that is still awaiting acknowledgement. Older acknowledgements still settle delivery of their own commits.
+
+   If the client accepts an edit without returning the field text and an older snapshot arrives later, TRIMASEL ignores that snapshot. It hides the preview context and suspends whole-field replacements by `Backspace` and `Delete` until it can apply a snapshot newer than the accepted edit.
+
 4. **Password fields.** TRIMASEL creates no conversion session for a `password` field. `initial_text` and the typed keys never reach the conversion engine, nothing is learned, and no `composition_update` is sent. Printable ASCII keys are committed one by one; other characters are not committed. A password field never keeps a draft, and opening a field as `password` discards any draft it had before.
+   **Manual private mode** (`ConversionEngine::is_private`) protects non-`password` fields in the same way while the switch is on: `preceding_text` and `set_context` are suppressed for the rest of a session that opened or committed in private mode, compositions are not restored or parked, and commits sent while the switch is on are never kept as undelivered text or drafts. Earlier non-private undelivered text for that field stays parked until the field opens non-privately.
    **`ascii_only` and `url` fields** (Issue #8) are typed directly in the same way: no conversion session, nothing sent to the engine, nothing learned, no `composition_update`. `ascii_only` commits printable ASCII only; `url` commits any printable character. These fields are not secret, so their preceding text is shown and refused commits are kept as drafts.
 5. **Keys outside a composition.** `Enter` submits (`commit` with `submit_field: true`), or inserts `\n` in a `multiline` field. `Backspace` and `Delete` edit TRIMASEL's model of the field and send a `replace_all` commit with the new text and `cursor_pos`. When a commit was refused without `updated_text`, the model may be wrong, so these keys are not sent until an acknowledgement with a higher `commit_id` supplies `updated_text`. Arrow keys, `Home`, `End`, and `Tab` are not sent to the client in `v1`.
 6. **Submit.** After `submit_field: true`, TRIMASEL ends the session with `keyboard_closed` (`submitted`). `ServerConfig::close_on_submit` turns this off.
-7. **Drafts (D6).** While the server is running, TRIMASEL keeps drafts for sessions that end without `cancelled`. It stores, in memory and per client name and `field_id`, a non-empty composition (with its conversion session) and the texts of commits that the client refused or had not acknowledged. Opening the same field again restores the composition, and the overlay can send the kept texts again. A late `commit_ack` (`accepted: true`) for a session that already ended removes its text from the draft. The server keeps drafts for up to 16 fields by default and drops the least recently used draft first. With `max_drafts` set to zero, it discards drafts and reports `has_draft: false` on close. Drafts never leave memory. On shutdown the server discards all drafts, releases their conversion sessions and reports `has_draft: false` for the open field.
+7. **Drafts (D6).** While the server is running, TRIMASEL keeps drafts for sessions that end without `cancelled`.
+
+   It stores, in memory and per client name and `field_id`, a non-empty composition (with its conversion session) and the texts of commits that the client refused or had not acknowledged.
+
+   The retry notice and the next resend keep restored text first. While the field stays open, newly refused commits follow in typing order even if replies arrive out of order.
+
+   Opening the same field again restores the composition, and the overlay can send the kept texts again. Drafts survive reconnection. A late `commit_ack` (`accepted: true`) removes the matching text only when it arrives on the connection that received the commit.
+
+   The server keeps drafts for up to 16 fields by default and drops the least recently used draft first. With `max_drafts` set to zero, it discards drafts and reports `has_draft: false` on close.
+
+   Drafts never leave memory. On shutdown the server discards all drafts, releases their conversion sessions and reports `has_draft: false` for the open field.
 8. **Late messages.** `close_keyboard` and `commit_ack` for one of the last 16 sessions a connection had are accepted silently, so a client and TRIMASEL closing at the same moment cause no error.
-9. **What the overlay needs from the server (added 2026-12-09; the wire format is unchanged).** `ProtocolServer::on_open` passes the field kind to the engine with `ConversionEngine::set_field_hint`. `HostEvent::Committed` carries `preceding_text`, the field text before the cursor after the commit (empty for a `password` field), so the keyboard can show what was typed. `HostHandle::discard_undelivered` drops the kept texts of refused commits and keeps the composition and the session; the overlay calls it when the user chooses to drop them. `{discard}` in a `trimasel-protocol-host` script does the same.
+9. **What the overlay needs from the server (added 2026-12-09; updated 2026-12-26; the wire format is unchanged).** `ProtocolServer::on_open` passes the field kind to the engine with `ConversionEngine::set_field_hint`.
+
+   The server assigns a fresh identity to `SessionInfo::opening` each time a field opens. The overlay cancels held keys when the field changes. The runtime executes commands sent through `HostHandle::send_for_field` only if the identity still matches at processing time.
+
+   `HostEvent::Committed` carries `preceding_text`, the field text before the cursor after the commit (empty for a `password` field), so the keyboard can show what was typed. When a `commit_ack` changes that preceding text (for example through `updated_text` or private mode), `HostEvent::ContextUpdated` sends the new `preceding_text` to the overlay as well.
+
+   Retry and discard apply only to the field and the exact retry list at the time the notice appeared. If either changes before the action takes effect, TRIMASEL cancels the action. Check the updated notice and press again if any text remains.
+
+   If the client refuses a commit without returning `updated_text`, the preview hides the text before the cursor. The composition and retry notice remain visible. A successful retry alone does not restore the preview context. TRIMASEL restores it when it can apply a newer field snapshot.
+
+   The overlay sends `HostCommand::AnswerNotice` with the retry revision from `SessionInfo`, `CommitRefused` or `RestoredCommitAccepted`. The runtime checks the revision before acting and reports `RetryListCleared` when it clears the list. The host script commands `{resend}` and `{discard}` still act directly on the current list. Discard keeps the composition and the session.
+
+   If the client refuses the same text again after a retry, the new notice may look identical. An action on the previous notice cannot resend or discard that text. The `transport` test queues opposite choices for the old and new notices. It checks the commits, the number of times the notice clears and the draft when the field reopens.
 
 ## 5. Differences from design Section 4.5
 
@@ -148,6 +178,136 @@ cargo test --workspace
 | Test client runs a full session | `crates/trimasel-protocol-tools/tests/demo.rs` (two processes: hello → open_keyboard → composition_update → commit/commit_ack → close_keyboard → keyboard_closed) |
 | Named Pipe and DACL | `crates/trimasel-platform/src/windows/local_pipe.rs` tests (Windows only) |
 
+### Native Windows pipe checks (2026-12-28)
+
+The following command passed under a local account on Windows 11 build 26320.9877 with Rust 1.100.1 (x86_64 MSVC). The Windows GNU build had also passed the pipe and transport tests under Wine 11.23.
+
+```text
+cargo test --offline --locked -p trimasel-platform -p trimasel-protocol -p trimasel-protocol-tools
+```
+
+The pipe belonged to the current user. Its DACL contained exactly one entry allowing that user. A second listener could not claim the same name. After shutdown, a read returned no bytes and a write failed. A zero-byte write completed successfully and the next message arrived intact. The client also read data written just before the server closed.
+
+The test `accept_recovers_when_windows_refuses_a_spare_pipe` limited a single test endpoint to one pipe instance. Once a client connected, Windows refused a spare instance with `ERROR_PIPE_BUSY`. The first connection still carried data. After both ends closed, the listener retained its name reservation and accepted a new client that sent data successfully. The public listener still uses `PIPE_UNLIMITED_INSTANCES`.
+
+In a separate two-process test, the headless host received `前の文。` as context. After the client acknowledged the commit and closed the keyboard, the field contained `前の文。HELLO`. This test used the echo engine and the test client.
+
+### Mozkey through the Windows host
+
+In an interactive Windows session, run the host and client in separate terminals. Use the same private pipe name for both. Point the host at the folder containing the Mozc launcher and use a fresh profile for each run. Repeat with `--refuse` on the client.
+
+```text
+trimasel-protocol-host --endpoint <pipe> --engine mozkey --bundle <bundle> --profile <profile> --type "nihongo{space}{enter}" --once
+trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cursor 4 --close-after 1 --timeout 12
+```
+
+Check that `welcome.engine_status` is `ready`. When started directly over SSH, the host reported `degraded` and committed ASCII one character at a time. The cause is unknown.
+
+With the tools from `4f90c24` and the test bundle from `fdd4370`, both interactive runs received `前の文。` as context. The preedit changed from `にほんご` to `日本語`. Each session produced one insert commit for `日本語` and a matching acknowledgement.
+
+| Client response | Field after acknowledgement | Cursor | `has_draft` on close |
+|---|---|---|---|
+| Accept | 前の文。日本語後ろ | 7 | false |
+| Refuse | 前の文。後ろ | 4 | true |
+
+### Context and Zenz on Windows
+
+Use the interactive setup above with the tools from `c50d133` and the same test bundle. Place the verified Zenz v3.2 small Q5_K_M model in the test bundle's `models` directory. Replace the host script with `--type "atsui{wait:8000}{enter}"`. The pause allows asynchronous updates before Enter. The script never presses Space.
+
+Use the following client arguments in place of the sample text and cursor. Accept one commit per connection.
+
+| Client arguments | Fresh host without `--zenz` | Fresh host with `--zenz` |
+|---|---|---|
+| `--text "淹れたてのお茶が" --cursor 8` | あつい | 暑い |
+| `--text "今日は気温が高くて" --cursor 9` | あつい | 暑い |
+
+For a second pass, start a fresh host with `--zenz` and omit `--once`. Use a new client for each connection. Try the tea example twice, then the weather example, then tea again. The commits were `暑い`, `熱い`, `暑い`, and `熱い`. On the second and fourth connections, the client received a preedit change from `暑い` to `熱い` before the commit. The scorer and llama-server processes were present after each connection.
+
+Across all eight connections the host received the expected context and each client acknowledged exactly one insertion. The first tea conversion missed the expected `熱い` even though the host reported `ready`. This status alone cannot confirm a correction. The test did not establish the cause of the first result.
+
+The test host prints two flags on each `composition` line. `async_pending=true` means the engine still has an asynchronous update pending. `zenz_applied=true` means the engine attributes the current preedit to Zenz correction. Inspect the lines before `commit`, since the composition clears on commit. These flags stay in the host console and do not change protocol v1.
+
+In a repeat of the four connections on one host, the last preedit before each commit had `async_pending=false`. Only the second and fourth connections reported `zenz_applied=true`. Both changed from `暑い` to `熱い`. The first tea example and the weather example both committed `暑い` without a reported correction. The flags do not explain why the first tea example received no correction.
+
+#### Waiting before the first connection
+
+With the tools from `ff8bbf0`, repeat the Windows test above with `--zenz` and `--type "atsui{wait:8000}{enter}"`. Use a fresh host and profile for each row. Connect a separate client for each entry in the row, keeping the host running.
+
+| Before the first connection | First commit | Second commit |
+|---|---|---|
+| Wait 15 seconds after `listening`, then check processes | Tea → 暑い | Tea → 熱い |
+| Connect without an intentional delay | Weather → 暑い | Tea → 熱い |
+
+After the wait and before the first connection, Windows listed `mozc_server.exe` but neither `mozc_zenz_scorer.exe` nor `llama-server.exe`. All three appeared after the first commit. Waiting before connecting did not prevent the initial miss in this run.
+
+Both second connections reported `zenz_applied=true` before committing `熱い`. The weather-first run shows that the tea context did not need to repeat, although both inputs used the same reading. The process checks cannot tell when the model became ready or whether a request timed out.
+
+#### Clearing a different reading before entering `atsui`
+
+With the tools from `bbdd7e6`, use the tea context on both connections. Start a fresh host with `--zenz` and a new profile for each row. Both scripts clear the composition without closing the field. Use a test field with no pending text because `{clear}` also discards undelivered commits. Only the first script types `nihongo` before the wait.
+
+| Host script (`--type`) | First commit | Second commit |
+|---|---|---|
+| `nihongo{wait:8000}{clear}atsui{wait:8000}{enter}` | 熱い | 熱い |
+| `{wait:8000}{clear}atsui{wait:8000}{enter}` | 熱い | 熱い |
+
+On both connections with `nihongo`, the client displayed `日本語` and then an empty preedit. It never received a commit for `日本語`. On all four connections, the preedit changed from `暑い` to `熱い` with `zenz_applied=true`. The client acknowledged one insertion per connection. These runs show that correction can occur without a previous commit or a second connection.
+
+For comparison, run each of the following scripts once with a fresh profile, `--zenz` and `--once`. Both omit `{clear}`.
+
+- `atsui{wait:8000}{enter}`
+- `{wait:15000}atsui{wait:8000}{enter}`
+
+Both committed `暑い` with `zenz_applied=false`. Waiting after opening the field did not prevent the miss in this sample. The comparison does not establish whether clearing the composition caused the correction.
+
+To keep both waits and the host lifetime the same, use the tools from `878a1eb` with `--zenz --once`. Start a new host with a fresh profile for each of four runs. Use the tea context each time. The field has no pending text and the composition is empty before `atsui`.
+
+| Runs | Host script (`--type`) | Commit on both runs |
+|---|---|---|
+| 1 and 4 | `{wait:8000}atsui{wait:8000}{enter}` | 暑い |
+| 2 and 3 | `{wait:8000}{clear}atsui{wait:8000}{enter}` | 暑い |
+
+Only runs 2 and 3 logged an empty composition before the first key. All four runs ended with `async_pending=false` and `zenz_applied=false` immediately before the commit. The same clear script produced `熱い` in the two-connection test above. Clearing an empty composition did not reliably prevent the first miss.
+
+### ASTAROT receiver module (2026-12-30)
+
+The test connected TRIMASEL `e0a1bf9` to the [keyboard receiver in ASTAROT](https://github.com/kein5/astarot/blob/0d86ef4cba3707ddfb4886a2d41c7c9832248db0/native/ui/src/message_box/keyboard.rs) at `0d86ef4cb`. The receiver, wire module and tests matched ASTAROT 0.12.0. A separate test program called the receiver with synthetic fields. It used the receiver's own `trimasel-platform` revision (`30fe6db`). The test program had no chat sender. No ASTAROT code is part of TRIMASEL.
+
+#### Field edits and acknowledgements
+
+With the headless host and the echo engine, all six cases passed in six runs on Linux and two on Windows 11 build 26320.9877. The checks covered the field value, cursor in Unicode scalar values, selection, acknowledgement and reason for closing the session. Each run started a new host for each row.
+
+| Action | Expected result |
+|---|---|
+| Insert `ab` after the emoji in `前😀後` | `前😀ab後`, cursor 4 |
+| Select from position 3 back to 1 in `前😀𠮷後` and type `x` | `前x後`, cursor 2 |
+| Refuse an `a` after `試😀`, then request a retry | `試😀` on refusal, then `試😀a` exactly once |
+| Type `b` after `試` and press Enter twice | The first press commits `b`. Only the second asks to submit `試b`. |
+| Append `x` to a test password | The host sees no preceding text. The field gains one character. |
+| Insert `c` after `欄`, then close from the client | `欄c`, cursor 2, no draft |
+
+#### Context on the Windows named pipe
+
+Use the Mozkey and Zenz setup above with a new profile per column. Keep the same host running across the four connections in each column. In a separate program, call the receiver's `Keyboard::open` with a chat field and the cursor at the end. Call `step` until closed. Accept each edit locally. Pass `--type "atsui{wait:8000}{enter}{wait:500}{dismiss}"` to the host.
+
+| Connection | Starting field | Without Zenz | With Zenz |
+|---|---|---|---|
+| 1 | 淹れたてのお茶が | あつい | 暑い |
+| 2 | 淹れたてのお茶が | あつい | 熱い |
+| 3 | 今日は気温が高くて | あつい | 暑い |
+| 4 | 淹れたてのお茶が | あつい | 熱い |
+
+The receiver appended the text in the table once per connection. The last nonempty preedit had `async_pending=false` on all eight connections. Only connections 2 and 4 with Zenz reported `zenz_applied=true`. The first tea example kept `暑い` even after the eight-second wait. The test did not establish why.
+
+#### Typing through SteamVR
+
+Run TRIMASEL with the local model enabled on Windows 11 build 26320.9877. Connect the same test receiver to the keyboard in place of the headless host. With SteamVR build 27305959, a virtual headset and two virtual controllers, alternate hands on every press. For each field, type `atsui`, wait eight seconds and press Enter once. Use the close button before opening the next field.
+
+1. Start with `😀𠮷。` and select from position 2 back to 0. Insert the saved phrase `淹れたてのお茶が` to replace the selection. After conversion, both runs ended with `淹れたてのお茶が熱い。` and cursor 10.
+2. Start with `今日は気温が高くて。` at position 9. After conversion, try inserting `abc😀𠮷`. Refuse this edit once. The field stayed at `今日は気温が高くて暑い。` and cursor 11. Retry from the keyboard. Both runs ended with `今日は気温が高くて暑いabc😀𠮷。` and cursor 16.
+
+Each run used 21 presses, starting on the left in one run and on the right in the other. Neither run requested chat submission or left a draft. The clipboard sequence number stayed unchanged. These results show what reached the test fields. They do not establish which conversions the model changed.
+
 ## 7. Pinned versions and licenses (14-day rule, checked on 2026-12-01)
 
 Release dates come from crates.io; licenses come from the `license` field and the license files in each published package.
@@ -165,17 +325,9 @@ Release dates come from crates.io; licenses come from the `license` field and th
 
 ## 8. Not verified yet
 
-- **Windows run.** The Windows GNU build passed the pipe and transport tests under Wine 11.23. The MSVC target passed Clippy. Native Windows still needs `cargo test --workspace` to confirm the following behaviors.
-  - The DACL holds exactly one entry, which allows the current user.
-  - A second server on the same name is refused.
-  - After shutdown, no read or write succeeds.
-  - A zero-byte write does not end the stream.
-  - Data written before the server closes is still read.
-
-  Run them once under a local account and once under an Entra ID account, whose SIDs start with `S-1-12-1-`.
-- **Resource exhaustion.** Recovery after the OS refuses a replacement instance still needs a native Windows test.
-- **ASTAROT thin receiver.** No end-to-end check with ASTAROT's receiver has been run, and no versions can be recorded yet. It needs ASTAROT's receiver built against Section 3 of this document. Since 2026-12-09 `trimasel.exe` starts `ServerRuntime` and drives the keyboard overlay from its events (design Section 4.1); that path is checked on Linux with `ProtocolClient` over a Unix socket and is not verified on Windows or with ASTAROT. The headless host remains for tests without VR.
-- **Mozkey through the host.** `--engine mozkey` has not been run; the M1 bundle tests cover the context path into Mozc (`set_context`).
+- **Entra ID.** Repeat the pipe checks in Section 6 under an Entra ID account whose SID starts with `S-1-12-1-`. The native run covered a local account only.
+- **Resource exhaustion.** The per-pipe limit test does not cover system-wide memory or handle exhaustion.
+- **The VR field in ASTAROT.** Section 6 covers the receiver in a test program. Opening the keyboard from a real ASTAROT VR field, using that field's context for Zenz and applying the commit to the visible field remain unverified. The test program cannot verify how ASTAROT updates its UI.
 
 ---
 
@@ -250,7 +402,7 @@ Rust クライアントの `send` と `send_frame` は、1 MiB を超えるフ�
 |---|---|---|
 | `unsupported_version` | `v` が 1 でない | 閉じる |
 | `busy` | すでに8本の接続がある | 閉じる |
-| `invalid_field` | `open_keyboard` の `session_id` か `field_id` が空、いずれかの ID または `purpose` が上限超過、カーソルや選択範囲が文字列の外、`anchor_pose` が不正 | 保つ |
+| `invalid_field` | `open_keyboard` の `session_id` か `field_id` が空。同じ接続でセッション ID を再利用。いずれかの ID または `purpose` が上限超過。カーソルや選択範囲が文字列の外。`anchor_pose` が不正 | 保つ |
 | `engine_unavailable` | 変換セッションを作れなかった | 保つ |
 | `invalid_message` | JSON でない、オブジェクトでない、`v` か `type` がない、知らない `type`、項目の欠落や型の誤り、UTF-8 として不正、空の `client_name`、`client_name` か `client_version` が上限超過、`welcome` 後の `hello` の再送 | 保つ |
 | `handshake_required` | `hello` より前に他のメッセージが来た | 保つ |
@@ -276,16 +428,50 @@ Rust クライアントの `send` と `send_frame` は、1 MiB を超えるフ�
 
 ## 4. セッションの規則
 
-1. **同時に1セッション。** どの接続から `open_keyboard` が来ても、今のセッションは終わります。前のクライアントに `keyboard_closed`（`superseded`）を送ってから、新しいクライアントに `keyboard_opened` を送ります。
+1. **同時に1セッション。** 同じ接続では `open_keyboard` ごとに新しい `session_id` を指定します。入力欄を閉じても切断するまでその ID は使えません。
+
+   再利用すると TRIMASEL は現在のセッションを保ったまま、再試行できる `invalid_field` を返します。新しい ID で開けなかった場合は同じ ID で再試行できます。
+
+   どの接続からでも有効な要求を受けると今のセッションは終わります。前のクライアントに `keyboard_closed`（`superseded`）を送ってから、新しいクライアントに `keyboard_opened` を送ります。
 2. **切断。** クライアントが切断したとき、または30秒間何も送ってこないとき（TRIMASEL の `ping` への `pong` がない場合を含む）、TRIMASEL はそのセッションを終えて（`client_closed`）、ほかの接続への提供を続けます。切断したクライアントには何も送りません。TRIMASEL の側から接続を閉じるときは、クライアントが最後のフレームを読むために2秒待ってから通信路を閉じます。読むのをやめたクライアントが接続を開いたままにすることはできません。
-3. **入力欄の文脈。** `password`、`ascii_only`、`url` 以外の入力欄（変換セッションを作る入力欄）では、カーソル（または選択範囲）より前の文字を `preceding_text`、後ろの文字を `following_text` として `ConversionEngine::set_context` に渡します。どちらもカーソルに近い側の256文字までに切り詰めます。確定のたびに文脈を更新します。応答が前後した場合、`updated_text` を含む応答と拒否のうち、`commit_id` が最大のものを入力欄の状態に反映します。ただし、より新しい `replace_all` が応答待ちの間は、応答に含まれる文字列で入力欄を上書きしません。古い応答も、その確定内容の配信結果には反映します。
+3. **入力欄の文脈。** `password`、`ascii_only`、`url` 以外の入力欄（変換セッションを作る入力欄）では、カーソル（または選択範囲）より前の文字を `preceding_text`、後ろの文字を `following_text` として `ConversionEngine::set_context` に渡します。どちらもカーソルに近い側の256文字までに切り詰めます。確定のたびに文脈を更新します。`updated_text` を含む応答と拒否のうち、最大の `commit_id` より古い本文は採用しません。より新しい `insert_at_cursor` が応答待ちの間は、その挿入を応答の文字列に重ねて反映します。より新しい `replace_all` か `replace_selection` が応答待ちの間は、応答に含まれる文字列で入力欄を上書きしません。古い応答も、その確定内容の配信結果には反映します。
+
+   アプリが本文を返さずに編集を承認したあとで、その編集より古い本文が届いても採用しません。プレビューの文脈を隠し、`Backspace` と `Delete` による全置換を止めます。承認済みの編集より新しい本文を反映できた時点で表示と全置換を再開します。
+
 4. **パスワード欄。** `password` の入力欄には変換セッションを作りません。`initial_text` も打ったキーも変換エンジンには届かず、何も学習せず、`composition_update` も送りません。印字可能な ASCII のキーを1文字ずつ確定し、それ以外の文字は確定しません。パスワード欄は下書きを持たず、`password` として開いた入力欄に以前の下書きがあれば捨てます。
+   **手動のプライベート入力**（`ConversionEngine::is_private`）がオンの間は、`password` 以外の入力欄でも同様に保護します。オンの間に開いたセッションやオンの間に確定したセッションでは、その後オフに戻しても `preceding_text` の表示と `set_context` への送信を止めます。未確定文字列の復元や保存は行わず、オンの間に送った確定は未送信や下書きに残しません。その入力欄に以前あった非プライベートの未送信文字列は、プライベートがオフの状態で開き直すまで保持します。
    **`ascii_only` と `url` の入力欄**（Issue #8）も同じようにキーをそのまま確定します。変換セッションを作らず、エンジンには何も送らず、何も学習せず、`composition_update` も送りません。`ascii_only` は印字可能な ASCII だけを、`url` は印字可能な文字すべてを確定します。秘密の欄ではないため、カーソルより前の文字を表示し、拒否された確定は下書きとして残します。
 5. **未確定の文字がないときのキー。** `Enter` は送信（`submit_field: true` の `commit`）になり、`multiline` の入力欄では `\n` を挿入します。`Backspace` と `Delete` は TRIMASEL の入力欄モデルを編集し、新しい文字列と `cursor_pos` を `replace_all` の確定で送ります。`updated_text` なしで確定が拒否された後はモデルがずれている可能性があるため、より大きな `commit_id` の応答で `updated_text` が届くまでこれらのキーは送りません。矢印キー、`Home`、`End`、`Tab` は `v1` ではクライアントへ送りません。
 6. **送信。** `submit_field: true` を送った後、TRIMASEL は `keyboard_closed`（`submitted`）でセッションを終えます。`ServerConfig::close_on_submit` で無効にできます。
-7. **下書き（D6）。** サーバーの稼働中に `cancelled` 以外の理由でセッションが終わると、TRIMASEL はクライアント名と `field_id` ごとに、空でない未確定の文字（その変換セッションごと）と、クライアントが拒否した確定や確認応答のなかった確定の文字をメモリーに保持します。同じ入力欄をもう一度開くと未確定の文字が戻り、オーバーレイは保持した文字を送り直せます。終わったセッションに対して遅れて届いた `commit_ack`（`accepted: true`）は、その文字を下書きから消します。既定では最大16個の入力欄の下書きを保持し、最も長く使われていないものから捨てます。`max_drafts` が0の場合は下書きを破棄し、閉じるときに `has_draft: false` を通知します。下書きはメモリーの外に出ません。サーバーは終了時にすべての下書きを破棄し、変換セッションを解放します。開いている入力欄には `has_draft: false` を通知します。
+7. **下書き（D6）。** セッションが `cancelled` 以外の理由で終わると、TRIMASEL はクライアント名と `field_id` ごとに下書きをメモリーに残します。
+
+   未確定の文字があれば変換セッションごと残します。クライアントが拒否した確定や応答がなかった確定の文字も残します。
+
+   再送の通知と実際の再送では、下書きから戻った文字が先頭に来ます。入力欄を開いたまま複数の確定が拒否された場合は、応答が前後しても入力順にその後ろに並びます。
+
+   同じ入力欄をもう一度開くと未確定の文字が戻り、オーバーレイは保持した文字を送り直せます。再接続しても下書きは戻ります。遅れて届く `commit_ack`（`accepted: true`）で下書きの文字を消せるのは、確定を受け取った接続だけです。
+
+   既定では最大16個の入力欄の下書きを保持し、最も長く使われていないものから捨てます。`max_drafts` が0の場合は下書きを破棄し、閉じるときに `has_draft: false` を通知します。
+
+   下書きはメモリーの外に出ません。サーバーは終了時にすべての下書きを破棄し、変換セッションを解放します。開いている入力欄には `has_draft: false` を通知します。
 8. **遅れて届くメッセージ。** 接続ごとに直近16個のセッションについては、終了後に届いた `close_keyboard` と `commit_ack` を黙って受け付けます。クライアントと TRIMASEL が同時に閉じてもエラーになりません。
-9. **オーバーレイがサーバーから受け取るもの（2026-12-09 追加。通信の形式は変わりません）。** `ProtocolServer::on_open` は、入力欄の種類を `ConversionEngine::set_field_hint` でエンジンに渡します。`HostEvent::Committed` は `preceding_text`（確定後の、カーソルより前の入力欄の文字列。`password` 欄では空）を持ち、キーボードは入力済みの文字を表示できます。`HostHandle::discard_undelivered` は、拒否された確定の保持分だけを捨て、変換中文字列とセッションは保ちます。利用者が捨てることを選んだときに、オーバーレイが呼びます。`trimasel-protocol-host` のスクリプトでは `{discard}` が同じ動作です。
+9. **オーバーレイがサーバーから受け取るもの（2026-12-09 追加・2026-12-26 更新。通信の形式は変わりません）。** `ProtocolServer::on_open` は入力欄の種類を `ConversionEngine::set_field_hint` でエンジンに渡します。
+
+   `SessionInfo::opening` は入力欄を開くたびに変わる識別子です。オーバーレイは欄が変わると押したままのキー操作を取り消します。`HostHandle::send_for_field` で送った操作は処理時に識別子が一致する場合だけ実行します。
+
+   `HostEvent::Committed` は確定後のカーソルより前の `preceding_text`（`password` 欄では空）を持ちます。`commit_ack` でその文字列が変わったとき（`updated_text` の反映やプライベート入力など）は、`HostEvent::ContextUpdated` でも新しい `preceding_text` を送ります。
+
+   再送と破棄は通知を表示したときの入力欄と一覧にだけ適用します。操作が反映される前に欄が切り替わるか一覧が変わると、TRIMASEL は操作を取り消します。再送待ちの文字が残っていれば最新の通知を確認して押し直してください。
+
+   アプリが確定を拒否して `updated_text` を返さなかった場合は、プレビューでカーソルより前の文字を隠します。未確定の文字と再送の通知は隠しません。再送の成否にかかわらず、新しい応答の本文を入力欄に反映できた時点で表示を戻します。
+
+   オーバーレイは `SessionInfo`、`CommitRefused` または `RestoredCommitAccepted` から得た一覧の識別子を `HostCommand::AnswerNotice` に添えます。サーバーは操作の直前に識別子を照合し、一覧を空にしたら `RetryListCleared` を通知します。
+
+   再送した文をアプリがもう一度拒否すると、新しい通知が前と同じに見えることがあります。前の通知への操作でその文を再送したり、破棄したりすることはできません。
+
+   `transport` 試験では新旧の通知に逆の操作を指定します。確定した文と通知を消す回数に加え、同じ欄を開き直したときの下書きも確認します。
+
+   ホストのスクリプトの `{resend}` と `{discard}` は引き続き現在の一覧を直接操作します。破棄しても変換中の文字とセッションは残ります。
 
 ## 5. 設計書 4.5節との違い
 
@@ -329,6 +515,155 @@ cargo test --workspace
 | テストクライアントで一連のセッション | `crates/trimasel-protocol-tools/tests/demo.rs`（2プロセス: hello → open_keyboard → composition_update → commit/commit_ack → close_keyboard → keyboard_closed） |
 | 名前付きパイプと DACL | `crates/trimasel-platform/src/windows/local_pipe.rs` の試験（Windows のみ） |
 
+### Windows実機での名前付きパイプの確認（2026-12-28）
+
+Windows 11 ビルド26320.9877のローカルアカウントで、Rust 1.100.1（x86_64 MSVC）を使って次の試験を実行し、すべて合格しました。Windows GNU版もWine 11.23でパイプと通信の試験を通過しています。
+
+```text
+cargo test --offline --locked -p trimasel-platform -p trimasel-protocol -p trimasel-protocol-tools
+```
+
+パイプの所有者は実行中の利用者で、DACLにはその利用者を許可する項目が1つだけありました。同じ名前で2つ目の待ち受け口を作る操作は拒否されました。通信を停止すると読み取りは0バイトを返し、書き込みは失敗しました。0バイトの書き込みは正常に完了し、次のメッセージも欠けずに届きました。サーバーが閉じる直前に書いたデータもクライアントから読めました。
+
+`accept_recovers_when_windows_refuses_a_spare_pipe`では、試験用の接続先に限ってパイプの上限を1本にしました。クライアントが接続すると、Windowsは待機用パイプの追加を拒否し、`ERROR_PIPE_BUSY`を返しました。最初の接続では引き続きデータが届きました。両端を閉じた後も名前の予約は保たれ、同じ待ち受け口が次のクライアントを受け付けてデータを受信できました。公開APIでは引き続き`PIPE_UNLIMITED_INSTANCES`を使います。
+
+別の2プロセス試験では、画面のないホストが「前の文。」を文脈として受け取りました。クライアントが確定に応答してキーボードを閉じた後、欄の本文は「前の文。HELLO」でした。変換にはechoエンジンを使い、接続にはテストクライアントを使いました。
+
+### Windowsのホスト経由でのMozkeyの確認
+
+Windowsの対話セッションで端末を2つ開き、ホストとクライアントに同じ試験専用のパイプ名を指定します。ホストにはMozcのランチャーがあるフォルダーと、試験ごとに用意した新しいプロファイルを指定してください。2回目はクライアントに`--refuse`を追加します。
+
+```text
+trimasel-protocol-host --endpoint <pipe> --engine mozkey --bundle <bundle> --profile <profile> --type "nihongo{space}{enter}" --once
+trimasel-protocol-client demo --endpoint <pipe> --text "前の文。後ろ" --cursor 4 --close-after 1 --timeout 12
+```
+
+`welcome.engine_status`が`ready`であることを確認してください。SSHから直接起動したときは`degraded`となり、英字が1文字ずつ確定しました。原因は未特定です。
+
+`4f90c24`のツールと`fdd4370`の試験用バンドルを使いました。対話セッションでは2回ともホストに文脈として「前の文。」が届き、変換中の表示が「にほんご」から「日本語」に変わりました。どちらも「日本語」の挿入要求は1回で、応答の確定IDも一致しました。
+
+| クライアントの応答 | 応答後の本文 | カーソル位置 | 終了時の`has_draft` |
+|---|---|---|---|
+| 受け入れ | 前の文。日本語後ろ | 7 | false |
+| 拒否 | 前の文。後ろ | 4 | true |
+
+### Windowsでの文脈とZenzの確認
+
+上記と同じ試験用バンドルと`c50d133`のツールを使い、Windowsの対話セッションで試します。照合済みのZenz v3.2 small Q5_K_Mモデルを試験用バンドルの`models`フォルダーに置きます。ホストの入力指定は`--type "atsui{wait:8000}{enter}"`に変更してください。スペースは押さず、非同期の更新を待ってからEnterを押します。
+
+クライアントの本文とカーソル位置を次の表のとおりに変更し、接続ごとに1回だけ確定を受け入れます。
+
+| クライアントの引数 | 起動直後（`--zenz`なし） | 起動直後（`--zenz`あり） |
+|---|---|---|
+| `--text "淹れたてのお茶が" --cursor 8` | あつい | 暑い |
+| `--text "今日は気温が高くて" --cursor 9` | あつい | 暑い |
+
+次に、新しいホストに`--zenz`を指定し、`--once`を外して起動します。お茶、お茶、気温、お茶の順にクライアントを毎回つなぎ直すと、「暑い」「熱い」「暑い」「熱い」の順で確定しました。2回目と4回目は確定前にクライアントの変換中の表示が「暑い」から「熱い」に変わりました。各接続の終了後にスコアラーとllama-serverのプロセスを確認しました。
+
+全8接続で指定した文脈がホストに届き、各クライアントが1回ずつ挿入に応答しました。初回のお茶はホストが`ready`を返しても「熱い」になりませんでした。この状態だけでは補正の有無を判定できません。初回の結果が異なる原因は未特定です。
+
+試験用ホストの`composition`行には2つの値を表示します。`async_pending=true`は変換エンジンが非同期の更新を待っている状態です。`zenz_applied=true`は、現在の変換中の文字列にZenzの補正を適用したとエンジンが報告したことを示します。確定すると変換中の文字列が消えるため、`commit`より前の行を確認してください。この2つの値はホストの端末にだけ表示し、プロトコルv1では送信しません。
+
+同じホストへの4回の接続を再試験すると、どの接続でも確定直前の表示は`async_pending=false`でした。`zenz_applied=true`になったのは2回目と4回目だけで、いずれも「暑い」から「熱い」に変わりました。初回のお茶と気温の例では補正の報告がなく、「暑い」が確定しました。初回のお茶に補正が適用されなかった原因は、この2つの値だけでは分かりません。
+
+#### 初回の接続前に待った場合
+
+`ff8bbf0`のツールで、上記のWindows試験と同じく`--zenz`と`--type "atsui{wait:8000}{enter}"`を指定します。表の行ごとに新しいプロファイルでホストを起動します。同じ行の2回の接続ではホストを起動したまま、クライアントだけを起動し直します。
+
+| 初回の接続前の操作 | 1回目の確定 | 2回目の確定 |
+|---|---|---|
+| `listening`の表示から15秒待ってプロセスを確認 | お茶 → 暑い | お茶 → 熱い |
+| 待ち時間を設けずに接続 | 気温 → 暑い | お茶 → 熱い |
+
+15秒待って初回の接続前にWindowsのプロセス一覧を調べると、`mozc_server.exe`だけが見つかりました。`mozc_zenz_scorer.exe`と`llama-server.exe`も含めた3つを確認できたのは初回の確定後です。この試験では接続前に待っても初回のお茶は「暑い」になりました。
+
+どちらの試験でも2回目は`zenz_applied=true`となり、「熱い」が確定しました。気温の文を先に試した場合も、お茶の文を繰り返さずに補正が働きました。読みはどちらも「あつい」です。プロセスの一覧だけではモデルの準備が完了した時点や、要求が時間切れになったかどうかは分かりません。
+
+| ホストの入力指定（`--type`） | 1回目の確定 | 2回目の確定 |
+|---|---|---|
+| `nihongo{wait:8000}{clear}atsui{wait:8000}{enter}` | 熱い | 熱い |
+| `{wait:8000}{clear}atsui{wait:8000}{enter}` | 熱い | 熱い |
+
+`nihongo`を打った2回とも、クライアントの変換中の表示は「日本語」から空になり、「日本語」の確定要求は届きませんでした。全4回で「暑い」から「熱い」に変わり、`zenz_applied=true`になりました。挿入への応答は接続ごとに1回でした。先に別の文字列を確定したり、接続し直したりしなくても補正が働く例です。
+
+比較のため、消去操作を省いた次の2通りをそれぞれ新しいプロファイルで1回ずつ試します。ホストには`--zenz`と`--once`を指定します。
+
+- `atsui{wait:8000}{enter}`
+- `{wait:15000}atsui{wait:8000}{enter}`
+
+どちらも`zenz_applied=false`のまま「暑い」が確定しました。この試験では欄を開いてから待っても初回の誤変換は防げませんでした。消去操作が補正の原因だったかは、この比較だけでは分かりません。
+
+待ち時間とホストの終了条件を揃えるため、`878a1eb`のツールで`--zenz --once`を指定します。4回とも新しいプロファイルでホストを起動し、お茶の文を使います。再送待ちの文はなく、`atsui`を打つ前の変換欄は空です。
+
+| 試行順 | ホストの入力指定（`--type`） | 2回とも確定した文字列 |
+|---|---|---|
+| 1回目と4回目 | `{wait:8000}atsui{wait:8000}{enter}` | 暑い |
+| 2回目と3回目 | `{wait:8000}{clear}atsui{wait:8000}{enter}` | 暑い |
+
+最初のキー入力前にホストが空の変換状態を記録したのは2回目と3回目だけでした。全4回とも確定直前は`async_pending=false`、`zenz_applied=false`でした。上記の2回接続する試験では同じ消去操作を含むキー列で「熱い」が確定しました。空の変換欄を消去しても初回の誤変換を確実には防げません。
+
+### ASTAROTの受信モジュールとの接続試験（2026-12-30）
+
+TRIMASELの`e0a1bf9`にASTAROTの`0d86ef4cb`のキーボード受信モジュールを接続しました。受信処理と通信処理、付属テストはASTAROT 0.12.0のものと一致します。
+
+試験用のプログラムに入力欄を用意し、受信モジュールを呼び出しました。受信側の指定どおり`trimasel-platform`は`30fe6db`を使いました。
+
+試験用プログラムにチャットの送信機能はありません。TRIMASELにもASTAROTのコードは入れていません。
+
+#### 入力欄の編集と応答
+
+画面を使わない試験用ホストを起動し、変換しない`echo`で6通りを試しました。Linuxで6回、Windows 11のビルド26320.9877で2回試し、すべて下の結果と一致しました。
+
+表の各行でホストを起動し直しました。本文とカーソル位置、選択範囲のほかに確定への応答と終了理由を照合しました。カーソル位置の単位はUnicodeスカラー値です。
+
+| 操作 | 期待する結果 |
+|---|---|
+| `前😀後`の絵文字の後に`ab`を挿入 | `前😀ab後`になりカーソル位置は4 |
+| `前😀𠮷後`で位置3から1まで逆向きに選んで`x`を入力 | `前x後`になりカーソル位置は2 |
+| `試😀`の末尾への`a`の追加を拒否してから再送 | 拒否したときは`試😀`のまま。再送で1回だけ加わり`試😀a`になる |
+| `試`の後に`b`を入力し、Enterを2回押す | 1回目で`b`が確定する。2回目だけが`試b`の送信を求める |
+| 試験用のパスワードに`x`を追加 | ホストに渡る先行文は空。欄には1文字だけ加わる |
+| `欄`の後に`c`を入れて受信側から閉じる | `欄c`になりカーソル位置は2。下書きは残らない |
+
+#### Windowsの名前付きパイプで渡した確定済みの文
+
+上のMozkeyとZenzの試験環境を使います。Zenzの有無ごとに新しいプロファイルを用意し、同じホストに4回ずつ接続します。
+
+別のプログラムから受信モジュールの`Keyboard::open`を呼び、カーソルを末尾に置いたチャット欄を開きます。欄を閉じるまで`step`を呼び、変更を試験欄に反映します。
+
+ホストには`--type "atsui{wait:8000}{enter}{wait:500}{dismiss}"`を指定します。
+
+| 接続順 | 初めの本文 | Zenzなし | Zenzあり |
+|---|---|---|---|
+| 1 | 淹れたてのお茶が | あつい | 暑い |
+| 2 | 淹れたてのお茶が | あつい | 熱い |
+| 3 | 今日は気温が高くて | あつい | 暑い |
+| 4 | 淹れたてのお茶が | あつい | 熱い |
+
+各欄の末尾には表の文字が1回だけ入りました。8回とも確定直前の空でない変換結果は`async_pending=false`でした。
+
+`zenz_applied=true`を確認したのはZenzを使った2回目と4回目です。1回目のお茶の例は8秒待っても「暑い」のままでした。原因は特定できていません。
+
+#### SteamVRで入力した結果
+
+Windows 11のビルド26320.9877で端末内のモデルを有効にし、TRIMASELを起動しました。上と同じ受信モジュールを使う試験用プログラムからキーボードに接続しました。
+
+SteamVRのビルド27305959で仮想ヘッドセットと左右の仮想コントローラーを使いました。各欄で`atsui`と打ち、8秒待ってからEnterを1回押します。次の欄を開く前に「閉じる」を押します。
+
+1. 初めの欄は`😀𠮷。`です。位置2から0までを逆向きに選択し、定型文の「淹れたてのお茶が」で置き換えます。
+
+   変換後は2回とも「淹れたてのお茶が熱い。」になり、カーソル位置は10でした。
+
+2. 次の欄は「今日は気温が高くて。」です。位置9から入力します。
+
+   変換後に`abc😀𠮷`を追加しようとしたときだけ、受信側で1回拒否します。本文は「今日は気温が高くて暑い。」のままで、カーソル位置は11でした。
+
+   キーボードの「もう一度送る」を押すと、2回とも`今日は気温が高くて暑いabc😀𠮷。`になりました。カーソル位置は16です。
+
+1回目は左手から、2回目は右手から始めて左右交互に21回ずつ操作しました。どちらもチャットの送信要求はなく、下書きも残りませんでした。クリップボードの更新番号も変わりませんでした。
+
+この試験で確認できるのは入力欄に届いた結果です。各変換でモデルが候補を並べ替えたかどうかは判別できません。
+
 ## 7. 固定した版とライセンス（14日ルール、2026-12-01 に確認）
 
 公開日は crates.io、ライセンスは各パッケージの `license` 項目と同梱のライセンスファイルで確認しました。
@@ -346,14 +681,6 @@ cargo test --workspace
 
 ## 8. 未検証の事項
 
-- **Windows での実行。** Windows GNU 版は Wine 11.23 でパイプと通信の試験を通りました。MSVC 向け Clippy も通りました。Windows 実機で `cargo test --workspace` を実行し、以下を確認する必要があります。
-  - DACL の項目が現在の利用者を許可する1つだけであること。
-  - 同じ名前の2つ目のサーバーが拒否されること。
-  - 終了後は読み書きが成功しないこと。
-  - 0バイトの書き込みで通信が終わらないこと。
-  - サーバーが閉じる前に書いたデータを読めること。
-
-  ローカルアカウントと、SID が `S-1-12-1-` で始まる Entra ID のアカウントの両方で実行してください。
-- **資源不足。** OS が待機用パイプの補充を拒否したときの復帰は Windows 実機で未検証です。
-- **ASTAROT の薄い受信側。** ASTAROT の受信側との結合試験はまだ行っておらず、記録できる版もありません。この文書の3章に沿って作った ASTAROT 側の受信部が必要です。2026-12-09 以降、`trimasel.exe` は `ServerRuntime` を起動し、そのイベントでキーボードオーバーレイを動かします（設計書 4.1節）。この経路は Linux で `ProtocolClient` と Unix ソケットを使って確認しましたが、Windows と ASTAROT では未検証です。画面なしのホストは、VR を使わない試験のために残しています。
-- **ホスト経由の Mozkey。** `--engine mozkey` はまだ動かしていません。Mozc への文脈の受け渡し（`set_context`）は M1 のバンドル試験で確認しています。
+- **Entra ID。** 実機で確認したのはローカルアカウントだけです。SIDが`S-1-12-1-`で始まるEntra IDアカウントで6章のパイプ試験を再実行してください。
+- **資源不足。** パイプの本数を制限した試験では、システム全体のメモリやハンドルが不足した場合の復帰は未検証です。
+- **ASTAROTのVR入力欄。** 6節で確認したのは試験用プログラムから呼び出した受信モジュールです。実際のVR入力欄からキーボードを開き、カーソルより前の文を使ってZenzが候補を並べ替え、確定した文字が元の欄に反映されるかは未検証です。試験用プログラムではASTAROTの画面の更新を確認できません。

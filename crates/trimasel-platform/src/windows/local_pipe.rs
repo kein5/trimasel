@@ -37,7 +37,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile,
     SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
 };
-use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
@@ -49,6 +49,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::core::{BOOL, PWSTR};
 
 use super::handle::OwnedHandle;
+use super::pipe::cancel_and_drain;
 use super::{SingleInstanceLock, last_error, wide};
 use crate::ipc::{IpcListener, IpcStream, TransportError};
 
@@ -202,6 +203,89 @@ impl Drop for LocalSecurityDescriptor {
     }
 }
 
+/// Published only while the review pipe is reserved by this process.
+pub struct ReviewNonce {
+    path: std::path::PathBuf,
+    pub value: String,
+}
+
+impl std::fmt::Debug for ReviewNonce {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReviewNonce(..)")
+    }
+}
+
+impl ReviewNonce {
+    pub fn publish(root: &std::path::Path) -> io::Result<Self> {
+        use std::io::Write;
+        use std::os::windows::io::FromRawHandle;
+        use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Security::Cryptography::{
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL,
+        };
+
+        let mut bytes = [0u8; 16];
+        // SAFETY: the system RNG writes exactly the supplied buffer length.
+        if unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                bytes.as_mut_ptr(),
+                bytes.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        } != 0
+        {
+            return Err(io::Error::other("review nonce generation failed"));
+        }
+        let value = format!("{:032x}", u128::from_be_bytes(bytes));
+        let sid = current_user_sid()?;
+        let sd = LocalSecurityDescriptor::from_sddl(&format!("O:{sid}D:P(A;;GA;;;{sid})"))?;
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: 0,
+        };
+        std::fs::create_dir_all(root)?;
+        let path = root.join("astarot.nonce");
+        let tmp = root.join(format!("astarot.nonce.{}.tmp", std::process::id()));
+        let name = wide(&tmp);
+        // SAFETY: name and sa live through this call. CREATE_NEW never
+        // opens an existing file with inherited permissions.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_WRITE,
+                0,
+                &sa,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the new file takes sole ownership of the successful handle.
+        let mut file = unsafe { std::fs::File::from_raw_handle(handle) };
+        let written = file.write_all(value.as_bytes());
+        drop(file);
+        if let Err(e) = written.and_then(|_| std::fs::rename(&tmp, &path)) {
+            let _ = std::fs::remove_file(tmp);
+            return Err(e);
+        }
+        Ok(Self { path, value })
+    }
+}
+
+impl Drop for ReviewNonce {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// An unnamed manual-reset event, initially not signaled.
 fn new_event() -> io::Result<OwnedHandle> {
     // SAFETY: creating an unnamed event has no preconditions.
@@ -214,26 +298,12 @@ fn is_signaled(event: &OwnedHandle) -> bool {
     unsafe { WaitForSingleObject(event.raw(), 0) == WAIT_OBJECT_0 }
 }
 
-/// Cancels the pending operation on `ov` and waits until the kernel no
-/// longer uses `ov` or its buffer.
-///
-/// # Safety
-///
-/// `ov` must belong to an operation issued on `pipe`.
-unsafe fn cancel_and_drain(pipe: &OwnedHandle, ov: &OVERLAPPED) {
-    let mut n = 0u32;
-    // SAFETY: per the function contract.
-    unsafe {
-        CancelIoEx(pipe.raw(), ov);
-        GetOverlappedResult(pipe.raw(), ov, &mut n, 1);
-    }
-}
-
 /// Server side of the local-protocol pipe.
 pub struct NamedPipeListener {
     endpoint: String,
     name: Vec<u16>,
     security: LocalSecurityDescriptor,
+    max_instances: u32,
     /// The instance waiting for the next client.
     pending: Mutex<Option<OwnedHandle>>,
     /// Signaled by [`IpcListener::close`].
@@ -261,6 +331,10 @@ impl NamedPipeListener {
     /// Creates the first pipe instance of `endpoint`. Fails with
     /// [`TransportError::AddressInUse`] when the pipe name already exists.
     pub fn bind(endpoint: &str) -> Result<Self, TransportError> {
+        Self::bind_with_limit(endpoint, PIPE_UNLIMITED_INSTANCES)
+    }
+
+    fn bind_with_limit(endpoint: &str, max_instances: u32) -> Result<Self, TransportError> {
         let sid = current_user_sid().map_err(io_error("current user SID"))?;
         let security = LocalSecurityDescriptor::from_sddl(&format!("O:{sid}D:P(A;;GA;;;{sid})"))
             .map_err(io_error("security descriptor"))?;
@@ -280,6 +354,7 @@ impl NamedPipeListener {
             endpoint: endpoint.to_owned(),
             name: wide(endpoint),
             security,
+            max_instances,
             pending: Mutex::new(None),
             stop,
         };
@@ -305,7 +380,7 @@ impl NamedPipeListener {
                 self.name.as_ptr(),
                 open_mode,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                PIPE_UNLIMITED_INSTANCES,
+                self.max_instances,
                 BUFFER,
                 BUFFER,
                 0,
@@ -805,17 +880,14 @@ mod tests {
             NamedPipeStream::connect(listener.endpoint(), Duration::from_secs(2)).unwrap();
         let mut server = listener.accept().unwrap();
         let pipe = client.inner.pipe.raw();
-        let event = new_event().unwrap();
-        // SAFETY: OVERLAPPED is plain data; all-zero is its initial state.
-        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
-        ov.hEvent = event.raw();
-        let mut written = 0u32;
-        // SAFETY: a zero-length write reads no buffer; GetOverlappedResult
-        // waits until the kernel is done with `ov`.
-        unsafe {
-            WriteFile(pipe, std::ptr::null(), 0, std::ptr::null_mut(), &mut ov);
-            GetOverlappedResult(pipe, &ov, &mut written, 1);
-        }
+        // Write::write returns early for empty slices. Issue a real zero-byte
+        // write and require completion before checking the next message.
+        // SAFETY: no buffer is read and run keeps the OVERLAPPED alive.
+        let written = client
+            .inner
+            .run(|ov| unsafe { WriteFile(pipe, std::ptr::null(), 0, std::ptr::null_mut(), ov) })
+            .unwrap();
+        assert_eq!(written, Some(0));
         client.write_all(b"ok\n").unwrap();
         let mut buf = [0u8; 3];
         server.read_exact(&mut buf).unwrap();
@@ -855,6 +927,57 @@ mod tests {
         );
         drop(first);
         NamedPipeListener::bind(&name).unwrap();
+    }
+
+    #[test]
+    fn accept_recovers_when_windows_refuses_a_spare_pipe() {
+        let name = unique("no-spare");
+        // Limit just this endpoint. The connected instance occupies its only slot.
+        let listener = Arc::new(NamedPipeListener::bind_with_limit(&name, 1).unwrap());
+        let timeout = Duration::from_secs(5);
+        let mut client = NamedPipeStream::connect(&name, timeout).unwrap();
+        let mut server = listener.accept().unwrap();
+        assert!(listener.pending.lock().unwrap().is_none());
+        assert_eq!(
+            listener.create_instance(false).unwrap_err(),
+            TransportError::Io {
+                code: windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32,
+                context: "CreateNamedPipeW",
+            }
+        );
+        server.write_all(b"a").unwrap();
+        let mut byte = [0];
+        client.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"a");
+        drop(client);
+        drop(server);
+
+        assert_eq!(
+            NamedPipeListener::bind(&name).unwrap_err(),
+            TransportError::AddressInUse
+        );
+        let accepting = Arc::clone(&listener);
+        let worker = std::thread::spawn(move || accepting.accept());
+        // The name can be absent until accept creates a new first instance.
+        let deadline = std::time::Instant::now() + timeout;
+        let mut client = loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            match NamedPipeStream::connect(&name, remaining) {
+                Ok(client) => break client,
+                Err(TransportError::NotFound) if !remaining.is_zero() => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => {
+                    listener.close();
+                    let _ = worker.join().unwrap();
+                    panic!("reconnect failed: {err:?}");
+                }
+            }
+        };
+        let mut server = worker.join().unwrap().unwrap();
+        client.write_all(b"b").unwrap();
+        server.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"b");
     }
 
     #[test]

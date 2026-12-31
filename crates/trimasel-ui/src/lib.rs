@@ -16,6 +16,7 @@
 
 pub mod fonts;
 mod geom;
+pub mod kana;
 pub mod layout;
 pub mod png;
 mod render;

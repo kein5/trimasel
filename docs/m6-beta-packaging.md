@@ -8,7 +8,7 @@ This package adds the parts of Issue #11 that do not depend on M2–M5: the pack
 
 | Path | Role |
 |---|---|
-| `NOTICE.md` | Third-party notices for everything in the package and for the optional Zenz model, with license texts taken from the upstream sources. Open items carry a `[PENDING: …]` marker at the start of the line. |
+| `NOTICE.md` | Third-party notices for everything in the package and for the optional Zenz model, with license texts taken from the upstream sources. Start each unconfirmed item with `[PENDING: …]` in uppercase. You can indent the line. For a list item, leave at least one space or tab between `-` and the marker. |
 | `crates/trimasel-models` | OS-independent model handling: the pinned catalog (`ZENZ_V3_2_SMALL`), the consent dialog contents and `Consent` token, `ModelStore` (check, download, add from file, remove), SHA-256, and the license screen contents. Depends only on `trimasel-platform`. |
 | `crates/trimasel-platform/src/download.rs` | `Downloader` boundary (one HTTPS `GET`, streamed to a sink) and `parse_https_url`. |
 | `crates/trimasel-platform/src/windows/download.rs` | `WinHttpDownloader`: WinHTTP with the system proxy and certificate store, TLS 1.2/1.3, redirects only from HTTPS to HTTPS. |
@@ -45,9 +45,11 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 The script writes the folder, `<name>.zip`, and `<name>.zip.sha256`. It refuses to build when:
 
 - the conversion bundle holds a model (`*.gguf` or a `models` folder; D2), a Qt library (LGPL-3.0; V1), a missing executable, any runtime DLL, or any other file;
-- an executable lacks an x64 PE header or imports a VC runtime DLL, including delayed imports;
+- a file intended to run as an executable lacks an x64 PE32+ header or the executable flag, has the DLL flag, or imports a VC runtime DLL (including delayed imports).
 - `NOTICE.md` has a pending marker. `-AllowPendingNotices` builds a test package named `…-not-for-release` instead, and `MANIFEST.txt` says so;
 - the output already exists.
+
+Write `[PENDING:` in uppercase. The Rust check and the ZIP builder recognize all 128 uppercase and lowercase ASCII combinations in any locale. They also recognize `İ` and `ı` in place of `I`. For example, a single line starting with `[pendıng:` blocks release. A reference to the marker in the middle of a sentence does not count.
 
 Install, upgrade, and uninstall follow from the layout:
 
@@ -113,21 +115,85 @@ All four use the text in `crates/trimasel-models/src/catalog.rs`. Unit tests che
 
 ## 5. Tests
 
+The Rust workflow runs the assembly checks on Windows and Linux with stand-in files in a new scratch folder. It passes the extracted test package to the model-free consent check. These checks cannot verify a first launch from a real ZIP. Each run prints the new subfolder it creates under `-WorkDir`. You can remove that subfolder after inspecting the files.
+
+The assembly tests remove pending items only from the copy of `NOTICE.md` used to simulate a release. The consent test uses the original text. If it contains pending items, `-PassThru` returns the folder extracted from the `-not-for-release` ZIP.
+
+The consent test checks the header of the extracted `MANIFEST.txt`. It must contain exactly one `NOT FOR RELEASE` warning if the original `NOTICE.md` has pending items and none otherwise.
+
+The ZIP test checks each extracted file against its source and verifies its path, byte count and SHA-256 digest in `MANIFEST.txt`. The manifest excludes itself. On Windows the test marks the stand-in `trimasel_mozc_launcher.exe` as hidden to check that the manifest still lists it.
+
 ```bat
 cargo test --workspace
-pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <empty scratch folder>
+pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <scratch folder>
 ```
 
 - `trimasel-models` unit tests: SHA-256 vectors; catalog and attribution consistency; dialog contents; `NOTICE.md` contains the required upstream notices and every crate in `Cargo.lock`; the license screen shows the model attribution only while installed.
 - `trimasel-models/tests/store.rs`: download with consent, checksum mismatch, oversize and truncated bodies, wrong announced length, cancel, network failure keeping the previous model, the pinned HTTPS URL, damaged files, adoption of a placed file, attribution restore, manual install (copy and rename), and removal. A fake downloader is used; no network.
+- `trimasel-app/src/services.rs` tests an interrupted model download through the English and Japanese menus. A simulated server times out after sending 16 of 33 bytes. The test checks for leftover files before another startup check. Retry must show the first consent page again. Declining or reading the pages must leave the request count at one. Accepting again starts the second request. The startup check must then return the complete test file.
+- `trimasel-app/tests/upgrade.rs`: runs the same test executable from two successive folders with an isolated user data directory. After removing the first folder, the second process reads the saved font and language choice, edits the font and adds a choice. Both choices and the edited font must survive deletion of the second folder until explicit data removal. This checks folder replacement without running two different app versions.
+  - To test an installed model with correction turned off, set `TRIMASEL_TEST_GGUF` to the separately obtained pinned model. Run `cargo test --release -p trimasel-app --test upgrade portable_update_keeps_a_disabled_model -- --ignored`.
+  - The test copies the model to the isolated data folder. It checks that the model and attribution survive both the folder replacement and clearing learned word choices. Correction must stay off.
+  - The test reads the attribution before the startup check can recreate it. Explicit removal of user data deletes the test copy of the model. The original file stays untouched.
 - `trimasel-platform`: URL parsing (HTTPS only), `remove_user_data` (deletes only the `trimasel` folder, keeps a neighbouring `Mozc` folder, refuses unexpected roots).
 - `trimasel-mozc`: the model path reaches the Mozkey server environment only.
-- For an offline check, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe` and `TRIMASEL_TEST_GGUF` to a separately obtained pinned model. Run `cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored`. It replays the file through the download worker and checks all four attributions.
-- Windows only, never by default: `trimasel-models/tests/network.rs` downloads the real model through WinHTTP and verifies it. Run it with `set TRIMASEL_TEST_ALLOW_NETWORK=1` and `cargo test -p trimasel-models --test network -- --ignored`.
+- Sign in to Windows and close TRIMASEL. Set `TRIMASEL_TEST_MOZKEY_DIR` to the absolute path of the `mozc` folder in a verified package without a model.
+  - In a terminal on the same desktop, run `cargo test --release -p trimasel-app mozkey_converts_after_declining_the_model -- --ignored`. This starts Mozkey with a fresh test profile.
+  - The test declines the model download and commits 日本語. It then accepts the download, simulates a timeout, declines at the retry prompt and commits 東京.
+  - The test downloader must receive just one request, on acceptance. The test records the commits internally. Check first launch without a network connection and delivery to an external field separately.
+- To check local repair, use the same Windows desktop and leave `TRIMASEL_TEST_MOZKEY_DIR` pointing to the same model-free package. Set `TRIMASEL_TEST_GGUF` to the pinned model you obtained separately.
+  - Run `cargo test --release -p trimasel-app mozkey_starts_with_a_damaged_model_and_uses_the_offline_repair -- --ignored`.
+  - The test changes the last byte of a private copy, keeping the file size unchanged. Even with Zenz selected in settings, Mozkey must start with correction off and commit 日本語.
+  - The test restores the copy and starts the conversion server again. Zenz must correct `atsui` to 熱い after 淹れたてのお茶が. Neither startup may request a download.
+- Before obtaining a model, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe`. Run `cargo test -p trimasel-app packaged_consent_without_model -- --ignored`. Both offline tests compare each extracted file except `MANIFEST.txt` against the paths, sizes and SHA-256 values in that manifest. Check the ZIP checksum separately. The model-free test checks notices and consent text in both languages with a simulated downloader. It expects zero requests and no model folder. First launch on a disconnected Windows PC still needs a separate check.
+- For an offline check, set `TRIMASEL_TEST_PACKAGE` to the extracted folder containing `trimasel.exe` and `TRIMASEL_TEST_GGUF` to a separately obtained pinned model. Run `cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored`. It first checks that the extracted folder contains exactly the files and folders in Section 2. It then replays the file through the download worker and checks all four attributions.
+  - The same test flips a bit in the last byte of a verified copy of the model. The supplied file stays unchanged.
+  - After consent in a fresh test folder, the download worker must reject the copy because its SHA-256 differs. Before the startup check runs again, the test checks that the folder contains no files, including partial downloads.
+  - The startup check must leave the model inactive without another request. This test uses no network connection.
+- Windows only, never by default: `trimasel-models/tests/network.rs` downloads the real model through WinHTTP and verifies it. Run it with `set TRIMASEL_TEST_ALLOW_NETWORK=1` and `cargo test -p trimasel-models --test network -- --ignored`. Without permission the explicit test fails before downloading. It uses a fresh folder under Cargo’s test directory and refuses to replace existing files.
+
+### 5.1 Checking an update between two portable builds (2026-12-30)
+
+We tested the ZIPs built from [c36bdb3](https://github.com/kein5/trimasel/commit/c36bdb3c7c55e4437c673e3cf2622b44103c9462) and [8e0207e](https://github.com/kein5/trimasel/commit/8e0207e748f7a23b909c9ed8511b9a4eb2ce76bc) on Windows 11 Home Insider Preview 26320.9877. Both were test packages without a model. Only the program, user guide and manifest changed. The other six files were identical.
+
+Each launch used the same private data folder and a new SteamVR session with virtual controllers. The program folder was separate. The test client accepted text only in its own field and never submitted a message.
+
+With the first build, we set the Zenz delay to 800 ms and switched `make` from 「まけ」 to English before committing. We added one phrase to the data folder after closing the application. On restart, the saved delay and phrase remained, and `make` appeared in English without another switch.
+
+After removing the old program folder and unpacking the new ZIP, we checked all 12 entries in the data folder. The directory structure and file contents were unchanged. The delay remained at 800 ms, the phrase was intact and `make` still appeared in English.
+
+In the new build we changed the delay to 900 ms and saved an English preference for `kyouha`.
+
+After another restart, `make` and `kyouha` both appeared in English without switching. The new delay and the saved phrase remained.
+
+We also entered `ame`. In the first build we chose 「天」 after 「雨」. After restarting, selecting the first conversion with Space produced 「天」 in both builds. We checked this reading only. The test cannot establish whether all Mozc learning transfers.
+
+### 5.2 Removing test data
+
+On the last launch, we cancelled the deletion prompt and checked that the settings, phrase and language choices remained. We reopened the prompt and verified that it named the private test folder. After we confirmed deletion, the application exited and the data folder was gone. All nine program files and a test file in the neighbouring Mozc folder were intact.
+
+We compared the Windows keyboard layout entries and Mozc registry values before and after each run. They did not change. The original `%LOCALAPPDATA%\Mozc` folder remained absent, and the metadata under `LocalLow\Mozc` was unchanged. We did not read any existing desktop profile files.
+
+### 5.3 Updating with a model installed and correction off (2026-12-31)
+
+To repeat this check, use a separate data folder for both builds. Copy a verified Zenz v3.2 small Q5_K_M model and its attribution file into the [model folder](#33-files). Set `conversion.zenz` to `false` in the test settings. Leaving it unset enables correction when the model is present and passes verification.
+
+Check that **Correct with Zenz as you type** shows **Off**. If the panel reports that the model is missing, the test has not exercised the saved choice. Save a change to the delay. Restart the old build, check both settings and close TRIMASEL. Record the paths and SHA-256 hashes in the data folder before replacing the program folder. Check them again before opening the new build.
+
+
+Open the new build and check the correction setting and the saved delay. Change the delay again and check that correction stays off after the restart.
+
+We used test ZIPs built from [c36bdb3](https://github.com/kein5/trimasel/commit/c36bdb3c7c55e4437c673e3cf2622b44103c9462) and [65dc4c3](https://github.com/kein5/trimasel/commit/65dc4c36ece92a1fee602343a9c453ed3879adb7). Both excluded the model. We used virtual controllers in SteamVR build 27305959 on Windows 11 Home Insider Preview 26320.9877. Only the test field received the committed text.
+
+Correction showed **Off** on all 4 launches. We changed the delay from 700 ms to 800 ms in the old build and saw 800 ms on the first launch of the new build. We then set it to 900 ms and saw 900 ms after restarting.
+
+All 15 paths and the SHA-256 hashes of all 11 files matched before the swap and just before the first launch of the new build. We chose English for `make` in the old build and for `kyouha` in the new one. After restarting the new build, both words committed in English without another language switch.
+
+This test did not cover a first launch with the network disconnected or use while wearing a headset.
 
 ## 6. Open items and decisions
 
-The ZIP check compares the complete delimited NOTICE in the app and checks required attributions even for test packages. Each remaining pending marker blocks release.
+The ZIP builder compares every embedded copy of `LICENSE` and `NOTICE.md` byte for byte with the corresponding file, including line endings. Rebuild older executables that lack the document markers. The builder checks required attributions even for test packages. Each remaining pending marker blocks release.
 
 1. Crates added by M2–M5 (resolved by M2 on 2026-12-01: every crate of M1 to M5 is listed with its notice; M3 added no third-party crate).
 2. Windows x64 link inputs and imports matched the [license ledger](design.md) and NOTICE §3 on 2026-12-18.
@@ -141,7 +207,7 @@ Decisions for the maintainer:
 1. **Package format for the first beta.** (a) Portable ZIP only (implemented; no new tool, no administrator rights). (b) Add an installer (WiX or Inno Setup), which needs a 14-day and license check of the tool and a Windows test of install, upgrade, and uninstall. Recommendation: (a) for the first beta.
 2. **Model location.** The build step in Section 3.4 keeps the model outside the program folder.
 
-The keyboard menu includes consent, licenses and data removal (Section 3.5). The ZIP includes the [user guide](user-guide.md). On 2026-12-18, the 0.1.0 ZIP passed assembly and manifest checks on Windows 11 x64 build 26320.9877. The extracted executable rendered 28 desktop previews with an empty profile. Replacing the 0.1.0-mozkey.140 test folder with the candidate preserved seven files by SHA-256, including the model and word preferences. A separate test using the conversion bundle loaded the saved preference. Removing the old program folder kept the data. Explicit removal through `StoragePaths::remove_user_data` erased the isolated data folder. Both executables report 0.1.0. Migration between published versions, removal from the VR menu and a fully offline first launch remain unverified.
+The keyboard menu includes consent, licenses and data removal (Section 3.5). The ZIP includes the [user guide](user-guide.md). Sections 5.1 and 5.2 cover two test builds on Windows. A first launch with the network disabled on a clean Windows installation remains unverified.
 
 ---
 
@@ -155,7 +221,7 @@ The keyboard menu includes consent, licenses and data removal (Section 3.5). The
 
 | パス | 役割 |
 |---|---|
-| `NOTICE.md` | 配布物に含まれるすべての部品と、任意の Zenz モデルについてのサードパーティ表記。ライセンス本文は上流のソースから取得しました。未確認の事項には行頭に `[PENDING: …]` の印を付けています。 |
+| `NOTICE.md` | 配布物に含まれるすべての部品と、任意の Zenz モデルについてのサードパーティ表記。ライセンス本文は上流のソースから取得しました。未確認の項目は行頭に大文字で `[PENDING: …]` と書きます。字下げは任意です。箇条書きでは `-` と印の間に空白かタブを1つ以上入れます。 |
 | `crates/trimasel-models` | OS に依存しないモデルの扱い: 固定したモデルの一覧（`ZENZ_V3_2_SMALL`）、同意ダイアログの内容と `Consent` トークン、`ModelStore`（確認、ダウンロード、ファイルからの追加、削除）、SHA-256、ライセンス画面の内容。依存先は `trimasel-platform` だけです。 |
 | `crates/trimasel-platform/src/download.rs` | `Downloader` の境界（HTTPS の `GET` を1回行い、受け取り側へ順に渡す）と `parse_https_url`。 |
 | `crates/trimasel-platform/src/windows/download.rs` | `WinHttpDownloader`: WinHTTP を使い、システムのプロキシ設定と証明書ストア、TLS 1.2/1.3 を利用します。リダイレクトは HTTPS から HTTPS へのものだけ従います。 |
@@ -192,9 +258,13 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 スクリプトはフォルダー、`<名前>.zip`、`<名前>.zip.sha256` を書き出します。次の場合は作りません。
 
 - 変換バンドルにモデル（`*.gguf` または `models` フォルダー。D2）、Qt ライブラリ（LGPL-3.0。V1）が含まれる場合、実行ファイルが欠けている場合、ランタイム DLL がある場合、それ以外のファイルがある場合。
-- 実行ファイルに x64 PE ヘッダーがない場合、または遅延読み込みを含めて VC ランタイム DLL をインポートする場合。
+- 実行ファイルに x64 PE32+ ヘッダーまたは実行可能フラグがない場合。DLL フラグがある場合や、遅延読み込みを含めて VC ランタイム DLL をインポートする場合も拒否します。
 - `NOTICE.md` に確認待ちの印が残っている場合。`-AllowPendingNotices` を付けると、代わりに `…-not-for-release` という名前の試験用配布物を作り、`MANIFEST.txt` にもその旨を書きます。
 - 出力先がすでにある場合。
+
+未確認の印は大文字で `[PENDING:` と書きます。Rust と配布スクリプトは言語設定にかかわらず大文字と小文字の組み合わせ128通りをすべて検出します。
+
+`I` の位置にトルコ語の `İ` や `ı` がある場合も対象です。たとえば、`[pendıng:` で始まる行が1つでもあれば公開用の配布物は作れません。文中で印に言及しただけの行は数えません。
 
 インストール、更新、アンインストールの動きは、この構成から決まります。
 
@@ -260,21 +330,112 @@ pwsh scripts/assemble-beta-package.ps1 -TrimaselExe target\release\trimasel.exe 
 
 ## 5. 試験
 
+Rust の CI は Windows と Linux で毎回新しい作業フォルダーに模擬ファイルを用意し、配布物の組み立てを検査します。展開した模擬配布物でモデル入手前の同意文も検査します。実際の ZIP からの初回起動は別に確認します。実行するたびに `-WorkDir` の下に新しいフォルダーを作り、その場所を表示します。ファイルを確認したら、そのフォルダーを削除できます。
+
+公開用の構成を試すときだけ、`NOTICE.md` のコピーから未確認の項目を除きます。同意画面の試験に使うのは元の本文です。
+
+未確認の項目がある場合、`-PassThru` は `-not-for-release` の付いた ZIP を展開したフォルダーを返します。
+
+同意画面の試験では展開した `MANIFEST.txt` の冒頭に `NOT FOR RELEASE` の警告があるかを調べます。元の `NOTICE.md` に未確認の項目があるときだけこの警告が1行必要です。
+
+ZIP の試験では展開した各ファイルを元のファイルと照合します。`MANIFEST.txt` 自体を除き、一覧にあるパスとバイト数、SHA-256 も確認します。
+
+Windows では試験用の `trimasel_mozc_launcher.exe` を隠しファイルにしても一覧に載ることを確かめます。
+
 ```bat
 cargo test --workspace
-pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <空の作業フォルダー>
+pwsh scripts/test-assemble-beta-package.ps1 -WorkDir <作業フォルダー>
 ```
 
 - `trimasel-models` の単体試験: SHA-256 の例示値、モデル一覧と帰属表示の整合、ダイアログの内容、`NOTICE.md` が必要な上流の表記と `Cargo.lock` の全クレートを含むこと、ライセンス画面がモデル導入中だけ帰属表示を出すこと。
 - `trimasel-models/tests/store.rs`: 同意付きのダウンロード、チェックサムの不一致、長すぎる本文と途中で切れた本文、告げられたサイズの違い、取り消し、通信失敗時に前のモデルが残ること、固定した HTTPS の URL、壊れたファイル、置かれたファイルの取り込み、帰属表示の書き直し、手動導入（コピーと名前の変更）、削除。偽のダウンローダーを使い、ネットワークは使いません。
+- `trimasel-app/src/services.rs` では英語と日本語のメニューからモデルの取得を試します。模擬サーバーは33バイトのうち16バイトを送った後にタイムアウトします。
+  - 起動時の検査をやり直す前に、保存先に一時ファイルが残っていないかを調べます。
+  - 再試行を選ぶと同意画面の最初のページに戻ります。取得を辞退したり説明を最後まで読み直したりしても、要求は1回のままです。
+  - 再び同意すると2回目の取得が始まります。起動時の検査で試験用のファイルを読み出し、内容がすべて一致することを確かめます。
+- `trimasel-app/tests/upgrade.rs` は、利用者データの保存先を試験用に分け、同じ試験用実行ファイルを2つのフォルダーから順に起動します。最初のフォルダーを削除した後、次のプロセスでフォント設定と単語の言語指定を読み込みます。フォントを変更し、別の単語の言語を指定します。2つ目のフォルダーを削除しても、明示的にデータを削除するまで変更後のフォント設定と両方の単語の指定が残ることを確認します。異なる版のアプリを使った更新は対象外です。
+  - モデルを残したまま補正をオフにした設定も試せます。別途入手した指定のモデルのパスを `TRIMASEL_TEST_GGUF` に設定し、`cargo test --release -p trimasel-app --test upgrade portable_update_keeps_a_disabled_model -- --ignored` を実行します。
+  - 試験用の保存先にモデルをコピーします。プログラムのフォルダーを入れ替えた後と学習履歴を消した後に、モデルと帰属表示が残り、補正がオフのままであることを確認します。
+  - 起動時の検査で帰属表示を作り直せるので、その前に内容を照合します。利用者データを明示的に削除すると、試験用のモデルも消えます。元のファイルには書き込みません。
 - `trimasel-platform`: URL の解析（HTTPS のみ）、`remove_user_data`（`trimasel` フォルダーだけを削除し、隣の `Mozc` フォルダーを残し、想定外の場所を拒否する）。
 - `trimasel-mozc`: モデルの場所が Mozkey のサーバーの環境にだけ渡ること。
-- オフライン試験では、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE`、別途入手した固定版モデルのファイルを `TRIMASEL_TEST_GGUF` に指定します。`cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored` で、ダウンロード処理にファイルを渡して帰属表示4か所を確認します。
-- Windows だけで、既定では実行しない試験: `trimasel-models/tests/network.rs` は WinHTTP で本物のモデルをダウンロードして照合します。`set TRIMASEL_TEST_ALLOW_NETWORK=1` のうえで `cargo test -p trimasel-models --test network -- --ignored` を実行します。
+- Windows にサインインし、TRIMASEL を終了します。同梱の `mozc` フォルダーの絶対パスを `TRIMASEL_TEST_MOZKEY_DIR` に指定します。モデルを含まない検証済みの配布物を使います。
+  - 同じデスクトップの端末で `cargo test --release -p trimasel-app mozkey_converts_after_declining_the_model -- --ignored` を実行します。試験専用の保存先で Mozkey を起動します。
+  - モデルの取得を断った後に「日本語」を確定します。取得に同意すると試験用の処理がタイムアウトを返します。再試行の画面で取得を断った後に「東京」を確定します。
+  - 試験用のダウンローダーに届く要求は同意したときの1回だけです。確定した文字は試験内で記録します。回線を切った状態での初回起動や外部の入力欄への送信は別に確認します。
+- 同じ Windows のデスクトップでモデルの復旧を試します。`TRIMASEL_TEST_MOZKEY_DIR` はモデルを含まない配布物の `mozc` フォルダーのままにします。`TRIMASEL_TEST_GGUF` には別に入手した指定のモデルのパスを設定します。
+  - `cargo test --release -p trimasel-app mozkey_starts_with_a_damaged_model_and_uses_the_offline_repair -- --ignored` を実行します。
+  - 試験用コピーの末尾の1バイトを変更し、ファイルの大きさは保ちます。設定で Zenz を選んでいても、Mozkey は補正を無効にして起動します。「日本語」を確定できることを確かめます。
+  - コピーを元に戻して変換サーバーを起動し直します。「淹れたてのお茶が」に続けて `atsui` と入力すると、Zenz が「熱い」に補正します。どちらの起動でもモデルの取得要求が0件であることを確かめます。
+- モデルの入手前に、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE` に指定します。`cargo test -p trimasel-app packaged_consent_without_model -- --ignored` で権利表記と日英の同意文を確認します。どちらのオフライン試験でも、展開した各ファイル（`MANIFEST.txt` 自身を除く）のパスとサイズ、SHA-256 を同ファイルの一覧と照合します。ZIP 自体のチェックサムは別に確認します。模擬ダウンローダーへの要求が0件で、モデルフォルダーがないことも確かめます。回線を切った Windows での初回起動は別に確認します。
+- オフライン試験では、展開した `trimasel.exe` のあるフォルダーを `TRIMASEL_TEST_PACKAGE`、別途入手した固定版モデルのファイルを `TRIMASEL_TEST_GGUF` に指定します。`cargo test --release -p trimasel-app packaged_zenz_consent_and_attribution -- --ignored` で、展開先のファイルとフォルダーが2節の一覧と一致するか確認します。次にダウンロード処理にファイルを渡して帰属表示4か所を確認します。
+  - 同じ試験で、照合済みのモデルを複製し、末尾の1ビットだけを反転します。元のファイルは変更しません。
+  - 別の保存先で取得に同意した後、SHA-256の不一致でそのコピーが拒否されることを確かめます。起動時の再確認の前に、一時ファイルを含めて保存先が空かどうかも調べます。
+  - 起動時の再確認ではモデルを使わず、再取得もしません。外部には接続しません。
+- Windows だけで、既定では実行しない試験: `trimasel-models/tests/network.rs` は WinHTTP で本物のモデルをダウンロードして照合します。`set TRIMASEL_TEST_ALLOW_NETWORK=1` のうえで `cargo test -p trimasel-models --test network -- --ignored` を実行します。明示実行時に許可がなければ取得前に失敗します。Cargo の試験用フォルダーの下に新しい保存先を作り、既存のフォルダーは上書きしません。
+
+### 5.1 ポータブル版の更新試験（2026-12-30）
+
+Windows 11 Home Insider Preview 26320.9877でポータブル版の更新を試しました。最初に使ったのは[c36bdb3](https://github.com/kein5/trimasel/commit/c36bdb3c7c55e4437c673e3cf2622b44103c9462)から作成したZIPです。
+
+更新先には[8e0207e](https://github.com/kein5/trimasel/commit/8e0207e748f7a23b909c9ed8511b9a4eb2ce76bc)から作成したZIPを使いました。
+
+どちらもモデルを含まない試験用のZIPです。違いはアプリ本体、利用ガイド、同梱ファイルの一覧の3点です。残りの6ファイルは一致しました。
+
+保存データはプログラムから分け、更新前後で同じ試験用フォルダーを使いました。
+
+アプリを開くたびにSteamVRを起動し、仮想コントローラーで操作しました。確定した文字は試験用の入力欄だけで受け取り、メッセージは送信していません。
+
+旧版ではZenzの待ち時間を800ミリ秒に設定し、`make` を「まけ」から英字に切り替えて確定しました。定型文を1件加えたのはアプリの終了後です。再起動すると設定と定型文が残り、切り替えを押さずに `make` が入りました。
+
+旧版のプログラムを削除して新版を展開する前後で、保存先にある12項目の構成とファイルの内容が一致しました。設定は800ミリ秒のままで、定型文もそのままです。新版でも `make` が英字になりました。
+
+新版では待ち時間を900ミリ秒に変更し、`kyouha` も英字で確定しました。
+
+新版を開き直すと `make` と `kyouha` はどちらも切り替えなしで英字になり、変更後の設定と定型文もそのままです。
+
+旧版で初めて `ame` を入力したときは「雨」から「天」に移って確定しました。再起動後は新旧どちらでも、Spaceを1回押すと「天」が出ました。この読みだけでMozcの学習全体が引き継がれるかは判定できません。
+
+### 5.2 試験用の保存データの消去
+
+最後の起動では消去をいったん取り消し、設定と定型文、日英の選択が残っていることを確かめました。もう一度確認画面を開き、表示された保存先が試験専用のフォルダーと一致することを確認しました。
+
+消去を選ぶとアプリが終了し、保存先のフォルダーが消えました。本体の9ファイルと隣のMozcフォルダーに置いた試験用のファイルはそのままです。
+
+各試験の前後でWindowsのキーボード配列とMozcのレジストリ値に変化はありません。試験前になかった `%LOCALAPPDATA%\Mozc` は作られず、`LocalLow\Mozc` のファイル情報も同じでした。既存のプロファイルの中身は読み取っていません。
+
+### 5.3 モデルを残して補正をオフにしたときの更新試験（2026-12-31）
+
+新旧のプログラムで共用するのは、試験用の保存先です。検証済みの Zenz v3.2 small Q5_K_M と帰属表示のファイルを[モデルの保存先](#33-ファイル)にコピーします。
+
+試験用の設定で `conversion.zenz` を `false` にします。指定を省くと、モデルの検証に成功したときに補正がオンになります。
+
+変換の設定を開き、「入力中にZenzで補正する」が「オフ」と表示されることを確認します。「モデル未導入」と表示された場合は、保存した設定が反映されたかを判定できません。
+
+待ち時間を変更して保存します。旧版を再起動し、補正の表示と待ち時間を確認して終了します。
+
+
+プログラムを入れ替える前に、保存先の構成と各ファイルの SHA-256 を記録します。新版を開く直前に再度照合します。
+
+新版を開き、補正の表示と保存した待ち時間を確認します。待ち時間をもう一度変更し、再起動後も補正がオフのままかを調べます。
+
+旧版の試験用 ZIP は [c36bdb3](https://github.com/kein5/trimasel/commit/c36bdb3c7c55e4437c673e3cf2622b44103c9462) から作成しました。
+
+新版には [65dc4c3](https://github.com/kein5/trimasel/commit/65dc4c36ece92a1fee602343a9c453ed3879adb7) から作成した ZIP を使いました。どちらもモデルは同梱していません。
+
+Windows 11 Home Insider Preview 26320.9877 で SteamVR ビルド 27305959 を起動し、仮想コントローラーで操作しました。確定した文字は試験用の入力欄だけで受け取りました。
+
+4 回の起動で、補正の表示はすべて「オフ」でした。旧版で待ち時間を 700 ミリ秒から 800 ミリ秒に変えると、新版の初回起動でも 800 ミリ秒と表示されました。新版で 900 ミリ秒に変えた後も、再起動すると 900 ミリ秒と表示されました。
+
+プログラムの入れ替え前と新版を初めて開く直前で、保存先の 15 項目のパスと、ファイル 11 件の SHA-256 が一致しました。
+
+旧版で `make`、新版で `kyouha` の入力に英字を選びました。新版を再起動すると、どちらも切り替え操作なしで英字のまま確定できました。
+
+回線を切った状態での初回起動と、ヘッドセットを装着した操作は試していません。
 
 ## 6. 残件と判断事項
 
-ZIP 作成時にはアプリ内で開始と終了を明示した NOTICE の全文を照合し、試験用でも必須の帰属表示を確認します。確認待ちの印が1つでも残ると公開できません。
+ZIP 作成時に、アプリに埋め込まれた `LICENSE` と `NOTICE.md` のすべてのコピーを、改行も含めて同梱ファイルとバイト単位で照合します。文書の開始と終了を示す印がない古い実行ファイルはビルドし直してください。試験用でも必須の帰属表示を確認します。確認待ちの印が1つでも残ると公開できません。
 
 1. M2〜M5 で追加されるクレート（2026-12-01 に M2 で解消。M1〜M5 のクレートはすべて表記とともに載せ済みで、M3 はサードパーティのクレートを追加していない）。
 2. 2026-12-18 に Windows x64 のリンク入力とインポートを[台帳](design.md)と NOTICE 3節に照合しました。
@@ -288,4 +449,4 @@ ZIP 作成時にはアプリ内で開始と終了を明示した NOTICE の全�
 1. **最初のベータの配布形式**: (a) ポータブル ZIP のみ（実装済み。新しいツールも管理者権限も不要）。(b) インストーラー（WiX または Inno Setup）を加える。ツールの14日ルールとライセンスの確認、Windows でのインストール・更新・アンインストールの試験が必要です。推奨は最初のベータでは (a) です。
 2. **モデルの場所**。3.4節のビルド手順で、モデルをプログラムのフォルダー外に保ちます。
 
-同意、ライセンス、保存データの削除はキーボードのメニューにあります（3.5節）。ZIP には[利用者ガイド](user-guide.md#日本語)を同梱します。2026-12-18にWindows 11 x64（ビルド26320.9877）で0.1.0のZIPを組み立て、マニフェストと照合しました。展開した実行ファイルを空のプロファイルで起動し、デスクトップ用のプレビューを28枚出力しました。試験版0.1.0-mozkey.140から候補版にフォルダーを入れ替えた後も、モデルや単語の選択履歴を含む7ファイルのSHA-256が一致しました。変換バンドルを使った別の試験で、保存した選択を読み込めました。古いプログラムのフォルダーを削除してもデータは残り、`StoragePaths::remove_user_data`を明示的に呼ぶと試験用データのフォルダーが消えました。両方の実行ファイルが示す版は0.1.0です。公開版同士の移行、VRメニューからの削除、完全オフラインでの初回起動は未検証です。
+同意、ライセンス、保存データの削除はキーボードのメニューにあります（3.5節）。ZIP には[利用者ガイド](user-guide.md#日本語)を同梱します。Windowsで試験用の2つのビルドを使った結果は5.1節と5.2節に記載します。新しいWindows環境で回線を切ってから初めて起動する試験は未検証です。

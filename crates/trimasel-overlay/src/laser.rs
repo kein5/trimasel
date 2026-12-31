@@ -6,13 +6,24 @@
 //! - While the trigger is held, the laser may wander inside the element
 //!   plus a cancel margin (a fraction of the element size). Moving farther,
 //!   or off the keyboard, cancels the press: the neighbor never fires.
+//! - Only a flick pad tracks displacement from the initial press. It can
+//!   select a different vowel on that pad, never a neighboring key.
 //! - Repeating keys fire after a delay and then at a fixed interval.
 //! - After [`LaserPointer::suspend`] (dashboard open, headset in standby),
 //!   nothing fires until the trigger has been released once.
 
 use std::time::{Duration, Instant};
 
+use trimasel_ui::kana::FlickDirection;
 use trimasel_ui::{HitContext, Layout, Point, Target};
+
+/// Smooth the aim for picking a key, but a short stroke can end before
+/// the filter catches up. Measure both ends of the stroke on the raw ray.
+#[derive(Clone, Copy)]
+pub(crate) struct LaserPoint {
+    pub raw: Point,
+    pub aim: Point,
+}
 
 /// Tuning of one laser.
 ///
@@ -61,6 +72,11 @@ pub enum LaserEvent {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum State {
     Idle,
+    Flick {
+        pad: usize,
+        origin: Point,
+        selection: Option<FlickDirection>,
+    },
     Locked {
         target: Target,
         next_repeat: Option<Instant>,
@@ -68,6 +84,26 @@ enum State {
     },
     /// Waiting for the trigger to be released.
     Cancelled,
+}
+
+/// Canvas pixels, independent of the keyboard's width in the room.
+/// Allow a stroke to cross one row. Moving farther cancels even if the
+/// pointer comes back. Short or diagonal strokes can still be corrected.
+const MAX_STROKE: f32 = 152.0;
+
+fn flick_direction(dx: f32, dy: f32) -> Option<FlickDirection> {
+    use FlickDirection::*;
+    let (x, y) = (dx.abs(), dy.abs());
+    let major = x.max(y);
+    if major <= 28.0 {
+        Some(Center)
+    } else if major < 34.0 || major < x.min(y) * 1.25 {
+        None
+    } else if x > y {
+        Some(if dx < 0.0 { Left } else { Right })
+    } else {
+        Some(if dy < 0.0 { Up } else { Down })
+    }
 }
 
 /// One hand's laser.
@@ -108,6 +144,7 @@ impl LaserPointer {
     /// The press-locked element.
     pub fn locked(&self) -> Option<Target> {
         match self.state {
+            State::Flick { pad, selection, .. } => Some(Target::FlickPad(pad, selection)),
             State::Locked { target, .. } => Some(target),
             _ => None,
         }
@@ -122,10 +159,7 @@ impl LaserPointer {
     /// trigger until it is released. Used when the dashboard opens, the
     /// headset enters standby, or the keyboard closes.
     pub fn suspend(&mut self) -> Option<LaserEvent> {
-        let event = match self.state {
-            State::Locked { target, .. } => Some(LaserEvent::Cancelled(target)),
-            _ => None,
-        };
+        let event = self.locked().map(LaserEvent::Cancelled);
         self.state = State::Idle;
         self.hover = None;
         self.armed = false;
@@ -183,6 +217,26 @@ impl LaserPointer {
         ctx: &HitContext,
         repeats: impl Fn(Target) -> bool,
     ) -> Vec<LaserEvent> {
+        self.update_sample(
+            now,
+            point.map(|p| LaserPoint { raw: p, aim: p }),
+            trigger,
+            layout,
+            ctx,
+            repeats,
+        )
+    }
+
+    pub(crate) fn update_sample(
+        &mut self,
+        now: Instant,
+        sample: Option<LaserPoint>,
+        trigger: f32,
+        layout: &Layout,
+        ctx: &HitContext,
+        repeats: impl Fn(Target) -> bool,
+    ) -> Vec<LaserEvent> {
+        let point = sample.map(|p| p.aim);
         let mut events = Vec::new();
         if !trigger.is_finite() {
             events.extend(self.suspend());
@@ -201,8 +255,18 @@ impl LaserPointer {
             State::Idle => {
                 events.extend(self.update_hover(point, layout, ctx));
                 if rising {
-                    match self.hover {
-                        Some(target) => {
+                    match (self.hover, sample) {
+                        (Some(target @ Target::FlickPad(pad, _)), Some(point)) => {
+                            let selection = Some(FlickDirection::Center)
+                                .filter(|&d| ctx.kana.and_then(|p| p.flick_char(pad, d)).is_some());
+                            self.state = State::Flick {
+                                pad,
+                                origin: point.raw,
+                                selection,
+                            };
+                            events.push(LaserEvent::Pressed(target));
+                        }
+                        (Some(target), Some(_)) => {
                             self.state = State::Locked {
                                 target,
                                 next_repeat: if repeats(target) {
@@ -214,11 +278,44 @@ impl LaserPointer {
                             };
                             events.push(LaserEvent::Pressed(target));
                         }
-                        None => {
+                        _ => {
                             self.state = State::Cancelled;
                             events.push(LaserEvent::PressedOutside);
                         }
                     }
+                }
+            }
+            State::Flick {
+                pad,
+                origin,
+                selection,
+            } => {
+                let target = Target::FlickPad(pad, None);
+                let delta = sample
+                    .map(|p| (p.raw.x - origin.x, p.raw.y - origin.y))
+                    .filter(|(x, y)| x.abs() <= MAX_STROKE && y.abs() <= MAX_STROKE);
+                let active = layout.hit(layout.target_rect(target).center(), ctx) == Some(target);
+                let choice = delta
+                    .and_then(|(x, y)| flick_direction(x, y))
+                    .filter(|&d| ctx.kana.and_then(|p| p.flick_char(pad, d)).is_some());
+                if active && delta.is_some() && !falling {
+                    self.state = State::Flick {
+                        pad,
+                        origin,
+                        selection: choice,
+                    };
+                } else {
+                    if active && falling && choice.is_some() {
+                        events.push(LaserEvent::Activate(Target::FlickPad(pad, choice)));
+                    } else {
+                        events.push(LaserEvent::Cancelled(Target::FlickPad(pad, selection)));
+                    }
+                    self.state = if self.trigger_down {
+                        State::Cancelled
+                    } else {
+                        State::Idle
+                    };
+                    events.extend(self.update_hover(point, layout, ctx));
                 }
             }
             State::Locked {
@@ -318,6 +415,36 @@ mod tests {
                     _ => false,
                 },
             )
+        }
+    }
+
+    #[test]
+    fn moving_from_the_center_to_each_visible_legend_selects_that_letter() {
+        use trimasel_ui::kana::{KanaLayout, KanaPage};
+        let r = Rig::new();
+        let ctx = HitContext {
+            kana: Some(KanaPage {
+                layout: KanaLayout::Flick,
+                modifier: None,
+            }),
+            ..Default::default()
+        };
+        for (i, pad) in r.layout.flick.iter().enumerate() {
+            for d in FlickDirection::ALL {
+                let mut laser = r.laser.clone();
+                let step = |laser: &mut LaserPointer, p, t| {
+                    laser.update(r.t0, Some(p), t, &r.layout, &ctx, |_| true)
+                };
+                step(&mut laser, pad.center(), 1.);
+                let end = r.layout.flick_legend(i, d).center();
+                let events = step(&mut laser, end, 0.);
+                // Staying on the pad must not buzz as if it was entered again.
+                if ctx.kana.unwrap().flick_char(i, d).is_some() {
+                    assert_eq!(events, [LaserEvent::Activate(Target::FlickPad(i, Some(d)))]);
+                } else {
+                    assert!(matches!(events.as_slice(), [LaserEvent::Cancelled(_)]));
+                }
+            }
         }
     }
 

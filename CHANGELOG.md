@@ -2,7 +2,7 @@
 
 [日本語](#日本語)
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-31)
 
 - Type Japanese and English on a SteamVR keyboard for Windows x64. Use `英 / あ` to change how the current word is read.
 - Convert kana to kanji locally with Mozkey v1.4.0. The optional Zenz model downloads only after you review the terms and agree.
@@ -13,7 +13,7 @@ See the [release notes](docs/release-notes-0.1.0.md) for limitations.
 
 # 日本語
 
-## 0.1.0（未公開）
+## 0.1.0（2026-12-31）
 
 - Windows x64のSteamVRで日本語と英語を入力できます。`英 / あ`を押すと、入力中の単語の読み方が切り替わります。
 - Mozkey v1.4.0がお使いのPCでかなを漢字に変換します。任意のZenzモデルは、利用条件を確認して同意したときだけダウンロードします。

@@ -119,6 +119,44 @@ fn zero_amplitude_mutes_only_the_selected_pulse() {
 }
 
 #[test]
+fn losing_aim_cancels_only_that_hand_even_if_tracking_returns_before_release() {
+    for lost in Hand::ALL {
+        let steady = lost.other();
+        let mut rig = Rig::new();
+        let (a, k) = (rig.key('a'), rig.key('k'));
+        rig.aim(lost, a);
+        rig.aim(steady, k);
+        rig.trigger(lost, 1.0);
+        rig.trigger(steady, 1.0);
+        let pointer = rig.app.pointer_overlay(lost);
+        let other_pointer = rig.app.pointer_overlay(steady);
+        assert!(rig.backend().overlay(pointer).visible);
+
+        // A one-frame pose dropout leaves the buttons connected.
+        let aim = rig.backend().frame.controllers[lost.index()]
+            .aim
+            .take()
+            .unwrap();
+        rig.tick();
+        assert!(!rig.backend().overlay(pointer).visible);
+        assert!(rig.backend().overlay(other_pointer).visible);
+        let view = rig.app.shown_view().unwrap();
+        assert_eq!(view.pressed[lost.index()], None);
+        assert_eq!(view.pressed[steady.index()], Some(k));
+
+        rig.backend().frame.controllers[lost.index()].aim = Some(aim);
+        rig.tick();
+        assert!(rig.backend().overlay(pointer).visible);
+        rig.trigger(lost, 0.0);
+        assert_eq!(rig.typed(), "");
+        rig.trigger(steady, 0.0);
+        assert_eq!(rig.typed(), "k");
+        rig.click(lost, a);
+        assert_eq!(rig.typed(), "ka");
+    }
+}
+
+#[test]
 fn drifting_beyond_cancel_margin_never_fires_the_neighbor() {
     let mut rig = Rig::new();
     let g = rig.key('g');
@@ -188,6 +226,71 @@ fn backspace_and_arrows_repeat_letters_do_not() {
 }
 
 #[test]
+fn cancelling_backspace_repeat_preserves_the_other_hands_press() {
+    for (moving, steady) in [(Hand::Left, Hand::Right), (Hand::Right, Hand::Left)] {
+        let mut rig = Rig::new();
+        let delete = rig.kind(KeyKind::Backspace);
+        let letter = rig.key('k');
+        rig.aim(steady, letter);
+        rig.aim(moving, delete);
+        rig.trigger(steady, 1.0);
+        rig.trigger(moving, 1.0);
+        rig.run_ms(650);
+        assert!(rig.sink().len() >= 2, "repeat started");
+
+        // Cross the other pointer while both triggers are still held.
+        rig.aim(moving, letter);
+        let view = rig.app.shown_view().unwrap();
+        assert_eq!(view.pressed[steady.index()], Some(letter));
+        assert_eq!(view.pressed[moving.index()], None);
+        let sent = rig.sink();
+        assert!(
+            sent.iter()
+                .all(|e| *e == SinkEvent::Key(Key::Backspace.into()))
+        );
+        rig.run_ms(600);
+        rig.trigger(moving, 0.0);
+        assert_eq!(rig.sink(), sent);
+        assert_eq!(rig.typed(), "");
+
+        rig.trigger(steady, 0.0);
+        assert_eq!(rig.typed(), "k");
+        rig.click(moving, rig.key('a'));
+        assert_eq!(rig.typed(), "ka");
+    }
+}
+
+#[test]
+fn backspace_repeat_needs_a_tracked_release_after_aim_loss() {
+    for hand in Hand::ALL {
+        let mut rig = Rig::new();
+        let delete = rig.kind(KeyKind::Backspace);
+        rig.aim(hand, delete);
+        rig.trigger(hand, 1.0);
+        rig.run_ms(650);
+        let sent = rig.sink();
+        assert!(sent.len() >= 2);
+
+        // A zero sample without a pose is not a release.
+        let aim = rig.backend().frame.controllers[hand.index()]
+            .aim
+            .take()
+            .unwrap();
+        rig.trigger(hand, 0.0);
+        rig.backend().frame.controllers[hand.index()].aim = Some(aim);
+        rig.trigger(hand, 1.0);
+        rig.run_ms(650);
+        rig.trigger(hand, 0.0);
+        assert_eq!(rig.sink(), sent, "held trigger resumed deletion");
+
+        rig.click(hand, delete);
+        let mut expected = sent;
+        expected.push(SinkEvent::Key(Key::Backspace.into()));
+        assert_eq!(rig.sink(), expected);
+    }
+}
+
+#[test]
 fn stalled_frame_caps_backspace_and_discards_missed_repeats() {
     let mut rig = Rig::new();
     let bs = rig.kind(KeyKind::Backspace);
@@ -205,6 +308,57 @@ fn stalled_frame_caps_backspace_and_discards_missed_repeats() {
     assert_eq!(rig.sink(), vec![delete; 3]);
     rig.trigger(Hand::Right, 0.0);
     assert_eq!(rig.sink().len(), 3);
+}
+
+#[test]
+fn a_blocked_backspace_stops_the_remaining_repeats_in_a_stalled_frame() {
+    use trimasel_overlay::{DeliveryError, OutputSink};
+
+    struct BlockFirst {
+        first: bool,
+        sink: RecordingSink,
+    }
+
+    impl OutputSink for BlockFirst {
+        fn commit_text(&mut self, _: &str) -> Result<(), DeliveryError> {
+            panic!("expected only Backspace")
+        }
+
+        fn forward_key(&mut self, key: KeyStroke) -> Result<(), DeliveryError> {
+            assert_eq!(key, Key::Backspace.into());
+            if std::mem::take(&mut self.first) {
+                return Err(DeliveryError::Blocked {
+                    undelivered: String::new(),
+                });
+            }
+            self.sink.forward_key(key)
+        }
+    }
+
+    let (engine, calls) = FakeEngine::new();
+    let sink = RecordingSink::new();
+    let events = sink.handle();
+    let controller = KeyboardController::new(
+        EngineHost::ready(Box::new(engine)),
+        Box::new(BlockFirst { first: true, sink }),
+    );
+    let mut rig = Rig::with_controller(Settings::default(), None, controller, events, calls);
+    let delete = rig.kind(KeyKind::Backspace);
+    rig.aim(Hand::Right, delete);
+    rig.trigger(Hand::Right, 1.0);
+
+    // Two repeats are due in this update. Only the first would be refused.
+    rig.now += Duration::from_secs(1);
+    rig.tick();
+    assert!(rig.app.shown_view().unwrap().panel.is_some());
+    assert!(rig.sink().is_empty());
+
+    rig.trigger(Hand::Right, 0.0);
+    rig.click(Hand::Left, Target::PanelButton(0));
+    rig.run_ms(100);
+    assert!(rig.sink().is_empty());
+    rig.click(Hand::Right, delete);
+    assert_eq!(rig.sink(), [SinkEvent::Key(Key::Backspace.into())]);
 }
 
 #[test]
@@ -270,6 +424,37 @@ fn placement_button_cycles_modes_and_saves_settings() {
 }
 
 #[test]
+fn changing_a_setting_keeps_a_copy_of_a_file_that_could_not_be_read() {
+    let dir = std::env::temp_dir().join(format!("trimasel-overlay-unread-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    // A comma is missing after the first value.
+    let edited = r#"{ "laser": { "ray_pitch_deg": -12.5 "smoothing": false } }"#;
+    std::fs::write(&path, edited).unwrap();
+    assert!(Settings::load(&path).is_err());
+    let mut rig = Rig::with(Settings::default(), Some(path.clone()), FakeEngine::new());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+
+    rig.click(Hand::Right, Target::Placement);
+    assert_eq!(rig.app.settings_error, None);
+    assert_eq!(
+        Settings::load(&path).unwrap().placement.mode,
+        PlacementMode::Head
+    );
+    let backup = dir.join("config.backup.json");
+    assert_eq!(
+        std::fs::read_to_string(&backup).ok().as_deref(),
+        Some(edited)
+    );
+
+    // Later changes have nothing left to keep.
+    rig.click(Hand::Right, Target::Placement);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn losing_tracking_or_connection_on_the_dragging_hand_cancels_the_grip() {
     let mut rig = Rig::new();
     let hand = Hand::Right;
@@ -287,7 +472,12 @@ fn losing_tracking_or_connection_on_the_dragging_hand_cancels_the_grip() {
         .aim
         .take()
         .unwrap();
+    rig.backend().set_grip(hand, false);
     rig.tick();
+    rig.backend().set_grip(hand, true);
+    rig.backend().frame.controllers[hand.index()].aim = Some(aim);
+    rig.tick();
+    assert_eq!(rig.app.placement().dragging(), None);
     rig.backend().frame.controllers[hand.index()].aim =
         Some(Pose::translation(Vec3::new(0.5, 0.0, 0.0)).then(&aim));
     rig.tick();
@@ -517,6 +707,230 @@ fn click_outside_does_not_close_unless_enabled() {
 }
 
 #[test]
+fn outside_click_aimed_at_launcher_closes_without_reopening() {
+    let mut s = Settings::default();
+    s.laser.dismiss_on_outside_click = true;
+    let mut rig = Rig::with(s, None, FakeEngine::new());
+    let launcher = rig.app.launcher_overlay();
+    rig.app.close().unwrap();
+    rig.tick();
+    let lp = rig.backend().overlay(launcher).pose.unwrap();
+    rig.app.open().unwrap();
+    rig.tick();
+
+    // Point the right hand at where the launcher will appear on the left hand,
+    // without hitting the open keyboard.
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+    rig.ticks(2);
+    assert_eq!(
+        rig.app.shown_view().unwrap().hover[Hand::Right.index()],
+        None
+    );
+
+    rig.backend().haptics.clear();
+    rig.trigger(Hand::Right, 1.0);
+    assert!(
+        !rig.app.is_visible(),
+        "dismissing with an outside click must not immediately activate the launcher"
+    );
+    assert!(rig.backend().overlay(launcher).visible);
+    assert!(
+        rig.backend().haptics.is_empty(),
+        "no launcher press haptic on the close frame: {:?}",
+        rig.backend().haptics
+    );
+
+    // Holding or partially releasing the same pull still does not reopen.
+    rig.ticks(3);
+    assert!(!rig.app.is_visible());
+    rig.trigger(Hand::Right, 0.55);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(!rig.app.is_visible());
+
+    // A deliberate new pull reopens the keyboard.
+    rig.trigger(Hand::Right, 0.40);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+}
+
+#[test]
+fn closing_while_other_hand_pulls_at_launcher_stays_closed() {
+    let mut rig = Rig::new();
+    let launcher = rig.app.launcher_overlay();
+    rig.aim(Hand::Left, Target::Close);
+    rig.app.close().unwrap();
+    rig.tick();
+    let lp = rig.backend().overlay(launcher).pose.unwrap();
+    rig.app.open().unwrap();
+    rig.ticks(2);
+    assert_eq!(
+        rig.app.shown_view().unwrap().hover[Hand::Left.index()],
+        Some(Target::Close)
+    );
+
+    rig.trigger(Hand::Left, 1.0);
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+    rig.tick();
+
+    // Release Close on the left hand on the same frame the right hand pulls.
+    rig.backend().set_trigger(Hand::Left, 0.0);
+    rig.backend().set_trigger(Hand::Right, 1.0);
+    rig.tick();
+    assert!(
+        !rig.app.is_visible(),
+        "closing with the anchor hand must not immediately activate the launcher"
+    );
+    assert!(rig.backend().overlay(launcher).visible);
+
+    rig.ticks(2);
+    assert!(!rig.app.is_visible());
+    rig.trigger(Hand::Right, 0.0);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+
+    // A partial trigger pull in progress on the close frame must also release
+    // before it can activate the launcher.
+    rig.aim(Hand::Left, Target::Close);
+    rig.trigger(Hand::Left, 1.0);
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+    rig.trigger(Hand::Right, 0.0);
+    rig.backend().set_trigger(Hand::Left, 0.0);
+    rig.backend().set_trigger(Hand::Right, 0.55);
+    rig.tick();
+    assert!(!rig.app.is_visible());
+    rig.trigger(Hand::Right, 1.0);
+    assert!(
+        !rig.app.is_visible(),
+        "partial pull across close must not reopen without releasing first"
+    );
+    rig.trigger(Hand::Right, 0.40);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+}
+
+#[test]
+fn launcher_requires_a_fresh_pull_after_appearing() {
+    let mut rig = Rig::new();
+    let launcher = rig.app.launcher_overlay();
+    rig.app.close().unwrap();
+    rig.tick();
+    let lp = rig.backend().overlay(launcher).pose.unwrap();
+    rig.app.open().unwrap();
+    rig.tick();
+
+    // Direct `close()` followed immediately by a pull on the first closed tick.
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+    rig.trigger(Hand::Right, 0.0);
+    rig.app.close().unwrap();
+    rig.trigger(Hand::Right, 1.0);
+    assert!(
+        !rig.app.is_visible(),
+        "launcher must not fire on the first tick after direct close()"
+    );
+    assert!(rig.backend().overlay(launcher).visible);
+    rig.trigger(Hand::Right, 0.40);
+    rig.trigger(Hand::Right, 1.0);
+    assert!(rig.app.is_visible());
+
+    // While closed, disconnecting or losing aim on the anchor controller hides
+    // the launcher; regaining it on the same frame as a pull must not reopen.
+    rig.app.close().unwrap();
+    rig.trigger(Hand::Right, 0.0);
+    for disconnect in [true, false] {
+        let saved_aim = rig.backend().frame.controllers[Hand::Left.index()].aim;
+        if disconnect {
+            rig.backend().frame.controllers[Hand::Left.index()].connected = false;
+        } else {
+            rig.backend().frame.controllers[Hand::Left.index()].aim = None;
+        }
+        rig.trigger(Hand::Right, 0.0);
+        assert!(!rig.backend().overlay(launcher).visible);
+
+        rig.backend().frame.controllers[Hand::Left.index()].connected = true;
+        rig.backend().frame.controllers[Hand::Left.index()].aim = saved_aim;
+        rig.trigger(Hand::Right, 1.0);
+        assert!(
+            !rig.app.is_visible(),
+            "reappearing launcher must not fire on the same frame (disconnect={disconnect})"
+        );
+        assert!(rig.backend().overlay(launcher).visible);
+        rig.trigger(Hand::Right, 0.40);
+        rig.trigger(Hand::Right, 1.0);
+        assert!(rig.app.is_visible());
+        rig.app.close().unwrap();
+        rig.trigger(Hand::Right, 0.0);
+    }
+}
+
+#[test]
+fn a_missing_pointer_pose_cannot_rearm_the_launcher() {
+    let mut rig = Rig::new();
+    rig.app.close().unwrap();
+    rig.tick();
+    let launcher = rig.app.launcher_overlay();
+    let pose = rig.backend().overlay(launcher).pose.unwrap();
+    let hand = Hand::Right;
+    rig.backend().frame.controllers[hand.index()].aim =
+        Some(Pose::translation(pose.position() + pose.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(hand, launcher, [0.5, 0.5]));
+    let aim = rig.backend().frame.controllers[hand.index()].aim.take();
+    rig.trigger(hand, 0.0);
+    rig.backend().frame.controllers[hand.index()].aim = aim;
+    rig.trigger(hand, 1.0);
+    assert!(!rig.app.is_visible());
+    rig.trigger(hand, 0.0);
+    rig.trigger(hand, 1.0);
+    assert!(rig.app.is_visible());
+}
+
+#[test]
+fn nonfinite_trigger_does_not_open_or_rearm_launcher() {
+    let mut rig = Rig::new();
+    let launcher = rig.app.launcher_overlay();
+    rig.click(Hand::Right, Target::Close);
+    let lp = rig.backend().overlay(launcher).pose.unwrap();
+    rig.backend().frame.controllers[Hand::Right.index()].aim =
+        Some(Pose::translation(lp.position() + lp.z_axis() * 0.3));
+    assert!(rig.backend().aim_at(Hand::Right, launcher, [0.5, 0.5]));
+
+    for invalid in [f32::INFINITY, f32::NAN, f32::NEG_INFINITY] {
+        // From released: a non-finite trigger neither opens nor leaves the launcher armed.
+        rig.trigger(Hand::Right, 0.0);
+        rig.trigger(Hand::Right, invalid);
+        assert!(!rig.app.is_visible(), "opened on {invalid}");
+        rig.trigger(Hand::Right, 1.0);
+        assert!(
+            !rig.app.is_visible(),
+            "opened after {invalid} without release"
+        );
+        rig.trigger(Hand::Right, 0.55);
+        rig.trigger(Hand::Right, 1.0);
+        assert!(!rig.app.is_visible(), "partial release after {invalid}");
+
+        // While already held: a non-finite sample does not count as a release.
+        rig.trigger(Hand::Right, invalid);
+        rig.trigger(Hand::Right, 1.0);
+        assert!(!rig.app.is_visible(), "rearmed by {invalid} while held");
+
+        // Releasing to the release threshold rearms the launcher.
+        rig.trigger(Hand::Right, 0.40);
+        rig.trigger(Hand::Right, 1.0);
+        assert!(rig.app.is_visible(), "deliberate click after {invalid}");
+
+        rig.app.close().unwrap();
+        rig.tick();
+    }
+}
+
+#[test]
 fn dashboard_resume_with_a_partial_pull_waits_for_release() {
     let mut rig = Rig::new();
     let hand = Hand::Right;
@@ -564,6 +978,52 @@ fn dashboard_open_releases_presses_without_firing() {
 }
 
 #[test]
+fn dashboard_stops_backspace_and_rearms_each_hand_independently() {
+    for deleting in Hand::ALL {
+        let typing = deleting.other();
+        let mut rig = Rig::new();
+        let backspace = rig.kind(KeyKind::Backspace);
+        let letter = rig.key('k');
+        rig.aim(deleting, backspace);
+        rig.aim(typing, letter);
+        rig.trigger(typing, 1.0);
+        rig.trigger(deleting, 1.0);
+        rig.run_ms(650);
+        let sent = rig.sink();
+        assert!(sent.len() >= 2, "Backspace was repeating");
+        assert_eq!(
+            rig.app.shown_view().unwrap().pressed[typing.index()],
+            Some(letter)
+        );
+
+        // The dashboard reports both triggers up while they are still held.
+        rig.backend().frame.dashboard_visible = true;
+        for hand in Hand::ALL {
+            rig.backend().set_trigger(hand, 0.0);
+        }
+        rig.ticks(2);
+        assert_eq!(rig.app.shown_view().unwrap().pressed, [None, None]);
+        rig.backend().frame.dashboard_visible = false;
+        rig.backend().set_trigger(deleting, 1.0);
+        rig.trigger(typing, 1.0);
+        rig.run_ms(650);
+        rig.trigger(typing, 0.0);
+        assert_eq!(rig.typed(), "");
+        assert_eq!(rig.sink(), sent);
+
+        // Only the typing hand has released. The other must not erase its draft.
+        rig.click(typing, letter);
+        rig.run_ms(650);
+        rig.trigger(deleting, 0.0);
+        assert_eq!(rig.preedit(), "k");
+        assert_eq!(rig.sink(), sent);
+        rig.click(deleting, backspace);
+        assert_eq!(rig.preedit(), "");
+        assert_eq!(rig.sink(), sent);
+    }
+}
+
+#[test]
 fn a_held_trigger_must_be_released_after_reconnecting() {
     let mut rig = Rig::new();
     let hand = Hand::Right;
@@ -604,6 +1064,67 @@ fn headset_standby_releases_presses_and_repeat() {
     assert_eq!(rig.calls().len(), before, "still held: no new presses");
     rig.trigger(Hand::Left, 0.0);
     assert_eq!(rig.calls().len(), before);
+}
+
+#[test]
+fn a_reordered_candidate_requires_a_fresh_press_in_the_strip_and_grid() {
+    for grid in [false, true] {
+        for (hold_ms, expected, cancelled) in [(800, "a1", false), (2400, "a0", true)] {
+            let (engine, calls) = FakeEngine::new();
+            let engine = engine.with_async_reorder(Duration::from_millis(1100));
+            let mut rig = Rig::with(Settings::default(), None, (engine, calls));
+            rig.click(Hand::Right, rig.key('a'));
+            rig.click(Hand::Right, rig.kind(KeyKind::Space));
+            let target = if grid {
+                rig.click(Hand::Right, Target::More);
+                Target::GridCell(1)
+            } else {
+                Target::Candidate(1)
+            };
+            rig.aim(Hand::Left, target);
+            rig.trigger(Hand::Left, 1.0);
+            assert_eq!(rig.app.shown_view().unwrap().candidates[1].text, "a1");
+            rig.run_ms(hold_ms);
+            let view = rig.app.shown_view().unwrap();
+            assert_eq!(
+                view.pressed[Hand::Left.index()],
+                (!cancelled).then_some(target)
+            );
+            assert_eq!(view.candidates[1].text, expected);
+            rig.trigger(Hand::Left, 0.0);
+            if cancelled {
+                assert!(
+                    rig.sink().is_empty(),
+                    "stale press committed in grid={grid}"
+                );
+                assert!(
+                    !rig.calls()
+                        .iter()
+                        .any(|c| matches!(c, EngineCall::Action(EngineAction::SelectCandidate(_))))
+                );
+                assert_eq!(rig.app.shown_view().unwrap().grid_open, grid);
+                rig.click(Hand::Left, target);
+            }
+            assert_eq!(rig.sink(), vec![SinkEvent::Text(expected.into())]);
+        }
+    }
+}
+
+#[test]
+fn opening_the_grid_cancels_a_strip_release_in_the_same_frame() {
+    let mut rig = Rig::new();
+    rig.click(Hand::Right, rig.key('a'));
+    rig.click(Hand::Right, rig.kind(KeyKind::Space));
+    rig.aim(Hand::Left, Target::More);
+    rig.aim(Hand::Right, Target::Candidate(1));
+    rig.trigger(Hand::Left, 1.0);
+    rig.trigger(Hand::Right, 1.0);
+    rig.backend().set_trigger(Hand::Left, 0.0);
+    rig.trigger(Hand::Right, 0.0);
+    assert!(rig.sink().is_empty());
+    assert!(rig.app.shown_view().unwrap().grid_open);
+    rig.click(Hand::Right, Target::GridCell(1));
+    assert_eq!(rig.sink(), vec![SinkEvent::Text("a1".into())]);
 }
 
 #[test]
@@ -693,6 +1214,77 @@ fn number_keys_pick_candidates_while_converting() {
 }
 
 #[test]
+fn shifted_number_row_types_symbols_instead_of_picking_candidates() {
+    use trimasel_ui::ShiftState;
+
+    let mut rig = Rig::new();
+    let shift = rig.kind(KeyKind::Shift);
+    let symbols = rig.kind(KeyKind::Symbols);
+    let space = rig.kind(KeyKind::Space);
+    let clear = rig.kind(KeyKind::Clear);
+
+    // One-shot Shift turns `1`..`7` into `!`..`&`; pressing `#` types `#`
+    // and releases Shift instead of picking candidate 3.
+    rig.click(Hand::Right, rig.key('a'));
+    rig.click(Hand::Right, space);
+    assert!(rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, shift);
+    assert!(!rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, rig.key('3'));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("a0".into())));
+    assert_eq!(rig.preedit(), "#");
+    assert_eq!(
+        rig.calls().last(),
+        Some(&EngineCall::Key(KeyStroke::plain(Key::Char('#'))))
+    );
+    assert_eq!(rig.app.shown_view().unwrap().shift, ShiftState::Off);
+
+    // Turning Shift back off restores candidate selection on the number row.
+    rig.click(Hand::Right, clear);
+    rig.click(Hand::Right, rig.key('b'));
+    rig.click(Hand::Right, space);
+    rig.click(Hand::Right, shift);
+    assert!(!rig.app.shown_view().unwrap().digits_select);
+    rig.run_ms(500);
+    rig.click(Hand::Right, shift);
+    assert_eq!(rig.app.shown_view().unwrap().shift, ShiftState::Off);
+    assert!(rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, rig.key('2'));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("b1".into())));
+
+    // Caps Lock keeps typing symbols from the number row while converting.
+    rig.click(Hand::Right, rig.key('c'));
+    rig.click(Hand::Right, space);
+    rig.aim(Hand::Right, shift);
+    for _ in 0..2 {
+        rig.trigger(Hand::Right, 1.0);
+        rig.trigger(Hand::Right, 0.0);
+    }
+    assert_eq!(rig.app.shown_view().unwrap().shift, ShiftState::Locked);
+    assert!(!rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, rig.key('1'));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("c0".into())));
+    assert_eq!(rig.preedit(), "!");
+    assert_eq!(rig.app.shown_view().unwrap().shift, ShiftState::Locked);
+
+    // On the Symbols layer, the number row types digits and is not marked
+    // for candidate selection; returning to Letters restores it.
+    rig.click(Hand::Right, shift);
+    rig.click(Hand::Right, clear);
+    rig.click(Hand::Right, rig.key('d'));
+    rig.click(Hand::Right, space);
+    rig.click(Hand::Right, symbols);
+    assert!(!rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, symbols);
+    assert!(rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, symbols);
+    assert!(!rig.app.shown_view().unwrap().digits_select);
+    rig.click(Hand::Right, rig.key('2'));
+    assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("d0".into())));
+    assert_eq!(rig.preedit(), "2");
+}
+
+#[test]
 fn more_opens_the_grid_and_grid_cells_select() {
     let mut rig = Rig::new();
     rig.click(Hand::Right, rig.key('x'));
@@ -702,6 +1294,79 @@ fn more_opens_the_grid_and_grid_cells_select() {
     rig.click(Hand::Right, Target::GridCell(8));
     assert_eq!(rig.sink().last(), Some(&SinkEvent::Text("x8".into())));
     assert!(!rig.app.shown_view().unwrap().grid_open);
+}
+
+#[test]
+fn a_held_trigger_cannot_select_another_candidate_when_aim_returns() {
+    for hand in Hand::ALL {
+        let mut rig = Rig::new();
+        rig.click(hand, rig.key('x'));
+        rig.click(hand, rig.kind(KeyKind::Space));
+        rig.click(hand, Target::More);
+        rig.aim(hand, Target::GridCell(8));
+        rig.trigger(hand, 1.0);
+        let aim = rig.backend().frame.controllers[hand.index()].aim.take();
+        // A missing pose can coincide with a zero trigger sample.
+        rig.trigger(hand, 0.0);
+        assert_eq!(rig.app.shown_view().unwrap().pressed[hand.index()], None);
+
+        rig.backend().frame.controllers[hand.index()].aim = aim;
+        rig.backend().set_trigger(hand, 1.0);
+        rig.aim(hand, Target::GridCell(2));
+        rig.trigger(hand, 0.0);
+        assert!(rig.sink().is_empty());
+        assert!(rig.app.shown_view().unwrap().grid_open);
+        rig.click(hand, Target::GridCell(2));
+        assert_eq!(rig.sink(), [SinkEvent::Text("x2".into())]);
+    }
+}
+
+#[test]
+fn grid_detail_follows_the_locked_hand_then_the_remaining_laser_on_tracking_loss() {
+    use trimasel_ui::{Item, Strings, Theme, build_scene};
+
+    let assert_detail = |rig: &Rig, expected: [&str; 2]| {
+        let layout = rig.app.layout();
+        let view = rig.app.shown_view().unwrap();
+        let scene = build_scene(layout, view, &Theme::default(), &Strings::japanese());
+        let labels: Vec<_> = scene
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { rect, text, .. }
+                    if layout.strip.contains(rect.center()) && rect.right() <= layout.more.x =>
+                {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, expected);
+    };
+
+    for held in Hand::ALL {
+        let other = held.other();
+        let mut rig = Rig::new();
+        rig.click(held, rig.key('x'));
+        rig.click(held, rig.kind(KeyKind::Space));
+        rig.click(held, Target::More);
+        rig.aim(held, Target::GridCell(8));
+        rig.trigger(held, 1.0);
+        rig.aim(other, Target::GridCell(2));
+        let view = rig.app.shown_view().unwrap();
+        assert_eq!(view.pressed[held.index()], Some(Target::GridCell(8)));
+        assert_eq!(view.hover[other.index()], Some(Target::GridCell(2)));
+        assert_detail(&rig, ["9", "x8"]);
+
+        rig.backend().frame.controllers[held.index()].aim = None;
+        rig.tick();
+        assert_detail(&rig, ["3", "x2"]);
+        rig.trigger(held, 0.0);
+        assert!(rig.sink().is_empty());
+        rig.trigger(other, 1.0);
+        rig.trigger(other, 0.0);
+        assert_eq!(rig.sink(), [SinkEvent::Text("x2".into())]);
+    }
 }
 
 #[test]
@@ -748,6 +1413,231 @@ fn shift_is_one_shot_and_double_press_locks() {
         .into_iter()
         .any(|c| c == EngineCall::Key(KeyStroke::shifted(Key::Char('O'))));
     assert!(uppercase_shifted);
+}
+
+fn block_text_after_control(initial: &str) -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
+    use std::sync::mpsc;
+    use trimasel_overlay::EmitterSink;
+    use trimasel_platform::{ControlKey, EmitError, TextEmitter};
+
+    struct BlockAfterControl {
+        block_next: bool,
+        delivered: mpsc::Sender<SinkEvent>,
+    }
+
+    impl TextEmitter for BlockAfterControl {
+        fn emit_control(&mut self, key: ControlKey) -> Result<(), EmitError> {
+            let forwarded = match key {
+                ControlKey::Left => Key::Left,
+                ControlKey::Tab => Key::Tab,
+                other => panic!("unexpected control: {other:?}"),
+            };
+            self.delivered
+                .send(SinkEvent::Key(forwarded.into()))
+                .unwrap();
+            self.block_next = true;
+            Ok(())
+        }
+
+        fn emit_text(&mut self, text: &str) -> Result<(), EmitError> {
+            // The key was sent, but its effect could not be confirmed.
+            if std::mem::take(&mut self.block_next) {
+                return Err(EmitError::Blocked {
+                    inserted: 0,
+                    total: 1,
+                    delivered_bytes: 0,
+                    os_code: 0,
+                });
+            }
+            self.delivered
+                .send(SinkEvent::Text(text.to_owned()))
+                .unwrap();
+            Ok(())
+        }
+    }
+
+    let (delivered, events) = mpsc::channel();
+    use trimasel_conversion::{ConversionEngine, SessionHandle};
+    let (mut engine, calls) = FakeEngine::new();
+    for ch in initial.chars() {
+        engine
+            .send_key(SessionHandle(1), Key::Char(ch).into())
+            .unwrap();
+    }
+    let controller = KeyboardController::new(
+        EngineHost::ready(Box::new(engine)),
+        Box::new(EmitterSink::new(BlockAfterControl {
+            block_next: false,
+            delivered,
+        })),
+    );
+    let rig = Rig::with_controller(
+        Settings::default(),
+        None,
+        controller,
+        Default::default(),
+        calls,
+    );
+    (rig, events)
+}
+
+#[test]
+fn tab_inside_a_commit_is_not_replayed_by_retry_or_discard() {
+    for button in [0, 1] {
+        // One commit reaches the real EmitterSink, which splits it at Tab.
+        let (mut rig, events) = block_text_after_control("ab\t日😀");
+        rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+        assert_eq!(
+            events.try_iter().collect::<Vec<_>>(),
+            [
+                SinkEvent::Text("ab".into()),
+                SinkEvent::Key(Key::Tab.into())
+            ]
+        );
+        assert_eq!(rig.app.controller().undelivered(), "日😀");
+        assert!(rig.app.shown_view().unwrap().panel.is_some());
+
+        rig.click(Hand::Left, Target::PanelButton(button));
+        rig.ticks(5);
+        assert!(rig.app.controller().undelivered().is_empty());
+        assert!(rig.app.shown_view().unwrap().panel.is_none());
+        if button == 0 {
+            assert_eq!(events.try_recv().unwrap(), SinkEvent::Text("日😀".into()));
+        }
+        assert!(events.try_iter().next().is_none());
+        rig.click(Hand::Right, rig.key('z'));
+        rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+        assert_eq!(
+            events.try_iter().collect::<Vec<_>>(),
+            [SinkEvent::Text("z".into())]
+        );
+    }
+}
+
+#[test]
+fn retry_stopping_at_a_second_tab_keeps_only_the_new_suffix() {
+    let (mut rig, events) = block_text_after_control("ab\t日\t😀𠮷");
+    rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+    let tab = SinkEvent::Key(Key::Tab.into());
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Text("ab".into()), tab.clone()]
+    );
+    assert_eq!(rig.app.controller().undelivered(), "日\t😀𠮷");
+
+    // Discard was pressed for the original suffix. The other hand's
+    // retry sends the middle field and Tab before delivery stops again.
+    rig.aim(Hand::Left, Target::PanelButton(1));
+    rig.trigger(Hand::Left, 1.0);
+    rig.click(Hand::Right, Target::PanelButton(0));
+    rig.trigger(Hand::Left, 0.0);
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Text("日".into()), tab]
+    );
+    assert_eq!(rig.app.controller().undelivered(), "😀𠮷");
+    let view = rig.app.shown_view().unwrap();
+    assert_eq!(
+        view.panel.as_ref().unwrap().lines.last().unwrap(),
+        "まだ送れていない文字：😀𠮷"
+    );
+
+    rig.click(Hand::Left, Target::PanelButton(0));
+    rig.ticks(5);
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Text("😀𠮷".into())]
+    );
+    assert!(rig.app.controller().undelivered().is_empty());
+    assert!(rig.app.shown_view().unwrap().panel.is_none());
+}
+
+fn composing_x_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
+    let (mut rig, events) = block_text_after_control("");
+    rig.click(Hand::Left, rig.kind(KeyKind::Left));
+    rig.click(Hand::Right, rig.key('x'));
+    assert_eq!(rig.preedit(), "x");
+    (rig, events)
+}
+
+fn blocked_commit_after_left() -> (Rig, std::sync::mpsc::Receiver<SinkEvent>) {
+    let (mut rig, events) = composing_x_after_left();
+    rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+    assert_eq!(rig.app.controller().undelivered(), "x");
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Key(Key::Left.into())]
+    );
+
+    (rig, events)
+}
+
+#[test]
+fn releasing_a_held_letter_under_a_retry_notice_does_not_type_it() {
+    for button in [0, 1] {
+        let (mut rig, events) = composing_x_after_left();
+        rig.aim(Hand::Left, rig.key('y'));
+        rig.trigger(Hand::Left, 1.0);
+        rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+        assert_eq!(rig.app.controller().undelivered(), "x");
+        assert!(rig.app.shown_view().unwrap().panel.is_some());
+
+        // The notice now covers the key that the left hand pressed.
+        rig.trigger(Hand::Left, 0.0);
+        assert_eq!(rig.typed(), "x");
+        assert!(rig.preedit().is_empty());
+        assert_eq!(rig.app.controller().undelivered(), "x");
+        assert_eq!(
+            events.try_iter().collect::<Vec<_>>(),
+            [SinkEvent::Key(Key::Left.into())]
+        );
+
+        rig.click(Hand::Right, Target::PanelButton(button));
+        assert!(rig.app.shown_view().unwrap().panel.is_none());
+        assert_eq!(rig.app.controller().undelivered(), "");
+        rig.click(Hand::Left, rig.key('z'));
+        rig.click(Hand::Left, rig.kind(KeyKind::Enter));
+        let mut expected = Vec::new();
+        if button == 0 {
+            expected.push(SinkEvent::Text("x".into()));
+        }
+        expected.push(SinkEvent::Text("z".into()));
+        assert_eq!(events.try_iter().collect::<Vec<_>>(), expected);
+    }
+}
+
+#[test]
+fn discard_after_left_keeps_the_next_commit_free_of_blocked_text() {
+    let (mut rig, events) = blocked_commit_after_left();
+    rig.click(Hand::Left, Target::PanelButton(1));
+    assert_eq!(rig.app.controller().undelivered(), "");
+    let view = rig.app.shown_view().unwrap();
+    assert!(view.panel.is_none());
+    assert!(view.preview.context.is_empty());
+    assert!(events.try_iter().next().is_none());
+
+    rig.click(Hand::Right, rig.key('y'));
+    rig.click(Hand::Right, rig.kind(KeyKind::Enter));
+    rig.ticks(5);
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Text("y".into())]
+    );
+    assert_eq!(rig.app.shown_view().unwrap().preview.context, "y");
+    assert_eq!(rig.app.controller().undelivered(), "");
+}
+
+#[test]
+fn retry_after_left_sends_only_the_blocked_commit_once() {
+    let (mut rig, events) = blocked_commit_after_left();
+    rig.click(Hand::Right, Target::PanelButton(0));
+    rig.ticks(5);
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [SinkEvent::Text("x".into())]
+    );
+    assert_eq!(rig.app.controller().undelivered(), "");
+    assert!(rig.app.shown_view().unwrap().panel.is_none());
 }
 
 #[test]

@@ -141,6 +141,15 @@ impl Inner {
         *self.status() = status;
     }
 
+    /// Publishes the worker's final status while clearing `busy` under the
+    /// status lock, so a retry started right after observing the new status
+    /// never races with a stale `busy` flag.
+    fn finish_worker(&self, status: ModelStatus) {
+        let mut current = self.status();
+        self.busy.store(false, Ordering::SeqCst);
+        *current = status;
+    }
+
     /// What is in the model folder right now, without the network. A model
     /// found here is passed to the conversion server at the next start.
     fn local_status(&self) -> ModelStatus {
@@ -148,7 +157,31 @@ impl Inner {
             Ok(ModelState::Ready(_)) => ModelStatus::Ready { active: false },
             Ok(ModelState::Missing) => ModelStatus::Missing,
             Ok(ModelState::Invalid { mismatch, .. }) => ModelStatus::Invalid(mismatch.to_string()),
-            Err(e) => ModelStatus::Failed(format!("file error: {e}")),
+            Err(e) => ModelStatus::CheckFailed(format!("file error: {e}")),
+        }
+    }
+}
+
+/// Clears `busy` and reports failure if a worker thread unwinds before
+/// calling [`WorkerGuard::finish`].
+struct WorkerGuard {
+    inner: Arc<Inner>,
+    finished: bool,
+}
+
+impl WorkerGuard {
+    fn finish(mut self, status: ModelStatus) {
+        self.finished = true;
+        self.inner.finish_worker(status);
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.inner.finish_worker(ModelStatus::Failed(
+                "background task stopped unexpectedly".into(),
+            ));
         }
     }
 }
@@ -183,7 +216,7 @@ impl AppServices {
     }
 
     /// `zenz_capable` is `true` when the installed conversion bundle can
-    /// run Zenz (Mozkey). Then the model is `Checking` until
+    /// run Zenz. Then the model is `Checking` until
     /// [`AppServices::check_at_startup`] ran; otherwise it is `Unavailable`.
     pub fn new(
         spec: &'static ModelSpec,
@@ -228,7 +261,7 @@ impl AppServices {
             }
             Err(e) => {
                 eprintln!("trimasel: the model folder could not be checked: {e}");
-                (ModelStatus::Failed(format!("file error: {e}")), None)
+                (ModelStatus::CheckFailed(format!("file error: {e}")), None)
             }
         };
         inner.set_status(status);
@@ -259,14 +292,16 @@ impl AppServices {
         let spawned = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
-                let status = work(&inner);
-                inner.set_status(status);
-                inner.busy.store(false, Ordering::SeqCst);
+                let guard = WorkerGuard {
+                    inner,
+                    finished: false,
+                };
+                let status = work(&guard.inner);
+                guard.finish(status);
             });
         if let Err(e) = spawned {
             self.inner
-                .set_status(ModelStatus::Failed(format!("no worker thread: {e}")));
-            self.inner.busy.store(false, Ordering::SeqCst);
+                .finish_worker(ModelStatus::Failed(format!("no worker thread: {e}")));
         }
     }
 
@@ -323,6 +358,18 @@ fn consent_body(dialog: &trimasel_models::ConsentDialog, language: UiLanguage) -
 }
 
 impl MenuServices for AppServices {
+    fn needs_conversion_restart(&self) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(trimasel_conversion::ConversionEngine::needs_manual_restart)
+    }
+
+    fn restart_conversion(&self) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|engine| engine.restart_if_needed())
+    }
+
     fn apply_conversion(&self, preferences: trimasel_overlay::ConversionPreferences) -> bool {
         let verified = matches!(self.model_status(), ModelStatus::Ready { active: true });
         self.engine.as_ref().is_some_and(|shared| {
@@ -471,6 +518,7 @@ mod tests {
     use std::sync::atomic::AtomicU32;
     use trimasel_models::sha256_hex;
     use trimasel_platform::{DownloadError, DownloadRequest, DownloadSink, UnsupportedDownloader};
+    use trimasel_ui::{PanelView, Target};
 
     const BODY: &[u8] = b"a small stand-in for a model file";
 
@@ -555,25 +603,54 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        static N: AtomicU32 = AtomicU32::new(0);
-        // `remove_user_data` deletes only folders named `trimasel`.
-        std::env::temp_dir()
-            .join(format!(
-                "trimasel-app-test-{}-{}-{name}",
-                std::process::id(),
-                N.fetch_add(1, Ordering::SeqCst)
-            ))
-            .join("trimasel")
+        let parent = std::env::temp_dir();
+        // A previous run may have had the same PID. Only clean up a folder
+        // this run created, never a directory left by another process.
+        for serial in 0..1000 {
+            let base = parent.join(format!(
+                "trimasel-app-test-{}-{serial}-{name}",
+                std::process::id()
+            ));
+            match std::fs::create_dir(&base) {
+                Ok(()) => return base.join("trimasel"),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot reserve {}: {e}", base.display()),
+            }
+        }
+        panic!("no free test folder for {name}");
+    }
+
+    #[test]
+    fn cleaning_up_a_second_run_preserves_the_first_profile() {
+        let first = scratch("collision");
+        let marker = first.join("settings");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::write(&marker, "keep").unwrap();
+        let second = scratch("collision");
+        assert_ne!(first, second);
+        std::fs::remove_dir_all(second.parent().unwrap()).unwrap();
+        assert_eq!(std::fs::read_to_string(marker).unwrap(), "keep");
+        std::fs::remove_dir_all(first.parent().unwrap()).unwrap();
     }
 
     fn setup(name: &str, body: &[u8], cancel: bool, fail: Option<DownloadError>) -> Setup {
+        setup_for(spec(), name, body, cancel, fail)
+    }
+
+    fn setup_for(
+        model: &'static ModelSpec,
+        name: &str,
+        body: &[u8],
+        cancel: bool,
+        fail: Option<DownloadError>,
+    ) -> Setup {
         let paths = StoragePaths::under(scratch(name));
         let requests = Arc::new(AtomicU32::new(0));
         let stops = Arc::new(AtomicU32::new(0));
         let handle: AppServicesHandle = Arc::default();
         let stop_count = stops.clone();
         let services = AppServices::new(
-            spec(),
+            model,
             paths.clone(),
             Box::new(FakeDownloader {
                 body: body.to_vec(),
@@ -597,26 +674,330 @@ mod tests {
         }
     }
 
-    /// Replay the pinned payload through the same worker as the menu. The
-    /// extracted package and the separately obtained model stay read-only.
+    // Check the extracted files before supplying a model from outside the ZIP.
+    fn check_package_layout(
+        package: &std::path::Path,
+        pending_notices: bool,
+    ) -> Result<(), String> {
+        let mut expected = Vec::new();
+        for (dir, files, folders) in [
+            (
+                package.to_path_buf(),
+                &[
+                    "trimasel.exe",
+                    "LICENSE",
+                    "NOTICE.md",
+                    "USER-GUIDE.md",
+                    "MANIFEST.txt",
+                ][..],
+                &["mozc"][..],
+            ),
+            (
+                package.join("mozc"),
+                &[
+                    "mozc_server.exe",
+                    "mozc_zenz_scorer.exe",
+                    "trimasel_mozc_launcher.exe",
+                    "llama-server.exe",
+                ][..],
+                &[][..],
+            ),
+        ] {
+            let mut remaining = files.len() + folders.len();
+            for entry in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let kind = entry.file_type().map_err(|e| e.to_string())?;
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !(kind.is_file() && files.contains(&name.as_ref())
+                    || kind.is_dir() && folders.contains(&name.as_ref()))
+                {
+                    return Err(format!(
+                        "unexpected package entry: {}",
+                        entry.path().display()
+                    ));
+                }
+                if kind.is_file() && entry.metadata().map_err(|e| e.to_string())?.len() == 0 {
+                    return Err(format!("empty package file: {}", entry.path().display()));
+                }
+                if kind.is_file() && name != "MANIFEST.txt" {
+                    let path = entry.path();
+                    let bytes =
+                        std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                    let hash = trimasel_models::sha256_hex(&bytes);
+                    let relative = path
+                        .strip_prefix(package)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('/', "\\");
+                    expected.push(format!("{hash}  {:>10}  {relative}", bytes.len()));
+                }
+                remaining -= 1;
+            }
+            if remaining != 0 {
+                return Err(format!("incomplete package: {}", dir.display()));
+            }
+        }
+        // Compare the inventory as data. Never open paths supplied by the manifest.
+        let manifest =
+            std::fs::read_to_string(package.join("MANIFEST.txt")).map_err(|e| e.to_string())?;
+        let mut lines: Vec<_> = manifest.lines().collect();
+        let separator = lines
+            .iter()
+            .position(|line| line.is_empty())
+            .ok_or("missing MANIFEST.txt file list")?;
+        let warnings = lines[..separator]
+            .iter()
+            .copied()
+            .filter(|line| line.trim_start().starts_with("NOT FOR RELEASE"));
+        let expected_warning =
+            pending_notices.then_some("NOT FOR RELEASE: NOTICE.md still lists pending items.");
+        if warnings.ne(expected_warning) {
+            return Err("MANIFEST.txt release warning does not match NOTICE.md".into());
+        }
+        let listed = &mut lines[separator + 1..];
+        listed.sort_unstable();
+        expected.sort_unstable();
+        if listed != expected {
+            return Err("extracted files do not match MANIFEST.txt".into());
+        }
+        Ok(())
+    }
+
     #[test]
-    #[ignore = "set TRIMASEL_TEST_PACKAGE and TRIMASEL_TEST_GGUF for the offline package check"]
-    fn packaged_zenz_consent_and_attribution() {
+    fn offline_check_requires_a_complete_model_free_package() {
+        let root = scratch("layout");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("mozc")).unwrap();
+        let files = [
+            "LICENSE",
+            "NOTICE.md",
+            "USER-GUIDE.md",
+            "trimasel.exe",
+            "mozc/mozc_server.exe",
+            "mozc/mozc_zenz_scorer.exe",
+            "mozc/trimasel_mozc_launcher.exe",
+            "mozc/llama-server.exe",
+        ];
+        let hash = trimasel_models::sha256_hex(b"fixture");
+        let mut manifest = String::from("Test package\r\n\r\n");
+        for file in files {
+            manifest.push_str(&format!(
+                "{hash}           7  {}\r\n",
+                file.replace('/', "\\")
+            ));
+            std::fs::write(root.join(file), b"fixture").unwrap();
+        }
+        let inventory = root.join("MANIFEST.txt");
+        std::fs::write(&inventory, &manifest).unwrap();
+        std::fs::remove_file(root.join("mozc/llama-server.exe")).unwrap();
+        assert!(check_package_layout(&root, false).is_err());
+        std::fs::write(root.join("mozc/llama-server.exe"), b"fixture").unwrap();
+        check_package_layout(&root, false).unwrap();
+        // Changing just the header leaves every entry in the inventory intact.
+        let warning = "NOT FOR RELEASE: NOTICE.md still lists pending items.\r\n";
+        for copies in 0..=2 {
+            let header = format!("Test package\r\n{}", warning.repeat(copies));
+            let changed = manifest.replacen("Test package\r\n", &header, 1);
+            std::fs::write(&inventory, changed).unwrap();
+            for pending in [false, true] {
+                let result = check_package_layout(&root, pending);
+                if copies == usize::from(pending) {
+                    result.unwrap();
+                } else {
+                    assert!(result.unwrap_err().contains("release warning"));
+                }
+            }
+        }
+        std::fs::write(&inventory, &manifest).unwrap();
+
+        let server = root.join("mozc/mozc_server.exe");
+        std::fs::write(&server, b"Fixture").unwrap();
+        assert!(check_package_layout(&root, false).is_err());
+        std::fs::write(&server, b"fixture").unwrap();
+        for invalid in [
+            manifest.replace("7  LICENSE", "8  LICENSE"),
+            manifest.replace("LICENSE", "NOTICE.md"),
+            manifest
+                .lines()
+                .filter(|line| !line.ends_with("LICENSE"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            format!("{manifest}{hash}           7  LICENSE\n"),
+        ] {
+            std::fs::write(&inventory, invalid).unwrap();
+            assert!(check_package_layout(&root, false).is_err());
+        }
+        std::fs::write(&inventory, &manifest).unwrap();
+        check_package_layout(&root, false).unwrap();
+        for file in ["LICENSE", "trimasel.exe", "mozc/llama-server.exe"] {
+            std::fs::write(root.join(file), b"").unwrap();
+            assert!(
+                check_package_layout(&root, false)
+                    .unwrap_err()
+                    .contains("empty package file")
+            );
+            std::fs::write(root.join(file), b"fixture").unwrap();
+        }
+        for extra in ["model.gguf", "mozc/hidden.GGUF"] {
+            std::fs::write(root.join(extra), b"fixture").unwrap();
+            assert!(check_package_layout(&root, false).is_err());
+            std::fs::remove_file(root.join(extra)).unwrap();
+        }
+        std::fs::create_dir(root.join("mozc/models")).unwrap();
+        assert!(check_package_layout(&root, false).is_err());
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    fn matches_embedded_document(image: &[u8], marker: &str, document: &[u8]) -> bool {
+        let start = format!("TRIMASEL_{marker}_BEGIN\0");
+        let end = format!("\0TRIMASEL_{marker}_END");
+        let mut found = false;
+        for (offset, bytes) in image.windows(start.len()).enumerate() {
+            if bytes == start.as_bytes() {
+                let body = &image[offset + start.len()..];
+                if !body
+                    .strip_prefix(document)
+                    .is_some_and(|tail| tail.starts_with(end.as_bytes()))
+                {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+
+    fn check_embedded_documents(
+        image: &[u8],
+        license: &[u8],
+        notice: &[u8],
+    ) -> Result<(), &'static str> {
+        if !matches_embedded_document(image, "LICENSE", license) {
+            return Err("rebuild trimasel.exe with the packaged LICENSE");
+        }
+        if !matches_embedded_document(image, "NOTICE", notice) {
+            return Err("rebuild trimasel.exe with the packaged NOTICE.md");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_embedded_document_must_match_its_own_packaged_copy() {
+        let license = b"TRIMASEL_LICENSE_BEGIN\0terms\r\n\0TRIMASEL_LICENSE_END";
+        let notice = b"TRIMASEL_NOTICE_BEGIN\0credits\0TRIMASEL_NOTICE_END";
+        let valid = [license.as_slice(), notice].concat();
+        let check = |image: &[u8]| check_embedded_documents(image, b"terms\r\n", b"credits");
+        assert_eq!(check(&valid.repeat(2)), Ok(()));
+        // Even a line-ending difference matters between the executable and its ZIP.
+        assert!(check_embedded_documents(&valid, b"terms\n", b"credits").is_err());
+        for (missing, stale, truncated, name) in [
+            (
+                notice.as_slice(),
+                b"TRIMASEL_LICENSE_BEGIN\0terms\r\nextra\0TRIMASEL_LICENSE_END".as_slice(),
+                &license[..license.len() - 1],
+                "LICENSE",
+            ),
+            (
+                license.as_slice(),
+                b"TRIMASEL_NOTICE_BEGIN\0credits extra\0TRIMASEL_NOTICE_END".as_slice(),
+                &notice[..notice.len() - 1],
+                "NOTICE.md",
+            ),
+        ] {
+            assert!(check(missing).unwrap_err().ends_with(name));
+            for extra in [stale, truncated] {
+                let image = [valid.as_slice(), extra].concat();
+                assert!(check(&image).unwrap_err().ends_with(name));
+            }
+        }
+    }
+
+    fn menu_actions(
+        app: &AppServices,
+        language: UiLanguage,
+    ) -> impl FnMut(Target) -> PanelView + '_ {
+        use trimasel_conversion::AsciiFallbackEngine;
+        use trimasel_overlay::{EngineHost, KeyboardController, RecordingSink};
+        use trimasel_ui::Layout;
+
+        let layout = Layout::standard();
+        let mut keyboard = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        keyboard.set_services(Box::new(app.clone()));
+        keyboard.configure(language, &layout);
+        move |target| {
+            keyboard.activate(&layout, target, Instant::now());
+            app.wait_idle();
+            keyboard.poll(Instant::now(), false);
+            keyboard.view().panel.unwrap()
+        }
+    }
+
+    fn read_to_end(
+        press: &mut impl FnMut(Target) -> PanelView,
+        mut panel: PanelView,
+        consent: &ConsentText,
+    ) {
+        let mut visible = String::new();
+        assert!(panel.buttons[4].enabled);
+        while panel.buttons[4].enabled {
+            assert!(!panel.buttons[0].enabled);
+            assert_eq!(press(Target::PanelButton(0)), panel);
+            visible.push_str(&panel.lines.concat());
+            let next = press(Target::PanelButton(4));
+            assert_ne!(next.note, panel.note);
+            panel = next;
+        }
+        visible.push_str(&panel.lines.concat());
+        // Wrapping can move spaces and line breaks, but must preserve every other character.
+        let compact = |s: &str| s.split_whitespace().collect::<String>();
+        assert_eq!(compact(&visible), compact(&consent.body));
+        assert!(panel.buttons[0].enabled);
+    }
+
+    fn read_consent_pages(app: &AppServices, language: UiLanguage, accept: bool) {
+        let mut press = menu_actions(app, language);
+        let menu = press(Target::Menu);
+        let first = press(Target::MenuItem(2));
+        read_to_end(&mut press, first, &app.model_consent(language));
+        if accept {
+            press(Target::PanelButton(0));
+        } else {
+            assert_eq!(press(Target::PanelButton(2)), menu);
+            assert!(!press(Target::MenuItem(2)).buttons[0].enabled);
+            assert_eq!(press(Target::PanelButton(2)), menu);
+        }
+    }
+
+    fn check_packaged_consent(
+        body: impl FnOnce() -> Vec<u8>,
+    ) -> (AppServices, StoragePaths, Arc<AtomicU32>) {
         use trimasel_models::{NOTICE_MD, ZENZ_V3_2_SMALL};
         let spec = &ZENZ_V3_2_SMALL;
-        let package = PathBuf::from(std::env::var_os("TRIMASEL_TEST_PACKAGE").unwrap());
-        let notice = std::fs::read_to_string(package.join("NOTICE.md")).unwrap();
-        assert_eq!(
-            notice.replace("\r\n", "\n"),
-            NOTICE_MD.replace("\r\n", "\n")
+        let package = PathBuf::from(
+            std::env::var_os("TRIMASEL_TEST_PACKAGE")
+                .filter(|p| !p.is_empty())
+                .expect("set TRIMASEL_TEST_PACKAGE to the extracted package folder"),
         );
+        let pending = !trimasel_models::pending_notice_lines().is_empty();
+        check_package_layout(&package, pending).unwrap();
+        let check_document = |name: &str, source: &str| {
+            let document = std::fs::read_to_string(package.join(name)).unwrap();
+            assert!(
+                document.replace("\r\n", "\n") == source.replace("\r\n", "\n"),
+                "{name} differs from the source checkout"
+            );
+            document
+        };
+        let license = check_document("LICENSE", trimasel_models::TRIMASEL_LICENSE);
+        check_document("USER-GUIDE.md", include_str!("../../../docs/user-guide.md"));
+        let notice = check_document("NOTICE.md", NOTICE_MD);
         let exe = std::fs::read(package.join("trimasel.exe")).unwrap();
-        assert!(
-            exe.windows(NOTICE_MD.len())
-                .any(|w| w == NOTICE_MD.as_bytes())
-        );
-        assert!(!package.join("mozc/models").exists());
-        let body = std::fs::read(std::env::var_os("TRIMASEL_TEST_GGUF").unwrap()).unwrap();
+        check_embedded_documents(&exe, license.as_bytes(), notice.as_bytes()).unwrap();
+        let body = body();
         let paths = StoragePaths::under(scratch("package"));
         let requests = Arc::new(AtomicU32::new(0));
         let app = AppServices::new(
@@ -647,9 +1028,266 @@ mod tests {
                 assert!(consent.body.contains(required));
             }
             assert!(notice.replace("\r\n", "\n").contains(attribution));
+            read_consent_pages(&app, language, false);
+            app.wait_idle();
+            assert_eq!(requests.load(Ordering::SeqCst), 0);
         }
         assert_eq!(requests.load(Ordering::SeqCst), 0);
-        app.accept_model_download();
+        (app, paths, requests)
+    }
+
+    #[test]
+    #[ignore = "set TRIMASEL_TEST_PACKAGE to check the package without a model"]
+    fn packaged_consent_without_model() {
+        let (app, paths, requests) = check_packaged_consent(Vec::new);
+        app.wait_idle();
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
+        assert!(!paths.models.exists());
+        let _ = std::fs::remove_dir(paths.root.parent().unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR and no other TRIMASEL conversion server"]
+    fn mozkey_converts_after_declining_the_model() {
+        use trimasel_conversion::{ConversionEngine, EngineFlavor, EngineHealth, SharedEngine};
+        use trimasel_modeless::{ModelessControl, ModelessEngine, OverrideStore};
+        use trimasel_overlay::{EngineHost, KeyboardController, RecordingSink, SinkEvent};
+        use trimasel_ui::{KeyKind, Layer, Layout};
+
+        let dir = PathBuf::from(
+            std::env::var_os("TRIMASEL_TEST_MOZKEY_DIR").expect("set TRIMASEL_TEST_MOZKEY_DIR"),
+        );
+        assert!(dir.is_absolute());
+        let bundle = crate::Bundle::detect(dir, false);
+        assert!(bundle.zenz_capable);
+        let paths = StoragePaths::under(scratch("decline"));
+        let requests = Arc::new(AtomicU32::new(0));
+        let app = AppServices::new(
+            &trimasel_models::ZENZ_V3_2_SMALL,
+            paths.clone(),
+            Box::new(FakeDownloader {
+                body: Vec::new(),
+                requests: requests.clone(),
+                cancel: None,
+                fail: Some(DownloadError::Timeout),
+            }),
+            bundle.zenz_capable,
+            Box::new(|| Ok(())),
+        );
+        let mut shared = SharedEngine::new(crate::make_engine(
+            &paths,
+            Some(bundle),
+            &app,
+            Default::default(),
+        ));
+        shared.start().unwrap();
+        assert_eq!(shared.health(), EngineHealth::Ready);
+        assert_eq!(shared.flavor(), EngineFlavor::Mozkey);
+        let app = app.with_engine(shared.clone());
+        assert_eq!(app.model_status(), ModelStatus::Missing);
+        let control = ModelessControl::new();
+        let engine = ModelessEngine::with_control(
+            shared.clone(),
+            OverrideStore::open(&paths.overrides_file).unwrap(),
+            control.clone(),
+        );
+        let sink = RecordingSink::new();
+        let sent = sink.handle();
+        let mut keyboard =
+            KeyboardController::new(EngineHost::ready(Box::new(engine)), Box::new(sink));
+        keyboard.set_modeless_control(control);
+        keyboard.set_services(Box::new(app.clone()));
+        let layout = Layout::standard();
+        let language = UiLanguage::Japanese;
+        keyboard.configure(language, &layout);
+        let consent = app.model_consent(language);
+        for (accept, keys, reading, result) in [
+            (false, "nihongo", "にほんご", "日本語"),
+            (true, "toukyou", "とうきょう", "東京"),
+        ] {
+            let mut press = |target| {
+                keyboard.activate(&layout, target, Instant::now());
+                app.wait_idle();
+                keyboard.poll(Instant::now(), false);
+                keyboard.view().panel.unwrap()
+            };
+            let menu = press(Target::Menu);
+            let first = press(Target::MenuItem(2));
+            assert_eq!(first.title, consent.title);
+            if accept {
+                read_to_end(&mut press, first.clone(), &consent);
+                assert_eq!(requests.load(Ordering::SeqCst), 0);
+                press(Target::PanelButton(0));
+                assert_eq!(
+                    app.model_status(),
+                    ModelStatus::Failed(InstallError::Download(DownloadError::Timeout).to_string())
+                );
+                // Retry returns to the consent screen without a second request.
+                assert_eq!(press(Target::PanelButton(0)), first);
+            }
+            assert_eq!(press(Target::PanelButton(2)).title, menu.title);
+            keyboard.activate(&layout, Target::Menu, Instant::now());
+            assert!(!keyboard.panel_open());
+
+            for ch in keys.chars() {
+                let key = layout.find_char(Layer::Letters, ch).unwrap();
+                keyboard.activate(&layout, Target::Key(key), Instant::now());
+            }
+            assert_eq!(keyboard.state().preedit.text(), reading);
+            for kind in [KeyKind::Space, KeyKind::Enter] {
+                let key = layout.find_key(Layer::Letters, kind).unwrap();
+                keyboard.activate(&layout, Target::Key(key), Instant::now());
+            }
+            assert_eq!(
+                std::mem::take(&mut *sent.lock().unwrap()),
+                [SinkEvent::Text(result.into())]
+            );
+            app.wait_idle();
+            assert_eq!(requests.load(Ordering::SeqCst), u32::from(accept));
+            assert_no_model_files(&paths);
+            assert_eq!(shared.health(), EngineHealth::Ready);
+        }
+        drop(keyboard);
+        shared.stop();
+        app.remove_user_data().unwrap();
+        std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR, TRIMASEL_TEST_GGUF and no running Mozkey"]
+    fn mozkey_starts_with_a_damaged_model_and_uses_the_offline_repair() {
+        use trimasel_conversion::{EngineFlavor, EngineHealth, HistoryMode, Key};
+
+        let dir = PathBuf::from(std::env::var_os("TRIMASEL_TEST_MOZKEY_DIR").unwrap());
+        assert!(dir.is_absolute());
+        let bundle = crate::Bundle::detect(dir, false);
+        assert!(bundle.zenz_capable && bundle.mozkey);
+        let spec = &trimasel_models::ZENZ_V3_2_SMALL;
+        let source = std::env::var_os("TRIMASEL_TEST_GGUF").unwrap();
+        let mut bytes = std::fs::read(source).unwrap();
+        assert_eq!(bytes.len() as u64, spec.size);
+        assert_eq!(sha256_hex(&bytes), spec.sha256);
+
+        let s = setup_for(spec, "repair", &[], false, Some(DownloadError::Timeout));
+        std::fs::create_dir_all(&s.paths.models).unwrap();
+        let path = s.paths.models.join(spec.local_file_name);
+        // Change only the copy. Keep its size and the user's choice fixed.
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+        let start = || {
+            let preferences = trimasel_overlay::ConversionPreferences {
+                zenz: Some(true),
+                history: HistoryMode::Off,
+                ..Default::default()
+            };
+            let mut engine =
+                crate::make_engine(&s.paths, Some(bundle.clone()), &s.services, preferences);
+            engine.start().unwrap();
+            assert_eq!(engine.health(), EngineHealth::Ready);
+            assert_eq!(engine.flavor(), EngineFlavor::Mozkey);
+            engine
+        };
+
+        let mut engine = start();
+        assert!(matches!(s.services.model_status(), ModelStatus::Invalid(_)));
+        assert!(!engine.zenz().unwrap().zenz_settings().enabled);
+        let session = engine.create_session().unwrap();
+        for c in "nihongo".chars() {
+            engine.send_key(session, c.into()).unwrap();
+        }
+        let state = engine.send_key(session, Key::Space.into()).unwrap();
+        assert!(!state.zenz_applied);
+        let result = engine.send_key(session, Key::Enter.into()).unwrap();
+        assert_eq!(result.committed.as_deref(), Some("日本語"));
+        engine.delete_session(session).unwrap();
+        engine.stop();
+        drop(engine);
+        s.services.wait_idle();
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        assert!(std::fs::read(&path).unwrap() == bytes);
+
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+        drop(bytes);
+        let mut engine = start();
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Ready { active: true }
+        );
+        assert!(engine.zenz().unwrap().zenz_settings().enabled);
+        // The first correction may time out while the scorer loads the model.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let session = engine.create_session().unwrap();
+            engine.set_context(session, "淹れたてのお茶が", "").unwrap();
+            for c in "atsui".chars() {
+                engine.send_key(session, c.into()).unwrap();
+            }
+            let settled = engine
+                .settle_async(session, Duration::from_secs(8))
+                .unwrap();
+            let result = engine.send_key(session, Key::Enter.into()).unwrap();
+            engine.delete_session(session).unwrap();
+            if settled.is_some_and(|state| state.zenz_applied) {
+                assert_eq!(result.committed.as_deref(), Some("熱い"));
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no correction after local repair"
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        engine.stop();
+        s.services.wait_idle();
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+    }
+
+    fn assert_no_model_files(paths: &StoragePaths) {
+        if paths.models.try_exists().unwrap() {
+            assert!(std::fs::read_dir(&paths.models).unwrap().next().is_none());
+        }
+    }
+
+    fn check_rejected_checksum(app: &AppServices, requests: &AtomicU32, actual: String) {
+        let expected = app.inner.spec.sha256.to_owned();
+        assert_ne!(actual, expected);
+        let error = InstallError::Mismatch(trimasel_models::Mismatch::Sha256 { expected, actual });
+        app.wait_idle();
+        assert_eq!(app.model_status(), ModelStatus::Failed(error.to_string()));
+        // Check before startup can remove a leftover partial file.
+        assert_no_model_files(&app.inner.paths);
+        assert!(app.check_at_startup().is_none());
+        assert_eq!(app.model_status(), ModelStatus::Missing);
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_corrupt_last_byte_is_rejected_despite_the_expected_size() {
+        let mut damaged = BODY.to_vec();
+        *damaged.last_mut().unwrap() ^= 1;
+        let s = setup("checksum", &damaged, false, None);
+        s.services.check_at_startup();
+        s.services.accept_model_download();
+        check_rejected_checksum(&s.services, &s.requests, sha256_hex(&damaged));
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    /// Replay the pinned payload through the same worker as the menu. The
+    /// extracted package and the separately obtained model stay read-only.
+    #[test]
+    #[ignore = "set TRIMASEL_TEST_PACKAGE and TRIMASEL_TEST_GGUF for the offline package check"]
+    fn packaged_zenz_consent_and_attribution() {
+        let spec = &trimasel_models::ZENZ_V3_2_SMALL;
+        let (app, paths, requests) = check_packaged_consent(|| {
+            let file = std::env::var_os("TRIMASEL_TEST_GGUF")
+                .expect("set TRIMASEL_TEST_GGUF to the pinned model");
+            std::fs::read(file).expect("read TRIMASEL_TEST_GGUF")
+        });
+        let languages = [UiLanguage::English, UiLanguage::Japanese];
+        read_consent_pages(&app, UiLanguage::Japanese, true);
         app.wait_idle();
         assert_eq!(app.model_status(), ModelStatus::Ready { active: false });
         let model = app.check_at_startup().expect("verified at restart");
@@ -665,8 +1303,20 @@ mod tests {
             );
         }
         assert_eq!(requests.load(Ordering::SeqCst), 1);
+        // Use the verified test copy. Never edit the supplied model or package.
+        let mut damaged = std::fs::read(model.path()).unwrap();
         app.remove_user_data().unwrap();
         assert!(!paths.root.exists());
+        std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
+        drop(app);
+
+        *damaged.last_mut().unwrap() ^= 1;
+        let actual = sha256_hex(&damaged);
+        let (app, paths, requests) = check_packaged_consent(|| damaged);
+        read_consent_pages(&app, UiLanguage::English, true);
+        check_rejected_checksum(&app, &requests, actual);
+        app.remove_user_data().unwrap();
+        std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -674,8 +1324,75 @@ mod tests {
         let s = setup("blocked-source", BODY, false, None);
         std::fs::create_dir_all(s.paths.models.join(spec().upstream_file_name)).unwrap();
         assert!(s.services.check_at_startup().is_none());
-        assert!(matches!(s.services.model_status(), ModelStatus::Failed(_)));
+        assert!(matches!(
+            s.services.model_status(),
+            ModelStatus::CheckFailed(_)
+        ));
+        s.services.check_model_file();
+        s.services.wait_idle();
+        assert!(matches!(
+            s.services.model_status(),
+            ModelStatus::CheckFailed(_)
+        ));
         assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn offline_trial_keeps_settings_and_learned_choices_separate() {
+        use trimasel_modeless::{Language, OverrideStore};
+        use trimasel_overlay::{Settings, SettingsFile};
+
+        let s = setup("offline-trial", BODY, false, None);
+        let paths = &s.paths;
+        let saved = paths.root.with_file_name("saved");
+        let trial = paths.root.with_file_name("trial");
+        let original = Settings {
+            language: UiLanguage::English,
+            ..Settings::default()
+        };
+        SettingsFile::new(&paths.config_file)
+            .save(&original)
+            .unwrap();
+        OverrideStore::open(&paths.overrides_file)
+            .unwrap()
+            .record("ame", Language::English)
+            .unwrap();
+        std::fs::rename(&paths.root, &saved).unwrap();
+
+        let mut settings = SettingsFile::new(&paths.config_file);
+        assert_eq!(settings.load().unwrap(), Settings::default());
+        assert!(
+            OverrideStore::open(&paths.overrides_file)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(s.services.check_at_startup().is_none());
+        assert_eq!(s.services.model_status(), ModelStatus::Missing);
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        settings.save(&Settings::default()).unwrap();
+        OverrideStore::open(&paths.overrides_file)
+            .unwrap()
+            .record("ame", Language::Japanese)
+            .unwrap();
+
+        std::fs::rename(&paths.root, &trial).unwrap();
+        std::fs::rename(&saved, &paths.root).unwrap();
+        assert_eq!(
+            SettingsFile::new(&paths.config_file).load().unwrap(),
+            original
+        );
+        let choice = |p: &StoragePaths| {
+            OverrideStore::open(&p.overrides_file)
+                .unwrap()
+                .get("ame")
+                .unwrap()
+                .prefer
+        };
+        assert_eq!(choice(paths), Language::English);
+        assert_eq!(choice(&StoragePaths::under(trial)), Language::Japanese);
+        drop(s.handle.lock().unwrap().take());
+        std::fs::remove_dir_all(paths.root.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -720,6 +1437,7 @@ mod tests {
         assert_eq!(requests.load(Ordering::SeqCst), 0);
         assert!(!paths.models.exists());
         assert_eq!(services.model_status(), ModelStatus::Unavailable);
+        std::fs::remove_dir_all(paths.root.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -782,6 +1500,49 @@ mod tests {
     }
 
     #[test]
+    fn startup_rechecks_an_installed_model_after_corruption_and_offline_repair() {
+        let s = setup("offline-repair", BODY, false, None);
+        let path = s.paths.models.join(spec().local_file_name);
+        std::fs::create_dir_all(&s.paths.models).unwrap();
+        std::fs::write(&path, BODY).unwrap();
+        assert!(s.services.check_at_startup().is_some());
+
+        // Keep the size unchanged so only a content check can detect the damage.
+        let mut damaged = BODY.to_vec();
+        damaged[0] ^= 1;
+        std::fs::write(&path, damaged).unwrap();
+        assert!(s.services.check_at_startup().is_none());
+        assert!(matches!(s.services.model_status(), ModelStatus::Invalid(_)));
+        assert!(
+            s.services
+                .licenses(UiLanguage::English)
+                .iter()
+                .all(|part| !part.title.contains("Test model"))
+        );
+
+        std::fs::write(&path, BODY).unwrap();
+        s.services.check_model_file();
+        s.services.wait_idle();
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Ready { active: false }
+        );
+        assert!(s.services.check_at_startup().is_some());
+        assert_eq!(
+            s.services.model_status(),
+            ModelStatus::Ready { active: true }
+        );
+        assert!(
+            s.services
+                .licenses(UiLanguage::English)
+                .iter()
+                .any(|part| part.title.contains("Test model"))
+        );
+        assert_eq!(s.requests.load(Ordering::SeqCst), 0);
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
     fn a_file_that_does_not_match_is_deleted_and_reported() {
         let s = setup(
             "mismatch",
@@ -812,6 +1573,73 @@ mod tests {
     }
 
     #[test]
+    fn retry_after_an_interrupted_download_requires_fresh_consent() {
+        struct InterruptedOnce(Arc<AtomicU32>);
+        impl Downloader for InterruptedOnce {
+            fn download(
+                &self,
+                _: &DownloadRequest<'_>,
+                sink: &mut dyn DownloadSink,
+            ) -> Result<(), DownloadError> {
+                let attempt = self.0.fetch_add(1, Ordering::SeqCst);
+                assert!(sink.on_response(Some(BODY.len() as u64)).is_continue());
+                let (start, end) = BODY.split_at(BODY.len() / 2);
+                assert!(sink.on_data(start).is_continue());
+                if attempt == 0 {
+                    return Err(DownloadError::Timeout);
+                }
+                assert!(sink.on_data(end).is_continue());
+                Ok(())
+            }
+        }
+
+        for language in [UiLanguage::Japanese, UiLanguage::English] {
+            let paths = StoragePaths::under(scratch("retry"));
+            let requests = Arc::new(AtomicU32::new(0));
+            let app = AppServices::new(
+                spec(),
+                paths.clone(),
+                Box::new(InterruptedOnce(requests.clone())),
+                true,
+                Box::new(|| Ok(())),
+            );
+            assert!(app.check_at_startup().is_none());
+            let mut press = menu_actions(&app, language);
+            let menu = press(Target::Menu);
+            let first = press(Target::MenuItem(2));
+            let consent = app.model_consent(language);
+            read_to_end(&mut press, first.clone(), &consent);
+            assert_eq!(requests.load(Ordering::SeqCst), 0);
+            let failure = press(Target::PanelButton(0));
+            assert_eq!(
+                app.model_status(),
+                ModelStatus::Failed(InstallError::Download(DownloadError::Timeout).to_string())
+            );
+            assert_no_model_files(&paths);
+            assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+            // Retry must return to page one. Declining leaves the failure visible.
+            assert_eq!(press(Target::PanelButton(0)), first);
+            let back = press(Target::PanelButton(2));
+            assert_eq!(back.title, menu.title);
+            assert_ne!(back.items[2].detail, menu.items[2].detail);
+            assert_eq!(press(Target::MenuItem(2)), failure);
+            assert_eq!(requests.load(Ordering::SeqCst), 1);
+            let retry = press(Target::PanelButton(0));
+            assert_eq!(retry, first);
+            read_to_end(&mut press, retry, &consent);
+            assert_eq!(requests.load(Ordering::SeqCst), 1);
+            press(Target::PanelButton(0));
+            assert_eq!(app.model_status(), ModelStatus::Ready { active: false });
+            let model = app.check_at_startup().unwrap();
+            assert_eq!(std::fs::read(model.path()).unwrap(), BODY);
+            assert_eq!(requests.load(Ordering::SeqCst), 2);
+            app.remove_user_data().unwrap();
+            std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
     fn stopping_a_download_leaves_nothing_behind() {
         let s = setup("cancel", BODY, true, None);
         s.services.check_at_startup();
@@ -819,6 +1647,21 @@ mod tests {
         s.services.wait_idle();
         assert_eq!(s.services.model_status(), ModelStatus::Missing);
         assert!(!s.paths.models.join("test-model.gguf").exists());
+        assert!(!s.paths.models.join("test-model.gguf.part").exists());
+        drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn stopping_a_download_reports_a_check_failure_when_the_folder_is_blocked() {
+        let s = setup("cancel-blocked", BODY, true, None);
+        s.services.check_at_startup();
+        std::fs::create_dir_all(s.paths.models.join(spec().upstream_file_name)).unwrap();
+        s.services.accept_model_download();
+        s.services.wait_idle();
+        assert!(matches!(
+            s.services.model_status(),
+            ModelStatus::CheckFailed(detail) if detail.starts_with("file error:")
+        ));
         assert!(!s.paths.models.join("test-model.gguf.part").exists());
         drop(s.handle.lock().unwrap().take());
     }
@@ -901,7 +1744,15 @@ mod tests {
         let english = s.services.licenses(UiLanguage::English);
         assert_eq!(japanese.len(), english.len());
         assert!(japanese.len() > 10, "{}", japanese.len());
-        assert_eq!(japanese[0].title, "TRIMASEL（MITライセンス）");
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(
+            japanese[0].title,
+            format!("TRIMASEL {version}（MITライセンス）")
+        );
+        assert_eq!(
+            english[0].title,
+            format!("TRIMASEL {version} (MIT License)")
+        );
         assert_eq!(japanese[1].title, "サードパーティ製コンポーネントの表記");
         assert!(japanese[1].body.starts_with("日本語"));
         assert_eq!(english[1].title, "Third-party notices");
@@ -915,6 +1766,159 @@ mod tests {
         let size = |parts: &[LicenseText]| -> usize { parts.iter().map(|p| p.body.len()).sum() };
         assert_eq!(size(&japanese), size(&english));
         drop(s.handle.lock().unwrap().take());
+    }
+
+    #[test]
+    fn erasure_times_out_without_deleting_data_while_a_download_is_stalled() {
+        use std::sync::mpsc;
+
+        struct StalledDownload {
+            started: mpsc::Sender<()>,
+            resume: Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl Downloader for StalledDownload {
+            fn download(
+                &self,
+                _: &DownloadRequest<'_>,
+                sink: &mut dyn DownloadSink,
+            ) -> Result<(), DownloadError> {
+                assert!(sink.on_response(Some(BODY.len() as u64)).is_continue());
+                assert!(sink.on_data(&BODY[..1]).is_continue());
+                self.started.send(()).unwrap();
+                self.resume
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(15))
+                    .unwrap();
+                if sink.on_data(&BODY[1..]).is_break() {
+                    return Err(DownloadError::Stopped);
+                }
+                Ok(())
+            }
+        }
+
+        let paths = StoragePaths::under(scratch("erase-stalled"));
+        std::fs::create_dir_all(&paths.mozc_profile).unwrap();
+        std::fs::write(&paths.overrides_file, b"keep").unwrap();
+        let (started, ready) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let stops = Arc::new(AtomicU32::new(0));
+        let count = stops.clone();
+        let services = AppServices::new(
+            spec(),
+            paths.clone(),
+            Box::new(StalledDownload {
+                started,
+                resume: Mutex::new(paused),
+            }),
+            true,
+            Box::new(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+        );
+        assert!(services.check_at_startup().is_none());
+        services.accept_model_download();
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        let partial = paths.models.join("test-model.gguf.part");
+        assert!(partial.is_file());
+
+        // Deletion must fail before stopping conversion or removing any files.
+        assert!(services.remove_user_data().is_err());
+        assert_eq!(stops.load(Ordering::SeqCst), 0);
+        assert_eq!(std::fs::read(&paths.overrides_file).unwrap(), b"keep");
+        assert!(partial.is_file());
+
+        // The worker sees the cancellation as soon as the next chunk arrives.
+        resume.send(()).unwrap();
+        services.wait_idle();
+        assert_eq!(services.model_status(), ModelStatus::Missing);
+        assert!(!partial.exists());
+        assert!(!paths.models.join(spec().local_file_name).exists());
+        assert_eq!(std::fs::read(&paths.overrides_file).unwrap(), b"keep");
+
+        services.remove_user_data().unwrap();
+        assert_eq!(stops.load(Ordering::SeqCst), 1);
+        assert!(!paths.root.exists());
+        std::fs::remove_dir(paths.root.parent().unwrap()).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn removing_data_reports_a_locked_profile_and_succeeds_after_close() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        use trimasel_conversion::AsciiFallbackEngine;
+        use trimasel_overlay::{AppCommand, EngineHost, KeyboardController, RecordingSink};
+        use trimasel_ui::{Layout, Target};
+
+        let s = setup("locked-profile", BODY, false, None);
+        let layout = Layout::standard();
+        let mut keyboard = KeyboardController::new(
+            EngineHost::ready(Box::new(AsciiFallbackEngine::new())),
+            Box::new(RecordingSink::new()),
+        );
+        keyboard.set_services(Box::new(s.services.clone()));
+        keyboard.configure(UiLanguage::Japanese, &layout);
+        let mut press = |target| {
+            let command = keyboard.activate(&layout, target, Instant::now());
+            (command, keyboard.view().panel)
+        };
+        std::fs::create_dir_all(&s.paths.mozc_profile).unwrap();
+        let history = s.paths.mozc_profile.join("user_history.db");
+        std::fs::write(&history, b"history").unwrap();
+        let neighbor = s.paths.root.with_file_name("Mozc");
+        std::fs::create_dir(&neighbor).unwrap();
+        let other = neighbor.join("user_history.db");
+        std::fs::write(&other, b"neighbor").unwrap();
+
+        // Keep the handle open for the entire retry loop. Other files in the
+        // same tree may already be gone when removal reports the failure.
+        let lock = std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&history)
+            .unwrap();
+        let (command, menu) = press(Target::Menu);
+        assert_eq!(command, None);
+        let (command, confirm) = press(Target::MenuItem(4));
+        assert_eq!(command, None);
+        assert_eq!(s.stops.load(Ordering::SeqCst), 0);
+        let (command, failure) = press(Target::PanelButton(0));
+        assert_eq!(command, None);
+        let failure = failure.unwrap();
+        assert_eq!(failure.title, "保存データを消せませんでした");
+        let location = trimasel_ui::wrap_text(
+            &format!("場所：{}", s.paths.root.display()),
+            trimasel_ui::PanelText::Large.columns(),
+        );
+        assert!(
+            failure
+                .lines
+                .windows(location.len())
+                .any(|lines| lines == location)
+        );
+        let message = failure.lines.concat();
+        let (_, detail) = message.split_once("詳細：").unwrap();
+        assert!(!detail.trim().is_empty());
+        assert_eq!(s.stops.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read(&other).unwrap(), b"neighbor");
+
+        drop(lock);
+        assert_eq!(std::fs::read(&history).unwrap(), b"history");
+        // Dismissing the error must not repeat a destructive action.
+        assert_eq!(press(Target::PanelButton(0)), (None, menu));
+        assert_eq!(press(Target::MenuItem(4)), (None, confirm));
+        assert_eq!(s.stops.load(Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read(&history).unwrap(), b"history");
+        assert_eq!(
+            press(Target::PanelButton(0)),
+            (Some(AppCommand::Exit), None)
+        );
+        assert_eq!(s.stops.load(Ordering::SeqCst), 2);
+        assert!(!s.paths.root.try_exists().unwrap());
+        assert_eq!(std::fs::read(&other).unwrap(), b"neighbor");
     }
 
     #[test]
@@ -945,6 +1949,71 @@ mod tests {
             Err("conversion is still starting".into())
         );
         assert!(paths.models.is_dir());
+        let _ = std::fs::remove_dir_all(paths.root.parent().unwrap());
+    }
+
+    #[test]
+    fn panicking_worker_releases_busy_and_reports_failure() {
+        struct PanicOnceDownloader {
+            panicked: AtomicBool,
+            body: Vec<u8>,
+        }
+
+        impl Downloader for PanicOnceDownloader {
+            fn download(
+                &self,
+                _request: &DownloadRequest<'_>,
+                sink: &mut dyn DownloadSink,
+            ) -> Result<(), DownloadError> {
+                if !self.panicked.swap(true, Ordering::SeqCst) {
+                    panic!("simulated downloader panic");
+                }
+                let _ = sink.on_response(Some(self.body.len() as u64));
+                let _ = sink.on_data(&self.body);
+                Ok(())
+            }
+        }
+
+        let paths = StoragePaths::under(scratch("panic-worker"));
+        let services = AppServices::new(
+            spec(),
+            paths.clone(),
+            Box::new(PanicOnceDownloader {
+                panicked: AtomicBool::new(false),
+                body: BODY.to_vec(),
+            }),
+            true,
+            Box::new(|| Ok(())),
+        );
+        assert!(services.check_at_startup().is_none());
+        assert_eq!(services.model_status(), ModelStatus::Missing);
+
+        services.accept_model_download();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&services.inner) > 1 {
+            assert!(Instant::now() < deadline, "panicking worker did not exit");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        assert!(
+            !services.inner.busy.load(Ordering::SeqCst),
+            "busy flag must be cleared when a worker panics"
+        );
+        assert!(
+            matches!(services.model_status(), ModelStatus::Failed(_)),
+            "expected Failed after worker panic, got {:?}",
+            services.model_status()
+        );
+
+        // Retrying the download and erasing saved data both work afterwards.
+        services.accept_model_download();
+        services.wait_idle();
+        assert_eq!(
+            services.model_status(),
+            ModelStatus::Ready { active: false }
+        );
+        services.remove_user_data().unwrap();
+        assert!(!paths.root.exists());
         let _ = std::fs::remove_dir_all(paths.root.parent().unwrap());
     }
 }

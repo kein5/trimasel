@@ -8,7 +8,17 @@
 use crate::catalog::{Lang, ModelSpec};
 
 /// TRIMASEL's own license (`LICENSE`).
-pub const TRIMASEL_LICENSE: &str = include_str!("../../../LICENSE");
+pub const TRIMASEL_LICENSE: &str = {
+    // Bound the bytes checked by the ZIP builder so a truncated license
+    // cannot match a prefix of the embedded license screen.
+    let framed = concat!(
+        "TRIMASEL_LICENSE_BEGIN\0",
+        include_str!("../../../LICENSE"),
+        "\0TRIMASEL_LICENSE_END"
+    );
+    let body = framed.split_at("TRIMASEL_LICENSE_BEGIN\0".len()).1;
+    body.split_at(body.len() - "\0TRIMASEL_LICENSE_END".len()).0
+};
 
 /// Third-party notices (`NOTICE.md`).
 pub const NOTICE_MD: &str = {
@@ -39,10 +49,11 @@ pub struct LicenseScreen {
 /// Builds the license screen. `installed` lists the optional models that
 /// [`ModelStore::check`](crate::ModelStore::check) reported as ready.
 pub fn license_screen(lang: Lang, installed: &[&ModelSpec]) -> LicenseScreen {
+    let version = env!("CARGO_PKG_VERSION");
     let mut sections = vec![LicenseSection {
         title: match lang {
-            Lang::En => "TRIMASEL (MIT License)".to_owned(),
-            Lang::Ja => "TRIMASEL（MITライセンス）".to_owned(),
+            Lang::En => format!("TRIMASEL {version} (MIT License)"),
+            Lang::Ja => format!("TRIMASEL {version}（MITライセンス）"),
         },
         body: TRIMASEL_LICENSE,
     }];
@@ -65,21 +76,40 @@ pub fn license_screen(lang: Lang, installed: &[&ModelSpec]) -> LicenseScreen {
     LicenseScreen { sections }
 }
 
-/// Marker that starts an unconfirmed item in `NOTICE.md`, at the start of a
-/// line or after a list bullet. `scripts/assemble-beta-package.ps1` uses
-/// the same rule.
+/// Write this marker at the start of a line or after a hyphen and whitespace
+/// so both this check and the ZIP builder recognize it in `NOTICE.md`.
 pub const PENDING_MARKER: &str = "[PENDING:";
 
 fn is_pending_line(line: &str) -> bool {
     let line = line.trim_start();
-    let line = line.strip_prefix("- ").unwrap_or(line);
-    line.starts_with(PENDING_MARKER)
+    let line = match line.strip_prefix('-') {
+        Some(rest) if rest.starts_with(char::is_whitespace) => rest.trim_start(),
+        _ => line,
+    };
+    // Fold ASCII only. Accept dotted and dotless I explicitly so the
+    // release check has the same meaning in every locale.
+    [PENDING_MARKER, "[PENDİNG:", "[PENDıNG:"]
+        .iter()
+        .any(|marker| {
+            line.get(..marker.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(marker))
+        })
 }
 
 /// Lines of `NOTICE.md` that still carry a pending marker. A release
 /// package must not be built while any remain.
 pub fn pending_notice_lines() -> Vec<&'static str> {
-    NOTICE_MD.lines().filter(|l| is_pending_line(l)).collect()
+    pending_lines_in(NOTICE_MD)
+}
+
+fn pending_lines_in(notice: &str) -> Vec<&str> {
+    // Like Get-Content, skip one initial UTF-8 BOM and accept CR, LF and CRLF.
+    notice
+        .strip_prefix('\u{feff}')
+        .unwrap_or(notice)
+        .split(['\r', '\n'])
+        .filter(|line| is_pending_line(line))
+        .collect()
 }
 
 #[cfg(test)]
@@ -208,15 +238,74 @@ mod tests {
 
     #[test]
     fn license_screen_shows_model_attribution_only_while_installed() {
+        let version = env!("CARGO_PKG_VERSION");
         let without = license_screen(Lang::En, &[]);
         assert_eq!(without.sections.len(), 2);
-        assert_eq!(without.sections[0].body, TRIMASEL_LICENSE);
+        assert_eq!(
+            without.sections[0].title,
+            format!("TRIMASEL {version} (MIT License)")
+        );
+        assert_eq!(without.sections[0].body, include_str!("../../../LICENSE"));
         assert_eq!(without.sections[1].body, NOTICE_MD);
 
         let with = license_screen(Lang::Ja, &[&ZENZ_V3_2_SMALL]);
         assert_eq!(with.sections.len(), 3);
+        assert_eq!(
+            with.sections[0].title,
+            format!("TRIMASEL {version}（MITライセンス）")
+        );
         assert_eq!(with.sections[1].body, ZENZ_V3_2_SMALL.attribution_ja);
         assert!(with.sections[1].title.contains(ZENZ_V3_2_SMALL.name_ja));
+    }
+
+    #[test]
+    fn pending_items_keep_their_indentation_and_order() {
+        let notice = "  -  [PENDING: first]  \n-\t[PENDING: second]\r\n\t-\u{3000}[PENDING: third]\n\
+                      -[PENDING: no space]\n- - [PENDING: nested]\n";
+        assert_eq!(
+            pending_lines_in(notice),
+            [
+                "  -  [PENDING: first]  ",
+                "-\t[PENDING: second]",
+                "\t-\u{3000}[PENDING: third]",
+            ]
+        );
+    }
+
+    #[test]
+    fn pending_items_follow_file_and_line_boundaries() {
+        let notice = "\u{feff}[PENDING: first]\rtext\r[PENDING: second]\r\n\
+                      \u{feff}[PENDING: not at file start]\n[PENDING: last]";
+        assert_eq!(
+            pending_lines_in(notice),
+            ["[PENDING: first]", "[PENDING: second]", "[PENDING: last]"]
+        );
+    }
+
+    #[test]
+    fn all_ascii_and_turkish_case_variants_block_release() {
+        let mut labels = vec![String::new()];
+        for choices in ["Pp", "Ee", "Nn", "Dd", "Iiİı", "Nn", "Gg"] {
+            labels = labels
+                .iter()
+                .flat_map(|prefix| choices.chars().map(move |c| format!("{prefix}{c}")))
+                .collect();
+        }
+        assert_eq!(labels.len(), 256);
+        for label in labels {
+            let line = format!("  -\t[{label}: check]");
+            assert_eq!(pending_lines_in(&line), [line.as_str()]);
+        }
+        for text in [
+            "[PENDiNG]",
+            "See [pending:",
+            "-[pendıng:",
+            "[PENDİNGS:",
+            "[PENDI\u{307}NG:",
+            "[PENDあNG:",
+        ] {
+            assert!(!is_pending_line(text), "{text}");
+        }
     }
 
     #[test]

@@ -238,9 +238,10 @@ fn enabled_mask(buttons: &[PanelButton], limit: usize) -> u8 {
 }
 
 /// Display width of `c` in half-width columns.
-fn columns_of(c: char) -> usize {
+pub(crate) fn columns_of(c: char) -> usize {
     match c {
-        '\u{3099}' | '\u{309a}' => 0,
+        // Combining kana marks and variation selectors stay with the preceding character.
+        '\u{3099}' | '\u{309a}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}' => 0,
         '\u{0}'..='\u{7f}' | '\u{ff61}'..='\u{ff9f}' => 1,
         _ => 2,
     }
@@ -334,6 +335,10 @@ pub fn wrap_text(text: &str, columns: usize) -> Vec<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeyboardView {
     pub layer: Layer,
+    pub phrases_available: bool,
+    pub kana: Option<crate::kana::KanaPage>,
+    pub can_toggle_kana: bool,
+    pub palette: crate::layout::Palette,
     pub shift: ShiftState,
     pub grid_open: bool,
     /// Hovered element per hand (index 0 left, 1 right).
@@ -343,7 +348,8 @@ pub struct KeyboardView {
     pub preview: PreviewView,
     /// Candidates of the current page.
     pub candidates: Vec<CandidateView>,
-    /// `true` while digit keys pick candidates (conversion is active).
+    /// `true` while unshifted digit keys on the letter layer pick candidates
+    /// (conversion is active).
     pub digits_select: bool,
     /// The draft was kept when the keyboard was closed (D6).
     pub draft_kept: bool,
@@ -369,6 +375,10 @@ impl KeyboardView {
     /// What the laser can hit in this state.
     pub fn hit_context(&self) -> HitContext {
         HitContext {
+            kana: self.kana,
+            can_toggle_kana: self.can_toggle_kana,
+            palette: self.palette,
+            phrases_available: self.phrases_available,
             strip_candidates: if self.grid_open {
                 0
             } else {
@@ -406,6 +416,8 @@ mod tests {
         assert_eq!(wrap_text("か\u{3099}A", 2), ["か\u{3099}", "A"]);
         assert_eq!(wrap_text("は\u{309a}ん", 2), ["は\u{309a}", "ん"]);
         assert_eq!(text_columns("か\u{3099}は\u{309a}"), text_columns("がぱ"));
+        assert_eq!(wrap_text("葛\u{e0100}城", 2), ["葛\u{e0100}", "城"]);
+        assert_eq!(wrap_text("❤\u{fe0f}A", 2), ["❤\u{fe0f}", "A"]);
         assert_eq!(text_columns("゛゜ﾞﾟ"), 6);
         assert_eq!(wrap_text("ｱｶﾞｲ", 2), ["ｱ", "ｶﾞ", "ｲ"]);
         assert_eq!(wrap_text("ｱｲﾊﾟﾝ", 3), ["ｱｲ", "ﾊﾟﾝ"]);

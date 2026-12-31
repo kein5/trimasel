@@ -35,35 +35,43 @@ fn control_key(c: char) -> Option<ControlKey> {
     }
 }
 
+fn blocked(error: EmitError, run: &str, tail: &str) -> DeliveryError {
+    let delivered = match error {
+        EmitError::Blocked {
+            delivered_bytes, ..
+        } => delivered_bytes,
+        EmitError::ControlCharacter { .. } => 0,
+    };
+    // Never cut inside a character, whatever the adapter reports.
+    let sent = run.floor_char_boundary(delivered);
+    DeliveryError::Blocked {
+        undelivered: format!("{}{tail}", &run[sent..]),
+    }
+}
+
 impl<E: TextEmitter> OutputSink for EmitterSink<E> {
+    fn focus_token(&self) -> Option<trimasel_platform::FocusToken> {
+        self.emitter.focus_token()
+    }
+
+    fn commit_phrase(
+        &mut self,
+        target: trimasel_platform::FocusToken,
+        text: &str,
+    ) -> Option<Result<(), DeliveryError>> {
+        self.emitter
+            .emit_text_at(target, text)
+            .map(|result| result.map_err(|e| blocked(e, text, "")))
+    }
+
     fn commit_text(&mut self, text: &str) -> Result<(), DeliveryError> {
         let mut rest = text;
         while !rest.is_empty() {
             let end = rest.find(char::is_control).unwrap_or(rest.len());
             let (run, tail) = rest.split_at(end);
-            match self.emitter.emit_text(run) {
-                Ok(()) => {}
-                Err(EmitError::Blocked {
-                    delivered_bytes, ..
-                }) => {
-                    // Never cut inside a character, whatever the adapter
-                    // reports.
-                    let mut sent = delivered_bytes.min(run.len());
-                    while !run.is_char_boundary(sent) {
-                        sent -= 1;
-                    }
-                    return Err(DeliveryError::Blocked {
-                        undelivered: format!("{}{tail}", &run[sent..]),
-                    });
-                }
-                // Cannot happen: `run` has no control character. Nothing
-                // was sent, so everything from here on waits.
-                Err(EmitError::ControlCharacter { .. }) => {
-                    return Err(DeliveryError::Blocked {
-                        undelivered: rest.to_owned(),
-                    });
-                }
-            }
+            self.emitter
+                .emit_text(run)
+                .map_err(|e| blocked(e, run, tail))?;
             let mut chars = tail.chars();
             if tail.starts_with("\r\n") {
                 chars.next();
@@ -212,6 +220,29 @@ mod tests {
     }
 
     #[test]
+    fn a_block_after_enter_only_retries_the_unsent_suffix() {
+        let mut sink = EmitterSink::new(Fake {
+            text_budget: Some(2),
+            ..Fake::default()
+        });
+        let DeliveryError::Blocked { undelivered } =
+            sink.commit_text("ab\r\n日本\t語").unwrap_err();
+        assert_eq!(undelivered, "日本\t語");
+        sink.emitter.text_budget = None;
+        sink.commit_text(&undelivered).unwrap();
+        assert_eq!(
+            sink.emitter.sent,
+            [
+                text("ab"),
+                Sent::Key(ControlKey::Enter),
+                text("日本"),
+                Sent::Key(ControlKey::Tab),
+                text("語")
+            ]
+        );
+    }
+
+    #[test]
     fn a_partly_typed_commit_keeps_exactly_the_rest() {
         let mut sink = EmitterSink::new(Fake {
             text_budget: Some(2),
@@ -242,6 +273,39 @@ mod tests {
                 [text("ab"), Sent::Key(ControlKey::Enter), text("cd")]
             );
         }
+    }
+
+    #[test]
+    fn repeated_partial_retries_never_replay_text_or_editing_keys() {
+        let mut sink = EmitterSink::new(Fake::default());
+        let mut pending = String::from("日😀本\r\n語\t末尾");
+        for (budget, block_keys, expected) in [
+            (2, false, "本\r\n語\t末尾"),
+            (1, true, "\r\n語\t末尾"),
+            (1, false, "末尾"),
+            (1, false, "尾"),
+        ] {
+            sink.emitter.text_budget = Some(budget);
+            sink.emitter.keys_blocked = block_keys;
+            let DeliveryError::Blocked { undelivered } = sink.commit_text(&pending).unwrap_err();
+            assert_eq!(undelivered, expected);
+            pending = undelivered;
+        }
+
+        sink.emitter.text_budget = None;
+        sink.commit_text(&pending).unwrap();
+        assert_eq!(
+            sink.emitter().sent,
+            [
+                text("日😀"),
+                text("本"),
+                Sent::Key(ControlKey::Enter),
+                text("語"),
+                Sent::Key(ControlKey::Tab),
+                text("末"),
+                text("尾"),
+            ]
+        );
     }
 
     #[test]

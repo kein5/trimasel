@@ -27,9 +27,12 @@
     - the conversion bundle holds anything but the files above, including a
       Zenz model (*.gguf or a models folder; D2: the model is downloaded
       only after you agree) or a Qt library (LGPL-3.0, excluded by V1);
-    - NOTICE.md still has a pending marker (a line starting with
-      "[PENDING:"). -AllowPendingNotices builds a test package named
+    - NOTICE.md still has a pending marker. Write "[PENDING:" in uppercase
+      at the start of a line or after a hyphen and whitespace. Mixed case
+      and Turkish variants of I also prevent release.
+      -AllowPendingNotices builds a test package named
       "...-not-for-release" instead;
+    - the embedded LICENSE or NOTICE.md is missing or differs from the packaged file;
     - the output folder already exists.
 
   Writes <name>.zip and <name>.zip.sha256 next to the package folder.
@@ -55,7 +58,8 @@ Set-StrictMode -Version Latest
 $required = @('mozc_server.exe', 'mozc_zenz_scorer.exe', 'trimasel_mozc_launcher.exe', 'llama-server.exe')
 
 
-if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') {
+# The ASCII checksum line must name the ZIP exactly, without a line break.
+if ($Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.]*)?\z') {
     throw "Version '$Version' is not of the form 1.2.3 or 1.2.3-beta.1."
 }
 
@@ -63,12 +67,23 @@ if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.]*)?$') {
 $license = Join-Path $RepoRoot 'LICENSE'
 $notice = Join-Path $RepoRoot 'NOTICE.md'
 $guide = Join-Path $RepoRoot 'docs/user-guide.md'
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
 foreach ($f in $license, $notice, $guide) {
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing $f." }
+    $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $f).Path)
+    try {
+        $text = $utf8.GetString($bytes)
+    } catch [Text.DecoderFallbackException] {
+        throw "Invalid UTF-8 in $f."
+    }
+    if ([string]::IsNullOrWhiteSpace($text.TrimStart([char]0xFEFF))) {
+        throw "Empty document: $f."
+    }
 }
-# Same rule as trimasel_models::pending_notice_lines.
+# Use explicit pairs and a case-sensitive match. The I position accepts
+# both ASCII forms, dotted capital I and dotless small i in every culture.
 $pending = @(Get-Content -LiteralPath $notice -Encoding utf8 |
-        Where-Object { $_ -match '^\s*(-\s+)?\[PENDING:' })
+        Where-Object { $_ -cmatch '^\s*(-\s+)?\[[Pp][Ee][Nn][Dd][Ii\u0130\u0131][Nn][Gg]:' })
 $releasable = $pending.Count -eq 0
 if (-not $releasable -and -not $AllowPendingNotices) {
     $list = ($pending | ForEach-Object { "  $($_.Trim())" }) -join "`n"
@@ -81,6 +96,8 @@ if (-not (Test-Path -LiteralPath $ConversionBundle -PathType Container)) {
 }
 $bundleRoot = (Resolve-Path -LiteralPath $ConversionBundle).Path
 $entries = @(Get-ChildItem -LiteralPath $bundleRoot -Recurse -Force)
+# PowerShell's -contains can ignore characters such as soft hyphens in file names.
+$allowedNames = [Collections.Generic.HashSet[string]]::new([string[]]$required, [StringComparer]::OrdinalIgnoreCase)
 $problems = @()
 foreach ($e in $entries) {
     $rel = $e.FullName.Substring($bundleRoot.Length).TrimStart('\', '/')
@@ -94,7 +111,7 @@ foreach ($e in $entries) {
         $problems += "${rel}: model files are never bundled (D2)."
     } elseif ($e.Name -like 'Qt*.dll') {
         $problems += "${rel}: Qt (LGPL-3.0) is excluded from TRIMASEL's package."
-    } elseif ($rel -ne $e.Name -or $required -notcontains $e.Name) {
+    } elseif (!$rel.Equals($e.Name, [StringComparison]::Ordinal) -or !$allowedNames.Contains($e.Name)) {
         $problems += "${rel}: not part of the conversion bundle."
     }
 }
@@ -113,8 +130,11 @@ function Assert-PortableExecutable([string]$Path) {
     try {
         $pe = [Reflection.PortableExecutable.PEReader]::new($stream)
         $header = $pe.PEHeaders.PEHeader
-        if (!$header -or $pe.PEHeaders.CoffHeader.Machine -ne 'Amd64') {
-            throw 'Expected an x64 image.'
+        $coff = $pe.PEHeaders.CoffHeader
+        if (!$header -or $coff.Machine -ne 'Amd64' -or $header.Magic -ne 'PE32Plus' -or
+            !$coff.Characteristics.HasFlag([Reflection.PortableExecutable.Characteristics]::ExecutableImage) -or
+            $coff.Characteristics.HasFlag([Reflection.PortableExecutable.Characteristics]::Dll)) {
+            throw 'Expected an x64 executable (PE32+, not a DLL).'
         }
         # Normal imports use 20-byte descriptors, delay imports use 32.
         foreach ($delay in $false, $true) {
@@ -136,7 +156,7 @@ function Assert-PortableExecutable([string]$Path) {
                 $name = $pe.GetSectionData($rva).GetReader()
                 $dll = ''
                 while (($byte = $name.ReadByte()) -ne 0) { $dll += [char]$byte }
-                if ($dll -match '^(msvcp|msvcr|vcruntime|concrt|vcomp|vccorlib)\d.*\.dll$') {
+                if ($dll.ToLowerInvariant() -cmatch '^(msvcp|msvcr|vcruntime|concrt|vcomp|vccorlib)\d.*\.dll$') {
                     throw "Dynamic Visual C++ runtime import $dll. Rebuild with static CRT."
                 }
             }
@@ -152,18 +172,22 @@ if (-not (Test-Path -LiteralPath $TrimaselExe -PathType Leaf)) { throw "$Trimase
 Assert-PortableExecutable (Resolve-Path -LiteralPath $TrimaselExe).Path
 foreach ($name in $required) { Assert-PortableExecutable (Join-Path $bundleRoot $name) }
 
-# The license screen embeds NOTICE.md at compile time. Compare bytes so
+# The license screen embeds LICENSE and NOTICE.md at compile time. Compare bytes so
 # a stale executable cannot ship different terms from the adjacent file.
 $appBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $TrimaselExe).Path)
 $noticeBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $notice).Path)
 $binary = [Text.Encoding]::GetEncoding(28591)
-$framed = "TRIMASEL_NOTICE_BEGIN`0" + $binary.GetString($noticeBytes) + "`0TRIMASEL_NOTICE_END"
 $image = $binary.GetString($appBytes)
-# Optimized binaries can contain several copies. Every copy must agree.
-if (!$noticeBytes.Length -or !$image.Contains($framed) -or
-    $image.Replace($framed, '').Contains("TRIMASEL_NOTICE_BEGIN`0")) {
-    throw 'Rebuild trimasel.exe with the packaged NOTICE.md.'
+function Assert-EmbeddedDocument([string]$Name, [string]$Marker, [byte[]]$Bytes) {
+    $start = "TRIMASEL_${Marker}_BEGIN`0"
+    $framed = $start + $binary.GetString($Bytes) + "`0TRIMASEL_${Marker}_END"
+    # Optimized binaries can contain several copies. Every copy must agree.
+    if (!$Bytes.Length -or !$image.Contains($framed) -or $image.Replace($framed, '').Contains($start)) {
+        throw "Rebuild trimasel.exe with the packaged $Name."
+    }
 }
+Assert-EmbeddedDocument 'NOTICE.md' 'NOTICE' $noticeBytes
+Assert-EmbeddedDocument 'LICENSE' 'LICENSE' ([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $license).Path))
 
 # Check the authoritative text even for private packages. A matching
 # executable and file can both have lost the same attribution.
@@ -224,7 +248,8 @@ foreach ($n in $required) {
 
 # --- Manifest ----------------------------------------------------------------------
 $pkgRoot = (Resolve-Path -LiteralPath $pkg).Path
-$lines = @(Get-ChildItem -LiteralPath $pkgRoot -Recurse -File | ForEach-Object {
+# The ZIP includes files that kept the Hidden attribute when copied.
+$lines = @(Get-ChildItem -LiteralPath $pkgRoot -Recurse -File -Force | ForEach-Object {
         $rel = $_.FullName.Substring($pkgRoot.Length).TrimStart('\', '/') -replace '/', '\'
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
         "$hash  $($_.Length.ToString().PadLeft(10))  $rel"
@@ -237,7 +262,10 @@ if (-not $releasable) {
     Set-Content -LiteralPath (Join-Path $pkg 'MANIFEST.txt') -Encoding utf8NoBOM -NoNewline
 
 if (-not $NoZip) {
-    Compress-Archive -LiteralPath $pkg -DestinationPath $zip
+    # Compress-Archive expands wildcards in the destination directory.
+    # Use the resolved filesystem path so brackets stay literal.
+    [IO.Compression.ZipFile]::CreateFromDirectory(
+        $pkgRoot, "$pkgRoot.zip", [IO.Compression.CompressionLevel]::Optimal, $true)
     $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
     "$zipHash  $name.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
 }

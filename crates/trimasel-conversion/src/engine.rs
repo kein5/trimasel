@@ -27,6 +27,12 @@ pub trait ConversionEngine: Send {
     /// Current health for the status indicator.
     fn health(&self) -> EngineHealth;
 
+    /// A server failed and no further automatic restart is scheduled.
+    /// Direct input alone, warm-up and an intentional stop do not qualify.
+    fn needs_manual_restart(&self) -> bool {
+        false
+    }
+
     /// What this engine can do.
     fn capabilities(&self) -> EngineCapabilities;
 
@@ -52,6 +58,34 @@ pub trait ConversionEngine: Send {
     /// backend uses it: `ascii_preferred` keeps tokens English, and direct
     /// or private fields never reach conversion or learning.
     fn set_field_hint(&mut self, _session: SessionHandle, _hint: FieldHint) -> EngineResult<()> {
+        Ok(())
+    }
+
+    /// `true` while manual private typing is on. Conversion backends return
+    /// `false` (the default); the no-mode-switch layer above a backend
+    /// reports its private switch so the local protocol server never keeps
+    /// or replays secrets typed while it is on.
+    fn is_private(&self) -> bool {
+        false
+    }
+
+    /// Tells the engine that the target field received a key it had left
+    /// unused (`consumed == false`), such as `Backspace` with nothing
+    /// composed. Conversion backends ignore it (the default). The
+    /// no-mode-switch layer above a backend keeps its record of the text
+    /// before the cursor in step. A caller that reports the field's real
+    /// text with [`set_context`](Self::set_context) does not call it.
+    fn key_delivered(&mut self, _session: SessionHandle, _key: KeyStroke) -> EngineResult<()> {
+        Ok(())
+    }
+
+    /// Tells the engine that `text`, the end of what it committed, never
+    /// reached the target field and will not be sent again. Conversion
+    /// backends ignore it (the default). The no-mode-switch layer above a
+    /// backend takes the text out of its record of the text before the
+    /// cursor. As with [`key_delivered`](Self::key_delivered), a caller
+    /// that reports the field's real text does not call it.
+    fn text_discarded(&mut self, _session: SessionHandle, _text: &str) -> EngineResult<()> {
         Ok(())
     }
 

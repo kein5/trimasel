@@ -9,11 +9,9 @@
 //! `CREATE_BREAKAWAY_FROM_JOB` only when the parent job allows breakaway,
 //! which this job does not (V3 report, section 3).
 
-use std::io::Read;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::{Child, Command, Stdio};
 
 use windows_sys::Win32::Foundation::{HANDLE, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -162,11 +160,6 @@ impl JobObjectSupervisor {
         for (k, v) in &spec.env_set {
             cmd.env(k, v);
         }
-        let mut flags = CREATE_SUSPENDED | CREATE_NO_WINDOW;
-        if spec.below_normal_priority {
-            flags |= BELOW_NORMAL_PRIORITY_CLASS;
-        }
-        cmd.creation_flags(flags);
         cmd.stdin(Stdio::null()).stderr(Stdio::null());
         cmd.stdout(match spec.mode {
             LaunchMode::Launcher => Stdio::piped(),
@@ -175,26 +168,17 @@ impl JobObjectSupervisor {
         cmd
     }
 
-    fn parse_launcher_output(text: &str) -> Result<u32, SupervisorError> {
-        for line in text.lines() {
-            if let Some(pid) = line.trim().strip_prefix("server_pid=") {
-                return pid
-                    .parse()
-                    .map_err(|_| SupervisorError::Launcher(format!("bad PID line {line:?}")));
-            }
+    fn spawn_in_job(
+        job: &OwnedHandle,
+        mut command: Command,
+        below_normal_priority: bool,
+    ) -> Result<Child, SupervisorError> {
+        let mut flags = CREATE_SUSPENDED | CREATE_NO_WINDOW;
+        if below_normal_priority {
+            flags |= BELOW_NORMAL_PRIORITY_CLASS;
         }
-        Err(SupervisorError::Launcher(format!(
-            "launcher output without server_pid: {:?}",
-            text.trim()
-        )))
-    }
-}
-
-impl ProcessSupervisor for JobObjectSupervisor {
-    fn launch(&mut self, spec: &LaunchSpec) -> Result<Launched, SupervisorError> {
-        self.shutdown();
-        let job = Self::create_job()?;
-        let mut child = Self::build_command(spec)
+        let mut child = command
+            .creation_flags(flags)
             .spawn()
             .map_err(|e| SupervisorError::Os {
                 code: e.raw_os_error().unwrap_or(-1),
@@ -202,31 +186,35 @@ impl ProcessSupervisor for JobObjectSupervisor {
             })?;
         let child_handle = child.as_raw_handle() as HANDLE;
         // SAFETY: both handles are valid; the child is still suspended.
-        if unsafe { AssignProcessToJobObject(job.raw(), child_handle) } == 0 {
-            let err = os("AssignProcessToJobObject");
-            let _ = child.kill();
+        let started = if unsafe { AssignProcessToJobObject(job.raw(), child_handle) } == 0 {
+            Err(os("AssignProcessToJobObject"))
+        } else {
+            Self::resume_main_thread(child.id())
+        };
+        if let Err(err) = started {
+            // A helper shares the running server's job. End just this child.
+            if child.kill().is_ok() {
+                let _ = child.wait();
+            }
             return Err(err);
         }
-        // From here on, dropping `job` ends the child.
-        Self::resume_main_thread(child.id())?;
+        Ok(child)
+    }
+}
+
+impl ProcessSupervisor for JobObjectSupervisor {
+    fn launch(&mut self, spec: &LaunchSpec) -> Result<Launched, SupervisorError> {
+        self.shutdown();
+        let job = Self::create_job()?;
+        let child =
+            Self::spawn_in_job(&job, Self::build_command(spec), spec.below_normal_priority)?;
 
         let main_pid = match spec.mode {
             LaunchMode::Direct => child.id(),
             LaunchMode::Launcher => {
-                let mut stdout = child.stdout.take().expect("stdout is piped");
-                let (tx, rx) = mpsc::channel();
-                std::thread::spawn(move || {
-                    let mut text = String::new();
-                    let r = stdout.read_to_string(&mut text).map(|_| text);
-                    let _ = tx.send(r);
-                });
-                let text = match rx.recv_timeout(spec.launch_timeout) {
-                    Ok(Ok(text)) => text,
-                    Ok(Err(e)) => return Err(SupervisorError::Launcher(e.to_string())),
-                    Err(_) => return Err(SupervisorError::Timeout),
-                };
-                let status = child
-                    .wait()
+                let output = crate::process::wait_for_launcher(child, spec.launch_timeout)?;
+                let status = output.status;
+                let text = String::from_utf8(output.stdout)
                     .map_err(|e| SupervisorError::Launcher(e.to_string()))?;
                 if !status.success() {
                     return Err(SupervisorError::Launcher(format!(
@@ -234,7 +222,7 @@ impl ProcessSupervisor for JobObjectSupervisor {
                         text.trim()
                     )));
                 }
-                Self::parse_launcher_output(&text)?
+                crate::process::parse_launcher_output(&text)?
             }
         };
         let main = Self::open_member(&job, main_pid)?;
@@ -244,6 +232,15 @@ impl ProcessSupervisor for JobObjectSupervisor {
             main_pid,
         });
         Ok(Launched { main_pid })
+    }
+
+    fn spawn_helper(&self, command: Command) -> std::io::Result<Child> {
+        let group = self
+            .group
+            .as_ref()
+            .filter(|_| self.is_main_alive())
+            .ok_or(std::io::ErrorKind::NotConnected)?;
+        Self::spawn_in_job(&group.job, command, false).map_err(std::io::Error::other)
     }
 
     fn main_pid(&self) -> Option<u32> {
@@ -352,35 +349,79 @@ mod tests {
     }
 
     #[test]
-    fn launcher_output_is_parsed() {
+    fn helper_shares_the_active_job_and_ends_on_shutdown() {
+        const STAGE: &str = "TRIMASEL_TEST_JOB_CHILD";
+        const FILTER: &str = "helper_shares_the_active_job_and_ends_on_shutdown";
+        if std::env::var_os(STAGE).is_some() {
+            std::thread::sleep(Duration::from_secs(15));
+            return;
+        }
+        let exe = std::env::current_exe().unwrap();
+        let helper = || {
+            let mut command = Command::new(&exe);
+            command.arg(FILTER).env(STAGE, "helper");
+            command.stdout(Stdio::null());
+            command
+        };
+        let mut sup = JobObjectSupervisor::new();
         assert_eq!(
-            JobObjectSupervisor::parse_launcher_output("server_pid=1234\r\n"),
-            Ok(1234)
+            sup.spawn_helper(helper()).unwrap_err().kind(),
+            std::io::ErrorKind::NotConnected
         );
-        assert!(JobObjectSupervisor::parse_launcher_output("error=x code=5").is_err());
+        let mut spec = LaunchSpec::new(&exe, LaunchMode::Direct);
+        spec.args.push(FILTER.into());
+        spec.env_set.push((STAGE.into(), "main".into()));
+        let main = sup.launch(&spec).unwrap();
+        assert!(
+            sup.spawn_helper(Command::new(exe.join("absent.exe")))
+                .is_err()
+        );
+        assert!(sup.is_main_alive());
+        let mut child = sup.spawn_helper(helper()).unwrap();
+        let members = sup.member_pids();
+        assert_eq!(sup.main_pid(), Some(main.main_pid));
+        assert!(members.contains(&main.main_pid) && members.contains(&child.id()));
+        assert!(child.try_wait().unwrap().is_none());
+        sup.shutdown();
+        assert_eq!(
+            child.wait().unwrap().code(),
+            Some(SHUTDOWN_EXIT_CODE as i32)
+        );
     }
 
     #[test]
     fn env_prefix_removal_and_set() {
-        // Safe in this test process: no other test reads this variable.
-        // SAFETY: test-only; set before spawning and not read concurrently.
-        unsafe { std::env::set_var("LLAMA_TRIMASEL_TEST", "1") };
-        let mut sup = JobObjectSupervisor::new();
-        let out = std::env::temp_dir().join(format!("trimasel-env-{}.txt", std::process::id()));
-        let mut spec = LaunchSpec::new(cmd_exe(), LaunchMode::Direct);
-        // cmd.exe does not understand Rust's `\"` argument escaping, so the
-        // path is passed unquoted (the temp folder has no spaces here).
-        spec.args = vec!["/c".into(), format!("set>{}", out.display()).into()];
-        spec.env_remove_prefixes = vec!["llama_".into()];
-        spec.env_set = vec![("TRIMASEL_TEST_SET".into(), "yes".into())];
-        sup.launch(&spec).unwrap();
-        let t0 = Instant::now();
-        while sup.is_main_alive() && t0.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let text = std::fs::read_to_string(&out).unwrap();
-        let _ = std::fs::remove_file(&out);
-        assert!(!text.contains("LLAMA_TRIMASEL_TEST"));
-        assert!(text.contains("TRIMASEL_TEST_SET=yes"));
+        // Set inherited values only in a separate test process. Never dump
+        // the caller's environment to a file or change it for parallel tests.
+        const STAGE: &str = "TRIMASEL_TEST_ENV_STAGE";
+        let exe = std::env::current_exe().unwrap();
+        let mut command = match std::env::var(STAGE).as_deref() {
+            Ok("probe") => {
+                assert!(std::env::var_os("LLAMA_TRIMASEL_TEST").is_none());
+                assert_eq!(std::env::var("MOZC_ZENZ_THREADS").unwrap(), "2");
+                assert_eq!(std::env::var("LLAMAKEEP").unwrap(), "keep");
+                return;
+            }
+            Ok("seed") => {
+                let mut spec = LaunchSpec::new(exe, LaunchMode::Direct);
+                spec.env_remove_prefixes = vec!["llama_".into(), "mozc_zenz_".into()];
+                spec.env_set = vec![("MOZC_ZENZ_THREADS".into(), "2".into())];
+                let mut probe = JobObjectSupervisor::build_command(&spec);
+                probe.creation_flags(CREATE_NO_WINDOW).env(STAGE, "probe");
+                probe.stdout(Stdio::piped()).stderr(Stdio::piped());
+                probe
+            }
+            _ => {
+                let mut seed = Command::new(exe);
+                seed.env(STAGE, "seed")
+                    .env("Llama_Trimasel_Test", "inherited")
+                    .env("MOZC_ZENZ_THREADS", "99")
+                    .env("LLAMAKEEP", "keep");
+                seed
+            }
+        };
+        let output = command.arg("env_prefix_removal_and_set").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
     }
 }

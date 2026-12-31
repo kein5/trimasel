@@ -16,7 +16,7 @@
 
 <p align="center"> 駅前の<kbd>広場</kbd>で &nbsp;·&nbsp; The seven choices above the keys are for the selected word, <strong>広場</strong>.<br> <a href="crates/trimasel-ui/src/samples.rs">Linux preview sample</a> &nbsp;·&nbsp; <a href="#build-from-source">Render the preview</a> </p>
 
-> **In development. No published release yet.** Windows tests confirmed Japanese conversion and a visible keyboard overlay in SteamVR. Two-handed input and readability while wearing the headset remain unverified. [Check app compatibility](docs/m4-generic-delivery.md#6-compatibility-matrix) before typing. Notepad can corrupt emoji and some kanji.
+> **[Download TRIMASEL 0.1.0 for Windows x64](https://github.com/kein5/trimasel/releases/tag/v0.1.0)** · [Release notes](docs/release-notes-0.1.0.md) · [App compatibility](docs/m4-generic-delivery.md#6-compatibility-matrix)
 
 ## Features
 
@@ -35,7 +35,7 @@ Kana-to-kanji conversion runs offline on your PC. You don't need to register a W
 
 ## Get started
 
-These steps cover the portable test ZIP for Windows 10 or later (x64). To create the ZIP, see [Build from source](#build-from-source).
+These steps cover the portable ZIP for Windows 10 or later (x64). To create the ZIP, see [Build from source](#build-from-source).
 
 1. Extract the entire ZIP to a writable folder. Keep `mozc` beside `trimasel.exe`.
 2. Start SteamVR and turn on both controllers. Run `trimasel.exe` as a regular user. Close the dashboard and release both triggers.
@@ -73,12 +73,12 @@ Follow [M6 packaging](docs/m6-beta-packaging.md#2-windows-package) to create a Z
 
 | Measure | Correct cases | Rate |
 | --- | ---: | ---: |
-| All cases | 362 / 366 | **98.9%** |
-| English words recognized | 159 / 161 | **98.8%** |
+| All cases | 390 / 394 | **99.0%** |
+| English words recognized | 168 / 170 | **98.8%** |
 | Ambiguous short words | 36 / 38 | **94.7%** |
-| Mixed words split exactly | 22 / 24 | **91.7%** |
+| Mixed words split exactly | 26 / 28 | **92.9%** |
 
-[Recorded M3 evaluation](docs/m3-modeless-romaji.md#7-evaluation-suite) · 2026-12-01 · Linux x86_64 · Rust 1.100.0.
+[Recorded M3 evaluation](docs/m3-modeless-romaji.md#7-evaluation-suite) · 2026-12-24 · Linux x86_64 · Rust 1.100.1.
 
 The deterministic tests written while tuning the classifier help catch regressions. Their scores can't predict accuracy in everyday chat. For example, TRIMASEL converts `hi` at the start of a message to `ひ`.
 
@@ -122,7 +122,7 @@ TRIMASEL and its [original English lexicon](docs/m3-modeless-romaji.md#8-english
 
 <p align="center"> 駅前の<kbd>広場</kbd>で &nbsp;·&nbsp; キーの上に並んでいるのは「広場」の変換候補です。<br> <a href="crates/trimasel-ui/src/samples.rs">Linuxでの表示例に使ったデータ</a> &nbsp;·&nbsp; <a href="#ソースからのビルド">プレビューの出力方法</a> </p>
 
-> **開発中・リリース未公開**　Windowsで日本語変換とSteamVR上のキーボード表示を確認しました。両手での操作とヘッドセット装着時の読みやすさは未検証です。メモ帳では絵文字や一部の漢字が文字化けすることがあります。入力前に[アプリごとの確認結果](docs/m4-generic-delivery.md#日本語)をご覧ください。
+> **[TRIMASEL 0.1.0をダウンロード（Windows x64）](https://github.com/kein5/trimasel/releases/tag/v0.1.0)** · [リリースノート](docs/release-notes-0.1.0.md#日本語) · [アプリごとの確認結果](docs/m4-generic-delivery.md#日本語)
 
 ## 特長
 
@@ -141,7 +141,7 @@ TRIMASEL and its [original English lexicon](docs/m3-modeless-romaji.md#8-english
 
 ## 導入手順
 
-Windows 10以降（x64）向けのテスト用ポータブルZIPを使う手順です。ZIPを作るには[ソースからのビルド](#ソースからのビルド)を参照してください。
+Windows 10以降（x64）向けのポータブルZIPを使う手順です。ZIPを作るには[ソースからのビルド](#ソースからのビルド)を参照してください。
 
 1. 書き込み可能なフォルダーにZIPの中身をすべて展開します。`mozc`は`trimasel.exe`と同じ階層に置きます。
 2. SteamVRを起動して両方のコントローラーの電源を入れます。次に通常の権限で`trimasel.exe`を起動します。ダッシュボードを閉じて両手のトリガーを一度離します。
@@ -179,12 +179,12 @@ ZIPを作るときは[M6のパッケージ手順](docs/m6-beta-packaging.md#日�
 
 | 評価項目 | 正解数 / 件数 | 正解率 |
 | --- | ---: | ---: |
-| 全体 | 362 / 366 | **98.9%** |
-| 英単語を英語と判定 | 159 / 161 | **98.8%** |
+| 全体 | 390 / 394 | **99.0%** |
+| 英単語を英語と判定 | 168 / 170 | **98.8%** |
 | 判定が難しい短い語 | 36 / 38 | **94.7%** |
-| 日英混在の語を正しく分割 | 22 / 24 | **91.7%** |
+| 日英混在の語を正しく分割 | 26 / 28 | **92.9%** |
 
-[M3の評価記録](docs/m3-modeless-romaji.md#7-評価スイート) · 2026-12-01 · Linux x86_64 · Rust 1.100.0。
+[M3の評価記録](docs/m3-modeless-romaji.md#7-評価スイート) · 2026-12-24 · Linux x86_64 · Rust 1.100.1。
 
 判定処理の調整に使った固定のテストケースで変更による精度の低下を調べています。この結果から日常のチャットでの正解率は分かりません。例えば文頭の`hi`は`ひ`と判定されます。
 

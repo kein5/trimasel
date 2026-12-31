@@ -25,11 +25,13 @@ fn endpoint() -> String {
     }
     #[cfg(unix)]
     {
-        format!(
-            "{}/ipc-{}-{n}.sock",
-            env!("CARGO_TARGET_TMPDIR"),
-            std::process::id()
-        )
+        // Both ends run in this process. The Cargo target path alone can
+        // exceed the Unix socket address limit.
+        std::env::temp_dir()
+            .join(format!("trimasel-ipc-{}-{n}.sock", std::process::id()))
+            .to_str()
+            .unwrap()
+            .to_owned()
     }
 }
 
@@ -433,5 +435,225 @@ fn stopping_the_server_closes_the_session_and_connections() {
             Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => panic!("endpoint not released: {e}"),
         }
+    }
+}
+
+#[test]
+fn late_acceptance_after_reopen_retries_only_the_refused_commit() {
+    let (rt, _events) = start(ServerConfig::default());
+    let host = rt.host();
+    let client = connect(&rt, true);
+    hello(&client, "astarot-test");
+    let next = || loop {
+        match client.recv_skipping_pings(WAIT).unwrap() {
+            ServerMessage::CompositionUpdate(_) => continue,
+            msg => break msg,
+        }
+    };
+    let type_word = |ch: char| {
+        assert!(host.key(ch.into()));
+        assert!(host.key(Key::Enter.into()));
+        let ServerMessage::Commit(commit) = next() else {
+            panic!("expected a commit");
+        };
+        assert_eq!(commit.text, ch.to_string());
+        commit
+    };
+    let reply = |commit: &Commit, accepted, text: &str| {
+        client
+            .send(&ClientMessage::CommitAck(CommitAck {
+                session_id: commit.session_id.clone(),
+                commit_id: commit.commit_id,
+                accepted,
+                updated_text: Some(text.into()),
+                updated_cursor_pos: Some(text.chars().count() as u32),
+            }))
+            .unwrap();
+    };
+
+    open(&client, "first", "");
+    let old = type_word('雨');
+    assert!(host.dismiss());
+    assert!(matches!(next(), ServerMessage::KeyboardClosed(k) if k.has_draft));
+
+    open(&client, "second", "雨");
+    let new = type_word('傘');
+    assert_eq!(old.commit_id, new.commit_id);
+    reply(&new, false, "雨");
+    reply(&old, true, "雨");
+    // Order the host retry after both replies without a timing assumption.
+    client
+        .send(&ClientMessage::Ping(Ping { ts_ms: 17 }))
+        .unwrap();
+    assert!(matches!(next(), ServerMessage::Pong(Ping { ts_ms: 17 })));
+    assert!(host.resend_undelivered());
+    let ServerMessage::Commit(retry) = next() else {
+        panic!("expected a retry");
+    };
+    assert_eq!(retry.session_id, "second");
+    assert_eq!(retry.commit_id, new.commit_id + 1);
+    assert_eq!(retry.text, "傘");
+    assert_eq!(retry.edit_mode, EditMode::InsertAtCursor);
+    reply(&retry, true, "雨傘");
+    // Closing bounds the output stream: no extra commit or pending draft.
+    client
+        .send(&ClientMessage::CloseKeyboard(CloseKeyboard {
+            session_id: "second".into(),
+            reason: CloseRequestReason::FieldClosed,
+        }))
+        .unwrap();
+    assert!(
+        matches!(next(), ServerMessage::KeyboardClosed(k) if !k.has_draft && k.session_id == "second")
+    );
+    rt.stop();
+}
+
+#[test]
+fn backspace_uses_the_acknowledged_scalar_cursor_and_preserves_the_suffix() {
+    let (rt, _events) = start(ServerConfig::default());
+    let host = rt.host();
+    let client = connect(&rt, true);
+    hello(&client, "astarot-test");
+    open(&client, "unicode", "前😀");
+    let next_commit = || loop {
+        match client.recv_skipping_pings(WAIT).unwrap() {
+            ServerMessage::CompositionUpdate(_) => continue,
+            ServerMessage::Commit(c) => break c,
+            other => panic!("expected a commit, got {other:?}"),
+        }
+    };
+
+    assert!(host.key('𠮷'.into()));
+    assert!(host.key(Key::Enter.into()));
+    let first = next_commit();
+    assert_eq!(first.text, "𠮷");
+    // The host application also added a suffix. The cursor is after
+    // three scalars (five UTF-16 units), just before that suffix.
+    client
+        .send(&ClientMessage::CommitAck(CommitAck {
+            session_id: first.session_id,
+            commit_id: first.commit_id,
+            accepted: true,
+            updated_text: Some("前😀𠮷後".into()),
+            updated_cursor_pos: Some(3),
+        }))
+        .unwrap();
+    // Only the suffix changed, so there need not be a context event.
+    client
+        .send(&ClientMessage::Ping(Ping { ts_ms: 23 }))
+        .unwrap();
+    assert!(
+        matches!(client.recv_skipping_pings(WAIT).unwrap(), ServerMessage::CompositionUpdate(c) if c.preedit.is_empty())
+    );
+    assert!(matches!(
+        client.recv_skipping_pings(WAIT).unwrap(),
+        ServerMessage::Pong(Ping { ts_ms: 23 })
+    ));
+    assert!(host.key(Key::Backspace.into()));
+    let edit = next_commit();
+    assert_eq!(edit.session_id, "unicode");
+    assert_eq!(edit.edit_mode, EditMode::ReplaceAll);
+    assert_eq!(edit.text, "前😀後");
+    assert_eq!(edit.cursor_pos, Some(2));
+    rt.stop();
+}
+
+#[test]
+fn refusing_the_same_text_again_requires_the_new_notice() {
+    use trimasel_protocol::HostCommand;
+
+    const TEXT: &str = "月🌙";
+    for resend in [false, true] {
+        let (rt, events) = start(ServerConfig::default());
+        let host = rt.host();
+        let client = connect(&rt, true);
+        hello(&client, "astarot-test");
+        open(&client, "repeat", "");
+
+        let next = || client.recv_skipping_pings(WAIT).unwrap();
+        let expect_commit = |id| {
+            assert_eq!(
+                next(),
+                ServerMessage::Commit(Commit {
+                    session_id: "repeat".into(),
+                    commit_id: id,
+                    text: TEXT.into(),
+                    edit_mode: EditMode::InsertAtCursor,
+                    submit_field: false,
+                    cursor_pos: None,
+                })
+            );
+        };
+        let refuse = |id| {
+            expect_commit(id);
+            client
+                .send(&ClientMessage::CommitAck(CommitAck {
+                    session_id: "repeat".into(),
+                    commit_id: id,
+                    accepted: false,
+                    updated_text: Some(String::new()),
+                    updated_cursor_pos: Some(0),
+                }))
+                .unwrap();
+            let HostEvent::CommitRefused {
+                index,
+                text,
+                revision,
+            } = wait_event(&events, |e| matches!(e, HostEvent::CommitRefused { .. }))
+            else {
+                unreachable!()
+            };
+            assert_eq!(index, 0);
+            assert_eq!(text, TEXT);
+            revision
+        };
+
+        let answer = |revision, resend| {
+            assert!(host.send(HostCommand::AnswerNotice { revision, resend }));
+        };
+
+        assert!(host.send(HostCommand::InsertLiteral(TEXT)));
+        let first = refuse(1);
+        answer(first.clone(), true);
+        let second = refuse(2);
+
+        // The field, text and list index are identical. Queue opposite choices
+        // so that acting on the old notice changes what reaches the client.
+        answer(first, !resend);
+        answer(second, resend);
+
+        // Dismiss bounds the stream without a sleep. Only a fresh resend
+        // produces an unacknowledged commit and therefore keeps a draft.
+        assert!(host.dismiss());
+        if resend {
+            expect_commit(3);
+        }
+        assert_eq!(
+            next(),
+            ServerMessage::KeyboardClosed(KeyboardClosed {
+                session_id: "repeat".into(),
+                reason: CloseReason::UserDismissed,
+                has_draft: resend,
+            })
+        );
+        let notice_or_close = || {
+            wait_event(&events, |e| {
+                matches!(e, HostEvent::RetryListCleared | HostEvent::Closed { .. })
+            })
+        };
+        assert_eq!(notice_or_close(), HostEvent::RetryListCleared);
+        assert!(matches!(notice_or_close(), HostEvent::Closed { .. }));
+
+        open(&client, "reopened", "");
+        let HostEvent::Opened(info) = wait_event(&events, |e| matches!(e, HostEvent::Opened(_)))
+        else {
+            unreachable!()
+        };
+        if resend {
+            assert_eq!(info.undelivered, [TEXT]);
+        } else {
+            assert!(info.undelivered.is_empty());
+        }
+        rt.stop();
     }
 }

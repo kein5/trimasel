@@ -33,23 +33,24 @@ impl ControlKey {
     ];
 }
 
-/// Why text or a key did not reach the focused window.
+/// Why the emitter could not confirm delivery of text or a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EmitError {
     /// The text contains a control character, such as a line break or a
     /// tab, at `byte_offset`. Send those as a [`ControlKey`] instead.
     /// Nothing was sent.
     ControlCharacter { ch: char, byte_offset: usize },
-    /// The OS accepted only `inserted` of `total` input events, so the
-    /// focused window received nothing (`inserted == 0`) or only the start
-    /// of the input. On Windows, possible causes are a focused window that
+    /// The emitter confirmed only `inserted` of `total` input events.
+    /// A failed selection check can block a key before injection. A timed-out
+    /// edit message may still take effect even when `inserted == 0`.
+    /// On Windows, possible causes are a focused window that
     /// runs as administrator (UIPI), a secure desktop such as the UAC prompt
     /// or the lock screen, or another thread blocking input. Windows does
     /// not report which cause applies.
     Blocked {
-        /// Events the OS accepted.
+        /// Events the OS accepted, including a recovered key release.
         inserted: usize,
-        /// Events TRIMASEL tried to send.
+        /// Expected event count, or 1 for a blocked operation before injection.
         total: usize,
         /// Length in bytes of the start of the text whose events were all
         /// accepted (0 for a control key). The caller can keep the rest.
@@ -60,7 +61,8 @@ pub enum EmitError {
 }
 
 impl EmitError {
-    /// `true` when nothing reached the focused window.
+    /// `true` when no input was confirmed. Check the field before retrying
+    /// a timed-out replacement because it may still arrive.
     pub fn nothing_delivered(&self) -> bool {
         match self {
             Self::ControlCharacter { .. } => true,
@@ -92,6 +94,10 @@ impl fmt::Display for EmitError {
 
 impl std::error::Error for EmitError {}
 
+/// Identity of the focused control and its owning thread, without field contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FocusToken(pub usize, pub u32);
+
 /// Types committed text and editing keys into the application that has
 /// keyboard focus (Generic mode).
 ///
@@ -107,6 +113,17 @@ impl std::error::Error for EmitError {}
 ///   characters of one commit.
 /// - Empty text sends nothing and succeeds.
 pub trait TextEmitter: Send {
+    /// Used only for operations that require confirming a preview in the same window.
+    fn focus_token(&self) -> Option<FocusToken> {
+        None
+    }
+
+    /// Insert a confirmed single line only in the original control. A lost
+    /// target cancels the action (None), without queuing the phrase for retry.
+    fn emit_text_at(&mut self, target: FocusToken, text: &str) -> Option<Result<(), EmitError>> {
+        (self.focus_token() == Some(target)).then(|| self.emit_text(text))
+    }
+
     /// Types `text`. Control characters (`char::is_control`, such as `\n`
     /// or `\t`) are refused before anything is sent; send them as
     /// [`ControlKey`]s.

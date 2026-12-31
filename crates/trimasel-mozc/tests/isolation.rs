@@ -3,48 +3,47 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+#[path = "common/snapshot.rs"]
+mod snapshot;
+use snapshot::snapshot;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::path::PathBuf;
+use std::sync::{Mutex, mpsc};
+use std::time::Duration;
 
-use trimasel_conversion::{ConversionEngine, EngineFlavor, ZenzSettings};
-
-/// Recursive listing (relative path -> size and modification time), or
-/// `None` when the folder does not exist.
-fn snapshot(dir: &Path) -> Option<BTreeMap<PathBuf, (u64, Option<SystemTime>)>> {
-    if !dir.exists() {
-        return None;
-    }
-    let mut map = BTreeMap::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            let Ok(m) = e.metadata() else { continue };
-            if m.is_dir() {
-                stack.push(p.clone());
-            }
-            let rel = p.strip_prefix(dir).unwrap().to_path_buf();
-            map.insert(rel, (m.len(), m.modified().ok()));
-        }
-    }
-    Some(map)
-}
+use trimasel_conversion::{ConversionEngine, EngineAction, EngineFlavor, Key, ZenzSettings};
 
 fn pipe_names() -> Vec<String> {
     std::fs::read_dir(r"\\.\pipe\")
-        .map(|it| {
-            it.flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect()
+        .expect("enumerate Windows named pipes")
+        .map(|entry| {
+            entry
+                .expect("read named pipe entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
         })
-        .unwrap_or_default()
+        .collect()
+}
+
+fn session_visible(endpoint: &str, names: &[String]) -> bool {
+    endpoint
+        .strip_prefix(r"\\.\pipe\")
+        .is_some_and(|session| names.iter().any(|name| name.eq_ignore_ascii_case(session)))
+}
+
+#[test]
+fn pipe_observation_requires_the_active_session() {
+    let endpoint = r"\\.\pipe\trimasel.mozc.example.session";
+    assert!(!session_visible(endpoint, &[]));
+    assert!(!session_visible(
+        endpoint,
+        &["trimasel.mozc.other.session".into()]
+    ));
+    assert!(session_visible(
+        endpoint,
+        &["TRIMASEL.mozc.example.session".into()]
+    ));
 }
 
 fn desktop_mozc_dirs() -> Vec<PathBuf> {
@@ -61,63 +60,140 @@ fn desktop_mozc_dirs() -> Vec<PathBuf> {
     ]
 }
 
+fn key_present(status: u32) -> std::io::Result<bool> {
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
+    };
+    match status {
+        ERROR_SUCCESS => Ok(true),
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(false),
+        code => Err(std::io::Error::from_raw_os_error(code as i32)),
+    }
+}
+
 fn registry_key_exists(key: &str) -> bool {
-    std::process::Command::new("reg")
-        .args(["query", key])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_QUERY_VALUE, RegCloseKey, RegOpenKeyExW,
+    };
+    let name: Vec<u16> = key
+        .strip_prefix("HKCU\\")
+        .unwrap()
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut handle = std::ptr::null_mut();
+    // SAFETY: name is NUL-terminated and handle is a writable output slot.
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            name.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut handle,
+        )
+    };
+    let present = key_present(status).unwrap_or_else(|e| panic!("cannot query {key}: {e}"));
+    if present {
+        // SAFETY: only a successful open supplies a handle to close.
+        assert_eq!(unsafe { RegCloseKey(handle) }, 0);
+    }
+    present
 }
 
 #[test]
-fn desktop_ime_profiles_and_pipes_are_untouched() {
-    let _g = common::serial();
-    let Some(dir) = common::mozkey_bundle() else {
-        return;
+fn registry_observation_rejects_access_errors() {
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
     };
+    assert!(registry_key_exists(r"HKCU\Software"));
+    assert!(!key_present(ERROR_FILE_NOT_FOUND).unwrap());
+    assert!(!key_present(ERROR_PATH_NOT_FOUND).unwrap());
+    assert_eq!(
+        key_present(ERROR_ACCESS_DENIED).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
+fn desktop_ime_profiles_and_pipes_are_untouched() {
+    check_ime_isolation(EngineFlavor::Mozkey, common::mozkey_bundle());
+}
+
+#[test]
+#[ignore = "requires TRIMASEL_TEST_UPSTREAM_MOZC_DIR"]
+fn upstream_desktop_ime_profiles_and_pipes_are_untouched() {
+    check_ime_isolation(EngineFlavor::UpstreamMozc, common::upstream_bundle());
+}
+
+fn check_ime_isolation(flavor: EngineFlavor, dir: PathBuf) {
+    let _g = common::serial();
     let dirs = desktop_mozc_dirs();
-    let before: Vec<_> = dirs.iter().map(|d| snapshot(d)).collect();
+    let before: Vec<_> = dirs
+        .iter()
+        .map(|d| snapshot(d).expect("read desktop IME profile before conversion"))
+        .collect();
     let mozc_reg = r"HKCU\Software\Mozc Project";
     let reg_before = registry_key_exists(mozc_reg);
     let pipes_before = pipe_names();
 
     let profile = common::TestProfile::new("isolation");
-    let mut cfg = common::config(EngineFlavor::Mozkey, dir, &profile);
+    let mut cfg = common::config(flavor, dir, &profile);
+    let with_model = cfg.zenz_model.is_some();
     cfg.zenz = ZenzSettings {
-        enabled: cfg.zenz_model.is_some(),
+        enabled: with_model,
         ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
     engine.start().expect("start");
-    let endpoint = engine.endpoint().unwrap().to_owned();
-    assert!(
-        endpoint.starts_with(r"\\.\pipe\trimasel.mozc."),
-        "{endpoint}"
-    );
     let s = engine.create_session().unwrap();
     for c in "kyouhaiitenkidesu".chars() {
         engine.send_key(s, c.into()).unwrap();
     }
     engine.settle_async(s, Duration::from_secs(8)).unwrap();
+    // Without live correction, typing alone may leave only a kana composition.
+    if !with_model {
+        let converted = engine.send_action(s, EngineAction::Convert).unwrap();
+        assert!(converted.preedit.focused_segment().is_some());
+        let expected = converted.preedit.text();
+        assert!(!expected.is_empty());
+        let committed = engine.send_key(s, Key::Enter.into()).unwrap();
+        assert_eq!(committed.committed.as_deref(), Some(expected.as_str()));
+        assert!(committed.is_idle());
+    }
+    let endpoint = engine.endpoint().unwrap().to_owned();
+    assert!(
+        endpoint.starts_with(r"\\.\pipe\trimasel.mozc."),
+        "{endpoint}"
+    );
+    profile
+        .check_session(engine.server_pid().expect("running server"), &endpoint)
+        .unwrap();
     let pipes_during = pipe_names();
     engine.stop();
 
+    assert!(
+        session_visible(&endpoint, &pipes_during),
+        "active conversion pipe was not observed"
+    );
     // Every pipe the bundle created uses TRIMASEL's private names.
     let new_pipes: Vec<_> = pipes_during
         .iter()
         .filter(|p| !pipes_before.contains(p))
         .filter(|p| p.to_ascii_lowercase().contains("mozc"))
         .collect();
-    eprintln!("new Mozc-related pipes: {new_pipes:?}");
+    eprintln!("new Mozc-related pipe count: {}", new_pipes.len());
     for p in &new_pipes {
         assert!(p.starts_with("trimasel"), "non-isolated pipe {p}");
     }
-    // The isolated profile was used.
-    assert!(profile.0.join("session.ipc").exists() || profile.0.exists());
 
     // Desktop IME profiles: unchanged (or still absent).
     for (d, b) in dirs.iter().zip(before) {
-        assert_eq!(snapshot(d), b, "{} changed", d.display());
+        assert!(
+            snapshot(d).expect("read desktop IME profile after conversion") == b,
+            "{} changed",
+            d.display()
+        );
     }
     assert_eq!(registry_key_exists(mozc_reg), reg_before);
 }
@@ -132,6 +208,65 @@ struct Endpoint {
     remote: Option<IpAddr>,
 }
 
+// The endpoint count can change between calls. Retry growth, but never
+// interpret a failed observation as a table with zero connections.
+fn read_table(mut query: impl FnMut(&mut [u8], &mut u32) -> u32) -> std::io::Result<Vec<u8>> {
+    use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+    let mut buf = vec![0u8; 4096];
+    for _ in 0..4 {
+        let mut size = buf.len() as u32;
+        let status = query(&mut buf, &mut size);
+        if status == ERROR_INSUFFICIENT_BUFFER && size as usize > buf.len() {
+            buf.resize(size as usize, 0);
+            continue;
+        }
+        if status != 0 {
+            return Err(std::io::Error::from_raw_os_error(status as i32));
+        }
+        if !(4..=buf.len()).contains(&(size as usize)) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        buf.truncate(size as usize);
+        return Ok(buf);
+    }
+    Err(std::io::Error::from_raw_os_error(
+        ERROR_INSUFFICIENT_BUFFER as i32,
+    ))
+}
+
+#[test]
+fn endpoint_query_distinguishes_empty_tables_from_failed_observations() {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER};
+    let empty = read_table(|buf, size| {
+        if buf.len() < 8192 {
+            *size = 8192;
+            return ERROR_INSUFFICIENT_BUFFER;
+        }
+        *size = 4;
+        buf[..4].copy_from_slice(&0u32.to_ne_bytes());
+        0
+    })
+    .unwrap();
+    assert_eq!(empty, [0; 4]);
+    let denied = read_table(|_, _| ERROR_ACCESS_DENIED).unwrap_err();
+    assert_eq!(denied.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32));
+    let short = read_table(|_, size| {
+        *size = 3;
+        0
+    })
+    .unwrap_err();
+    assert_eq!(short.kind(), std::io::ErrorKind::InvalidData);
+    let growing = read_table(|_, size| {
+        *size += 1;
+        ERROR_INSUFFICIENT_BUFFER
+    })
+    .unwrap_err();
+    assert_eq!(
+        growing.raw_os_error(),
+        Some(ERROR_INSUFFICIENT_BUFFER as i32)
+    );
+}
+
 fn tcp_udp_endpoints() -> Vec<Endpoint> {
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
@@ -140,41 +275,35 @@ fn tcp_udp_endpoints() -> Vec<Endpoint> {
     use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
     fn table(tcp: bool, af: u16) -> Vec<u8> {
-        let mut size = 0u32;
-        let call = |buf: *mut core::ffi::c_void, size: &mut u32| -> u32 {
-            // SAFETY: `buf` is null or points to `size` writable bytes.
+        read_table(|buf, size| {
+            let ptr = buf.as_mut_ptr().cast();
+            // SAFETY: read_table supplies exactly size writable bytes.
             unsafe {
                 if tcp {
-                    GetExtendedTcpTable(buf, size, 0, af as u32, TCP_TABLE_OWNER_PID_ALL, 0)
+                    GetExtendedTcpTable(ptr, size, 0, af as u32, TCP_TABLE_OWNER_PID_ALL, 0)
                 } else {
-                    GetExtendedUdpTable(buf, size, 0, af as u32, UDP_TABLE_OWNER_PID, 0)
+                    GetExtendedUdpTable(ptr, size, 0, af as u32, UDP_TABLE_OWNER_PID, 0)
                 }
             }
-        };
-        call(std::ptr::null_mut(), &mut size);
-        let mut buf = vec![0u8; size as usize + 4096];
-        let mut size = buf.len() as u32;
-        if call(buf.as_mut_ptr().cast(), &mut size) != 0 {
-            return Vec::new();
-        }
-        buf.truncate(size as usize);
-        buf
+        })
+        .unwrap_or_else(|e| panic!("endpoint table query failed (tcp={tcp}, family={af}): {e}"))
     }
 
     fn rows<T: Copy>(buf: &[u8]) -> Vec<T> {
-        if buf.len() < 4 {
-            return Vec::new();
-        }
         let n = u32::from_ne_bytes(buf[..4].try_into().unwrap()) as usize;
         // Rows start after the 4-byte count, aligned to the row type.
         let offset = std::mem::align_of::<T>().max(4);
+        assert!(
+            n <= buf.len().saturating_sub(offset) / std::mem::size_of::<T>(),
+            "truncated endpoint table"
+        );
         (0..n)
-            .filter_map(|i| {
+            .map(|i| {
                 let start = offset + i * std::mem::size_of::<T>();
-                let bytes = buf.get(start..start + std::mem::size_of::<T>())?;
+                let bytes = &buf[start..start + std::mem::size_of::<T>()];
                 // SAFETY: `bytes` has exactly size_of::<T>() bytes of a
                 // plain-data row; read_unaligned has no alignment needs.
-                Some(unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<T>()) })
+                unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<T>()) }
             })
             .collect()
     }
@@ -224,70 +353,142 @@ fn is_local_only(e: &Endpoint) -> bool {
 }
 
 #[test]
+#[ignore = "requires TRIMASEL_TEST_MOZKEY_DIR"]
 fn conversion_makes_no_outbound_connections() {
-    let _g = common::serial();
-    let Some(dir) = common::mozkey_bundle() else {
-        return;
-    };
-    let watched: Arc<Mutex<Vec<u32>>> = Arc::default();
-    let seen: Arc<Mutex<Vec<Endpoint>>> = Arc::default();
-    let stop = Arc::new(AtomicBool::new(false));
-    let polls = Arc::new(Mutex::new(0u64));
-    let watcher = {
-        let (watched, seen, stop, polls) =
-            (watched.clone(), seen.clone(), stop.clone(), polls.clone());
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::SeqCst) {
-                let pids = watched.lock().unwrap().clone();
-                for e in tcp_udp_endpoints() {
-                    if pids.contains(&e.pid) {
-                        let mut s = seen.lock().unwrap();
-                        if !s.contains(&e) {
-                            s.push(e);
-                        }
-                    }
-                }
-                *polls.lock().unwrap() += 1;
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        })
-    };
+    check_conversion_network(EngineFlavor::Mozkey, common::mozkey_bundle());
+}
 
+#[test]
+#[ignore = "requires TRIMASEL_TEST_UPSTREAM_MOZC_DIR"]
+fn upstream_conversion_makes_no_outbound_connections() {
+    check_conversion_network(EngineFlavor::UpstreamMozc, common::upstream_bundle());
+}
+
+fn record_job_endpoints(server: u32, pids: &[u32], rows: Vec<Endpoint>, seen: &mut Vec<Endpoint>) {
+    assert!(
+        pids.contains(&server),
+        "job does not contain the conversion server"
+    );
+    for endpoint in rows {
+        if pids.contains(&endpoint.pid) && !seen.contains(&endpoint) {
+            seen.push(endpoint);
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "job does not contain the conversion server")]
+fn a_launcher_alone_cannot_prove_network_coverage() {
+    record_job_endpoints(11, &[10], vec![], &mut Vec::new());
+}
+
+#[test]
+fn network_check_includes_job_children_but_ignores_unrelated_processes() {
+    let local = Endpoint {
+        pid: 11,
+        proto: "tcp",
+        local: Ipv4Addr::LOCALHOST.into(),
+        remote: Some(Ipv4Addr::LOCALHOST.into()),
+    };
+    let child = Endpoint {
+        pid: 12,
+        proto: "udp6",
+        local: Ipv6Addr::LOCALHOST.into(),
+        remote: None,
+    };
+    let mut seen = Vec::new();
+    record_job_endpoints(
+        11,
+        &[11, 12],
+        vec![
+            local.clone(),
+            child.clone(),
+            Endpoint {
+                pid: 13,
+                ..child.clone()
+            },
+        ],
+        &mut seen,
+    );
+    record_job_endpoints(11, &[11, 12], vec![local.clone()], &mut seen);
+    assert!(is_local_only(&local));
+    assert!(!is_local_only(&child));
+    assert_eq!(seen, [local, child]);
+}
+
+fn check_conversion_network(flavor: EngineFlavor, dir: PathBuf) {
+    let _g = common::serial();
     let profile = common::TestProfile::new("network");
-    let mut cfg = common::config(EngineFlavor::Mozkey, dir, &profile);
+    let mut cfg = common::config(flavor, dir, &profile);
+    let with_model = cfg.zenz_model.is_some();
     cfg.zenz = ZenzSettings {
-        enabled: cfg.zenz_model.is_some(),
+        enabled: with_model,
         ..cfg.zenz
     };
     let mut engine = trimasel_mozc::WindowsMozcBackend::windows(cfg);
     engine.start().expect("start");
-    let s = engine.create_session().unwrap();
-    for (pre, text) in [("今日は", "tenkidesu"), ("淹れたてのお茶が", "atsui")] {
-        *watched.lock().unwrap() = engine.supervised_pids();
-        engine.set_context(s, pre, "").unwrap();
-        for c in text.chars() {
-            engine.send_key(s, c.into()).unwrap();
-            *watched.lock().unwrap() = engine.supervised_pids();
-        }
-        let t0 = std::time::Instant::now();
-        while engine.next_async_delay(s).is_some() && t0.elapsed() < Duration::from_secs(8) {
-            *watched.lock().unwrap() = engine.supervised_pids();
-            engine.settle_async(s, Duration::from_millis(100)).unwrap();
-            std::thread::sleep(Duration::from_millis(30));
-        }
-        engine
-            .send_key(s, trimasel_conversion::Key::Enter.into())
-            .unwrap();
-    }
-    std::thread::sleep(Duration::from_millis(200));
-    engine.stop();
-    stop.store(true, Ordering::SeqCst);
-    watcher.join().unwrap();
+    let server = engine.server_pid().expect("running server");
+    let watched = Mutex::new(engine.supervised_pids());
+    let seen = Mutex::new(Vec::new());
+    let sample = |job: &[u32]| {
+        let rows = tcp_udp_endpoints();
+        record_job_endpoints(server, job, rows, &mut seen.lock().unwrap());
+    };
 
-    let seen = seen.lock().unwrap();
+    // Dropping the sender also stops the observer if a conversion assertion fails.
+    let polls = std::thread::scope(|scope| {
+        let (stop, done) = mpsc::channel::<()>();
+        let pids = &watched;
+        let watcher = scope.spawn(move || {
+            let mut polls = 0u64;
+            loop {
+                let job = pids.lock().unwrap().clone();
+                sample(&job);
+                polls += 1;
+                if done.recv_timeout(Duration::from_millis(20))
+                    != Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    return polls;
+                }
+            }
+        });
+        let s = engine.create_session().unwrap();
+        for (pre, text) in [("今日は", "tenkidesu"), ("淹れたてのお茶が", "atsui")] {
+            *watched.lock().unwrap() = engine.supervised_pids();
+            engine.set_context(s, pre, "").unwrap();
+            for c in text.chars() {
+                engine.send_key(s, c.into()).unwrap();
+                *watched.lock().unwrap() = engine.supervised_pids();
+            }
+            if !with_model {
+                let state = engine
+                    .send_action(s, trimasel_conversion::EngineAction::Convert)
+                    .unwrap();
+                assert!(state.preedit.focused_segment().is_some());
+            }
+            let t0 = std::time::Instant::now();
+            while engine.next_async_delay(s).is_some() && t0.elapsed() < Duration::from_secs(8) {
+                *watched.lock().unwrap() = engine.supervised_pids();
+                engine.settle_async(s, Duration::from_millis(100)).unwrap();
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            // Fast conversions can fall entirely between two background polls.
+            sample(&engine.supervised_pids());
+            let state = engine
+                .send_key(s, trimasel_conversion::Key::Enter.into())
+                .unwrap();
+            assert!(state.committed.is_some_and(|s| !s.is_empty()));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        drop(stop);
+        watcher.join().unwrap()
+    });
+    engine.stop();
+
+    let seen = seen.into_inner().unwrap();
     eprintln!(
-        "polls: {}, endpoints of job processes: {seen:#?}",
-        polls.lock().unwrap()
+        "background server polls: {polls}, distinct endpoints of job processes: {}",
+        seen.len()
     );
     let external: Vec<_> = seen.iter().filter(|e| !is_local_only(e)).collect();
     assert!(external.is_empty(), "non-loopback endpoints: {external:?}");

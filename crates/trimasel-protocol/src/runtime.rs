@@ -18,7 +18,7 @@ use trimasel_platform::{IpcListener, IpcStream, TransportError};
 
 use crate::frame::{FrameError, FrameReader, write_frame};
 use crate::message::WireMessage;
-use crate::server::{ConnId, HostEvent, Output, ProtocolServer};
+use crate::server::{ConnId, FieldOpening, HostEvent, Output, ProtocolServer, RetryRevision};
 
 /// Frames queued for one client before it counts as stuck.
 const OUTBOX: usize = 256;
@@ -32,6 +32,8 @@ const CLOSE_GRACE: Duration = Duration::from_secs(2);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostCommand {
     Key(KeyStroke),
+    /// One fixed keyboard label, never a submit action.
+    InsertLiteral(&'static str),
     Action(EngineAction),
     Submit,
     Dismiss,
@@ -39,13 +41,19 @@ pub enum HostCommand {
     Clear,
     ResendUndelivered,
     DiscardUndelivered,
+    /// Apply the button only to the retry list displayed by the overlay.
+    AnswerNotice {
+        revision: RetryRevision,
+        resend: bool,
+    },
 }
 
 enum Event {
     Accepted(ConnId, Connection),
     Frame(ConnId, Result<String, FrameError>),
     Closed(ConnId),
-    Host(HostCommand),
+    Host(Option<FieldOpening>, HostCommand),
+    Phrase(FieldOpening, String),
     Shutdown,
 }
 
@@ -82,7 +90,8 @@ impl std::fmt::Debug for Event {
             Self::Accepted(id, _) => write!(f, "Accepted({id})"),
             Self::Frame(id, _) => write!(f, "Frame({id})"),
             Self::Closed(id) => write!(f, "Closed({id})"),
-            Self::Host(c) => write!(f, "Host({c:?})"),
+            Self::Host(_, c) => write!(f, "Host({c:?})"),
+            Self::Phrase(..) => f.write_str("Phrase(..)"),
             Self::Shutdown => f.write_str("Shutdown"),
         }
     }
@@ -90,7 +99,19 @@ impl std::fmt::Debug for Event {
 
 impl HostHandle {
     pub fn send(&self, command: HostCommand) -> bool {
-        self.tx.send(Event::Host(command)).is_ok()
+        self.tx.send(Event::Host(None, command)).is_ok()
+    }
+
+    /// Drop the command if the displayed field closes before processing.
+    pub fn send_for_field(&self, opening: &FieldOpening, command: HostCommand) -> bool {
+        self.tx
+            .send(Event::Host(Some(opening.clone()), command))
+            .is_ok()
+    }
+
+    /// The confirmed phrase belongs only to the field that displayed its preview.
+    pub fn insert_phrase(&self, opening: FieldOpening, text: String) -> bool {
+        self.tx.send(Event::Phrase(opening, text)).is_ok()
     }
 
     pub fn key(&self, key: KeyStroke) -> bool {
@@ -313,6 +334,45 @@ impl Links {
     }
 }
 
+fn host_command<E: ConversionEngine>(
+    server: &mut ProtocolServer<E>,
+    opening: Option<FieldOpening>,
+    command: HostCommand,
+) -> Output {
+    let session = server.active_session();
+    if let Some(expected) = opening
+        && session.is_none_or(|s| s.opening != expected)
+    {
+        return Output::default();
+    }
+    let had_retries = session.is_some_and(|s| !s.undelivered.is_empty());
+    if let HostCommand::AnswerNotice { revision, .. } = &command
+        && session.is_none_or(|s| &s.retry_revision != revision)
+    {
+        // The event that invalidated this notice is already queued for the overlay.
+        return Output::default();
+    }
+    let mut out = match command {
+        HostCommand::Key(k) => return server.key(k),
+        HostCommand::InsertLiteral(text) => return server.insert_literal(text),
+        HostCommand::Action(a) => return server.action(a),
+        HostCommand::Submit => return server.submit(),
+        HostCommand::Dismiss => return server.dismiss(),
+        HostCommand::Cancel => return server.cancel(),
+        HostCommand::Clear => server.clear(),
+        HostCommand::ResendUndelivered | HostCommand::AnswerNotice { resend: true, .. } => {
+            server.resend_undelivered()
+        }
+        HostCommand::DiscardUndelivered | HostCommand::AnswerNotice { resend: false, .. } => {
+            server.discard_undelivered()
+        }
+    };
+    if had_retries {
+        out.events.push(HostEvent::RetryListCleared);
+    }
+    out
+}
+
 fn core_loop<E: ConversionEngine>(
     mut server: ProtocolServer<E>,
     rx: Receiver<Event>,
@@ -353,16 +413,17 @@ fn core_loop<E: ConversionEngine>(
                 links.abort(id);
                 server.disconnect(id)
             }
-            Some(Event::Host(command)) => match command {
-                HostCommand::Key(k) => server.key(k),
-                HostCommand::Action(a) => server.action(a),
-                HostCommand::Submit => server.submit(),
-                HostCommand::Dismiss => server.dismiss(),
-                HostCommand::Cancel => server.cancel(),
-                HostCommand::Clear => server.clear(),
-                HostCommand::ResendUndelivered => server.resend_undelivered(),
-                HostCommand::DiscardUndelivered => server.discard_undelivered(),
-            },
+            Some(Event::Host(opening, command)) => host_command(&mut server, opening, command),
+            Some(Event::Phrase(opening, text)) => {
+                if server
+                    .active_session()
+                    .is_some_and(|s| s.opening == opening)
+                {
+                    server.insert_literal(&text)
+                } else {
+                    Output::default()
+                }
+            }
             Some(Event::Shutdown) => {
                 let out = server.shutdown();
                 apply(&mut server, &mut links, out, &events);

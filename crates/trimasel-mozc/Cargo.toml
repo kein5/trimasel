@@ -14,11 +14,13 @@ trimasel-conversion.workspace = true
 trimasel-platform.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
+trimasel-modeless.workspace = true
 trimasel-models.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_Networking_WinSock",
+    "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
 

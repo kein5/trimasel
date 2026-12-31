@@ -6,7 +6,7 @@
 //! [`StoragePaths`] for TRIMASEL's storage roots, [`TextEmitter`] for
 //! Generic-mode text delivery, and [`Downloader`] for the optional model
 //! download that you start from the consent dialog. The Windows v1 adapters
-//! live in [`windows`]; [`unix`] holds the parts already available for a
+//! live in `windows`. The `unix` module holds the parts already available for a
 //! future Linux build (Unix-domain-socket transports and XDG paths). A Linux
 //! process supervisor, a Linux text emitter, and a Linux downloader are not
 //! implemented yet.
@@ -33,4 +33,4 @@ pub use download::{
 pub use ipc::{IpcListener, IpcStream, IpcTransport, TransportError};
 pub use paths::StoragePaths;
 pub use process::{LaunchMode, LaunchSpec, Launched, ProcessSupervisor, SupervisorError};
-pub use text::{ControlKey, EmitError, TextEmitter};
+pub use text::{ControlKey, EmitError, FocusToken, TextEmitter};
