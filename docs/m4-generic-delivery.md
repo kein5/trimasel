@@ -166,16 +166,20 @@ The test also checks eight overflows with and without a target token. It compare
 
 The same test checks a retry that delivers only part of the remaining text. It selects the emoji in `x😀y` and commits `ab\t文𠮷\r\n😀`. Here `\t` represents a tab and `\r\n` a line break.
 
-Limits count UTF-16 code units. The test leaves the text and selection in place between attempts.
+One hand holds Retry or Discard while the other retries at limit 11. The notice now covers only the last emoji. The test raises the limit to 12 so the emoji would fit, then releases the held button. Neither action should take effect until a fresh press. The test repeats both choices with the hands swapped.
 
-| Action | Limit | Field text | Waiting for retry |
-|---|---|---|---|
-| Commit | 7 | `xab\ty` | `文𠮷\r\n😀` |
-| Retry at the same limit | 7 | `xab\ty` | `文𠮷\r\n😀` |
-| Raise the limit and retry | 11 | `xab\t文𠮷\r\ny` | `😀` |
-| Add 1 more unit and retry | 12 | `xab\t文𠮷\r\n😀y` | None |
+Limits and caret offsets count UTF-16 code units. The test leaves the text and selection in place between attempts. The last two rows show alternative outcomes.
 
-After the last retry the notice must disappear and the caret must sit immediately after the emoji.
+| Action | Limit | Field text | Waiting for retry | Caret |
+|---|---|---|---|---|
+| Commit | 7 | `xab\ty` | `文𠮷\r\n😀` | 4 |
+| Retry at the same limit | 7 | `xab\ty` | `文𠮷\r\n😀` | 4 |
+| Retry with the other hand | 11 | `xab\t文𠮷\r\ny` | `😀` | 9 |
+| Release the held button | 12 | `xab\t文𠮷\r\ny` | `😀` | 9 |
+| Press Retry again | 12 | `xab\t文𠮷\r\n😀y` | None | 11 |
+| Press Discard again | 12 | `xab\t文𠮷\r\ny` | None | 9 |
+
+The notice must disappear after either fresh press.
 
 The `edit_limit` test starts a separate sender process for three selections. One starts at offset 65,537 and another spans 65,538 UTF-16 units. At one unit short, both the text and selection must stay intact. The test raises the limit by one without restoring the selection, retries `文𠮷` and checks the full text and caret.
 
@@ -656,16 +660,22 @@ SteamVR を通した表の検証は全行とも未完了です。VRChat など�
 
 同じ試験で、再送した文が途中まで入った場合も確認します。`x😀y` の絵文字を選び、`ab\t文𠮷\r\n😀` を確定します。`\t` はタブ、`\r\n` は改行です。
 
-上限は UTF-16 の単位数で指定します。再送の間は本文と選択範囲を設定し直しません。
+上限を11に増やします。片手で「再送」か「破棄」を押したまま、もう一方の手で再送します。通知に残るのは最後の絵文字だけです。
 
-| 操作 | 上限 | 入力欄の本文 | 再送待ち |
-|---|---|---|---|
-| 確定 | 7 | `xab\ty` | `文𠮷\r\n😀` |
-| 上限を変えずに再送 | 7 | `xab\ty` | `文𠮷\r\n😀` |
-| 上限を増やして再送 | 11 | `xab\t文𠮷\r\ny` | `😀` |
-| もう1単位増やして再送 | 12 | `xab\t文𠮷\r\n😀y` | なし |
+絵文字が入るように上限を12に増やしてから、押していたボタンを離します。どちらも押し直すまで操作は無効です。左右を入れ替えて同じ手順を試します。
 
-最後の再送で通知が消え、カーソルは絵文字の直後にあることを確認します。
+上限とカーソルの位置は UTF-16 の単位数で表します。再送の間は本文と選択範囲を設定し直しません。表の末尾では「再送」と「破棄」を押し直した場合を別々に示します。
+
+| 操作 | 上限 | 入力欄の本文 | 再送待ち | カーソルの位置 |
+|---|---|---|---|---|
+| 確定 | 7 | `xab\ty` | `文𠮷\r\n😀` | 4 |
+| 上限を変えずに再送 | 7 | `xab\ty` | `文𠮷\r\n😀` | 4 |
+| もう一方の手で再送 | 11 | `xab\t文𠮷\r\ny` | `😀` | 9 |
+| 押していたボタンを離す | 12 | `xab\t文𠮷\r\ny` | `😀` | 9 |
+| 「再送」を押し直す | 12 | `xab\t文𠮷\r\n😀y` | なし | 11 |
+| 「破棄」を押し直す | 12 | `xab\t文𠮷\r\ny` | なし | 9 |
+
+どちらのボタンも押し直すと通知が消えることを確認します。
 
 `edit_limit` では送信側を別のプロセスで起動し、3通りの選択範囲を試します。開始位置が65,537の例と選択範囲が65,538単位に及ぶ例も対象です。
 
