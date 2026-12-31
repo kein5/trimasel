@@ -46,7 +46,9 @@ If the game still reacts, stop typing and check the game's trigger binding in St
 
 Enable the TRIMASEL input node in ASTAROT and apply the workflow. The keyboard still shows Generic. Each time you confirm text, ASTAROT can accept it into the workflow. Check the connected outputs before typing. Accepted text goes only to ASTAROT. Private typing stays in the focused field.
 
-If the receiver is unavailable or refuses the text, TRIMASEL uses the focused field. If the reply is lost, check ASTAROT before typing again. TRIMASEL cannot tell whether the workflow received the text and will not send it again.
+If the receiver is unavailable or refuses the text, TRIMASEL tries the original field. If it cannot confirm the target, it keeps the unsent text. Check the field before retrying or discard the text.
+
+If the reply is lost, check ASTAROT before typing again. TRIMASEL cannot tell whether the workflow received the text and will not send it again.
 
 ### Review text from ASTAROT 0.11.0
 
@@ -200,7 +202,9 @@ TRIMASEL はトリガーとグリップを直接読み取るため、SteamVR に
 
 ASTAROT で TRIMASEL 入力ノードを有効にしてワークフローを適用します。キーボードの表示は「汎用」のままです。確定するたびに文字がワークフローに届くので、入力前に接続先を確認してください。ASTAROT が受け付けた文字は入力欄には入りません。プライベート入力では入力欄にだけ届きます。
 
-受信口が使えない場合や受け付けを拒否された場合は、選択中の入力欄に文字が入ります。応答が途切れると受領の有無がわからないため、TRIMASEL は再送しません。打ち直す前に ASTAROT で受信を確認してください。
+受信先が使えない場合や文字を拒否した場合は元の入力欄に送ります。元の欄を確認できないときは未送信の文字が残ります。入力先を確かめてから送り直すか破棄してください。
+
+応答が途切れると受領の有無がわからないため、TRIMASEL は再送しません。打ち直す前に ASTAROT で受信を確認してください。
 
 ### ASTAROT 0.11.0 から届く文を確認する
 

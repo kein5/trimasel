@@ -25,6 +25,43 @@ impl<E: TextEmitter> EmitterSink<E> {
     pub fn emitter(&self) -> &E {
         &self.emitter
     }
+
+    fn commit_runs(
+        &mut self,
+        text: &str,
+        target: Option<trimasel_platform::FocusToken>,
+    ) -> Result<(), DeliveryError> {
+        let mut rest = text;
+        while !rest.is_empty() {
+            let end = rest.find(char::is_control).unwrap_or(rest.len());
+            let (run, tail) = rest.split_at(end);
+            let lost_focus = || DeliveryError::Blocked {
+                undelivered: rest.to_owned(),
+            };
+            let result = match target {
+                Some(t) => self.emitter.emit_text_at(t, run).ok_or_else(lost_focus)?,
+                None => self.emitter.emit_text(run),
+            };
+            result.map_err(|e| blocked(e, run, tail))?;
+            let mut chars = tail.chars();
+            if tail.starts_with("\r\n") {
+                chars.next();
+            }
+            let Some(c) = chars.next() else {
+                break;
+            };
+            if let Some(key) = control_key(c)
+                && (target.is_some_and(|t| self.focus_token() != Some(t))
+                    || self.emitter.emit_control(key).is_err())
+            {
+                return Err(DeliveryError::Blocked {
+                    undelivered: tail.to_owned(),
+                });
+            }
+            rest = chars.as_str();
+        }
+        Ok(())
+    }
 }
 
 fn control_key(c: char) -> Option<ControlKey> {
@@ -59,36 +96,16 @@ impl<E: TextEmitter> OutputSink for EmitterSink<E> {
         target: trimasel_platform::FocusToken,
         text: &str,
     ) -> Option<Result<(), DeliveryError>> {
+        if text.contains(char::is_control) {
+            return Some(self.commit_runs(text, Some(target)));
+        }
         self.emitter
             .emit_text_at(target, text)
             .map(|result| result.map_err(|e| blocked(e, text, "")))
     }
 
     fn commit_text(&mut self, text: &str) -> Result<(), DeliveryError> {
-        let mut rest = text;
-        while !rest.is_empty() {
-            let end = rest.find(char::is_control).unwrap_or(rest.len());
-            let (run, tail) = rest.split_at(end);
-            self.emitter
-                .emit_text(run)
-                .map_err(|e| blocked(e, run, tail))?;
-            let mut chars = tail.chars();
-            if tail.starts_with("\r\n") {
-                chars.next();
-            }
-            let Some(c) = chars.next() else {
-                break;
-            };
-            if let Some(key) = control_key(c)
-                && self.emitter.emit_control(key).is_err()
-            {
-                return Err(DeliveryError::Blocked {
-                    undelivered: tail.to_owned(),
-                });
-            }
-            rest = chars.as_str();
-        }
-        Ok(())
+        self.commit_runs(text, None)
     }
 
     fn forward_key(&mut self, key: KeyStroke) -> Result<(), DeliveryError> {
@@ -182,6 +199,43 @@ mod tests {
 
     fn text(s: &str) -> Sent {
         Sent::Text(s.to_owned())
+    }
+
+    #[test]
+    fn guarded_commit_keeps_only_the_suffix_after_tab_changes_focus() {
+        use trimasel_platform::FocusToken;
+        struct TabMovesFocus(Fake);
+        impl TextEmitter for TabMovesFocus {
+            fn focus_token(&self) -> Option<FocusToken> {
+                Some(FocusToken(
+                    if self.0.sent.contains(&Sent::Key(ControlKey::Tab)) {
+                        2
+                    } else {
+                        1
+                    },
+                    1,
+                ))
+            }
+
+            fn emit_text(&mut self, text: &str) -> Result<(), EmitError> {
+                self.0.emit_text(text)
+            }
+
+            fn emit_control(&mut self, key: ControlKey) -> Result<(), EmitError> {
+                self.0.emit_control(key)
+            }
+        }
+        let mut sink = EmitterSink::new(TabMovesFocus(Fake::default()));
+        assert_eq!(
+            sink.commit_phrase(FocusToken(1, 1), "one\ttwo"),
+            Some(Err(DeliveryError::Blocked {
+                undelivered: "two".into(),
+            }))
+        );
+        assert_eq!(
+            sink.emitter().0.sent,
+            [text("one"), Sent::Key(ControlKey::Tab)]
+        );
     }
 
     #[test]
