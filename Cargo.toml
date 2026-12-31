@@ -40,7 +40,7 @@ prost = { version = "=0.14.6", default-features = false, features = ["std", "der
 windows-sys = { version = "=0.61.2" }
 # Local protocol JSON (M5); release dates and licenses in docs/m5-local-protocol.md.
 serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
-serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 # M2 overlay (docs/m2-overlay.md Section 6 lists release dates and licenses;
 # serde and serde_json above are shared with M2).
 tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "simd"] }
