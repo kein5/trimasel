@@ -1,0 +1,81 @@
+name: Bug report / 不具合の報告
+description: Something in TRIMASEL does not work as expected. / TRIMASEL が期待どおりに動かない。
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write in English or Japanese. 英語でも日本語でも構いません。
+        Report vulnerabilities [privately](https://github.com/kein5/trimasel/security/advisories/new). Do not post them in a public issue.
+        脆弱性は公開の Issue に書かずに[非公開で報告してください](https://github.com/kein5/trimasel/security/advisories/new)。
+  - type: input
+    id: version
+    attributes:
+      label: TRIMASEL version / 版
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system / OS
+      options:
+        - Windows 11
+        - Windows 10
+        - Other / その他
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected feature / 対象の機能
+      multiple: true
+      options:
+        - Overlay and input / オーバーレイと入力
+        - Japanese conversion (Mozc) / 日本語変換
+        - ASTAROT link / ASTAROT連携
+        - SteamVR / dashboard
+        - Install, update, startup / 導入・更新・起動
+        - Other / その他
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened and what did you expect? / 起きたことと期待した動作
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 再現手順
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment details / 環境の詳細
+      description: Include your Windows build, SteamVR version, headset and controllers if relevant. / 必要に応じて Windows のビルド番号や SteamVR の版、ヘッドセットとコントローラーの機種を記入してください。
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output / ログ
+      description: |
+        Paste any relevant TRIMASEL or SteamVR logs. Remove personal information and typed text first.
+        TRIMASEL や SteamVR の関連ログがあれば、個人情報や入力した文章を取り除いてから貼り付けてください。
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks / 確認
+      options:
+        - label: I searched existing issues. / 既存の Issue を検索しました。
+          required: true
