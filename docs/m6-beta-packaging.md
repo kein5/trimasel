@@ -174,6 +174,23 @@ On the last launch, we cancelled the deletion prompt and checked that the settin
 
 We compared the Windows keyboard layout entries and Mozc registry values before and after each run. They did not change. The original `%LOCALAPPDATA%\Mozc` folder remained absent, and the metadata under `LocalLow\Mozc` was unchanged. We did not read any existing desktop profile files.
 
+### 5.3 Updating with a model installed and correction off (2026-12-31)
+
+To repeat this check, use a separate data folder for both builds. Copy a verified Zenz v3.2 small Q5_K_M model and its attribution file into the [model folder](#33-files). Set `conversion.zenz` to `false` in the test settings. Leaving it unset enables correction when the model is present and passes verification.
+
+Check that **Correct with Zenz as you type** shows **Off**. If the panel reports that the model is missing, the test has not exercised the saved choice. Save a change to the delay. Restart the old build, check both settings and close TRIMASEL. Record the paths and SHA-256 hashes in the data folder before replacing the program folder. Check them again before opening the new build.
+
+
+Open the new build and check the correction setting and the saved delay. Change the delay again and check that correction stays off after the restart.
+
+We used test ZIPs built from [c36bdb3](https://github.com/kein5/trimasel/commit/c36bdb3c7c55e4437c673e3cf2622b44103c9462) and [65dc4c3](https://github.com/kein5/trimasel/commit/65dc4c36ece92a1fee602343a9c453ed3879adb7). Both excluded the model. We used virtual controllers in SteamVR build 27305959 on Windows 11 Home Insider Preview 26320.9877. Only the test field received the committed text.
+
+Correction showed **Off** on all 4 launches. We changed the delay from 700 ms to 800 ms in the old build and saw 800 ms on the first launch of the new build. We then set it to 900 ms and saw 900 ms after restarting.
+
+All 15 paths and the SHA-256 hashes of all 11 files matched before the swap and just before the first launch of the new build. We chose English for `make` in the old build and for `kyouha` in the new one. After restarting the new build, both words committed in English without another language switch.
+
+This test did not cover a first launch with the network disconnected or use while wearing a headset.
+
 ## 6. Open items and decisions
 
 The ZIP builder compares every embedded copy of `LICENSE` and `NOTICE.md` byte for byte with the corresponding file, including line endings. Rebuild older executables that lack the document markers. The builder checks required attributions even for test packages. Each remaining pending marker blocks release.
@@ -386,6 +403,35 @@ Windows 11 Home Insider Preview 26320.9877でポータブル版の更新を試�
 消去を選ぶとアプリが終了し、保存先のフォルダーが消えました。本体の9ファイルと隣のMozcフォルダーに置いた試験用のファイルはそのままです。
 
 各試験の前後でWindowsのキーボード配列とMozcのレジストリ値に変化はありません。試験前になかった `%LOCALAPPDATA%\Mozc` は作られず、`LocalLow\Mozc` のファイル情報も同じでした。既存のプロファイルの中身は読み取っていません。
+
+### 5.3 モデルを残して補正をオフにしたときの更新試験（2026-12-31）
+
+新旧のプログラムで共用するのは、試験用の保存先です。検証済みの Zenz v3.2 small Q5_K_M と帰属表示のファイルを[モデルの保存先](#33-ファイル)にコピーします。
+
+試験用の設定で `conversion.zenz` を `false` にします。指定を省くと、モデルの検証に成功したときに補正がオンになります。
+
+変換の設定を開き、「入力中にZenzで補正する」が「オフ」と表示されることを確認します。「モデル未導入」と表示された場合は、保存した設定が反映されたかを判定できません。
+
+待ち時間を変更して保存します。旧版を再起動し、補正の表示と待ち時間を確認して終了します。
+
+
+プログラムを入れ替える前に、保存先の構成と各ファイルの SHA-256 を記録します。新版を開く直前に再度照合します。
+
+新版を開き、補正の表示と保存した待ち時間を確認します。待ち時間をもう一度変更し、再起動後も補正がオフのままかを調べます。
+
+旧版の試験用 ZIP は [c36bdb3](https://github.com/kein5/trimasel/commit/c36bdb3c7c55e4437c673e3cf2622b44103c9462) から作成しました。
+
+新版には [65dc4c3](https://github.com/kein5/trimasel/commit/65dc4c36ece92a1fee602343a9c453ed3879adb7) から作成した ZIP を使いました。どちらもモデルは同梱していません。
+
+Windows 11 Home Insider Preview 26320.9877 で SteamVR ビルド 27305959 を起動し、仮想コントローラーで操作しました。確定した文字は試験用の入力欄だけで受け取りました。
+
+4 回の起動で、補正の表示はすべて「オフ」でした。旧版で待ち時間を 700 ミリ秒から 800 ミリ秒に変えると、新版の初回起動でも 800 ミリ秒と表示されました。新版で 900 ミリ秒に変えた後も、再起動すると 900 ミリ秒と表示されました。
+
+プログラムの入れ替え前と新版を初めて開く直前で、保存先の 15 項目のパスと、ファイル 11 件の SHA-256 が一致しました。
+
+旧版で `make`、新版で `kyouha` の入力に英字を選びました。新版を再起動すると、どちらも切り替え操作なしで英字のまま確定できました。
+
+回線を切った状態での初回起動と、ヘッドセットを装着した操作は試していません。
 
 ## 6. 残件と判断事項
 
