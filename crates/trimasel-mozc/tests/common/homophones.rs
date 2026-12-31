@@ -43,6 +43,61 @@ pub enum Selection {
     TwoSpaces,
 }
 
+/// Keep only the shape of decoded replies, never their text or IDs. A single
+/// Space may not correspond to a single server call.
+#[derive(Default)]
+pub enum SpaceReplies {
+    #[default]
+    None,
+    One {
+        window: &'static str,
+        words: &'static str,
+    },
+    Multiple,
+}
+
+impl SpaceReplies {
+    pub fn record(&mut self, output: &trimasel_mozc::proto::mozc::commands::Output) {
+        if !matches!(self, Self::None) {
+            *self = Self::Multiple;
+            return;
+        }
+        let window = match &output.candidate_window {
+            None => "missing",
+            Some(page) if page.candidate.is_empty() => "empty",
+            Some(page) => match page.focused_index {
+                None => "unfocused",
+                Some(i) => match page.candidate.iter().find(|c| c.index == i) {
+                    None => "outside",
+                    Some(c) if c.id.is_none() => "no_id",
+                    Some(_) => "focused",
+                },
+            },
+        };
+        // The flat list has its own offset. It cannot supply the page position.
+        let words = match &output.all_candidate_words {
+            None => "missing",
+            Some(list) if list.candidates.is_empty() => "empty",
+            Some(list) => match list.focused_index {
+                None => "unfocused",
+                Some(i) if (i as usize) < list.candidates.len() => "focused",
+                Some(_) => "outside",
+            },
+        };
+        *self = Self::One { window, words };
+    }
+}
+
+impl std::fmt::Display for SpaceReplies {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::None => f.write_str("replies=0"),
+            Self::One { window, words } => write!(f, "replies=1\twindow={window}\twords={words}"),
+            Self::Multiple => f.write_str("replies=multiple"),
+        }
+    }
+}
+
 /// Describe the page TRIMASEL returns after a press of Space. The first five
 /// candidates alone cannot distinguish an absent page from an empty one.
 pub fn space_page(state: &ConversionState) -> (&'static str, Option<usize>) {

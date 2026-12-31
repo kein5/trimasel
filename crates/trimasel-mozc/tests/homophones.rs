@@ -327,3 +327,85 @@ fn step_comparison_checks_the_case_before_comparing_the_text() {
     let b = two_presses("two", "よる", "夜", None, "夜", 1);
     homophones::step_report(homophones::Selection::TwoSpaces, true, &[a], &[b]);
 }
+
+#[test]
+fn a_flat_list_selection_does_not_supply_a_missing_window_position() {
+    use trimasel_mozc::proto::mozc::commands::{
+        CandidateList, CandidateWindow, CandidateWord, Output, candidate_window::Candidate,
+    };
+    let describe = |output: &Output| {
+        let mut trace = homophones::SpaceReplies::default();
+        trace.record(output);
+        trace.to_string()
+    };
+    let mut output = Output::default();
+    assert_eq!(
+        describe(&output),
+        "replies=1\twindow=missing\twords=missing"
+    );
+    output.all_candidate_words = Some(CandidateList {
+        candidates: vec![CandidateWord::default()],
+        focused_index: Some(0),
+        ..Default::default()
+    });
+    assert_eq!(
+        describe(&output),
+        "replies=1\twindow=missing\twords=focused"
+    );
+    output.candidate_window = Some(CandidateWindow::default());
+    assert_eq!(describe(&output), "replies=1\twindow=empty\twords=focused");
+
+    // A window can start beyond the first page. Match indices, not array offsets.
+    let mut page = CandidateWindow {
+        size: 12,
+        candidate: vec![Candidate {
+            index: 10,
+            value: "試験用".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    for (focus, id, expected) in [
+        (None, None, "unfocused"),
+        (Some(0), Some(-3), "outside"),
+        (Some(10), None, "no_id"),
+        (Some(10), Some(-3), "focused"),
+    ] {
+        page.focused_index = focus;
+        page.candidate[0].id = id;
+        output.candidate_window = Some(page.clone());
+        assert_eq!(
+            describe(&output),
+            format!("replies=1\twindow={expected}\twords=focused")
+        );
+    }
+}
+
+#[test]
+fn only_one_reply_can_explain_a_single_space_press() {
+    use trimasel_mozc::proto::mozc::commands::{CandidateList, CandidateWord, Output};
+    let mut replies = homophones::SpaceReplies::default();
+    assert_eq!(replies.to_string(), "replies=0");
+    for (count, index, expected) in [
+        (0, None, "empty"),
+        (1, None, "unfocused"),
+        (1, Some(1), "outside"),
+    ] {
+        let output = Output {
+            all_candidate_words: Some(CandidateList {
+                candidates: vec![CandidateWord::default(); count],
+                focused_index: index,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        replies.record(&output);
+        assert_eq!(
+            replies.to_string(),
+            format!("replies=1\twindow=missing\twords={expected}")
+        );
+        replies.record(&Output::default());
+        replies.record(&output);
+        assert_eq!(std::mem::take(&mut replies).to_string(), "replies=multiple");
+    }
+}
